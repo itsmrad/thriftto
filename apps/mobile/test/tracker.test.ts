@@ -182,7 +182,6 @@ test("only a price everyone pays, really read, is kept, for shops alone", async 
   const offers = { withOffers: { paise: 100, text: "with offers" } };
   for (const changes of [
     { audience: "member" as const },
-    { audience: null },
     { pricePaise: null, ...offers },
     { pricePaise: 0 },
     { pricePaise: 67.5 },
@@ -358,6 +357,18 @@ test("a fall a search saw first, or saw without stock, is still told", async () 
   assert.equal((await h.one()).fall, null);
 });
 
+test("watching anew forgets the old notice and the old price", async () => {
+  const h = setup();
+  await h.tracker.watch(h.at(T0));
+  await h.see(T0 + DAY, { pricePaise: 90_000 });
+  await h.tracker.unwatch(key());
+  await h.see(T0 + 2 * DAY, { pricePaise: 80_000 });
+  await h.tracker.watch(h.at(T0 + 3 * DAY, { pricePaise: 80_000 }));
+  assert.equal((await h.one()).fall, null);
+  await h.see(T0 + 4 * DAY, { pricePaise: 80_000 });
+  assert.equal((await h.one()).fall, null);
+});
+
 test("an old sighting raises nothing", async () => {
   const h = setup();
   await h.tracker.watch(h.at(T0));
@@ -396,6 +407,61 @@ test("watching again does not ask for the target's notice again", async () => {
   // A rise that stays under the target.
   await h.see(T0 + 3 * DAY, { pricePaise: 95_000 });
   assert.equal((await h.one()).fall, null);
+});
+
+const signedIn = { audience: null };
+
+test("signing in or out is never a fall, and lines never mix", async () => {
+  const h = setup();
+  await h.tracker.watch(h.at(T0, { pricePaise: 100_000 }));
+  let time = T0;
+  const check = async (pricePaise: number, changes?: Partial<Offer>) => {
+    time += DAY;
+    const sighting = h.at(time, { pricePaise, ...changes });
+    const fallen = await h.tracker.checkWatched(async () => found(sighting));
+    return fallen.map((w) => [w.signedIn, w.fall?.was?.paise, w.fall?.paise]);
+  };
+  // Guest 1000, then signed in 900.
+  assert.deepEqual(await check(90_000, signedIn), []);
+  let story = await h.story();
+  assert.equal(story.signedIn, true);
+  assert.equal(story.lowest?.pricePaise, 90_000);
+  assert.equal(story.trackingSince, new Date(T0 + DAY).toISOString());
+  assert.equal(story.points.length, 1);
+  assert.deepEqual(await check(85_000, signedIn), [[true, 90_000, 85_000]]);
+  // Signed out again: the guest line as it was, with no fall of its own.
+  assert.deepEqual(await check(100_000), []);
+  story = await h.story();
+  assert.equal(story.signedIn, false);
+  assert.equal(story.lowest?.pricePaise, 100_000);
+  assert.equal((await h.one()).fall, null);
+  assert.deepEqual(await check(95_000), [[false, 100_000, 95_000]]);
+  // Back and forth between two standing falls is no news.
+  assert.deepEqual(await check(85_000, signedIn), []);
+  assert.deepEqual(await check(95_000), []);
+});
+
+test("a target is told once, whichever line meets it", async () => {
+  const h = setup();
+  await h.tracker.watch(h.at(T0), 100_000);
+  await h.see(T0 + DAY);
+  assert.notEqual((await h.one()).fall, null);
+  await h.see(T0 + 2 * DAY, signedIn);
+  const item = await h.one();
+  assert.equal(item.signedIn, true);
+  assert.equal(item.fall, null);
+});
+
+test("the point cap counts both lines, and the oldest goes first", async () => {
+  const h = setup();
+  for (let i = 0; i < KEPT_POINTS + 5; i++)
+    await h.see(T0 + i * 1000, {
+      pricePaise: 1000 + i,
+      audience: i >= 1 && i <= 10 ? "everyone" : null,
+    });
+  const { lines } = JSON.parse(h.map.get(slot(key())) ?? "");
+  assert.equal(lines.everyone.points.length, 6);
+  assert.equal(lines["signed-in"].points.length, KEPT_POINTS - 6);
 });
 
 test("no product is looked at again within 6 hours", async () => {
@@ -634,6 +700,8 @@ test("at its very largest, history stays under 1 MB", async () => {
     keys.map((k) =>
       h.at(T0 + round * 1000, {
         key: k,
+        // Both lines of each product.
+        audience: round % 4 < 2 ? "everyone" : null,
         title: wide,
         imageUrl: `https://m.media-amazon.com/${"i".repeat(273)}`,
         pricePaise: top + (round % 2),

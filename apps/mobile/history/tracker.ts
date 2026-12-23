@@ -11,6 +11,7 @@ import {
   type Fall,
   type Item,
   lastPrice,
+  latest,
   priced,
   record,
   standing,
@@ -66,13 +67,15 @@ function parse(id: string, raw: string | null): Kept {
     return item.v === 1 &&
       idOf(item.key) === id &&
       typeof item.title === "string" &&
-      item.points.every(
-        (p) =>
-          p.length === 5 &&
-          p.every(finite) &&
-          Number.isSafeInteger(p[2]) &&
-          p[2] > 0 &&
-          p[0] <= p[1],
+      Object.values(item.lines).every((line) =>
+        line.points.every(
+          (p) =>
+            p.length === 5 &&
+            p.every(finite) &&
+            Number.isSafeInteger(p[2]) &&
+            p[2] > 0 &&
+            p[0] <= p[1],
+        ),
       )
       ? item
       : undefined;
@@ -89,7 +92,7 @@ function fresh(offer: Offer): Item | undefined {
   if (offer.place !== null || !title || id.length > ID_MAX) return;
   // The PIN is never written.
   if (delivery?.pin && `${id}${title}`.includes(delivery.pin)) return;
-  return { v: 1, key, title: "", imageUrl: null, points: [] };
+  return { v: 1, key, title: "", imageUrl: null, lines: {} };
 }
 
 function describe(item: Item, offer: Offer) {
@@ -107,6 +110,8 @@ export type Watched = Watch & {
   targetPaise: number | null;
   current: ReturnType<typeof story>["current"];
   soldOutAt: string | null;
+  /** The price is from the signed-in line. */
+  signedIn: boolean;
   /** The last look on opening; ok false reads "Couldn't check". */
   check: { at: string; ok: boolean } | null;
   fall: Fall | null;
@@ -146,7 +151,7 @@ export function priceHistory(storage: Storage, now: () => number = Date.now) {
       .map((key) => key.slice(PREFIX.length));
     return [...(await load(ids))].map(([id, item]) =>
       typeof item === "object"
-        ? [id, item.points.at(-1)?.[1] ?? 0, item.watched ? 1 : 0]
+        ? [id, latest(item, now())?.at ?? 0, item.watched ? 1 : 0]
         : [id, 0, 0],
     );
   }
@@ -222,7 +227,7 @@ export function priceHistory(storage: Storage, now: () => number = Date.now) {
     }, null);
 
   const view = (item: Item): Watched => {
-    const { current, soldOutAt } = story(item, now());
+    const { current, soldOutAt, signedIn } = story(item, now());
     const check = item.check;
     return {
       key: item.key,
@@ -232,10 +237,11 @@ export function priceHistory(storage: Storage, now: () => number = Date.now) {
       targetPaise: item.watched?.targetPaise ?? null,
       current,
       soldOutAt,
+      signedIn,
       check: check
         ? { at: new Date(check.at).toISOString(), ok: check.ok }
         : null,
-      fall: standing(item, now()),
+      fall: standing(latest(item, now())?.line, now()),
     };
   };
 
@@ -255,10 +261,15 @@ export function priceHistory(storage: Storage, now: () => number = Date.now) {
     const list = (await watched()) ?? [];
     // Longest unchecked first, so a stopped round doesn't always starve the same.
     list.sort((a, b) => (a.check?.at ?? "").localeCompare(b.check?.at ?? ""));
-    for (const { key, check, fall } of list) {
+    for (const { key, check } of list) {
       if (stopped.has(key.store)) continue;
       const since = now() - Date.parse(check?.at ?? "");
       if (since > -CLOCK_SLACK_MS && since < CHECK_EVERY_MS) continue;
+      const id = idOf(key);
+      const before = await queued(
+        async () => (await load([id])).get(id),
+        undefined,
+      );
       // Offline: nothing more is tried and nothing is marked as looked at. A
       // read that breaks tells us no more than that.
       const read = await readProduct(key).catch(
@@ -275,8 +286,12 @@ export function priceHistory(storage: Storage, now: () => number = Date.now) {
         const ok = !!offer && (priced(offer) || offer.inStock === false);
         it.check = { at: now(), ok };
       });
-      // The read may have been saved by the caller too: compare with before.
-      if (item?.watched && !fall && standing(item, now()))
+      // The read may have been saved by the caller too: compare with before,
+      // line by line, so that signing in or out is no news.
+      const seen = latest(item ?? undefined, now());
+      const had =
+        typeof before === "object" && seen && before.lines[seen.name]?.fall;
+      if (item?.watched && !had && standing(seen?.line, now()))
         fallen.push(view(item));
     }
     return fallen;
@@ -310,8 +325,11 @@ export function priceHistory(storage: Storage, now: () => number = Date.now) {
         item.watched = {
           at: before?.at ?? now(),
           targetPaise: targetPaise ?? before?.targetPaise ?? null,
-          base: before?.base ?? lastPrice(item),
         };
+        for (const line of Object.values(item.lines)) {
+          const last = lastPrice(line);
+          if (!line.base && last) line.base = last;
+        }
         // The same target has had its notice already.
         if (before?.told && item.watched.targetPaise === before.targetPaise)
           item.watched.told = true;
@@ -322,8 +340,11 @@ export function priceHistory(storage: Storage, now: () => number = Date.now) {
     unwatch: async (key: ListingKey) =>
       (await edit(key, (item) => {
         delete item.watched;
-        delete item.fall;
         delete item.check;
+        for (const line of Object.values(item.lines)) {
+          delete line.fall;
+          delete line.base;
+        }
       })) !== null,
     watched,
     /** Looks at each watched product once, one after another. Gives the ones

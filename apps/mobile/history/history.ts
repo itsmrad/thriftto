@@ -29,35 +29,52 @@ type Price = { paise: number; at: number };
  *  user's target the first time it was seen. */
 export type Fall = { was: Price | null; paise: number; at: number };
 
+/** "signed-in" is a price the reader can't call everyone's: Amazon's sign-in
+ *  for groceries also signs the person in to the shop. Nothing is compared
+ *  across the two lines. */
+export type LineName = "everyone" | "signed-in";
+
+export type Line = {
+  points: Point[];
+  /** Old points were dropped to save space. */
+  cut?: true;
+  /** The page said sold out, with no price, at this time. */
+  soldOutAt?: number;
+  /** The last price a fall is measured from, while watched. */
+  base?: Price;
+  fall?: Fall;
+};
+
 /** Everything kept for one listing. Times are epoch milliseconds. */
 export type Item = {
   v: 1;
   key: ListingKey;
   title: string;
   imageUrl: string | null;
-  points: Point[];
-  /** Old points were dropped to save space. */
-  cut?: true;
-  /** The page said sold out, with no price, at this time. */
-  soldOutAt?: number;
+  lines: Partial<Record<LineName, Line>>;
   watched?: {
     at: number;
     targetPaise: number | null;
     /** The target has had its notice. */
     told?: true;
-    /** The last price a fall is measured from. */
-    base: Price | null;
   };
-  fall?: Fall;
   check?: { at: number; ok: boolean };
 };
 
 const paise = (value: number | null): value is number =>
   value !== null && Number.isSafeInteger(value) && value > 0;
 
-/** A price this page showed to everyone. "With offers" is never it. */
+/** Member and personal prices are in neither. */
+export const lineOf = (offer: Offer): LineName | undefined =>
+  offer.audience === "everyone"
+    ? "everyone"
+    : offer.audience === null
+      ? "signed-in"
+      : undefined;
+
+/** A price that is kept. "With offers" is never it. */
 export const priced = (offer: Offer) =>
-  offer.audience === "everyone" && paise(offer.pricePaise);
+  !!lineOf(offer) && paise(offer.pricePaise);
 
 // A point the phone's clock says has not happened was saved by a wrong clock.
 function sane(points: Point[], now: number): Point[] {
@@ -67,51 +84,81 @@ function sane(points: Point[], now: number): Point[] {
     .map((p) => (p[1] > latest ? [p[0], p[0], p[2], p[3], p[4]] : p));
 }
 
+/** The line of the latest sighting. */
+export function latest(item: Item | undefined, now: number) {
+  let found:
+    | { name: LineName; line: Line; points: Point[]; at: number }
+    | undefined;
+  for (const [name, line] of Object.entries(item?.lines ?? {})) {
+    const points = sane(line.points, now);
+    const at = Math.max(points.at(-1)?.[1] ?? 0, line.soldOutAt ?? 0);
+    if (!found || at > found.at)
+      found = { name: name as LineName, line, points, at };
+  }
+  return found;
+}
+
 /** The last price kept that was not on something sold out. */
-export function lastPrice(item: Item): Price | null {
-  const point = item.points.findLast((p) => p[3] !== 0);
+export function lastPrice(line: Line): Price | null {
+  const point = line.points.findLast((p) => p[3] !== 0);
   return point ? { paise: point[2], at: point[1] } : null;
 }
 
-function notice(item: Item, point: Point, now: number) {
+function notice(item: Item, line: Line, point: Point, now: number) {
   const [, at, price, stock] = point;
   const watch = item.watched;
-  if (item.fall && price > item.fall.paise) delete item.fall;
+  if (line.fall && price > line.fall.paise) delete line.fall;
   if (!watch) return;
-  const { base, targetPaise } = watch;
+  const { base } = line;
+  const { targetPaise } = watch;
   // Only a price that is in stock and seen now raises a notice.
   if (stock !== 1 || now - at > FRESH_MS) {
     // It may raise what a fall is measured from, never lower it.
-    if (!base || price >= base.paise) watch.base = { paise: price, at };
+    if (!base || price >= base.paise) line.base = { paise: price, at };
     return;
   }
   const fell = !!base && price < base.paise;
   const hit = targetPaise !== null && price <= targetPaise;
-  if (item.fall) {
-    item.fall.paise = price;
-    item.fall.at = at;
+  if (line.fall) {
+    line.fall.paise = price;
+    line.fall.at = at;
   } else if (fell || (hit && !watch.told)) {
-    item.fall = { was: fell ? base : null, paise: price, at };
+    line.fall = { was: fell ? base : null, paise: price, at };
   }
   if (hit) watch.told = true;
-  watch.base = { paise: price, at };
+  line.base = { paise: price, at };
+}
+
+/** The cap counts both lines; the oldest point goes, whichever it is in. */
+function trim(item: Item) {
+  const lines = Object.values(item.lines);
+  let count = lines.reduce((sum, line) => sum + line.points.length, 0);
+  const oldest = (line: Line) => line.points[0]?.[0] ?? Number.MAX_VALUE;
+  for (; count > KEPT_POINTS; count--) {
+    const line = lines.sort((a, b) => oldest(a) - oldest(b))[0] as Line;
+    line.points.shift();
+    line.cut = true;
+  }
 }
 
 /** Takes one sighting in. False when it changed no price. */
 export function record(item: Item, offer: Offer, now: number): boolean {
   const at = Date.parse(offer.seen.at);
+  const name = lineOf(offer);
   // `!(<=)` also drops a time that can't be read.
-  if (!(at <= now + CLOCK_SLACK_MS)) return false;
+  if (!name || !(at <= now + CLOCK_SLACK_MS)) return false;
+  const line: Line = item.lines[name] ?? { points: [] };
   if (!priced(offer)) {
-    const end = item.points.at(-1)?.[1] ?? 0;
+    const end = line.points.at(-1)?.[1] ?? 0;
     if (offer.inStock !== false || offer.pricePaise !== null || at <= end)
       return false;
-    item.soldOutAt = at;
+    line.soldOutAt = at;
+    item.lines[name] = line;
     return true;
   }
   const price = offer.pricePaise as number;
-  item.points = sane(item.points, now);
-  const last = item.points.at(-1);
+  line.points = sane(line.points, now);
+  const last = line.points.at(-1);
   // Late: the line only grows forward.
   if (last && at <= last[1]) return false;
   const stock = offer.inStock === null ? -1 : Number(offer.inStock);
@@ -126,25 +173,23 @@ export function record(item: Item, offer: Offer, now: number): boolean {
     last[1] = at;
     if (stock !== -1) last[3] = stock;
     last[4] += newDay;
-  } else item.points.push([at, at, price, stock, newDay]);
-  if (item.points.length > KEPT_POINTS) {
-    item.points = item.points.slice(-KEPT_POINTS);
-    item.cut = true;
-  }
-  delete item.soldOutAt;
-  if (stock !== 0) notice(item, [at, at, price, stock, 0], now);
+  } else line.points.push([at, at, price, stock, newDay]);
+  delete line.soldOutAt;
+  item.lines[name] = line;
+  trim(item);
+  if (stock !== 0) notice(item, line, [at, at, price, stock, 0], now);
   return true;
 }
 
 /** The notice to show now: only while its price is still the latest one. */
-export function standing(item: Item, now: number): Fall | null {
-  const last = sane(item.points, now).at(-1);
-  const fall = item.fall;
+export function standing(line: Line | undefined, now: number): Fall | null {
+  const last = sane(line?.points ?? [], now).at(-1);
+  const fall = line?.fall;
   const holds =
     fall &&
     last?.[2] === fall.paise &&
     last[3] !== 0 &&
-    !(item.soldOutAt && item.soldOutAt > fall.at);
+    !(line.soldOutAt && line.soldOutAt > fall.at);
   return holds ? fall : null;
 }
 
@@ -152,9 +197,10 @@ const iso = (ms: number) => new Date(ms).toISOString();
 
 export type Story = ReturnType<typeof story>;
 
-/** All a product can say about its prices. */
+/** All a product can say about its prices: the line of the latest sighting. */
 export function story(item: Item | undefined, now: number) {
-  const points = sane(item?.points ?? [], now);
+  const seen = latest(item, now);
+  const points = seen?.points ?? [];
   const first = points[0];
   const last = points.at(-1);
   const days = points.reduce((sum, p) => sum + p[4], 0);
@@ -163,6 +209,8 @@ export function story(item: Item | undefined, now: number) {
   const thin =
     !first || !last || last[1] - first[0] < THIN_MS || days < THIN_DAYS;
   return {
+    /** Prices seen while signed in (or not known to be everyone's). */
+    signedIn: seen?.name === "signed-in",
     /** Oldest first. After a gap nobody saw the price: draw no line. */
     points: points.map((p, i) => ({
       fromAt: iso(p[0]),
@@ -178,7 +226,7 @@ export function story(item: Item | undefined, now: number) {
           inStock: last[3] === -1 ? null : last[3] === 1,
         }
       : null,
-    soldOutAt: item?.soldOutAt ? iso(item.soldOutAt) : null,
+    soldOutAt: seen?.line.soldOutAt ? iso(seen.line.soldOutAt) : null,
     trackingSince: first ? iso(first[0]) : null,
     days,
     lowest: low ? { pricePaise: low[2], at: iso(low[0]) } : null,
@@ -189,6 +237,6 @@ export function story(item: Item | undefined, now: number) {
         ? `Only ${days} ${days === 1 ? "day" : "days"} of prices so far`
         : null,
     /** Older prices were dropped: "since" and "lowest" are of what is left. */
-    cut: item?.cut === true,
+    cut: seen?.line.cut === true,
   };
 }
