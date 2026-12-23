@@ -133,12 +133,12 @@ async function load(page, href, body) {
 
 async function inject(page, script) {
   await page.evaluate(script);
-  // A "shared:" note goes ahead of the result and is not one.
+  // A "shared:" or "session:" note goes ahead of the result and is not one.
   await page.waitForFunction(() =>
-    window.messages.some((m) => !/:shared:[-.\d]+$/.test(m)),
+    window.messages.some((m) => !/:(?:shared|session):\S+$/.test(m)),
   );
   const messages = await page.evaluate(() => window.messages);
-  const results = messages.filter((m) => !/:shared:[-.\d]+$/.test(m));
+  const results = messages.filter((m) => !/:(?:shared|session):\S+$/.test(m));
   assert.equal(results.length, 1);
   return results[0];
 }
