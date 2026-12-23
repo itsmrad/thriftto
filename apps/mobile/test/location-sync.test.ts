@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
 import { parseHTML } from "linkedom";
+import { amazonKnows } from "../amazon-press.ts";
 import { locationDebugScript, locationScript } from "../capture.bundle.ts";
 import { PROVIDERS, type Provider } from "../capture.ts";
 import { lowest } from "../grid.ts";
@@ -2528,18 +2529,20 @@ test("Now's home offering a guest a sign-in for saved addresses still sends the 
 test("on Now's home nothing that agrees to something is pressed, for a guest neither", () => {
   const own = "Sample Area, Sample City 400001";
   const cue = "<p>Log in to see your saved addresses</p>";
-  const run = (words: string, before = "", sheet = true) => {
-    const button = `<div role="button" id="row">${words}</div>`;
-    return onAmazon(
-      before +
-        (sheet
-          ? `<div role="dialog" data-testid="address-bottom-sheet">${button}</div>`
-          : button),
-      { url: nowHome },
-    ).tapped;
+  const sheet = (row: string) =>
+    `<div role="dialog" data-testid="address-bottom-sheet">${row}</div>`;
+  const shapes = {
+    button: (words: string) => `<button id="row">${words}</button>`,
+    "button on a sheet": (words: string) =>
+      sheet(`<div role="button" id="row">${words}</div>`),
+    row: (words: string) => sheet(`<div role="option" id="row">${words}</div>`),
+    address: (words: string) =>
+      sheet(`<div data-testid="saved-address" id="row">${words}</div>`),
   };
-  for (const before of ["", cue])
-    for (const sheet of [true, false])
+  for (const [name, shape] of Object.entries(shapes))
+    for (const before of ["", cue]) {
+      const tapped = (words: string) =>
+        onAmazon(before + shape(words), { url: nowHome }).tapped;
       for (const words of [
         "Allow",
         "Continue",
@@ -2548,9 +2551,47 @@ test("on Now's home nothing that agrees to something is pressed, for a guest nei
         `Allow ${own}`,
         `Continue with ${own}`,
       ])
-        assert.deepEqual(run(words, before, sheet), [], `${words} ${sheet}`);
-  // The same row without such words is pressed, so the words are what stops it.
-  assert.deepEqual(run(own), ["row"]);
+        assert.deepEqual(tapped(words), [], `${name}: ${words}`);
+      // A known address row without such words is pressed, so the words are what stops it.
+      assert.deepEqual(
+        tapped(own),
+        name.startsWith("button") ? [] : ["row"],
+        name,
+      );
+    }
+});
+
+test("at Amazon only a control with known marks is pressed", () => {
+  const { document } = parseHTML(`<html><body>
+    <a id="other" href="/x">Deliver to 400001</a>
+    <button id="wordy">Deliver to Sample City 400001</button>
+    <button id="add">Add address</button>
+    <button id="opener">Select location</button>
+    <button id="wrap"><span id="glow-ingress-block">Deliver to 400001</span></button>
+    <div id="block"><div data-testid="delivery-address" id="place">400001</div></div>
+    <p id="GLUXMobilePostalCodeLink"><a id="pin">Enter a pincode</a></p>
+    <div id="GLUXZipUpdate"><input type="submit" id="apply"><button id="more">Apply</button></div>
+    <div role="dialog"><button id="confirm">Deliver here</button><button id="order">Place order</button></div>
+    <div data-testid="saved-address" id="saved">Sample Area 400001</div>
+  </body></html>`);
+  const known = (href: string) =>
+    [...document.querySelectorAll("[id]")]
+      .filter((el) => amazonKnows(el, href))
+      .map((el) => el.id);
+  const opens = ["opener", "wrap", "glow-ingress-block", "place"];
+  assert.deepEqual(known("https://www.amazon.in/"), [
+    ...opens,
+    "GLUXMobilePostalCodeLink",
+    "pin",
+    "apply",
+  ]);
+  assert.deepEqual(known(nowHome), [...opens, "confirm", "saved"]);
+  for (const href of [
+    "https://www.amazon.in/tez/browse/search",
+    "https://www.amazon.in/gp/cart/view.html",
+    "https://example.com/",
+  ])
+    assert.deepEqual(known(href), [], href);
 });
 
 test("only Now's home sends the app on: amazon.in without a PIN link never answers no-control", () => {

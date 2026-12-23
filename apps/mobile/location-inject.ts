@@ -1,4 +1,5 @@
 import { interruption } from "./address-search";
+import { AMAZON_PLACE, amazonKnows } from "./amazon-press";
 import type { Provider } from "./capture";
 import {
   covers,
@@ -54,8 +55,7 @@ const headers: Record<Provider, string> = {
   bigbasket:
     '[class*="AddressDropdown"],[data-testid="addressDropdown"],[data-testid="location-dropdown"],[aria-label="Select Location" i]',
   jiomart: ".DeliverySection__addressCntAndDropdown",
-  "amazon-now":
-    '[data-testid="address-selection"],[data-testid="delivery-address"],#nav-global-location-popover-link,#glow-ingress-line2,#glow-ingress-block,#nav-global-location-data-modal-action,#nav-greeting-location',
+  "amazon-now": AMAZON_PLACE,
   "flipkart-minutes":
     '[data-testid="delivery-pincode"],[data-testid="address-selector"],[data-testid="pincode"],[aria-label^="Deliver to" i]',
 };
@@ -563,6 +563,13 @@ const guestCue = /log ?in to (?:see|view) (?:your )?saved address/i;
 const agrees =
   /\b(?:log ?in|sign ?in|sign ?up|cart|account|profile|search|download|get app|open app|accept|agree|allow|join|continue|offers?|pass|subscribe|buy|pay)\b/i;
 
+/** Every press in this script goes through here. */
+function press(control: HTMLElement) {
+  // At Amazon only what carries its known marks is pressed.
+  if (target.provider !== "amazon-now" || amazonKnows(control, target.url))
+    control.click();
+}
+
 /** A check or a refusal on the page. It is read before anything is asked of the page or its sign-in. */
 function stopSign() {
   if (
@@ -797,7 +804,7 @@ function sync() {
       const link = links[0]?.querySelector("a") ?? links[0];
       if (links.length === 1 && link && pressable(link)) {
         selected = true;
-        link.click();
+        press(link);
         return setTimeout(step, 600);
       }
     }
@@ -809,7 +816,7 @@ function sync() {
       const dismiss = visible("button.AppDownloadSheet__closeBtn")[0];
       if (dismiss && !dismissed) {
         dismissed = true;
-        dismiss.click();
+        press(dismiss);
         return setTimeout(step, 300);
       }
       const manual =
@@ -824,7 +831,7 @@ function sync() {
           .at(-1);
       if (!opened && manual && pressable(manual)) {
         opened = true;
-        manual.click();
+        press(manual);
         return setTimeout(step, 300);
       }
     }
@@ -855,7 +862,7 @@ function sync() {
       );
       if (buttons.length === 1 && buttons[0] && pressable(buttons[0])) {
         dismissed = true;
-        buttons[0].click();
+        press(buttons[0]);
         setTimeout(step, 300);
         return;
       }
@@ -878,7 +885,7 @@ function sync() {
           pressable(buttons[0])
         ) {
           allowed = detected = true;
-          buttons[0].click();
+          press(buttons[0]);
         }
         return setTimeout(step, 300);
       }
@@ -1120,7 +1127,7 @@ function sync() {
       ) {
         confirmed = true;
         if (__DEV__) trace("confirm");
-        button.click();
+        press(button);
       }
     }
     if (detected && (!closed || map)) {
@@ -1193,7 +1200,7 @@ function sync() {
         if (__DEV__) trace("open");
         opened = true;
         if (!trigger.closest("form,[disabled],[aria-disabled=true]"))
-          trigger.click();
+          press(trigger);
       }
     } else if (
       (!saved || guestPin) &&
@@ -1227,7 +1234,7 @@ function sync() {
         if (apply.length === 1 && apply[0] && pressable(apply[0])) {
           applied = true;
           if (__DEV__) trace("apply");
-          apply[0].click();
+          press(apply[0]);
         }
       }
     } else if (!selected && (saved || (typed && field?.value === query))) {
@@ -1288,7 +1295,7 @@ function sync() {
           if (buttons.length === 1 && buttons[0] && pressable(buttons[0])) {
             applied = true;
             if (__DEV__) trace("apply");
-            buttons[0].click();
+            press(buttons[0]);
           }
         }
       }
@@ -1302,7 +1309,7 @@ function sync() {
           return finish("manual");
         selected = true;
         if (__DEV__) trace("choose", rows.indexOf(choice));
-        choice.click();
+        press(choice);
       }
       stable = choice;
     } else if (selected && !confirmed && dialogs.length === 1 && dialogs[0]) {
@@ -1318,7 +1325,7 @@ function sync() {
       if (buttons.length === 1 && buttons[0] && pressable(buttons[0])) {
         confirmed = true;
         if (__DEV__) trace("confirm");
-        buttons[0].click();
+        press(buttons[0]);
       }
     }
     setTimeout(step, 300);
