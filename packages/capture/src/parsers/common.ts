@@ -329,13 +329,20 @@ export function availabilityFromSchema(value: unknown): boolean | undefined {
   return undefined;
 }
 
+/** "In stock" that says no. */
+const NOT_IN_STOCK =
+  /(?:\bnot|no\s+longer)\s+in\s+stock\b|back\s+in\s+stock\s+soon\b/g;
+
 export function availabilityFromText(text: string): boolean | undefined {
-  const lower = text.toLowerCase();
+  // Some stores' text comes glued: "500 mlNot in stock". A "Garlic Knot" is no "not".
+  const lower = text.replace(/([a-z\d])Not\b/g, "$1 not").toLowerCase();
+  const rest = lower.replace(NOT_IN_STOCK, " ");
+  const inn = /\bin stock\b|\bavailable now\b/.test(rest);
   const out =
     /out of stock|sold out|currently unavailable|not available|unavailable|notify me when available/.test(
       lower,
-    );
-  const inn = /\bin stock\b|\bavailable now\b/.test(lower);
+    ) ||
+    (!inn && rest !== lower);
   if (out === inn) return undefined;
   return !out;
 }
