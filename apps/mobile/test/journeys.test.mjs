@@ -145,8 +145,14 @@ test("Instamart's own page opens without Done, sync or search, and not during it
   );
   assert.deepEqual(uris(ui), []);
   await ui.press("Close Instamart");
-  // A load error on its own page, after the pause, must not disconnect it.
+  // Until the store answers again, its row leads out of thriftto.
+  assert.ok(!has(ui, "Open Instamart’s page"));
   await ui.tick(61_000);
+  await ui.press("Close store list");
+  await ui.search();
+  await ui.capture("swiggy", [instamartMilk]);
+  await openStores(ui);
+  // A load error on its own page, after the pause, must not disconnect it.
   await ui.press("Open Instamart’s page");
   const again = ui.webs()[0];
   await act(async () =>
@@ -3287,7 +3293,7 @@ test("a yes for Instamart stays when it refuses a search, and the refusal is sai
   ui.label(/^Instamart, Didn’t load\. .*You confirmed this area$/);
   assert.match(
     ui.text(),
-    /Instamart is busy\. Try again later \| You confirmed this area/,
+    /Instamart doesn’t open inside thriftto right now \| You confirmed this area/,
   );
   assert.ok(!ui.labels().some((label) => label.startsWith("Yes, ")));
 });
@@ -3456,7 +3462,7 @@ async function syncPage(ui) {
   }
   return page;
 }
-test("a refused Instamart sync keeps the store connected and says it is busy", async (t) => {
+test("a refused Instamart sync keeps the store connected and says that it doesn’t open here", async (t) => {
   const ui = await launch(t, false, ["instamart"]);
   await ui.search();
   await ui.capture("swiggy", [instamartMilk]);
@@ -3467,15 +3473,23 @@ test("a refused Instamart sync keeps the store connected and says it is busy", a
   );
   ui.label(/^Instamart, Didn’t load/);
   assert.ok(ui.labels().includes("Disconnect Instamart"));
-  assert.match(ui.text(), /Instamart is busy/);
+  assert.match(ui.text(), /Instamart doesn’t open/);
   assert.doesNotMatch(ui.text(), /Finish location on Instamart/);
+  assert.doesNotMatch(ui.text(), /busy|minute/);
+  // The one button of the row leaves thriftto, and asks first.
+  assert.ok(!ui.labels().includes("Open Instamart’s page"));
+  await ui.press("Open Instamart outside thriftto");
+  assert.equal(ui.alerts.at(-1).title, "Leave thriftto?");
+  assert.equal(ui.alerts.at(-1).note, "Open www.swiggy.com in another app?");
   await ui.press("Close store list");
   assert.doesNotMatch(ui.text(), /No matches yet/);
   await ui.tick(60_000);
   await ui.search();
   await ui.capture("swiggy", [instamartMilk]);
   await ui.press(/^Connect your stores/);
-  assert.doesNotMatch(ui.text(), /Instamart is busy/);
+  assert.doesNotMatch(ui.text(), /Instamart doesn’t open/);
+  ui.label("Open Instamart’s page");
+  assert.ok(!ui.labels().includes("Open Instamart outside thriftto"));
 });
 /** A refused sync, with the store list still open. */
 async function refusedInstamart(t, before) {
@@ -3487,7 +3501,7 @@ async function refusedInstamart(t, before) {
       page().onHttpError({ nativeEvent: { url: instamart, statusCode: 403 } }),
     );
   await refuse();
-  assert.match(ui.text(), /Instamart is busy/);
+  assert.match(ui.text(), /Instamart doesn’t open/);
   return { ui, page, refuse };
 }
 /** Then its Instamart row, opened and retried after the pause. */
@@ -3510,7 +3524,7 @@ test("a later Instamart answer replaces an old refusal", async (t) => {
   const { ui, closed } = await retriedInstamart(t);
   await ui.capture("swiggy", [], "login");
   await closed();
-  assert.doesNotMatch(ui.text(), /Instamart is busy/);
+  assert.doesNotMatch(ui.text(), /Instamart doesn’t open/);
   ui.label(/^Instamart, Sign in/);
 });
 for (const [name, answer, finish, row] of [
@@ -3541,19 +3555,19 @@ for (const [name, answer, finish, row] of [
     const journey = await retriedInstamart(t, answer);
     await finish?.(journey);
     await journey.closed();
-    assert.doesNotMatch(journey.ui.text(), /Instamart is busy/);
+    assert.doesNotMatch(journey.ui.text(), /Instamart doesn’t open/);
     journey.ui.label(row);
   });
 test("a second refusal after a location answer shows as busy again", async (t) => {
   const { ui, refuse, closed } = await retriedInstamart(t, "login");
   await refuse();
   await closed();
-  assert.match(ui.text(), /Instamart is busy/);
+  assert.match(ui.text(), /Instamart doesn’t open/);
 });
 test("closing a retried Instamart page before it answers keeps the refusal", async (t) => {
   const { ui, closed } = await retriedInstamart(t, "");
   await closed();
-  assert.match(ui.text(), /Instamart is busy/);
+  assert.match(ui.text(), /Instamart doesn’t open/);
   ui.label(/^Instamart, Didn’t load/);
 });
 const priceChecks = {
@@ -3599,10 +3613,10 @@ for (const [name, open] of Object.entries(priceChecks))
       return text;
     };
     const text = await answer([], "login");
-    assert.doesNotMatch(text, /Instamart is busy/);
+    assert.doesNotMatch(text, /Instamart doesn’t open/);
     assert.match(text, /Sign in on the store/);
     await reopen();
-    assert.match(await answer([], "blocked"), /Instamart is busy/);
+    assert.match(await answer([], "blocked"), /Instamart doesn’t open/);
     await reopen();
     await check();
     // Other stores' sync pages may still be open.
@@ -3634,7 +3648,7 @@ for (const [name, answer, row] of [
     await ui.tick(0);
     assert.ok(!pageOf(ui, "swiggy"));
     await openStores(ui);
-    assert.match(ui.text(), /Instamart is busy/);
+    assert.match(ui.text(), /Instamart doesn’t open/);
     await ui.press("Close store list");
     await ui.tick(60_000);
     const page = await startSync(t, ui);
@@ -3642,7 +3656,7 @@ for (const [name, answer, row] of [
     const { token } = JSON.parse(/const target=(.*?);/.exec(script)[1]);
     await ui.send(page(), `thriftto-location:${token}:${answer}`);
     if (answer === "synced") await ui.capture("swiggy", [instamartMilk]);
-    assert.doesNotMatch(ui.text(), /Instamart is busy/);
+    assert.doesNotMatch(ui.text(), /Instamart doesn’t open/);
     ui.label(row);
   });
 /** The location script's answer on the sync's Instamart page. */
@@ -3728,7 +3742,7 @@ for (const [name, between, row] of [
           nativeEvent: { url: instamart, statusCode: 403 },
         }),
       );
-      assert.match(ui.text(), /Instamart is busy/);
+      assert.match(ui.text(), /Instamart doesn’t open/);
       await ui.tick(60_000);
     },
     /^Instamart, Set location/,
@@ -3950,7 +3964,7 @@ test("a refused Instamart page stops the price check it was running", async (t) 
   await refuse();
   await ui.tick(59_000);
   await closed();
-  assert.match(ui.text(), /Instamart is busy/);
+  assert.match(ui.text(), /Instamart doesn’t open/);
   ui.label(/^Instamart, Didn’t load/);
 });
 test("a page that shows both sign-in and account clears only its own store's label", async (t) => {

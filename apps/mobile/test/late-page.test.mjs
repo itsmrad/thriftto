@@ -94,7 +94,7 @@ for (const [what, end, shown] of [
   [
     "a refusal",
     (ui) => ui.capture("swiggy", [], "blocked"),
-    /^Instamart is busy/,
+    /^Instamart doesn’t open/,
   ],
   [
     "a sign-in",

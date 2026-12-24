@@ -227,6 +227,17 @@ function LocalWeb({ ref, ...props }: WebProps) {
     onError: (e) => props.onError?.(event(e)),
   });
 }
+/** The way out after a refusal: the store in the user's own browser or its app, once they say yes. */
+function OpenOutside() {
+  return (
+    <Button
+      accessibilityLabel="Open Instamart outside thriftto"
+      onPress={() => confirmExternal(STORES.instamart.start)}
+    >
+      <Text style={s.action}>Open Instamart in your browser or app</Text>
+    </Button>
+  );
+}
 let instamartBlockedUntil = 0;
 /** Every Instamart refusal, by status or by page, starts the pause here. */
 function noteRefusal(provider: Provider, refused: boolean) {
@@ -1129,7 +1140,7 @@ export function StorePage({
       if (busy && page.mode !== "checkout")
         setNotice({
           text: INSTAMART_BUSY,
-          short: "Instamart is busy",
+          short: "Instamart doesn’t open here now",
           failed: true,
         });
       else if (accountOnly)
@@ -2423,12 +2434,7 @@ export function StorePage({
             <Text accessibilityLiveRegion="polite" style={[s.note, s.warn]}>
               {INSTAMART_BUSY}.
             </Text>
-            <Button
-              accessibilityLabel="Open Instamart outside thriftto"
-              onPress={() => confirmExternal(page.uri)}
-            >
-              <Text style={s.action}>Open Instamart</Text>
-            </Button>
+            <OpenOutside />
           </View>
         ) : locating ? (
           <View style={[s.grow, s.instructions]}>
@@ -3385,7 +3391,12 @@ export function ConnectStores({
                 editLocation={editLocation}
               />
             )}
-            {!pending.includes(provider) && (
+            {pending.includes(provider) ? null : instamartRefused(
+                provider,
+                result,
+              ) ? (
+              <OpenOutside />
+            ) : (
               <Button
                 accessibilityLabel={
                   accountPage
@@ -3565,6 +3576,7 @@ export function Results({
       <Text style={[s.note, s.warn]}>
         {hint === INSTAMART_BUSY ? hint : `${STORES[provider].name}: ${hint}`}.
       </Text>
+      {hint === INSTAMART_BUSY && <OpenOutside />}
     </View>
   ));
   return (
