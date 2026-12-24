@@ -387,6 +387,133 @@ test("Minutes: a stage on the map card or in the header proves nothing without o
   }
 });
 
+/** The map page as it was seen on a phone: the store's own search field outside the map, a title that isn't our area, one long line. */
+const SEARCH =
+  '<input id="search" placeholder="Search by area, name, street." box="20 60 360 40">';
+const SHOP = "Bangalore Horticulture Fruits And Vegetables";
+const LINE = `5th Main Road, Indira Nagar 1st Stage, Indiranagar, Stage 1, ${SHOP}, Bengaluru, Karnataka, 560038`;
+const AWAY = "You are 1.2 km away from this location";
+const seenMap = ({
+  field = SEARCH,
+  title = "Binnamangala",
+  line = LINE,
+  more = "",
+} = {}) =>
+  mapPage(
+    card(
+      `<div box="20 595 200 20">${title}</div><div box="20 620 360 40">${line}</div>`,
+      more,
+    ),
+    `<div class="gm-style" box="0 110 400 440">Terms</div>${field}<div id="gps" box="20 520 300 30">Use my current location</div>`,
+  );
+
+test('Minutes: "Confirm" is pressed on the map page as it was seen, for our stage only', () => {
+  const pressed = (page, more) =>
+    onMap(seenMap(page), { ...STAGE, ...more }).pressed;
+  assert.deepEqual(pressed(), ["confirm"]);
+  assert.deepEqual(pressed({ more: `<div>${AWAY}</div>` }), ["confirm"]);
+  for (const line of [
+    "5th Main Road, Indiranagar 1st Stage, Bengaluru, Karnataka, 560038",
+    "Stage 1, Indira Nagar, Bangalore 560038, India",
+  ])
+    assert.deepEqual(pressed({ line }), ["confirm"], line);
+  const swap = (from, to) => ({ line: LINE.replace(from, to) });
+  for (const [name, page] of [
+    ["stage 2", { line: LINE.replace("1st", "2nd").replace("e 1", "e 2") }],
+    ["one of both is stage 2", swap("1st", "2nd")],
+    ["the other of both is stage 2", swap("Stage 1", "Stage 2")],
+    ["stage 11", swap("Stage 1", "Stage 11")],
+    ["a stage in Roman numbers", swap(SHOP, "II Stage")],
+    ["the stage of another area", swap("Indira Nagar 1st", "HAL 1st")],
+    [
+      "no stage",
+      swap("Indira Nagar 1st Stage, Indiranagar, Stage 1", "Indiranagar"),
+    ],
+    ["no area", swap("Indira Nagar 1st Stage, Indiranagar, ", "")],
+    [
+      "the stage away from our area",
+      swap(
+        "Indira Nagar 1st Stage, Indiranagar, Stage 1",
+        `Stage 1, ${SHOP}, Indiranagar`,
+      ),
+    ],
+    ["a sector", swap(SHOP, "Sector 5")],
+    ["a block", swap(SHOP, "Block B")],
+    ["a phase", swap(SHOP, "2nd Phase")],
+    [
+      "a street in another stage",
+      swap("5th Main Road", "Indiranagar 2nd Stage Main Road"),
+    ],
+    ["a second area", swap(SHOP, "Domlur")],
+    ["a longer second area", swap(SHOP, "Sir C V Raman Nagar")],
+    ["a second area in front", swap("5th Main Road", "Domlur")],
+    ["a flat", swap("5th Main Road", "Flat 3")],
+    ["a name cut off", swap(SHOP, `${SHOP}…`)],
+    ["another city", swap("Bengaluru", "Mysuru")],
+    ["no city", swap("Bengaluru, ", "")],
+    ["a second city", swap("Bengaluru", "Bengaluru, Mysuru")],
+    ["another state", swap("Karnataka", "Kerala")],
+    ["another PIN", swap("560038", "560008")],
+    ["no PIN", swap(", 560038", "")],
+    ["a second PIN", swap("5th Main Road", "560008")],
+    ["our PIN twice", { more: "<div>560038</div>" }],
+    ["a second address", { more: "<div>Domlur, Mysuru, Karnataka</div>" }],
+    ["a title in another stage", { title: "Indiranagar 2nd Stage" }],
+    ["a saved address", { title: "Home" }],
+    ["a label on the address", swap("5th", "Work, 5th")],
+    ["a price", { more: "<div>₹25</div>" }],
+    ["a sign-in", { more: "<div>Login</div>" }],
+  ])
+    assert.deepEqual(pressed(page), [], name);
+  // The user chose the same names in another state.
+  assert.deepEqual(pressed({}, { locality: `${STAGE.locality}, Kerala` }), []);
+});
+
+test("Minutes: beside the map only its own search field is let through, and only one", () => {
+  const input = (more) => `<input ${more} box="20 60 360 40">`;
+  const own = 'placeholder="Search by area, name, street."';
+  for (const [name, field] of [
+    ["a phone number", input('placeholder="Phone number"')],
+    ["a flat", input('placeholder="Flat, house no."')],
+    ["a PIN", input('placeholder="Search by pin code"')],
+    [
+      "the window's field",
+      input('placeholder="Search by area, street name, pin code"'),
+    ],
+    ["no hint", input("")],
+    ["a phone type", input(`type="tel" ${own}`)],
+    ["a role", input(`role="textbox" ${own}`)],
+    ["another tag", `<textarea ${own} box="20 60 360 40"></textarea>`],
+    ["a phone label", input(`aria-label="Phone" ${own}`)],
+    ["a form", `<form>${SEARCH}</form>`],
+    ["two of them", SEARCH + SEARCH],
+    ["an address form", SEARCH + input('placeholder="House number"')],
+    ["a tick box", `${SEARCH}<input type="checkbox">`],
+  ])
+    assert.deepEqual(onMap(seenMap({ field }), STAGE).pressed, [], name);
+  // The window's field still stands there for a moment.
+  const old = `<div id="old">${input('placeholder="Search by area, street name, pin code"')}</div>`;
+  const late = onMap(seenMap({ field: SEARCH + old }), {
+    ...STAGE,
+    wait: (n, { document }) => {
+      if (n === 4) document.querySelector("#old").remove();
+    },
+  });
+  assert.deepEqual(late.pressed, ["confirm"]);
+});
+
+test("Minutes: the long line of the map page in the store's header is not read as our place", () => {
+  for (const place of [LINE, LINE.replace(", 560038", "")])
+    for (const header of [store, plain]) {
+      const { state, pressed } = look(header(place), STORE, {
+        ...STAGE,
+        target: { confirmed: true, check: true, waits: true },
+      });
+      assert.equal(state, "manual", place);
+      assert.deepEqual(pressed, [], place);
+    }
+});
+
 test('Minutes: words beside a row stay its own, also when they end in "India"', () => {
   for (const said of [
     "Mum works at Bank of India",

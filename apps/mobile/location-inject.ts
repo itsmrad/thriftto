@@ -643,6 +643,7 @@ function blinkitHeader(line: HTMLElement) {
   return !!place && provesChosen(line, place);
 }
 
+const unit = /\b(?:sector|block|phase|pocket|ward|stage)\b/;
 /**
  * Zepto's header is a name, a dash and an address, each in its own element: "DLF Phase 1" - "EBRWA DLF-1, DLF Phase 1,
  * Gurugram, Haryana". Where the name is exactly our area, a place may stand before our area in the address, but no
@@ -669,7 +670,6 @@ function zeptoNamed(el: HTMLElement) {
   const parts = shownPlace(address);
   const at = parts.indexOf(area);
   const inside = parts.slice(0, Math.max(at, 0));
-  const unit = /\b(?:sector|block|phase|pocket|ward|stage)\b/;
   if (
     // Each place can have a sector 5 of its own.
     (inside.length > 0 && numbered.test(area)) ||
@@ -1255,6 +1255,50 @@ function onOurCard(button: HTMLElement, pinOnly = false) {
         pinOnCard(panel, button)))
   );
 }
+/** The map page's own search field, exactly as it was seen: it stands outside the map. */
+const mapSearch = (el: Element) =>
+  el.matches("input:not([type]):not([role])") &&
+  words(el.getAttribute("placeholder") ?? "") === "search by area name street";
+/** What may stand beside our area in the card's long line. Any other name may be a second area. */
+const streetOrShop =
+  /\b(?:road|rd|marg|street|lane|main|cross|fruits?|vegetables?|stores?|shops?|supermarket|bakery|pharmacy|restaurant)$/;
+/**
+ * The card's address in one line, for a stage of an area: "5th Main Road, Indira Nagar 1st Stage, Indiranagar,
+ * Stage 1, Some Fruits, Bengaluru, Karnataka, 560038". Gives our area and what follows from the city on, if the line
+ * names our area with our stage. The title over it proves nothing, and only another stage or state there refuses.
+ */
+function stageLine(card: HTMLElement) {
+  const { area, city } = chosenPlace();
+  const { around, number } = stageIn(area);
+  const [line, second] = innermost(
+    [card, ...card.querySelectorAll<HTMLElement>("*")].filter((el) =>
+      label(el).includes(target.pin),
+    ),
+  );
+  if (!around || !line || second) return;
+  const joined = around.replaceAll(" ", "");
+  const ours = (part = "") => part.replaceAll(" ", "") === joined;
+  const ourStage = (part: string) => {
+    const its = stageIn(part);
+    return its.number === number && (!its.around || ours(its.around));
+  };
+  const parts = partsBare(line);
+  const at = parts.findIndex((part) => cityName(part) === cityName(city));
+  const before = parts.slice(0, Math.max(at, 0));
+  const shown = partsBare(card);
+  return before.some(
+    (part, i) =>
+      ourStage(part) &&
+      (stageIn(part).around || ours(before[i - 1]) || ours(before[i + 1])),
+  ) &&
+    before.every(
+      (part) => ourStage(part) || ours(part) || streetOrShop.test(part),
+    ) &&
+    shown.every((part) => !unit.test(part) || ourStage(part)) &&
+    shown.filter((part) => stateName(part)).length < 2
+    ? [area, ...parts.slice(at)]
+    : undefined;
+}
 /**
  * "Confirm" on Minutes' map page, if it is the only one, its card shows our area, city and PIN and no other place,
  * and nothing on the whole page asks for more or can't be read.
@@ -1265,13 +1309,15 @@ function minutesConfirm() {
   if (!button || second || !says[0] || otherWords(says[0], ["confirm"])) return;
   if (button.closest("[disabled],[aria-disabled=true]")) return;
   const page = boxSays(document.body);
+  const [field, more] = standing(
+    `input:not([type=hidden]),textarea,select,form,iframe,[contenteditable]:not([contenteditable=false]),[role=textbox],[role=combobox],${boxes}`,
+  ).filter((el) => !el.closest(mapBox));
   if (
     mapAsks.test(page) ||
     label(document.body).includes("₹") ||
     page.match(/\d{6,}/g)?.some((number) => number !== target.pin) ||
-    standing(
-      `input:not([type=hidden]),textarea,select,form,iframe,[contenteditable]:not([contenteditable=false]),[role=textbox],[role=combobox],${boxes}`,
-    ).some((el) => !el.closest(mapBox))
+    more ||
+    (field && !mapSearch(field))
   )
     return;
   let card = button.parentElement;
@@ -1293,8 +1339,9 @@ function minutesConfirm() {
   // A sector or a street may stand between, as in "DLF Phase 1, Sector 26, Gurugram": the PIN is ours, too.
   const bare = partsBare(card, place);
   const whole = wholeStage(bare);
-  const parts = blinkitParts(whole);
-  return (place[0] === chosenPlace().area || whole !== bare) &&
+  const long = stageLine(card);
+  const parts = long ?? blinkitParts(whole);
+  return (long || place[0] === chosenPlace().area || whole !== bare) &&
     parts &&
     shownPins(card).length === 1 &&
     provesChosen(card, parts)
