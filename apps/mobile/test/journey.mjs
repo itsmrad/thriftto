@@ -33,10 +33,12 @@ const bundle = (inject) => buildSync(settings(inject)).outputFiles[0].text;
 const bundles = {};
 const app = (fees) =>
   (bundles[fees] ??= bundle(fees ? [require.resolve(`./${fees}.ts`)] : []));
-/** With the Shop and Rides tabs of tabs-modes.ts, and the real tab and screen libraries. */
-const tabbedApp = async () => {
-  bundles.tabs ??= build({
-    ...settings([require.resolve("./known-fees.ts")]),
+/** With the Shop and Rides tabs of `modes`, and the real tab and screen libraries. */
+const tabbedApp = async (modes, define) => {
+  const base = settings([require.resolve("./known-fees.ts")]);
+  bundles[modes] ??= build({
+    ...base,
+    define: { ...base.define, ...define },
     resolveExtensions: [".ts", ".tsx", ".native.js", ".js"],
     packages: "bundle",
     external: [
@@ -55,12 +57,12 @@ const tabbedApp = async () => {
         name: "modes",
         setup: ({ onResolve }) =>
           onResolve({ filter: /^\.\/modes$/ }, () => ({
-            path: require.resolve("./tabs-modes.ts"),
+            path: require.resolve(modes),
           })),
       },
     ],
   });
-  return (await bundles.tabs).outputFiles[0].text;
+  return (await bundles[modes]).outputFiles[0].text;
 };
 /** The app as if its stores had been set up since it was opened, not before: their places are read. */
 const sameRun = (code) => {
@@ -228,6 +230,11 @@ export async function launch(
     injected = noop,
     /** Every switch on: what of React Native differs from the other tests, `{}` for nothing. */
     tabs,
+    /** With `tabs`: the file that stands for shell/modes.ts, and what that build fixes besides. */
+    modes = "./tabs-modes.ts",
+    define,
+    /** A made-up service: what it gives for an address, if the address is its own. */
+    answer = noop,
     /** Stands for the web view. */
     WebView = Web,
   } = {},
@@ -254,9 +261,14 @@ export async function launch(
       }),
     );
   }
+  /** Every key the app asked the phone's storage for. */
+  const read = [];
   const storage = {
     getAllKeys: async () => [...saved.keys()],
-    getItem: async (k) => saved.get(k) ?? null,
+    getItem: async (k) => {
+      read.push(k);
+      return saved.get(k) ?? null;
+    },
     setItem: async (k, v) => {
       saved.set(k, v);
     },
@@ -323,6 +335,8 @@ export async function launch(
     "expo-system-ui": { setBackgroundColorAsync: async () => {} },
     "expo/fetch": {
       fetch: async (url, options) => {
+        const own = answer(String(url));
+        if (own) return reply(own);
         if (String(url).endsWith("/assist")) {
           const body = JSON.parse(options.body);
           if (body.task === "status") return reply({ available: true });
@@ -343,7 +357,7 @@ export async function launch(
     },
   };
   const module = { exports: {} };
-  const code = tabs ? await tabbedApp() : app(fees);
+  const code = tabs ? await tabbedApp(modes, define) : app(fees);
   new Function(
     "module",
     "require",
@@ -473,6 +487,7 @@ export async function launch(
     quit: () => act(async () => root.unmount()),
     alerts,
     loads,
+    read,
     script: (url) => scripts.get(url),
     storage,
     saved,

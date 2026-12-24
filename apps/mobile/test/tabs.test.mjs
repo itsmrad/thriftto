@@ -74,12 +74,18 @@ async function open(t, options = {}) {
   };
 }
 
-test("with both switches off there is no tab and no bar", async (t) => {
+// A switch that is on would break this build: it stubs the tab library.
+test("with both switches off there is no tab and no bar, and nothing of rides runs", async (t) => {
   const ui = await launch(t);
+  await ui.tick(60_000);
   assert.ok(!ui.hosts().some((n) => n.props.role === "tablist"));
   // Leaving a store out and reading its place beside a search both start from this alone.
   assert.equal(ui.tab(), undefined);
   ui.label("Search groceries");
+  // No ride count is read or written, and no ride page is loaded.
+  assert.ok(ui.read.length, "the app did read what it keeps");
+  assert.doesNotMatch([...ui.read, ...ui.saved.keys()].join(), /ride/i);
+  assert.doesNotMatch(ui.loads.join(), /rapido/i);
 });
 
 test("a grocery page counts on through ten tab changes and is never loaded again", async (t) => {
