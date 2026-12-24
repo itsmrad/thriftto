@@ -332,11 +332,25 @@ for (const [name, a, b] of TRAPS)
     assert.doesNotMatch(both(a, b), /^same/);
   });
 
+const tuf = (memory: string) => `ASUS TUF Gaming F15 Laptop (Black, ${memory})`;
+const shade = "Maybelline Superstay Matte Ink Lipstick 5 ml";
+const plain = "boAt Airdopes 141 Earbuds (Black)";
+const SOCKS = "Nike Everyday Crew Socks (White)";
+const doubt = (title: string, brand: string, a: Extra, b: Extra) =>
+  [amazon(title, { brand, ...a }), flipkart(title, { brand, ...b })] as const;
+const laptops = (a: string, b: string, more: [Extra, Extra] = [{}, {}]) =>
+  [
+    amazon(tuf(a), { brand: "ASUS", modelNumber: "FX506HC", ...more[0] }),
+    flipkart(tuf(b), { brand: "ASUS", modelNumber: "FX506HC", ...more[1] }),
+  ] as const;
+const soap = (a: string, b: string) =>
+  grocery("Dove Beauty Bathing Soap", "Dove Beauty Bathing Soap", a, b);
+
 /** One word of a list at a time, each in a pair that must not be the same. */
 const LISTS: [string, string, (word: string) => readonly [Offer, Offer]][] = [
   [
     "a condition on both sides",
-    "Renewed|Refurbished|Refurb|Reconditioned|Remanufactured|Used|Pre-owned|Pre-loved|Preloved|Open Box|Unboxed|Second Hand|2nd Hand|Like New|Demo Unit|Display Unit|Display Piece|Grade A|Damaged|Defective|Faulty|Scratched|Not Working|For Parts",
+    "Renewed|Refurbished|Refurb|Reconditioned|Remanufactured|Used|Pre-owned|Pre-loved|Preloved|Open Box|Unboxed|Second Hand|2nd Hand|Like New|Demo Unit|Display Unit|Display Piece|Grade A|Grade-A|B-Grade|A+ Grade|Damaged|Defective|Faulty|Scratched|Not Working|For Parts",
     (word) => twice(`${BUDS} ${word}`, "boAt"),
   ],
   [
@@ -376,6 +390,50 @@ const LISTS: [string, string, (word: string) => readonly [Offer, Offer]][] = [
       twice("boAt Airdopes 141 Earbuds", "boAt", { variantText }),
   ],
   [
+    "a colour field on packed goods that names no colour",
+    "Multicolour|Assorted|Other|NA|As shown|Standard|Default|Wireless|Wired|In the Ear|With Mic|Mic|Size M|Size|Pack|Battery Life|Not Given|Available|With Lid|Without Lid|Multi|Others|Dual|Two Tone|Free|With Pouch|Without Pouch|As Specified|Bluetooth|WiFi|Wi-Fi|LTE|Cellular|Neckband|Earbuds|Headphones|Type C|Regular|Free Size|XL|Men|Women|Kids|Unisex|New|Single|Dual Tone|Printed|Solid|Plain|Mixed|Any|Random|As per image|See Picture|Not Specified|Not Available|Unknown|Nil|Null|None|No|Only|With Charger|Without Charger|Pro|Special Edition|Global Version|Earphones|Available Now",
+    (colour) => twice(shade, "Maybelline", { colour }),
+  ],
+  [
+    "a line without a known colour word",
+    "Battery Life|Stereo Channel|Special",
+    (variantText) =>
+      twice("boAt Airdopes 141 Earbuds", "boAt", { variantText }),
+  ],
+  [
+    "a plus sign of another shape",
+    "S24✚|S24 ✚|S24➕|S24 ✙|S24⊕",
+    (name) => [amazon(PHONE.replace("S24", name)), phone(PHONE)],
+  ],
+  [
+    "a title that was cut",
+    "...|…| ...|..",
+    (end) => twice(`${BUDS}${end}`, "boAt"),
+  ],
+  [
+    "a choice of memory in both titles",
+    "8GB RAM, 128GB/256GB|8GB RAM, 128/256GB|8GB RAM, 128 GB or 256 GB|8GB RAM, 512GB/1TB|8GB/12GB RAM, 256GB|8/12GB RAM, 256GB|16GB/32GB RAM, 256GB",
+    (memory) => twice(`Samsung Galaxy S24 5G (Black, ${memory})`, "Samsung"),
+  ],
+  [
+    "a model field the title only seems to say",
+    "Airdopes 14|dopes 141|Air|FE",
+    (model) =>
+      doubt("boAt Airdopes 141 Feather Earbuds (Black)", "boAt", { model }, {}),
+  ],
+  [
+    "a watch without a size",
+    "Smartwatch|Smart Watch|Watch|Watches",
+    (word) =>
+      twice(`Titan Edge ${word} (Black)`, "Titan", { modelNumber: "TT1802SM" }),
+  ],
+  [
+    "memory before the name of the kind",
+    "1TB|512GB",
+    (memory) =>
+      twice(`Samsung ${memory} 12GB RAM Smartphone (Black)`, "Samsung"),
+  ],
+  [
     "wear without a size",
     "T-shirt|Shirt|Kurti|Shoes|Sneakers|Footwear|Sandals|Slippers|Flip Flops|Loafers|Boots|Heels|Socks|Jeans|Trousers|Pants|Shorts|Leggings|Joggers|Tracksuit|Dress|Gown|Saree|Tee|Top|Sweater|Sweatshirt|Hoodie|Jacket|Blazer|Bra|Briefs|Gloves|Helmet|Cap|Belt|Ring",
     (word) =>
@@ -383,7 +441,7 @@ const LISTS: [string, string, (word: string) => readonly [Offer, Offer]][] = [
   ],
   [
     "a number field that holds no number",
-    "Wireless 2.0|Type C 3.0|In-Ear 2|5G Black|Black 2|Series 5|Speaker 1|1 Year Warranty",
+    "Wireless 2.0|Type C 3.0|In-Ear 2|5G Black|Black 2|Series 5|Speaker 1|1 Year Warranty|Wired-3.5mm|Stereo-2.0|Wireless-5.3|12V-2A|100-240V|1Year-Warranty|2-Channel|5G-Black|TWS-100|ABC123|Black-128GB|USB3-Black",
     (modelNumber) => twice(sony("Speaker"), "Sony", { modelNumber }),
   ],
   [
@@ -425,19 +483,6 @@ for (const [name, words, pair] of LISTS)
   });
 
 /** What an offer says and no rule can use is a doubt, never nothing. */
-const tuf = (memory: string) => `ASUS TUF Gaming F15 Laptop (Black, ${memory})`;
-const shade = "Maybelline Superstay Matte Ink Lipstick 5 ml";
-const plain = "boAt Airdopes 141 Earbuds (Black)";
-const SOCKS = "Nike Everyday Crew Socks (White)";
-const doubt = (title: string, brand: string, a: Extra, b: Extra) =>
-  [amazon(title, { brand, ...a }), flipkart(title, { brand, ...b })] as const;
-const laptops = (a: string, b: string, more: [Extra, Extra] = [{}, {}]) =>
-  [
-    amazon(tuf(a), { brand: "ASUS", modelNumber: "FX506HC", ...more[0] }),
-    flipkart(tuf(b), { brand: "ASUS", modelNumber: "FX506HC", ...more[1] }),
-  ] as const;
-const soap = (a: string, b: string) =>
-  grocery("Dove Beauty Bathing Soap", "Dove Beauty Bathing Soap", a, b);
 const DOUBTS: [string, Offer, Offer][] = [
   [
     "RAM fields right, graphics memory in both titles",
@@ -450,8 +495,8 @@ const DOUBTS: [string, Offer, Offer][] = [
   [
     "storage fields right, a second disk in both titles",
     ...laptops("8GB RAM, 256GB SSD, 1TB HDD", "8GB RAM, 512GB SSD, 1TB HDD", [
-      { storageGb: 256 },
-      { storageGb: 512 },
+      { ramGb: 8, storageGb: 256 },
+      { ramGb: 8, storageGb: 512 },
     ]),
   ],
   [
@@ -583,6 +628,24 @@ const DOUBTS: [string, Offer, Offer][] = [
     `number field ${a} / ${b}`,
     ...doubt(plain, "boAt", { modelNumber: a }, { modelNumber: b }),
   ]),
+  ["a red dot / a blue dot", buds(`${BUDS} 🔴`), budsF(`${BUDS} 🔵`)],
+  [
+    "a red dot / a blue dot in the colour field",
+    ...doubt(shade, "Maybelline", { colour: "🔴" }, { colour: "🔵" }),
+  ],
+  [
+    "2 x 2 / 2 in the variant line",
+    ...doubt(
+      plain,
+      "boAt",
+      { variantText: "2 x 2 x 10 pcs" },
+      { variantText: "2 x 10 pcs" },
+    ),
+  ],
+  [
+    "a pouch in one title",
+    ...grocery("Amul Taaza Toned Milk 1 L Pouch", "Amul Taaza Toned Milk 1 L"),
+  ],
   [
     "S24 FE in the number field",
     amazon(PHONE, { modelNumber: "S24 FE" }),
@@ -603,6 +666,11 @@ test("the same doubt on both sides is no difference", () => {
     twice(plain, "boAt", { modelNumber: "1000141001" }),
     twice(plain, "boAt", { modelNumber: "141" }),
     soap("1 L Pouch", "1 L Pouch"),
+    twice("Titan Edge Watch (Black)", "Titan", {
+      modelNumber: "TT1802SM",
+      size: "42 mm",
+    }),
+    twice("Samsung Galaxy S24 5G (Black, 8GB/256GB)", "Samsung"),
     soap("4 pcs x 100 g", "4 pcs x 100 g"),
     doubt(plain, "boAt", { modelNumber: "141" }, {}),
     doubt(plain, "boAt", { packText: "1 pcs" }, {}),
@@ -623,6 +691,26 @@ test("a count on one side is another pack", () => {
     "Amul Taaza Toned Milk 500 ml",
   );
   assert.equal(both(...milks), "similar different-pack pack");
+});
+
+test("the words before and after the name have their own rule", () => {
+  for (const word of ["Renewed", "Refurbished"])
+    assert.equal(
+      both(amazon(`boAt Airdopes 141 ${word} Earbuds (Black)`), budsF(plain)),
+      "similar different-condition condition",
+    );
+  assert.equal(
+    both(...onOneSide(BUDS, "with Smartwatch", "boAt")),
+    "similar bundle bundle",
+  );
+  assert.equal(
+    both(...onOneSide(BUDS, "with Watch", "boAt")),
+    "similar bundle bundle",
+  );
+  const milk = "Amul Taaza Toned Milk 500 ml";
+  const two = offer("jiomart", `2 x ${milk}`, { brand: "Amul" });
+  const one = offer("flipkart-minutes", milk, { brand: "Amul" });
+  assert.equal(both(two, one), "similar different-pack pack");
 });
 
 /** Without these the traps above would prove nothing. */

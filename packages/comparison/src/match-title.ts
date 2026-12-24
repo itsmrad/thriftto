@@ -38,7 +38,7 @@ function clean(raw: string) {
     .toLowerCase()
     .replace(/[\s\p{Cc}]+/gu, " ")
     .replace(/[‐‑−]/g, "-")
-    .replace(/➕/gu, "+")
+    .replace(/[➕✙-✜∔⊕⧾]/gu, "+")
     .replace(/×/g, "x")
     .replace(/\bw\//g, "with ")
     .replace(/\bgrey\b/g, "gray")
@@ -108,14 +108,14 @@ const IN_THE_BOX =
 const BUNDLE =
   /\b(?:combos?|bundles?|hamper|kit|freebies?|free gift|gift (?:pack|set|box)|get (?:\d|one)|bogo|\d plus \d)\b|\bplus *(?:a )?free\b|(?:\b(?:with|and)|&|(?<=(?:\b(?:smart|ear|head)?phones?|\bearbuds|\bspeaker|[)\]]) *)plus) *(?:(?:a )?free|(?:smart ?)?(?:watch|phone|speaker|buds|earbuds|earphones|headphones|headset|neckband))\b/;
 const CONDITION =
-  /\b(?:(renewed|refurbished|refurb|reconditioned|remanufactured)|used|pre ?-?(?:owned|loved)|open ?-?box|unboxed|(?:second|2nd) ?-?hand|like new|demo|display (?:unit|piece)|grade [a-d]|damaged|defective|faulty|scratched|not working|for parts)\b/;
+  /\b(?:(renewed|refurbished|refurb|reconditioned|remanufactured)|used|pre ?-?(?:owned|loved)|open ?-?box|unboxed|(?:second|2nd) ?-?hand|like new|demo|display (?:unit|piece)|grade[ -]?[a-d]|[a-d](?: plus)?[ -]*grade|damaged|defective|faulty|scratched|not working|for parts)\b/;
 const COLOUR =
   /\b(?:black|white|blue|navy|red|green|gray|silver|gold|pink|purple|yellow|orange|brown|fury|smoke|lilac)\b/;
 const NOT_A_COLOUR =
   /\b(?:multi ?-?colou?r(?:ed)?|multi|assorted|others?|na|as shown|standard|default|wireless|wired|ear|mic|size|pack)\b/;
 /** Fills a colour field without naming a colour. */
 const VAGUE =
-  /\b(?:bluetooth|wi ?-?fi|lte|cellular|neckband|earbuds?|(?:ear|head)phones?|type|regular|free|x*[sml]|men|women|kids|unisex|new|single|dual|tone|printed|solid|plain|mixed|any|random|image|picture|specified|available|unknown|nil|null|none|no|not|only|with|without|pro|edition|version)\b/;
+  /\b(?:bluetooth|wi ?-?fi|lte|cellular|neckband|earbuds?|(?:ear|head)phones?|type|regular|free|x*[sml]|men|women|kids|unisex|new|single|dual|tone|battery|printed|solid|plain|mixed|any|random|image|picture|specified|available|unknown|nil|null|none|no|not|only|with|without|pro|edition|version)\b/;
 /** Written without spaces, as brands are compared. */
 const NO_BRAND = new Set(
   "generic genericbrand unbranded unbrandedgeneric nonbranded nobrand noname brand local oem imported privatelabel whitelabel other others assorted multi various new no na nil null none notapplicable notavailable notspecified notknown unknown asperimage".split(
@@ -130,7 +130,7 @@ export const NOISE =
 const AMOUNT =
   /(?<![\w.])(?:(\d+) ?[x*] ?)?(\d+(?:\.\d+)?)(ml|l|mg|gm|kg|pc)\b(?: ?[x*] ?(\d+)\b)?/g;
 const COUNT =
-  /\b(?:pack|set|box|lot|combo|bundle|case)(?: of|-)? ?(\d+)\b|(?<![\w.])(\d+)[ -]?(?:packs?|pk|sets?|pairs?)\b|^(\d+) ?x |\((?:x ?(\d+)|(\d+) ?x)\)|\b(?:qty|quantity)[: ]*(\d+)\b/g;
+  /\b(?:pack|set|box|lot|case)(?: of|-)? ?(\d+)\b|(?<![\w.])(\d+)[ -]?(?:packs?|pk|sets?|pairs?)\b|^(\d+) ?x |\((?:x ?(\d+)|(\d+) ?x)\)|\b(?:qty|quantity)[: ]*(\d+)\b/g;
 type Known = string | undefined;
 /** How many words from `start` on spell the text; 0 when they don't. */
 export function spells(words: string[], wanted: string, start = 0) {
@@ -172,21 +172,49 @@ function memory(title: string, line: string) {
   const [one = 0, two = 0] = found.map((part) =>
     Math.max(0, ...part.filter((n) => n >= 32 && !ram.has(n))),
   );
+  // "128GB/256GB" and "8/12GB RAM", but not the "8GB/256GB" of RAM and storage.
+  const choice = Array.from(
+    text.matchAll(
+      /(?<![\w.])(\d+)([gt]b)? ?(?:\/|\bor\b) ?(\d+)([gt]b)\b( ram\b)?/g,
+    ),
+    ([, n, unit, m, other, isRam]) => {
+      const low = Number(n) * ((unit ?? other) === "tb" ? 1024 : 1);
+      const high = Number(m) * (other === "tb" ? 1024 : 1);
+      if (low < 32 && (high < 32 || isRam)) return "ramGb";
+      return low >= 32 && high >= 32 ? "storageGb" : undefined;
+    },
+  );
   // Every other amount counts as RAM, so none is dropped without a word.
   const rest = [...all].filter((n) => n !== storage || n < 32);
   return {
     storageGb: storage >= 32 ? String(storage) : undefined,
     ramGb: rest.sort((x, y) => x - y).join("+") || undefined,
-    /** "8GB + 8GB" is not "8GB"; the line may repeat what the title says. */
-    twice: found
-      .map((part) => part.filter((n, i) => part.indexOf(n) !== i).sort())
-      .join("|"),
-    /** The title and the line name two sizes. */
+    /** The title and the line name two amounts, or one of them a choice. */
     unsettled: [
-      ...(ram.size > 1 ? (["ramGb"] as const) : []),
-      ...(one && two && one !== two ? (["storageGb"] as const) : []),
+      ...(ram.size > 1 || choice.includes("ramGb") ? (["ramGb"] as const) : []),
+      ...((one && two && one !== two) || choice.includes("storageGb")
+        ? (["storageGb"] as const)
+        : []),
     ],
   };
+}
+
+/** Numbers said more than once in one text, as "8GB + 8GB" is not "8GB", and
+ *  signs that are no letters, such as a red dot. */
+function oddities({ attributes, ...offer }: Offer) {
+  const twice = [offer.title, offer.variantText].flatMap((text) => {
+    const numbers = wordsOf(clean(text ?? ""))
+      .filter((word) => /\d/.test(word))
+      .map((word) => word.replace(/^(\d+)tb$/, (_, n) => `${n * 1024}gb`));
+    return numbers.filter((word, i) => numbers.indexOf(word) !== i);
+  });
+  const { brand, model, modelNumber, colour, size } = attributes;
+  const signs = [offer.title, offer.variantText, offer.packText]
+    .concat(brand, model, modelNumber, colour, size)
+    .join(" ")
+    .slice(0, 2000)
+    .match(/[^\P{So}®©]/gu);
+  return [...twice.sort(), ...new Set(signs?.sort())].join(" ");
 }
 
 /** "": the offer names no colour where one belongs, or two that differ. */
@@ -295,7 +323,7 @@ function packOf({ attributes: { pack }, packText }: Offer, title: string) {
       : title
     )
       .replace(COUNT, " ")
-      .replace(/\b(?:homogeni[sz]ed|pouch)\b/g, " "),
+      .replace(/\bhomogeni[sz]ed\b/g, " "),
   };
 }
 
@@ -310,6 +338,24 @@ function codeOf(raw: string | null): Known {
     ? code
     : undefined;
 }
+
+/** One part of "WH-1000XM5" mixes letters and digits the way a number does.
+ *  "TWS-100", "ABC123", "3.5mm" and "12V-2A" are a name or a detail. */
+const provesModel = (word: string) =>
+  word.length >= 5 &&
+  !!codeOf(word) &&
+  word
+    .replace(/(?<![\d.])(\d+(?:\.\d+)?)([a-z]+)\b/g, (all, _, unit) =>
+      UNITS.has(unit) ? " " : all,
+    )
+    .replace(NOISE, " ")
+    .split(/[^a-z\d]+/)
+    .some(
+      (part) =>
+        /[a-z]/.test(part) &&
+        (/\d{4}/.test(part) ||
+          (/\d/.test(part) && !/^(?:[a-z]+\d+|\d+[a-z]+)$/.test(part))),
+    );
 
 function gtinOf(raw: string | null): Known {
   const gtin = raw?.padStart(14, "0");
@@ -390,7 +436,7 @@ function read(offer: Offer) {
     /** "Wireless 2.0" is no number, even when both sides say it. */
     codeProves: clean(attributes.modelNumber ?? "")
       .split(" ")
-      .some((word) => word.length >= 5 && codeOf(word)),
+      .some(provesModel),
     gtin: gtinOf(attributes.gtin),
     condition:
       attributes.condition && attributes.condition !== "new"
@@ -419,10 +465,11 @@ function read(offer: Offer) {
         ? wordsOf(clean(attributes.modelNumber ?? "")).join("")
         : "",
       pack: pack.unread.join(" "),
-      specs: mem.twice,
+      specs: oddities(offer),
     },
     // Core allows 300 characters, so a title that long was probably cut.
-    cut: offer.title.length >= 300,
+    cut: offer.title.length >= 300 || /\.\.|…/.test(offer.title),
+    watch: /\b(?:smart ?)?watch(?:es)?\b/.test(text),
     pricePaise: offer.pricePaise,
   };
 }
