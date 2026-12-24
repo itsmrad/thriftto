@@ -4,10 +4,9 @@ import type { Provider } from "../capture";
 /**
  * The tabs beside Grocery. Each exists only while its switch is on.
  *
- * Stand-ins until the modes are here. Shopping's PR replaces its two lines with
- * `export { Shopping, shoppingOn } from "../shop";`, Rides' PR with
- * `export { Rides } from "../rides/Rides"; export { RIDES_ON as ridesOn } from "../rides/switch";`.
- * Both stay mounted behind another tab. `active`: its tab is in front.
+ * Shopping's two lines are stand-ins until the mode is here; its PR replaces them with
+ * `export { Shopping, shoppingOn } from "../shop";`.
+ * Both modes stay mounted behind another tab. `active`: its tab is in front.
  */
 export const shoppingOn: boolean = false;
 export const Shopping: ComponentType<{
@@ -18,8 +17,8 @@ export const Shopping: ComponentType<{
   onVisit: (shop: string) => void;
 }> = () => null;
 
-export const ridesOn: boolean = false;
-export const Rides: ComponentType<{ active: boolean }> = () => null;
+export { Rides } from "../rides/Rides";
+export { RIDES_ON as ridesOn } from "../rides/switch";
 
 /** The grocery store that shares its site, place and sign-in with a shop. */
 export const groceryOf: Partial<Record<string, Provider>> = {
