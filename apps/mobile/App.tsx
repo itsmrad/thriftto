@@ -43,7 +43,14 @@ import {
   setQuantity,
   unconfirmPrices,
 } from "./cart";
-import { type Header, hasCity, placeOf, withCity } from "./confirm-area";
+import {
+  asksUser,
+  BY_HAND,
+  type Header,
+  hasCity,
+  placeOf,
+  withCity,
+} from "./confirm-area";
 import type { TestAdd } from "./dev-e2e";
 import {
   brands,
@@ -1111,8 +1118,17 @@ function Compare({
         setProven(provider, false);
         away(provider);
       },
+      yes: (provider) => yesTo.current[provider],
     };
   });
+  /** The other place that a store's header names and the user has said yes to. */
+  const yesTo = useRef<Partial<Record<Provider, string>>>({});
+  function keepYes(provider: Provider, header?: Header | null) {
+    const place = placeOf(provider, header, area ?? { pin: "" });
+    if (header && place.says === "other")
+      yesTo.current[provider] = place.shown;
+    else delete yesTo.current[provider];
+  }
   /** Whether each store's last header was the one the user said yes to. */
   const sameAsYes = useRef<Partial<Record<Provider, Promise<boolean>>>>({});
   /**
@@ -1141,7 +1157,9 @@ function Compare({
         ? sayYes(provider, header, still, true)
         : heard(provider, header, still);
     sameAsYes.current[provider] = same;
-    if (!(await same)) return;
+    const stands = await same;
+    if (still()) keepYes(provider, stands ? header : null);
+    if (!stands) return;
     if (mapped) setProven(provider, true);
     if (drop) dropPrices(provider);
     else readInDoubt.current.delete(provider);
@@ -1158,6 +1176,7 @@ function Compare({
     const header = latestPlaces.current[provider];
     const still = () => latestPlaces.current[provider] === header;
     if (!header || !(await sayYes(provider, header, still))) return;
+    keepYes(provider, header);
     // Read before the yes, so maybe at another place.
     dropPrices(provider);
     compareAgain(provider);
@@ -1412,7 +1431,12 @@ function Compare({
   }
   /** Sets the lost place once in each run, with no second try. False where it was done before. */
   function placeAgain(stores: Provider[]) {
-    const next = stores.filter((store) => !placedAgain.current.has(store));
+    const next = stores.filter(
+      (store) =>
+        !placedAgain.current.has(store) &&
+        // Only the user sets a place there.
+        !BY_HAND.includes(store),
+    );
     if (!next.length) return false;
     for (const store of next) placedAgain.current.add(store);
     setPlacing((all) => [...new Set([...all, ...next])]);
@@ -2025,6 +2049,9 @@ function Compare({
         setDoubted((stores) => [...stores, page.provider]);
       }
       compareAgain(page.provider);
+      // What the store showed is the user's to judge, right away.
+      if (pinNotShown && page.mode === "address" && asksUser(page.provider))
+        setStoresOpen(page.provider);
     }
     setPage(undefined);
   }

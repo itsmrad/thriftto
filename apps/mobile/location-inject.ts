@@ -90,6 +90,12 @@ type Target = {
   card?: string;
   /** The slow look after the user's own pick, on the addresses where a place is chosen. */
   watch?: boolean;
+  /** The user sets this store's place on its page: that is only read, and nothing on it is ever pressed. */
+  byUser?: boolean;
+  /** After Done the app asks the user about whatever header can be read. */
+  asks?: boolean;
+  /** The other place that the user has said yes to in this store's header. */
+  yes?: string;
   origin?: string;
   paths?: string[];
 };
@@ -1921,7 +1927,11 @@ function headerPlace() {
       .replaceAll(" ", "")
       .includes(words(text).replaceAll(" ", ""));
   if (place.says === "other" && place.sure)
-    return has(place.shown) ? place.shown : undefined;
+    return !has(place.shown)
+      ? undefined
+      : place.shown === target.yes
+        ? ""
+        : place.shown;
   if (has(target.pin)) return "";
   const { area, city } = chosenPlace();
   // Typed without a city, any city of the PIN's state raises a doubt, and only that.
@@ -2668,6 +2678,34 @@ const needsPin = () =>
   target.provider === "jiomart" ||
   (target.provider === "bigbasket" && !!target.hasPoint);
 
+/** Amazon Now's own page shows the address of an account, or may: only a guest's place is proven by its PIN. */
+const accountMayBeSet = () =>
+  amazonPlacePage(location.href) === "home" &&
+  target.provider === "amazon-now" &&
+  observeSession(document, target.provider, false, true) !== "guest";
+
+/**
+ * After the user's Done, or where only the user sets the place: the store's own header, whatever PIN or area it
+ * names and whatever lies over the page. It proves nothing here, as the user is asked about it.
+ */
+function readable() {
+  const known = headerOf(target.provider);
+  const own = document.querySelectorAll<HTMLElement>(
+    target.provider === "zepto" ? '[data-testid="user-address"]' : known,
+  );
+  return [
+    ...deliveryChips(known),
+    // An open sheet may mark the page behind it as hidden. The user still sees it there.
+    ...[...own].filter(
+      (el) => !el.closest("[hidden]") && el.getBoundingClientRect().width > 0,
+    ),
+  ].find(
+    (el) =>
+      placeOf(target.provider, parseHeader(wholeHeader(el)), target).says !==
+      "nothing",
+  );
+}
+
 /**
  * After the user's own pick: a slow look at the header while the store's page is open. It reads that and nothing
  * else: no press, no typing, no load. A header that proves the place for two looks running is told once.
@@ -2723,6 +2761,7 @@ export function watch() {
       if (
         chip &&
         clear &&
+        !accountMayBeSet() &&
         matches(chip, needsPin(), true) &&
         leads(chip) &&
         !namesElsewhere(chip)
@@ -2842,6 +2881,8 @@ export function sync() {
   let unread = !!target.askAccount;
   /** A signed-in user may have set the place there themselves, so it is only read. */
   let theirs = false;
+  /** What the header said in the look before. */
+  let saidBefore = "";
   const nowHome = amazonPlacePage(target.url) === "home";
   document.addEventListener(
     "pointerdown",
@@ -2963,6 +3004,15 @@ export function sync() {
       state = "signed-in";
       // Now can show another place than amazon.in.
       shown = undefined;
+    } else if (state === "synced" && accountMayBeSet()) state = "unknown";
+    // The user said Done: no reason of ours keeps the question back.
+    else if (
+      target.asks &&
+      /^(?:manual|unknown)$/.test(state) &&
+      (target.provider !== "amazon-now" || accountMayBeSet())
+    ) {
+      shown = readable();
+      state = shown ? "unknown" : covered() ? "covered" : "unread";
     }
     if (__DEV__) trace(state);
     reportSession();
@@ -3018,6 +3068,7 @@ export function sync() {
     /** Stands beside the control and was read for it. */
     card?: HTMLElement,
   ) {
+    if (target.byUser || accountMayBeSet()) return false;
     if (stopSign() || !known(control)) return false;
     // A check nobody sees is none: the stop sign judged what shows.
     const over = interruption();
@@ -3122,6 +3173,19 @@ export function sync() {
     if (over && over !== "captcha") return finish("manual");
     return finish(covered() ? "manual" : state);
   }
+  /** The header as it stands, once it says the same in two looks. The app asks the user about it. */
+  function byUser() {
+    shown = readable();
+    const says = shown ? wholeHeader(shown) : "";
+    const steady = !!says && says === saidBefore;
+    saidBefore = says;
+    // A page that has only just loaded may draw its header late.
+    if (!steady && ticks < (target.waits ? 32 : 12))
+      return setTimeout(step, 300);
+    if (shown) return finish("unknown");
+    if (visible("input[type=tel]").length) return finish("login");
+    finish(!target.done ? "manual" : covered() ? "covered" : "unread");
+  }
   /**
    * Minutes' map page: "Confirm", once. Where the store doesn't deliver it takes the button away after a second, so
    * it has to stand for longer. Everything else there is the user's.
@@ -3147,16 +3211,18 @@ export function sync() {
     if (window !== top || !samePlacePage(location.href, target.url)) return;
     shown = undefined;
     const stop = stopSign();
-    if (stop) return finish(stop);
+    if (stop && !(target.byUser && stop === "manual")) return finish(stop);
     // A page of signing in proves no place, whatever its header says.
     if (signInRoute.test(location.pathname)) return finish("login");
-    if (interrupted) return finish("manual");
+    // Nothing is pressed after Done, so the user's own touch disturbs nothing.
+    if (interrupted && !target.asks && !target.byUser) return finish("manual");
     ticks++;
     // Nobody but a sign-in asks for these, whatever address stands beside them.
     if (
       visible("input[type=password],input[autocomplete=one-time-code]").length
     )
       return finish("login");
+    if (target.byUser) return byUser();
     if (minutes && minutesMapPage(location.href)) return onMap();
     if (minutes && target.confirmed) {
       const inWindow = location.pathname === "/hyperlocal-preview-page";
@@ -3172,7 +3238,7 @@ export function sync() {
       unread = false;
       // Told now: at the end a window may hide the account control.
       reportSession();
-      if (who === "signed-in" && (target.done || target.own)) theirs = true;
+      if (who === "signed-in") theirs = true;
     }
     // The place of an account is its owner's to set: at Amazon a signed-in user's page is only read.
     if (
@@ -3469,7 +3535,9 @@ export function sync() {
         (target.done &&
           (savedShown ||
             observeSession(document, target.provider, false, true) ===
-              "signed-in"))
+              "signed-in")) ||
+        // An account's address is chosen on this page, by its owner.
+        observeSession(document, target.provider, false, true) === "signed-in"
       )
         return verdict(state);
       // The header of a page the app leaves is not the user's to judge.
@@ -3683,6 +3751,15 @@ export function sync() {
       held < 2
     )
       return setTimeout(step, 300);
+    // Whose address it is may be drawn late.
+    if (
+      closed &&
+      matched &&
+      ticks < 12 &&
+      nowHome &&
+      !observeSession(document, target.provider, false, true)
+    )
+      return setTimeout(step, 300);
     if (closed && matched) return verdict("synced");
     // Its header then shows no more than one part of the window's address.
     if (
@@ -3746,6 +3823,8 @@ export function sync() {
     if (
       !opened &&
       closed &&
+      // An account's address list is never opened.
+      !accountMayBeSet() &&
       // "Select manually" may open the list by itself: about 3 s for that.
       (!asked || ticks - asked > 10) &&
       !selected &&

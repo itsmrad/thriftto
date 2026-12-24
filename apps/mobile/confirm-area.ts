@@ -10,6 +10,16 @@ import {
   words,
 } from "./place-words.ts";
 
+/**
+ * THE SWITCH. At these stores the user sets the place on the store's page, once: thriftto only reads that page and
+ * presses nothing, and only the user's yes to the header connects the store. A signed-in user of Amazon Now gets
+ * the same, but only its page knows who that is. Take a store out, and its automatic steps are back.
+ */
+export const BY_HAND: readonly Provider[] = ["zepto", "blinkit"];
+/** After the user's Done these stores ask about whatever their header says. */
+export const asksUser = (provider: Provider) =>
+  provider !== "instamart" && provider !== "flipkart-minutes";
+
 /** What a store's page shows as its place. It can hold a home address: never log, save or send it. */
 export type Header = {
   text: string;
@@ -362,9 +372,14 @@ export function placeOf(
         // A drawing's title or hidden text isn't what the user confirms. The pieces may touch.
         shown.includes(part.replaceAll(" ", "")) &&
         ![time, region].some((known) => known.test(part)) &&
-        part
-          .split(" ")
-          .some((word) => /\p{L}{2}/u.test(word) && !plain.has(word)),
+        part.split(" ").some(
+          (word) =>
+            /\p{L}{2}/u.test(word) &&
+            // A saved address may be shown by its label only.
+            (!plain.has(word) ||
+              (BY_HAND.includes(provider) &&
+                /^(?:home|work|office|other)$/.test(part))),
+        ),
     );
   return named ? { says: "place", text: header.text } : { says: "nothing" };
 }
