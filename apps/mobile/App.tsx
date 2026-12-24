@@ -108,6 +108,8 @@ import {
   initialConnection,
   instamartRefused,
   type Job,
+  leftOut,
+  leftOutResult,
   missingStores,
   onFirstPage,
   openStoreCount,
@@ -118,6 +120,8 @@ import {
   startSearch,
   stopped,
 } from "./search";
+import { type GroceryTab, Tabs, tabbed } from "./shell/Tabs";
+import { TestTab } from "./shell/test-pages";
 import {
   addError,
   addSelection,
@@ -500,7 +504,13 @@ const STORE_REST_MS = 60_000;
 /** `stores`: only these are missing from the search on screen. */
 type Unanswered = { text: string; asked: boolean; stores?: Provider[] };
 
-function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
+function Compare({
+  watch,
+  tab,
+}: {
+  watch: RefObject<PlaceWatch | undefined>;
+  tab?: GroceryTab;
+}) {
   const [area, setArea] = useState<Area>();
   const [switchTo, setSwitchTo] = useState<Area>();
   const [pendingQuery, setPendingQuery] = useState<string>();
@@ -518,9 +528,10 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
   const [extraJobs, setExtraJobs] = useState<readonly Job[]>([]);
   /** Its page is slow and stays open, but nothing waits for it. */
   const [lateStore, setLateStore] = useState<Provider>();
-  const working = [...jobs, ...extraJobs].some(
+  const pages = [...jobs, ...extraJobs].filter(
     (job) => job.provider !== lateStore,
-  );
+  ).length;
+  const working = pages > 0;
   const listingAdd = useRef<ListingAdd>(undefined);
   /** How each store's last set-up ended without its place: the store list says what to do. */
   const [ends, setEnds] = useState<Partial<Record<Provider, StoreResult>>>({});
@@ -594,6 +605,11 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
   const [synced, setSynced] = useState<Provider[]>([]);
   /** Confirmed stores whose place may have changed since, on their own page or by themselves. It is read again. */
   const [doubted, setDoubted] = useState<Provider[]>([]);
+  /** The store whose place a trip to Shop put in doubt, until it is read. */
+  const [afterShop, setAfterShop] = useState<Provider>();
+  useEffect(() => {
+    if (afterShop && !doubted.includes(afterShop)) setAfterShop(undefined);
+  }, [afterShop, doubted]);
   /** Stores that gave prices while their place was in doubt. */
   const readInDoubt = useRef(new Set<Provider>());
   const [drops, setDrops] = useState<Drops>({});
@@ -714,22 +730,35 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
       !queue.includes(provider) &&
       !stops[provider],
   );
+  const shopVisit = tab?.visit;
+  // Read now, it could be the place from before the user changes it on the shop's page.
+  const held = shopVisit?.inFront ? shopVisit.provider : undefined;
+  /** Its place is read, or about to be, since a trip to Shop. No search asks it before that. */
+  const reread =
+    area?.locality && rechecks.find((store) => store === afterShop);
   /**
    * A sync waits for a search, the cart and a store's own page, so that no store has two pages at work.
    * The stores it was busy with start again after that.
    * A place that is only read again, or lost and set again, also goes on behind the cart, where its prices count.
+   * After a trip to Shop it is also read beside a search, where that leaves a page free.
    */
   const wanted = [
     ...rechecks,
     ...queue.filter((store) => !cartOpen || placing.includes(store)),
   ].filter(
     // They wait for the late page, not for a place: JioMart's setup stays alone, also beside it.
-    (store) => !lateStore || (store !== lateStore && store !== "jiomart"),
+    (store) =>
+      store !== held &&
+      (!lateStore || (store !== lateStore && store !== "jiomart")),
   );
   const activeSync =
-    working || listSearching || (cartOpen && cartWorking) || page
+    listSearching || (cartOpen && cartWorking) || page
       ? []
-      : activeSyncStores(wanted);
+      : working
+        ? wanted.filter(
+            (store) => store === reread && pages < PRODUCTION_PARALLEL,
+          )
+        : activeSyncStores(wanted);
   const { cut, setCut, gone } = useSavedSetup(
     ready && !unread,
     savedArea?.scope,
@@ -830,13 +859,24 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
       ),
     [found, elsewhere, waking],
   );
-  /** A store that isn't read yet since the app was opened has no answer until its place is. */
+  /** A store that a trip to Shop left out of the search on screen, once its place is confirmed again. */
+  const backIn = counting.find(
+    (store) =>
+      leftOut(storeResults[store]) &&
+      !unshown.includes(store) &&
+      !doubted.includes(store),
+  );
+  /**
+   * A store that isn't read yet since the app was opened has no answer until its place is. One that was left out is
+   * still to come while its place is read.
+   */
   const answers = Object.fromEntries(
     Object.entries(storeResults).map(([provider, outcome]) => [
       provider,
-      waking.includes(provider as Provider) &&
-      typeof outcome === "object" &&
-      (outcome.status === "found" || outcome.status === "no_results")
+      (waking.includes(provider as Provider) &&
+        typeof outcome === "object" &&
+        (outcome.status === "found" || outcome.status === "no_results")) ||
+      (leftOut(outcome) && (provider === reread || provider === backIn))
         ? "loading"
         : outcome,
     ]),
@@ -1073,11 +1113,41 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
     doubt(provider);
     if (provider === lateStore) closeLatePage();
   });
+  /**
+   * The place may change in Shop, so a page loaded before that says nothing any more, and neither does what was
+   * read in doubt. The store is said to be missing until it is searched once more.
+   */
+  const visitInShop = useEffectEvent((provider: Provider) => {
+    const answer = storeResults[provider];
+    if (
+      answer &&
+      (confirmed.current.includes(provider) || doubted.includes(provider)) &&
+      (answer === "loading" || readInDoubt.current.has(provider))
+    ) {
+      run.current?.end(provider);
+      extraRun.current?.end(provider);
+      setStoreResults((all) => ({
+        ...all,
+        [provider]: leftOutResult(provider),
+      }));
+    }
+    visit(provider);
+    setAfterShop(provider);
+    // One look for each trip, also where the page stays silent. A set-up keeps its second try.
+    if (!queue.includes(provider))
+      setRetried((stores) => [...new Set([...stores, provider])]);
+  });
   const visiting = page?.provider;
   // When the page opens, not when it closes: the app may be ended in between.
   useEffect(() => {
     if (visiting) visit(visiting);
   }, [visiting]);
+  useEffect(() => {
+    if (shopVisit) visitInShop(shopVisit.provider);
+  }, [shopVisit]);
+  const busy = tab?.busy;
+  const searchingStores = working || listSearching;
+  useEffect(() => busy?.(searchingStores), [busy, searchingStores]);
 
   function searchStores(
     next: string,
@@ -1112,7 +1182,8 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
     let open = 0;
     let settled = false;
     const current = startSearch({
-      parallel: PRODUCTION_PARALLEL,
+      // The other page is the one that reads the place, and after it that store's own search.
+      parallel: PRODUCTION_PARALLEL - Number(!!reread && !beside),
       late: true,
       ...(pin ? { pin } : {}),
       query: next,
@@ -1192,7 +1263,8 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
     forStore?: Provider,
   ) {
     if (!ready) return;
-    Keyboard.dismiss();
+    // Behind another tab the keyboard is that tab's.
+    if (tab?.active !== false) Keyboard.dismiss();
     setBrowsing(false);
     setTyping(false);
     if (next !== query) {
@@ -1219,9 +1291,12 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
       return;
     }
     const again = asked ? wake(location) : [];
+    // Its own page has just shown the place, so that store is asked at once.
+    const later = reread === forStore ? undefined : reread;
     const wait = providers.filter(
       (store) =>
         again.includes(store) ||
+        store === later ||
         (placing.includes(store) && queue.includes(store)),
     );
     beginSearch(
@@ -1234,7 +1309,12 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
     if (wait.length)
       setStoreResults((all) => ({
         ...all,
-        ...Object.fromEntries(wait.map((store) => [store, "loading"])),
+        ...Object.fromEntries(
+          wait.map((store) => [
+            store,
+            store === later ? leftOutResult(store) : "loading",
+          ]),
+        ),
       }));
   }
   /**
@@ -1369,6 +1449,34 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
     typing,
     page,
     cartOpen,
+    checking,
+    extraJobs.length,
+  ]);
+
+  const searchBackIn = useEffectEvent((provider: Provider) => {
+    searchStores(
+      query,
+      area?.pin,
+      [provider],
+      undefined,
+      false,
+      false,
+      undefined,
+      true,
+    );
+  });
+  // It waits as a repeated search does. Any new search takes its place, as it asks all stores.
+  useEffect(() => {
+    if (!backIn || !showing || typing || page || cartOpen || unanswered) return;
+    if (checking || extraJobs.length) return;
+    searchBackIn(backIn);
+  }, [
+    backIn,
+    showing,
+    typing,
+    page,
+    cartOpen,
+    unanswered,
     checking,
     extraJobs.length,
   ]);
@@ -1785,7 +1893,9 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
   }
   /** It counts as not compared until the next search. */
   function dropResult(provider: Provider) {
-    setStoreResults(({ [provider]: _, ...rest }) => rest);
+    setStoreResults(({ [provider]: old, ...rest }) =>
+      old && leftOut(old) ? { ...rest, [provider]: old } : rest,
+    );
   }
   /** The store is no longer connected, so its prices can't be added any more, not even from an open sheet. */
   function failStore(
@@ -2738,7 +2848,13 @@ export default function App() {
   return (
     <SafeAreaProvider>
       <PlaceWatchContext value={watch}>
-        <Compare watch={watch} />
+        {tabbed ? (
+          <Tabs
+            grocery={(tab) => <TestTab name="Grocery" active={tab.active} />}
+          />
+        ) : (
+          <Compare watch={watch} />
+        )}
       </PlaceWatchContext>
     </SafeAreaProvider>
   );
