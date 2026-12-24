@@ -444,6 +444,108 @@ test("a held ride that starts closes the user's oldest page, not the one just op
   assert.equal(take(), "stop one, +ride");
 });
 
+test("a start left over from an earlier turn never runs before the page it replaces has stopped", async () => {
+  const { open, take, limiter } = await setup();
+  const old = open("old", S.blinkit);
+  limiter.set({ online: false });
+  open("read", S.zepto);
+  take();
+  limiter.acquire(S.jiomart, "user", {
+    start: () => {
+      // The read gets a slot, loses it to a user page, and gets the old page's slot, all before it is told.
+      limiter.set({ online: true });
+      open("user", S.minutes, "user");
+      old.become("held");
+    },
+    stop() {},
+    refused() {},
+  });
+  assert.equal(take(), "+user, stop old, +read");
+});
+
+test("a background page doesn't start when an owner just paused its site or went offline", async () => {
+  for (const offline of [false, true]) {
+    const { open, take, limiter, time } = await setup();
+    limiter.set({ online: false });
+    limiter.acquire(S.blinkit, "read", {
+      start: (page) => {
+        if (offline) limiter.set({ online: false });
+        else limiter.pause("zepto");
+        // With a slot free for the user's page, nothing else pushes the read out.
+        page.release();
+        open("user", S.zepto, "user");
+      },
+      stop() {},
+      refused() {},
+    });
+    open("read", S.zepto);
+    open("cart", S.bigbasket, "locked");
+    limiter.set({ online: true });
+    time.advance(0);
+    // The cart job was told first. After that only the user's page may start.
+    assert.equal(
+      take(),
+      offline ? "+cart, +user" : "+cart, +user, refused read",
+    );
+    limiter.set({ online: true });
+    assert.equal(take(), offline ? "+read" : "");
+  }
+});
+
+test("asking again and again for a paused site can't freeze the app, and ends with the pause", async () => {
+  for (const wait of [false, true]) {
+    const { limiter, time, open, take } = await setup();
+    for (const [step, most] of [
+      [0, 6],
+      [1, 11],
+      [2, 40],
+    ] as const) {
+      const until = limiter.pause("zepto");
+      let refused = 0;
+      let started: number | undefined;
+      const ask = () =>
+        void limiter.acquire(S.zepto, "read", {
+          start: (page) => {
+            started = time.now();
+            page.release();
+          },
+          stop() {},
+          refused: () => {
+            refused++;
+            assert.ok(refused <= most, `${refused} refusals in step ${step}`);
+            if (wait) void Promise.resolve().then(ask);
+            else ask();
+          },
+        });
+      ask();
+      await flush();
+      assert.equal(refused, 0);
+      time.advance(0);
+      await flush();
+      // The first answer comes at once. A loop that goes on into the next pause keeps its longer wait.
+      if (step === 0) assert.equal(refused, 1);
+      while (started === undefined && time.now() < until) {
+        time.advance(500);
+        await flush();
+      }
+      assert.equal(started, until);
+      assert.ok(refused > 3, `${refused} refusals in step ${step}`);
+    }
+    // Someone who waits a little hears at once each time.
+    limiter.pause("zepto");
+    for (let round = 0; round < 5; round++) {
+      time.advance(60_000);
+      open("patient", S.zepto);
+      time.advance(0);
+      assert.equal(take(), "refused patient");
+    }
+    // A good read helps whoever still waits for an answer.
+    open("late", S.zepto);
+    limiter.good("zepto");
+    assert.equal(take(), "+late");
+  }
+});
+
 test("a held ride that ends the search as it starts leaves three pages", async () => {
   const { open, take, limiter } = await setup();
   for (const source of [S.blinkit, S.zepto, S.bigbasket])
