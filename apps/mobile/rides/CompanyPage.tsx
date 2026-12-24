@@ -118,7 +118,7 @@ export function CompanyPage({
     opened.has(id) ? "maybe" : "none",
   );
   const taken = useRef<ReturnType<typeof loads.take>>(undefined);
-  /** When the cover last came back over the open page, or Back closed the question. */
+  /** When the open page, the question or the lifting was last covered, by whatever. */
   const stepped = useRef(0);
   /** When "Did you book" came up, or "No" was last tapped too soon. */
   const asked = useRef(0);
@@ -174,11 +174,11 @@ export function CompanyPage({
     );
   }, [state.step, id, moved]);
   useLayoutEffect(() => {
-    if (!open) return;
+    if (state.step === "covered") return;
     return () => {
       stepped.current = Date.now();
     };
-  }, [open]);
+  }, [state.step]);
   // An iPhone leaves the keys with the page's own field, also when the page is covered or behind
   // another tab. A field of ours takes them and lets go, so nothing of ours runs on the page.
   useEffect(() => {
@@ -233,10 +233,8 @@ export function CompanyPage({
    * the second half of a double one.
    */
   function back() {
-    if (state.step !== "covered") {
-      stepped.current = Date.now();
-      keep();
-    } else if (Date.now() - stepped.current >= ARM_MS) leave();
+    if (state.step !== "covered") keep();
+    else if (Date.now() - stepped.current >= ARM_MS) leave();
   }
   const latest = useRef(back);
   useLayoutEffect(() => {
@@ -414,6 +412,12 @@ export function CompanyPage({
                     <Text style={s.body}>{words[load]}</Text>
                     {again && load !== "yes" && load !== "asking" && (
                       <Text style={s.warn}>{running}</Text>
+                    )}
+                    {again && load === "yes" && !asks && ride !== "said" && (
+                      <Text style={s.warn}>
+                        If you booked, your ride may still be running. Check in{" "}
+                        {name} before you book again.
+                      </Text>
                     )}
                     {!allowed && (
                       <Text style={s.detail}>

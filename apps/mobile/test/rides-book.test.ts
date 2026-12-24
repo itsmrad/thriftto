@@ -36,6 +36,8 @@ const WARNING = /This can call a real driver\./;
 const ONE_TAP = /One tap on Book now requests a real ride\./;
 const RUNNING =
   /Your ride may still be running\. Check in Alder before you book again\./;
+const IF_BOOKED =
+  /^If you booked, your ride may still be running\. Check in Alder before you book again\.$/m;
 
 async function bundle(dev: boolean) {
   const result = await build({
@@ -800,6 +802,93 @@ test("the page moves on after Book: the person is still asked, and no tap storm 
     assert.doesNotMatch(app.words(), /Did you book/, way);
     t.mock.timers.reset();
   }
+});
+
+test("a page opened again at its first address keeps what is known about a ride", async (t) => {
+  const app = await phone(t);
+  await app.signIn();
+  await app.lift();
+  await app.tap();
+  await app.reopen();
+  await app.lift();
+  await app.told("onNavigationStateChange", RIDE);
+  await app.covered();
+  assert.match(app.words(), /Did you book on Alder\?/);
+  t.mock.timers.reset();
+  const said = await phone(t);
+  await said.lift();
+  await said.press(/^Cover the page again/);
+  await said.covered();
+  await said.press(/^Yes, I booked/);
+  await said.lift();
+  await said.press(/^Cover the page again/);
+  assert.match(said.words(), /thriftto can't see your ride\. Follow it/);
+  assert.doesNotMatch(said.words(), /Did you book/);
+});
+
+test("where the covered page doesn't ask about a possible ride, it says one may be running", async (t) => {
+  const once = (app: Phone, line: RegExp, at: string) => {
+    assert.match(app.words(), line, at);
+    const lines = app
+      .words()
+      .match(/Did you book|ride may still be running|can't see your ride/g);
+    assert.equal(lines?.length, 1, at);
+  };
+  for (const url of [`${ORIGIN}/%zz`, REAL]) {
+    const app = await phone(t);
+    await app.told("onNavigationStateChange", { url });
+    assert.doesNotMatch(app.words(), IF_BOOKED, "never open");
+    await app.told("onNavigationStateChange", { url: FARES });
+    await app.signIn();
+    once(app, IF_BOOKED, "only the first address was open");
+    await app.lift();
+    await app.tap();
+    await app.told("onNavigationStateChange", { url });
+    await app.covered();
+    once(app, IF_BOOKED, "booked, then an unknown address");
+    await app.told("onNavigationStateChange", RIDE);
+    once(app, /Did you book on Alder\?/, "known again");
+    await app.ask();
+    once(app, RUNNING, "the question");
+    await app.press(/^Keep the page covered/);
+    await app.wait(ARM_MS);
+    await app.press(/^No, I didn't/);
+    for (const next of [url, HOME]) {
+      await app.told("onNavigationStateChange", { url: next });
+      assert.doesNotMatch(app.words(), /may still be running/, "after No");
+    }
+    await app.lift();
+    await app.told("onError");
+    await app.covered();
+    once(app, RUNNING, "failed");
+    t.mock.timers.reset();
+    const said = await phone(t);
+    await said.lift();
+    await said.press(/^Cover the page again/);
+    await said.covered();
+    await said.press(/^Yes, I booked/);
+    await said.told("onNavigationStateChange", { url });
+    once(said, /can't see your ride/, "the person said so");
+    t.mock.timers.reset();
+  }
+});
+
+test("the page's own move closes the question or the lifting: a Back just after doesn't close the page", async (t) => {
+  for (const [way, back] of BACKS)
+    for (const moment of ["asking", "lifting"]) {
+      const app = await phone(t);
+      await app.signIn();
+      await app.ask();
+      if (moment === "lifting") await app.press(/^Yes, let my taps/);
+      await app.told("onNavigationStateChange", RIDE);
+      await app.wait(ARM_MS - 1);
+      await back(app);
+      assert.equal(app.left(), 0, `${way}, ${moment}`);
+      await app.wait(1);
+      await back(app);
+      assert.equal(app.left(), 1, `${way}, ${moment}`);
+      t.mock.timers.reset();
+    }
 });
 
 test("a cover that comes by itself just before Back: that Back doesn't close the page", async (t) => {
