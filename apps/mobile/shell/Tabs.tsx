@@ -35,6 +35,8 @@ const Tab = createBottomTabNavigator();
 const theme = {
   ...DefaultTheme,
   dark: scheme === "dark",
+  // The bar's labels take this one: the app's own typeface, not a medium cut of it.
+  fonts: { ...DefaultTheme.fonts, medium: DefaultTheme.fonts.regular },
   colors: {
     primary: c.ivory,
     background: c.ink,
