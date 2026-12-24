@@ -633,6 +633,40 @@ test("a look that can't be marked loads no page", async () => {
   assert.equal(h.loads.count, 0);
 });
 
+test("unwatched and watched again, a product keeps its 6 hours", async () => {
+  // After a refusal and after a good look.
+  for (const answer of [{ state: "blocked" } as const, undefined]) {
+    const h = await due();
+    const read = async () => {
+      await h.read();
+      return answer ?? found(offer(h.clock.now));
+    };
+    await h.tracker.checkWatched(read);
+    const mark = (await h.one()).check;
+    for (const wait of [1, CHECK_EVERY_MS - 2]) {
+      h.clock.now += wait;
+      await h.tracker.unwatch(key());
+      await h.tracker.watch(offer(h.clock.now));
+      await h.tracker.checkWatched(read);
+    }
+    assert.equal(h.loads.count, 1);
+    assert.deepEqual((await h.one()).check, mark);
+    h.clock.now += 1;
+    await h.tracker.checkWatched(read);
+    assert.equal(h.loads.count, 2);
+  }
+});
+
+test("a product unwatched during a round is not loaded", async () => {
+  const h = await three();
+  await h.tracker.checkWatched(async (k) => {
+    h.asked.push(k.storeProductId);
+    await h.tracker.unwatch(key("B"));
+    return h.good(k.storeProductId);
+  });
+  assert.deepEqual(h.asked, ["C", "A"]);
+});
+
 test("an app closed during a read does not load it again", async () => {
   const h = await due();
   await new Promise<void>((loading) => {

@@ -268,10 +268,12 @@ export function priceHistory(storage: Storage, now: () => number = Date.now) {
       // Marked before the read: with no mark saved, no page is read.
       let old: Item["check"];
       const before = await edit(key, (it) => {
+        // Unwatched since the round began.
+        if (!it.watched) return;
         old = it.check;
         it.check = { at: now(), ok: false };
       });
-      if (!before) continue;
+      if (!before?.watched) continue;
       // A read that breaks may have loaded the page: only a reader that says
       // "offline" itself gets the old mark back.
       const read = await readProduct(key).catch(
@@ -347,8 +349,8 @@ export function priceHistory(storage: Storage, now: () => number = Date.now) {
     },
     unwatch: async (key: ListingKey) =>
       (await edit(key, (item) => {
+        // The mark of the last look stays: watched again, its 6 hours go on.
         delete item.watched;
-        delete item.check;
         for (const line of Object.values(item.lines)) {
           delete line.fall;
           delete line.base;
