@@ -142,6 +142,10 @@ const milk = {
   priceInr: "29",
   available: true,
 };
+/** The store list's own line about all stores. */
+const headline = (ui) => /Location set on [^|]*(?= \|)/.exec(ui.text())?.[0];
+const SET = "Location set on 1 of 1 connected stores";
+const NOT_SET = "Location set on 0 of 1 stores. Not set: Zepto";
 const asked = (ui) => {
   assert.equal(webOf(ui, "zepto"), undefined, "Zepto's page is closed");
   assert.match(ui.text(), /Is this your area\?/);
@@ -157,9 +161,13 @@ test("Done, the question, yes, prices, a restart under a sheet: Zepto stays conn
     href: `${START}?from=address`,
   });
   asked(ui);
+  assert.equal(headline(ui), NOT_SET);
   await ui.press(yes);
   await ui.tick(0);
   ui.label(/^Zepto, Connected.*You confirmed this area$/);
+  // Set by the user, and still not said to be proven by the store.
+  assert.equal(headline(ui), SET);
+  assert.doesNotMatch(ui.text(), /Location synced/);
   await ui.press("Close store list");
   await ui.search();
   assert.equal(ui.webs().filter(isSearch).length, 1);
@@ -203,6 +211,7 @@ test("Done, the question, yes, prices, a restart under a sheet: Zepto stays conn
       /₹29, on Zepto, Location not confirmed/.test(again.labels().join("\n")),
       extra === null,
     );
+    assert.equal(headline(again), extra === null ? NOT_SET : SET);
     await again.quit();
   }
 });
@@ -425,6 +434,7 @@ test("a yes ends when a later look reads another place", async (t) => {
   await tapDone(ui, storePage("zepto", { shown: { place: "Other Heights" } }));
   await ui.tick(0);
   assert.match(ui.text(), /Is this your area\?/);
+  assert.equal(headline(ui), NOT_SET);
   assert.ok(!ui.labels().some((label) => /^Zepto, Connected/.test(label)));
 });
 
