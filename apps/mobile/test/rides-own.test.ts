@@ -867,6 +867,7 @@ test("a payment app opens after one question, and the page stays as it is", asyn
   await app.go(link);
   assert.equal(app.handed.length, 2);
   assert.equal(app.questions.length, 4);
+  assert.doesNotMatch(app.words(), /wanted to open/, "said once it is open");
   await app.press(/^Go on on Uber's page/);
   await app.confirm();
   assert.match(app.words(), /wanted to open another app while it was covered/);
