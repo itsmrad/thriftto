@@ -2529,6 +2529,69 @@ export function StorePage({
         : foreign
           ? { text: `For your ${name} order` }
           : hint;
+  const signInOffer = askedAt ? (
+    <Button
+      accessibilityLabel="Sign in to Flipkart for Minutes prices"
+      style={s.stripButton}
+      onPress={() =>
+        openPage?.({
+          provider: page.provider,
+          uri: askedAt,
+          mode: "connect",
+        })
+      }
+    >
+      <Text numberOfLines={1} maxFontSizeMultiplier={1.2} style={s.action}>
+        Sign in to Flipkart
+      </Text>
+    </Button>
+  ) : guest &&
+    // Amazon Now's script can't press anything on the addresses its place is set at.
+    page.provider !== "amazon-now" &&
+    !knownSignedIn &&
+    session !== "signed-in" &&
+    (page.provider === "flipkart-minutes"
+      ? !settled.current && !jobs.length
+      : !accountShown) ? (
+    <Button
+      disabled={!loaded || !!jobs.length || syncing}
+      accessibilityLabel={
+        page.provider === "flipkart-minutes"
+          ? "Sign in to Flipkart for your saved addresses, optional"
+          : `Sign in on ${name} for saved addresses and faster checkout`
+      }
+      style={s.stripButton}
+      onPress={() => {
+        // Minutes' page has no sign-in button of its own; "Done" there leads back.
+        if (page.provider === "flipkart-minutes")
+          return openPage?.({
+            provider: page.provider,
+            uri: MINUTES_SIGN_IN,
+            mode: "connect",
+            optional: true,
+          });
+        setNotice({
+          text: `Sign in on ${name}’s page, then set your delivery location. If nothing opens, tap its account icon.`,
+          short: "Sign in, then set your address",
+        });
+        storefront.current?.injectJavaScript(
+          openSignIn(page.provider, coverScript),
+        );
+      }}
+    >
+      <Text
+        numberOfLines={1}
+        adjustsFontSizeToFit
+        minimumFontScale={0.8}
+        maxFontSizeMultiplier={1.2}
+        style={s.action}
+      >
+        {page.provider === "flipkart-minutes"
+          ? "Sign in for saved addresses"
+          : "Sign in for saved addresses and faster checkout"}
+      </Text>
+    </Button>
+  ) : null;
   const strip =
     busy || (reconcile && !foreign && !notice.unsure) ? null : foreign ||
       notice.unsure ? (
@@ -2579,70 +2642,12 @@ export function StorePage({
             </Text>
           </Button>
         )}
+        {/* A store may name no area only because nobody is signed in there. */}
+        {notice.text === unseen.text && signInOffer}
       </View>
-    ) : askedAt ? (
-      <Button
-        accessibilityLabel="Sign in to Flipkart for Minutes prices"
-        style={s.stripButton}
-        onPress={() =>
-          openPage?.({
-            provider: page.provider,
-            uri: askedAt,
-            mode: "connect",
-          })
-        }
-      >
-        <Text numberOfLines={1} maxFontSizeMultiplier={1.2} style={s.action}>
-          Sign in to Flipkart
-        </Text>
-      </Button>
-    ) : guest &&
-      // Amazon Now's script can't press anything on the addresses its place is set at.
-      page.provider !== "amazon-now" &&
-      !knownSignedIn &&
-      session !== "signed-in" &&
-      (page.provider === "flipkart-minutes"
-        ? !settled.current && !jobs.length
-        : !accountShown) ? (
-      <Button
-        disabled={!loaded || !!jobs.length || syncing}
-        accessibilityLabel={
-          page.provider === "flipkart-minutes"
-            ? "Sign in to Flipkart for your saved addresses, optional"
-            : `Sign in on ${name} for saved addresses and faster checkout`
-        }
-        style={s.stripButton}
-        onPress={() => {
-          // Minutes' page has no sign-in button of its own; "Done" there leads back.
-          if (page.provider === "flipkart-minutes")
-            return openPage?.({
-              provider: page.provider,
-              uri: MINUTES_SIGN_IN,
-              mode: "connect",
-              optional: true,
-            });
-          setNotice({
-            text: `Sign in on ${name}’s page, then set your delivery location. If nothing opens, tap its account icon.`,
-            short: "Sign in, then set your address",
-          });
-          storefront.current?.injectJavaScript(
-            openSignIn(page.provider, coverScript),
-          );
-        }}
-      >
-        <Text
-          numberOfLines={1}
-          adjustsFontSizeToFit
-          minimumFontScale={0.8}
-          maxFontSizeMultiplier={1.2}
-          style={s.action}
-        >
-          {page.provider === "flipkart-minutes"
-            ? "Sign in for saved addresses"
-            : "Sign in for saved addresses and faster checkout"}
-        </Text>
-      </Button>
-    ) : null;
+    ) : (
+      signInOffer
+    );
   if (background && busy) return null;
   if (background && located !== undefined) return verificationPages;
   if (background && locating) return null;

@@ -1094,3 +1094,32 @@ for (const provider of HANDS)
     if (has(ui, "Close store list")) await ui.press("Close store list");
     assert.equal(ui.hasPriceTile(), true, "JioMart's price is still there");
   });
+
+for (const provider of ["zepto", "blinkit", "jiomart", "bigbasket"])
+  test(`${provider}: where the area can't be read, thriftto still offers the store's sign-in`, async (t) => {
+    const made = page(provider, null);
+    const ui = await launch(t, false, ["instamart"], undefined, { area });
+    await openStores(ui);
+    await ui.press(new RegExp(`^${nameOf(provider)}, Set location`));
+    await answer(ui, provider, made);
+    for (let i = 0; i < 2; i++) await done(ui, provider, made);
+    assert.ok(ui.text().includes(`We can’t read ${nameOf(provider)}’s area`));
+    const offer = `Sign in on ${nameOf(provider)} for saved addresses and faster checkout`;
+    assert.ok(!ui.label(offer).disabled);
+    await ui.press(offer);
+    assert.match(ui.text(), /Sign in on .*’s page, then set your delivery/);
+  });
+
+test("flipkart-minutes: where the area can't be read, the store list offers the sign-in and the way back", async (t) => {
+  const provider = "flipkart-minutes";
+  const made = page(provider, null);
+  const ui = await launch(t, false, ["instamart"], undefined, { area });
+  await openStores(ui);
+  await ui.press(/^Flipkart Minutes, Set location/);
+  await answer(ui, provider, made);
+  await done(ui, provider, made);
+  assert.match(ui.text(), /We can’t read Flipkart Minutes’s place/);
+  assert.ok(has(ui, "Open Flipkart Minutes to check its place"));
+  await ui.press("Check sign-in on Flipkart Minutes");
+  assert.ok(webOf(ui, provider), "Flipkart's own page is open");
+});
