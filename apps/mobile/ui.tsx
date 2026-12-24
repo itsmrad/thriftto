@@ -71,26 +71,43 @@ void SystemUI.setBackgroundColorAsync(palette.ink).catch(() => undefined);
 
 export const serif = ios ? "Georgia" : "serif";
 
-export function confirmExternal(url: string) {
+export function confirmExternal(
+  url: string,
+  /** The payment app this link opens, as `checkoutDecision` says. */
+  app?: string,
+  /** Called once the question is gone: whether the user chose to open it. */
+  answered?: (opens: boolean) => void,
+) {
   const target = URL.parse(url);
   if (
     !target ||
-    !["https:", "http:", "tel:", "mailto:"].includes(target.protocol)
+    (!app && !["https:", "http:", "tel:", "mailto:"].includes(target.protocol))
   )
     return;
   Alert.alert(
     "Leave thriftto?",
-    `Open ${target.hostname || target.protocol} in another app?`,
+    app
+      ? `Open ${app} to pay?`
+      : `Open ${target.hostname || target.protocol} in another app?`,
     [
-      { text: "Cancel", style: "cancel" },
+      { text: "Cancel", style: "cancel", onPress: () => answered?.(false) },
       {
         text: "Open",
-        onPress: () =>
+        onPress: () => {
+          answered?.(true);
           void Linking.openURL(url).catch(() =>
-            Alert.alert("Couldn’t open the link."),
-          ),
+            app
+              ? Alert.alert(
+                  `Couldn’t open ${app}`,
+                  "It may not be on this phone. The payment page is still open, so you can pay another way.",
+                )
+              : Alert.alert("Couldn’t open the link."),
+          );
+        },
       },
     ],
+    // Android takes it away without an answer when another alert comes.
+    { onDismiss: () => answered?.(false) },
   );
 }
 
@@ -284,6 +301,9 @@ const paths = {
     "M3 9.5 4.5 4h15L21 9.5M3 9.5a3 3 0 0 0 6 0 3 3 0 0 0 6 0 3 3 0 0 0 6 0M5 12v8h14v-8M10 20v-5h4v5",
   repeat:
     "M3 12a9 9 0 0 1 15.5-6.3L21 8M21 3v5h-5M21 12a9 9 0 0 1-15.5 6.3L3 16M3 21v-5h5",
+  basket: "M3 10h18l-2 10H5L3 10ZM8 10l3-6M16 10l-3-6",
+  tag: "M4 4h7.5L21 13.5 13.5 21 4 11.5V4ZM8 8h.01",
+  car: "M5 17H2v-4.5l3-1L8 6h7l4 5.5 3 1V17h-3M9 17h6M5 11.5h14M9 17a2 2 0 1 1-4 0 2 2 0 0 1 4 0ZM19 17a2 2 0 1 1-4 0 2 2 0 0 1 4 0Z",
 };
 
 export function Icon({

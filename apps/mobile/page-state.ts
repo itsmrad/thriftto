@@ -1,4 +1,4 @@
-import { interruption } from "./address-search";
+import { interruption, wording } from "./address-search";
 import { covers, dialogs, measurable, shown, visible } from "./cover";
 import { capturePath } from "./paths";
 import { stopWords } from "./stop-words";
@@ -64,6 +64,18 @@ function jiomartAsks() {
       box.left < innerWidth
     );
   });
+}
+
+/** What lies over JioMart's page and speaks of a place, in our own words, for the development log. Only its own question is sure to wait for the user. */
+export function jiomartWindow() {
+  if (jiomartAsks()) return "question";
+  const text = shown(dialogs).map(wording).join(" ");
+  if (/\b(?:get|open|download|install|use)\b[^.!?]{0,20}\bapp\b/i.test(text))
+    return "advert";
+  return addressPrompt.test(text) ||
+    /\b(?:use|enable|allow|share)\b[^.!?]{0,20}\blocation\b/i.test(text)
+    ? "place"
+    : "other";
 }
 
 /** `ended`: this is the last look. */

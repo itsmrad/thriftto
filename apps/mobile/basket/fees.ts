@@ -38,6 +38,8 @@ export type StoreFees = {
   smallCartPaise: number | null;
   smallBelowPaise: number | null;
   smallDeliveryPaise?: number;
+  /** A minimum the store was seen to name, with its own date and source. A read bill goes before it. */
+  minimum?: Minimum & { asOf: string; source: string };
   bill?: CartBill | undefined;
 };
 
@@ -80,7 +82,16 @@ export const FEE_CONFIG = {
     },
     "amazon-now": estimate("amazon-now", 3000, 14900, 0, 0),
     "flipkart-minutes": estimate("flipkart-minutes", 3000, 9900, 0, 0),
-    jiomart: estimate("jiomart-quick", 3000, 19900, 0, 0),
+    jiomart: {
+      ...estimate("jiomart-quick", 3000, 19900, 0, 0),
+      // Seen in JioMart's own cart. Whether it refuses a smaller order is not known.
+      minimum: {
+        state: "unclear",
+        paise: 19900,
+        asOf: "2026-12-24",
+        source: "https://www.jiomart.com/cart",
+      },
+    },
   } satisfies Record<Provider, StoreFees>,
 };
 
@@ -191,11 +202,8 @@ export const freeAt = (rule: StoreFees, subtotal: number) =>
 export const belowMinimum = (rule: StoreFees, subtotal: number) =>
   rule.bill?.minimum.state === "known" && subtotal < rule.bill.minimum.paise;
 
-export function minimumNote(
-  name: string,
-  minimum: Minimum | undefined,
-  subtotal: number,
-) {
+export function minimumNote(name: string, rule: StoreFees, subtotal: number) {
+  const minimum = rule.bill?.minimum ?? rule.minimum;
   if (!minimum || minimum.state === "unknown" || subtotal >= minimum.paise)
     return;
   return minimum.state === "known"
