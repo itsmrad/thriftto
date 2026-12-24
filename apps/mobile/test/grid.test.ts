@@ -414,7 +414,7 @@ test("auto-adjust promises nothing when the cheapest store is unsure or its fees
       close: () => {},
       add: () => {},
     });
-    label("Auto-adjust, from ₹20");
+    label(/^Auto-adjust, from ₹20(, Location not confirmed)?$/);
     assert.ok(!texts().some((text) => /Recommended|Cheapest/.test(text)));
     act(() => renderer.unmount());
   }
@@ -878,7 +878,7 @@ test("sorting by price puts unconfirmed products after confirmed ones, each by p
   }
 });
 
-test("tiles and sheets label an unconfirmed price, give it no badge and say it once if no store is confirmed", () => {
+test("tiles and sheets say at every unconfirmed price that it is one, also if no store is confirmed, and give it no badge", () => {
   const note = "Location not confirmed";
   const count = (texts: string[]) =>
     texts.filter((text) => text.includes(note)).length;
@@ -912,7 +912,10 @@ test("tiles and sheets label an unconfirmed price, give it no badge and say it o
   assert.ok(tile.texts.includes("₹20"));
   assert.equal(count(tile.texts), 1);
   assert.match(tile.labels[0] ?? "", /₹20, on Blinkit, Location not confirmed/);
-  assert.equal(count(show("ProductTile", only, connected).texts), 0);
+  // The line above the results scrolls away, so a tile says it itself.
+  const alone = show("ProductTile", only, connected).texts;
+  assert.equal(count(alone), 1);
+  assert.ok(!alone.some((text) => /Lowest/.test(text)));
 
   const mixed = show("AddSheet", both, ["blinkit"]);
   assert.ok(mixed.texts.includes("From ₹25"));
@@ -923,7 +926,7 @@ test("tiles and sheets label an unconfirmed price, give it no badge and say it o
   );
   const none = show("AddSheet", both, connected);
   assert.ok(none.texts.includes("From ₹20"));
-  assert.equal(count(none.texts), 1);
+  assert.equal(count(none.texts), 4, "the price on top, auto, both stores");
   assert.ok(!none.texts.includes("Lowest"));
   assert.ok(!none.texts.includes("Recommended"));
 
@@ -941,7 +944,13 @@ test("tiles and sheets label an unconfirmed price, give it no badge and say it o
   assert.equal(count(sheet.texts), 2, "one store row, one pack");
   assert.ok(sheet.labels.includes(`1 l, ₹35, ${note}`));
   const bare = show("ProductSheet", both, connected);
-  assert.equal(count(bare.texts), 1);
+  assert.equal(count(bare.texts), 3, "the price on top, both stores");
+  const packs = show(
+    "ProductSheet",
+    [...both, quote("blinkit", "35", { pack: "1 l" })],
+    connected,
+  );
+  assert.equal(count(packs.texts), 5, "also both packs");
   assert.ok(!bare.texts.some((text) => /Lowest|Save/.test(text)));
   const confirmed = show("ProductSheet", both, []);
   assert.ok(confirmed.texts.includes("Save ₹5 vs the most expensive store"));

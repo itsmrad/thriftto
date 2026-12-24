@@ -1873,7 +1873,10 @@ test("Android location replies carry only the origin and still need the live pag
   const uri = "https://www.swiggy.com/instamart";
   const origin = "https://www.swiggy.com";
   function open(ios: boolean) {
-    const startSearch = test.mock.fn((_options: unknown) => ({ cancel() {} }));
+    const startSearch = test.mock.fn((_options: unknown) => ({
+      cancel() {},
+      end() {},
+    }));
     let jobs = 0;
     let token = "";
     const { renderer, find } = renderScreen(
@@ -1984,7 +1987,10 @@ function androidTab(
   const toApp: (() => void)[] = [];
   const toPage: (() => void)[] = [];
   const report = test.mock.fn();
-  const startSearch = test.mock.fn((_options: unknown) => ({ cancel() {} }));
+  const startSearch = test.mock.fn((_options: unknown) => ({
+    cancel() {},
+    end() {},
+  }));
   const script =
     "globalThis.scripts=(globalThis.scripts??0)+1;globalThis.reply=data=>window.ReactNativeWebView.postMessage(data);";
   const { renderer, find } = renderScreen(
@@ -2410,7 +2416,10 @@ test("an Android Minutes sign-in gate is recognised from the opened page, not th
 test("Android mock pages answer as the store they stand in for", () => {
   const mock = "http://127.0.0.1:9089";
   for (const ios of [false, true]) {
-    const startSearch = test.mock.fn((_options: unknown) => ({ cancel() {} }));
+    const startSearch = test.mock.fn((_options: unknown) => ({
+      cancel() {},
+      end() {},
+    }));
     const { renderer, find } = renderScreen(
       "Stores",
       {
@@ -2643,7 +2652,7 @@ test("an unshown PIN keeps priced results, marked as unconfirmed", () => {
           ...require("../search.ts"),
           startSearch: (options: typeof search) => {
             search = options;
-            return { cancel() {} };
+            return { cancel() {}, end() {} };
           },
         },
         "./capture.bundle": require("../capture.bundle.ts"),
@@ -2720,7 +2729,7 @@ function zeptoPage(props: Record<string, unknown> = {}, dev = false) {
         ...require("../search.ts"),
         startSearch: (options: (typeof searches)[0]) => {
           searches.push(options);
-          return { cancel() {} };
+          return { cancel() {}, end() {} };
         },
       },
       "./ui": {
@@ -3298,7 +3307,7 @@ test("a place the user set on Minutes' open page is read once, then prices are a
         ...require("../search.ts"),
         startSearch: (options: (typeof searches)[0]) => {
           searches.push(options);
-          return { cancel() {} };
+          return { cancel() {}, end() {} };
         },
       },
       "./capture.bundle": require("../capture.bundle.ts"),
@@ -3355,7 +3364,7 @@ function doneAfterMove(provider: Provider, moved: string, loads = false) {
         ...require("../search.ts"),
         startSearch: (options: Parameters<typeof startSearch>[0]) => {
           search = options;
-          return { cancel() {} };
+          return { cancel() {}, end() {} };
         },
       },
       "./capture.bundle": require("../capture.bundle.ts"),
@@ -3676,7 +3685,7 @@ for (const provider of PROVIDERS)
             ...require("../search.ts"),
             startSearch: (options: Parameters<typeof startSearch>[0]) => {
               search = options;
-              return { cancel() {} };
+              return { cancel() {}, end() {} };
             },
           },
           "./capture.bundle": require("../capture.bundle.ts"),
@@ -3850,7 +3859,7 @@ function android(storesState: Record<string, unknown> = {}) {
         ...require("../search.ts"),
         startSearch: (options: typeof search) => {
           search = options;
-          return { cancel };
+          return { cancel, end() {} };
         },
       },
       "./Cart.tsx": {
@@ -3947,7 +3956,7 @@ test("a shown card keeps its place while stores still answer; a new search or so
         ...require("../search.ts"),
         startSearch: (options: typeof search) => {
           search = options;
-          return { cancel() {} };
+          return { cancel() {}, end() {} };
         },
       },
       "./Cart.tsx": {
@@ -6964,7 +6973,7 @@ function milkAt(
         ...real,
         startSearch: (options: typeof search) => {
           search = options;
-          return { cancel() {} };
+          return { cancel() {}, end() {} };
         },
       },
     },
@@ -7365,7 +7374,7 @@ test("Done verifies only the selected store, rejects unpriced pages and offers a
           ...require("../search.ts"),
           startSearch: (options: Parameters<typeof startSearch>[0]) => {
             attempts.push(options);
-            return { cancel };
+            return { cancel, end() {} };
           },
         },
       },
@@ -7481,7 +7490,7 @@ test("address setup is visible and script-free, then verifies just that store be
         ...require("../search.ts"),
         startSearch: (options: typeof search) => {
           search = options;
-          return { cancel() {} };
+          return { cancel() {}, end() {} };
         },
       },
     });
@@ -7622,7 +7631,7 @@ test("a store report cannot start another cart line or mark an item as added", a
               priceInr: first.priceInr,
             },
           ]);
-          return { cancel() {} };
+          return { cancel() {}, end() {} };
         },
       },
     },
@@ -7681,7 +7690,7 @@ test("two of a product at Amazon Now: the app says it can't add them, opens no p
             asked.push(next.cart.map((item) => item.key).join());
             return next.cart.includes(two)
               ? cart.startCheckout(next)
-              : { cancel() {} };
+              : { cancel() {}, end() {} };
           },
         },
       },
@@ -7924,7 +7933,7 @@ test("test links are inert in release; development runs one search, selection an
         ...require("../search.ts"),
         startSearch: (options: Parameters<typeof startSearch>[0]) => {
           searches.push(options);
-          return { cancel() {} };
+          return { cancel() {}, end() {} };
         },
       },
     },
@@ -8240,7 +8249,7 @@ test("a timeout, a load error or a sign-in reports the failure without disconnec
         ...require("../search.ts"),
         startSearch: (options: typeof search) => {
           search = options;
-          return { cancel() {} };
+          return { cancel() {}, end() {} };
         },
       },
     },
@@ -8342,7 +8351,7 @@ test("refresh refuses an otherwise identical price from another branch or varian
           ...basket,
           startRecheck: ({ done }: { done: typeof refreshed }) => {
             refreshed = done;
-            return { cancel() {} };
+            return { cancel() {}, end() {} };
           },
         },
       },
@@ -8384,7 +8393,7 @@ test("stopping refresh keeps completed quotes, shows the remaining count and res
         ...basket,
         startRecheck: (options: typeof run) => {
           run = options;
-          return { cancel() {} };
+          return { cancel() {}, end() {} };
         },
       },
     },
@@ -8443,7 +8452,7 @@ test("a refresh keeps nothing of a store that showed another place, and goes on 
         ...basket,
         startRecheck: (options: typeof run) => {
           run = options;
-          return { cancel() {} };
+          return { cancel() {}, end() {} };
         },
       },
     },
@@ -8501,6 +8510,7 @@ test("the cart suggests one store by item prices, moves everything there and pin
           label,
           variant: label,
           priceInr: String(row[j]),
+          observedAt: new Date().toISOString(),
         };
       },
     ),
@@ -9267,10 +9277,14 @@ test("an Instamart refusal is named on the attention line while prices show", ()
   act(() => renderer.unmount());
 });
 
-test("a cart total says when it includes a price from an unconfirmed store", () => {
-  const notes = (unconfirmed: string[], waking: string[] = []) => {
+test("a cart says which prices and totals an unconfirmed store has no part in", () => {
+  const notes = (
+    unconfirmed: string[],
+    waking: string[] = [],
+    held: readonly cart.CartItem[] = lines,
+  ) => {
     const { renderer } = renderScreen("Cart", {
-      cart: lines,
+      cart: held,
       offers: [],
       connected: stores,
       unconfirmed,
@@ -9283,14 +9297,25 @@ test("a cart total says when it includes a price from an unconfirmed store", () 
     act(() => renderer.unmount());
     return new Set(found);
   };
-  assert.deepEqual(
-    notes(["blinkit"]),
-    new Set(["Location not confirmed on Blinkit. This total may change."]),
-  );
+  assert.ok(notes(["blinkit"]).has("Location not confirmed on Blinkit."));
+  assert.equal(notes(["blinkit"]).size, 3);
   assert.equal(notes(["zepto"]).size, 0);
   assert.equal(notes([]).size, 0);
   // Not read yet since the app was opened.
   assert.equal(notes(["blinkit"], ["blinkit"]).size, 0);
+  // Said at each price, outdated or not.
+  const old = lines.map((line) => ({
+    ...line,
+    observedAt: "2020-01-01T00:00:00.000Z",
+  }));
+  assert.ok(
+    [...notes(["blinkit"], [], old)].every((text) =>
+      /^((500 ml|1 l) · ₹?\d+ · Location not confirmed|Location not confirmed on Blinkit\.)$/.test(
+        text,
+      ),
+    ),
+  );
+  assert.equal(notes(["blinkit"], [], old).size, 3);
 });
 
 test("with no confirmed store the results say so once, and each store offers a check", () => {
@@ -9425,7 +9450,7 @@ test("prices read before a store's area was confirmed are dropped once it is che
         ...require("../search.ts"),
         startSearch: (options: typeof search) => {
           search = options;
-          return { cancel() {} };
+          return { cancel() {}, end() {} };
         },
       },
     },
@@ -9505,7 +9530,7 @@ function storeApp(online: readonly string[], unconfirmed: string[]) {
         ...require("../search.ts"),
         startSearch: (options: Parameters<typeof startSearch>[0]) => {
           searches.push(options);
-          return { cancel() {} };
+          return { cancel() {}, end() {} };
         },
       },
     },
@@ -9579,7 +9604,8 @@ test("checking a store searches again with that store, so the lowest price is ri
         if (failed) app.fail();
         app.done(missing);
         assert.equal(app.searches.length, 2);
-        assert.deepEqual(app.asked(), online);
+        // The other store's answer stays, so it isn't loaded again.
+        assert.deepEqual(app.asked(), ["blinkit"]);
         app.answer();
         assert.deepEqual(app.low(), [missing ? others[0] : "blinkit"]);
         act(() => app.renderer.unmount());
@@ -9598,7 +9624,8 @@ test("a confirmed store that didn't answer is searched again once it is checked"
   app.check();
   app.done(false);
   assert.equal(app.searches.length, 2);
-  assert.deepEqual(app.asked(), ["blinkit", "zepto"]);
+  // Zepto is still loading, and goes on.
+  assert.deepEqual(app.asked(), ["blinkit"]);
   act(() => app.renderer.unmount());
 });
 
@@ -9968,7 +9995,7 @@ test("the refresh after a PIN switch takes the new branch's price and names what
         ...basket,
         startRecheck: ({ done }: { done: typeof refreshed }) => {
           refreshed = done;
-          return { cancel() {} };
+          return { cancel() {}, end() {} };
         },
       },
     },
@@ -10115,7 +10142,7 @@ test("a cart line's old price stops counting once its store's area is confirmed"
       ...require("../search.ts"),
       startSearch: (options: typeof search) => {
         search = options;
-        return { cancel() {} };
+        return { cancel() {}, end() {} };
       },
     },
   });
@@ -10270,7 +10297,7 @@ test("a refresh that was running when a store's area was confirmed saves nothing
         ...basket,
         startRecheck: (options: typeof run) => {
           run = options;
-          return { cancel };
+          return { cancel, end() {} };
         },
       },
     },
@@ -10390,7 +10417,7 @@ test("a cart line stays free after a page too slow to tap, and locked when a tap
             next.mount([
               { ...item, kind: "cart", id: item.key, url: item.productUrl },
             ]);
-            return { cancel() {} };
+            return { cancel() {}, end() {} };
           },
         },
       },
@@ -10432,7 +10459,7 @@ function cartApp() {
         next.mount([
           { ...item, kind: "cart", id: item.key, url: item.productUrl },
         ]);
-        return { cancel() {} };
+        return { cancel() {}, end() {} };
       },
     },
   }) as unknown as typeof import("../Cart.tsx");
@@ -11263,7 +11290,7 @@ function nowSetup(props = {}, ios?: boolean, overrides = {}) {
         ...require("../search.ts"),
         startSearch: (options: (typeof searches)[0]) => {
           searches.push(options);
-          return { cancel() {} };
+          return { cancel() {}, end() {} };
         },
       },
       "./capture.bundle": require("../capture.bundle.ts"),
