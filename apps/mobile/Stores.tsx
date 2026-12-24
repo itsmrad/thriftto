@@ -867,6 +867,8 @@ export function StorePage({
   keepsOwn = false,
   movedAway,
   read,
+  saidYes,
+  hasPrices,
   limited,
   tried,
   pin,
@@ -902,6 +904,10 @@ export function StorePage({
   movedAway?: () => void;
   /** What the page shows as its place, when it doesn't prove it. Null: nothing clear. */
   read?: (header: Header | null, mapped?: boolean) => void;
+  /** The user has said yes to what this store shows. The header of this visit still decides whether that counts. */
+  saidYes?: boolean;
+  /** The store is connected and its prices were read before. */
+  hasPrices?: () => boolean;
   /** A page that checks no store met a refusal or a check. */
   limited?: (reason: "blocked" | "captcha") => void;
   /** A page the user asked for at this store started to load. */
@@ -1233,13 +1239,16 @@ export function StorePage({
       clearTimeout(silence.current);
     };
   }, [awaited, page.provider]);
-  /** A page the user opened to set the place, and that doesn't finish loading. Only their tap loads it again. */
+  /** A page the user opened to set the place or to sign in, and that doesn't finish loading. Only their tap loads it again. */
   const [late, setLate] = useState(false);
+  /** The load that ended. Android may report a new start after it for a mere change of address, while the user signs in. */
+  const came = useRef<number>(undefined);
+  const signsIn = accountOnly || page.mode === "connect" || page.mode === "fix";
   const loading =
-    !!sync && !background && !loaded && !busy && !jobs.length && !notice.failed;
-  // biome-ignore lint/correctness/useExhaustiveDependencies: each new load gets the whole time.
+    !background && !loaded && !busy && !jobs.length && !notice.failed;
   useEffect(() => {
-    if (!loading) return;
+    if (loaded) came.current = attempt;
+    if (!loading || !(sync || (signsIn && came.current !== attempt))) return;
     const timer = setTimeout(
       () => setLate(true),
       3 * storeTimeout(page.provider),
@@ -1248,7 +1257,7 @@ export function StorePage({
       clearTimeout(timer);
       setLate(false);
     };
-  }, [loading, attempt, page.provider]);
+  }, [loaded, loading, sync, signsIn, attempt, page.provider]);
   /** The page itself was refused or showed a check. */
   const halted = useRef(false);
   /** Loads the store's page once more, from the start. */
@@ -1683,9 +1692,24 @@ export function StorePage({
           return done(true);
         }
         observe?.(provider, state === "login" ? "price-gate" : outcome.session);
-        if (state === "connected" && lateText(provider, outcome))
+        // Silence says nothing about the place: one that was just proven, or is the user's by their yes, stays.
+        // A store with prices read before stays anyway, and so do they. One too busy to answer isn't asked again.
+        const kept =
+          !!sync &&
+          !background &&
+          (!pinNotShown || saidYes) &&
+          !hasPrices?.() &&
+          (outcome.status === "timed_out" ||
+            (outcome.status === "attention" &&
+              outcome.reason === "error" &&
+              !outcome.busy));
+        if (
+          kept ||
+          (state === "connected" &&
+            (outcome.status !== "found" || lateText(provider, outcome)))
+        )
           late = outcome;
-        if (state !== "connected") {
+        if (state !== "connected" && !kept) {
           if (background)
             logLeftSync(
               page.provider,

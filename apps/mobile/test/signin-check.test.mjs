@@ -228,7 +228,7 @@ for (const provider of checks) {
   });
 }
 
-test("a page that never loads, or loads itself again and again, says nothing and isn't loaded again", async (t) => {
+test("a page that never loads says so once its time is up, one that loads itself again and again says nothing, and neither is loaded again", async (t) => {
   for (const again of [false, true])
     await t.test(again ? "again and again" : "never", async (t) => {
       const page = await check(t, "blinkit");
@@ -238,7 +238,9 @@ test("a page that never loads, or loads itself again and again, says nothing and
       for (let i = 0; i < 100; i++) {
         if (again && i % 10 === 0) await page.load();
         await page.wait(1);
-        assert.equal(page.ui.text(), quiet, `after ${i + 1} s`);
+        if (again || i + 1 < 45)
+          assert.equal(page.ui.text(), quiet, `after ${i + 1} s`);
+        else assert.match(page.ui.text(), /Blinkit’s page is taking too long/);
       }
       assert.equal(page.ui.loads.length, loads, "no second load");
     });

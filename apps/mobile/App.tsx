@@ -2102,6 +2102,8 @@ function Compare({
         place.shown === yesTo(page.provider)
       )
         compareAgain(page.provider);
+      // Nor may a search that waited for the first store.
+      else setUnanswered((now) => (now?.stores ? now : undefined));
     }
     setPage(undefined);
   }
@@ -2852,6 +2854,11 @@ function Compare({
           synced={(proven) => setProven(page.provider, proven)}
           read={(header, mapped) =>
             void readPlace(page.provider, header, mapped)
+          }
+          saidYes={saidYes.includes(page.provider)}
+          hasPrices={() =>
+            connected.includes(page.provider) &&
+            pricesRead.current.has(page.provider)
           }
           pin={area?.pin}
           locality={area?.locality}
