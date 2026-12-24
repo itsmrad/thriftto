@@ -384,7 +384,7 @@ export function cartSummary(
       short: belowMinimum(rule, store.subtotalPaise),
       minimumNote: minimumNote(
         STORES[store.provider].name,
-        rule.bill?.minimum,
+        rule,
         store.subtotalPaise,
       ),
     };
