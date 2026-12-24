@@ -7207,6 +7207,7 @@ test("two of a product at Amazon Now: the app says it can't add them, opens no p
   const two = now("B0ZORBLAX2", 2);
   const one = now("B0ZORBLAX1", 1);
   const asked: string[] = [];
+  let working: boolean | undefined;
   for (const items of [[two], [two, one]]) {
     const { renderer, find, press } = renderScreen(
       "Cart",
@@ -7215,11 +7216,15 @@ test("two of a product at Amazon Now: the app says it can't add them, opens no p
         connected: ["amazon-now"],
         offers: [],
         update: async () => assert.fail("Nothing is being added"),
+        working: (on: boolean) => {
+          working = on;
+        },
       },
       {
         "./cart": {
           ...cart,
           startCheckout: (next: Parameters<typeof cart.startCheckout>[0]) => {
+            assert.equal(working, true);
             asked.push(next.cart.map((item) => item.key).join());
             return next.cart.includes(two)
               ? cart.startCheckout(next)
@@ -7231,6 +7236,8 @@ test("two of a product at Amazon Now: the app says it can't add them, opens no p
     press("Checkout on Amazon Now");
     await act(async () => find("approval").props.onConfirm());
     if (items.length === 1) {
+      // Syncs wait for a cart at work, and this one has ended.
+      assert.equal(working, false);
       renderer.root.findByProps({
         children:
           "thriftto can add only 1 of each item at Amazon Now. Please add your 2 on its page.",

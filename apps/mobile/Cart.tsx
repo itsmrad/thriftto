@@ -803,6 +803,8 @@ export function CartSheet({
         }
         run.current = undefined;
         setRunning(undefined);
+        // It may end at once, and then `busy` never changed.
+        working?.(false);
         step?.reply(
           outcomeText(first, result),
           result?.status === "added" && !result.readback
