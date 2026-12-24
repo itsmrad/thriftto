@@ -45,6 +45,10 @@ export type Line = {
   fall?: Fall;
 };
 
+/** Why a look gave nothing. "empty" is a page that showed no price for it. */
+export type Unread =
+  "empty" | "needs-user" | "blocked" | "changed" | "unreached";
+
 /** Everything kept for one listing. Times are epoch milliseconds. */
 export type Item = {
   v: 1;
@@ -59,7 +63,7 @@ export type Item = {
     told?: true;
   };
   /** The last look. `ok` is null from its start until it has ended. */
-  check?: { at: number; ok: boolean | null };
+  check?: { at: number; ok: boolean | null; why?: Unread };
 };
 
 const paise = (value: number | null): value is number =>

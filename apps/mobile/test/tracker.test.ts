@@ -688,6 +688,27 @@ test("a look that has not ended is no failed one", async () => {
   assert.equal(await state(reopened), "failed");
 });
 
+test("a screen hears each change, and why a look gave nothing", async () => {
+  for (const [answer, why, status] of [
+    [{ state: "blocked" }, "blocked", "idle"],
+    [{ state: "needs-user" }, "needs-user", "idle"],
+    [found(), "empty", "idle"],
+    [{ state: "unreached", why: "timeout" }, "unreached", "idle"],
+    [{ state: "unreached", why: "offline" }, undefined, "offline"],
+  ] as [ProductRead, string | undefined, string][]) {
+    const h = await due();
+    const heard: string[] = [];
+    const stop = h.tracker.subscribe(() => heard.push(h.tracker.status()));
+    await h.tracker.checkWatched(async () => answer);
+    // Marked, answered, over.
+    assert.deepEqual(heard, ["checking", "checking", status]);
+    assert.equal((await h.one()).check?.why, why);
+    stop();
+    await h.tracker.unwatch(key());
+    assert.equal(heard.length, 3);
+  }
+});
+
 test("an app closed during a read does not load it again", async () => {
   const h = await due();
   await new Promise<void>((loading) => {

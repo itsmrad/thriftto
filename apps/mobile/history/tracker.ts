@@ -16,6 +16,7 @@ import {
   record,
   standing,
   story,
+  type Unread,
 } from "./history.ts";
 
 /** What is needed of AsyncStorage. */
@@ -117,11 +118,19 @@ export type Watched = Watch & {
   check: {
     at: string;
     state: "checking" | "cut-short" | "ok" | "failed";
+    why: Unread | null;
   } | null;
   fall: Fall | null;
 };
 
+export type Tracker = ReturnType<typeof priceHistory>;
+
 export function priceHistory(storage: Storage, now: () => number = Date.now) {
+  const listeners = new Set<() => void>();
+  const tell = () => {
+    for (const listener of listeners) listener();
+  };
+
   // One job at a time. A job that fails gives its fallback.
   let last: Promise<unknown> = Promise.resolve();
   function queued<T>(job: () => Promise<T>, fallback: T): Promise<T> {
@@ -184,6 +193,7 @@ export function priceHistory(storage: Storage, now: () => number = Date.now) {
         .filter(([id]) => !dropped.has(id))
         .map(([id, item]) => [PREFIX + id, JSON.stringify(item)]),
     );
+    tell();
   }
 
   /** The items flagged as watched that still say so themselves. */
@@ -256,6 +266,7 @@ export function priceHistory(storage: Storage, now: () => number = Date.now) {
                 : check.ok
                   ? "ok"
                   : "failed",
+            why: check.why ?? null,
           }
         : null,
       fall: standing(item, now()),
@@ -273,6 +284,7 @@ export function priceHistory(storage: Storage, now: () => number = Date.now) {
     );
 
   async function round(readProduct: ReadProduct) {
+    offline = false;
     const fallen: Watched[] = [];
     const stopped = new Set<string>();
     const list = (await watched()) ?? [];
@@ -303,6 +315,7 @@ export function priceHistory(storage: Storage, now: () => number = Date.now) {
           if (old) it.check = old;
           else delete it.check;
         });
+        offline = true;
         break;
       }
       if (read.state !== "ok" && read.state !== "empty") stopped.add(key.store);
@@ -314,6 +327,7 @@ export function priceHistory(storage: Storage, now: () => number = Date.now) {
       const item = await edit(key, (it) => {
         const ok = !!offer && (priced(offer) || offer.inStock === false);
         it.check = { at: now(), ok };
+        if (!ok) it.check.why = read.state === "ok" ? "empty" : read.state;
       });
       // The read may have been saved by the caller too: compare with before,
       // line by line, so that signing in or out is no news.
@@ -326,6 +340,8 @@ export function priceHistory(storage: Storage, now: () => number = Date.now) {
   }
 
   let checking: Promise<Watched[]> | undefined;
+  /** The last round ended for want of a connection. */
+  let offline = false;
 
   return {
     /** Gives the number of sightings kept. Never rejects. */
@@ -375,6 +391,16 @@ export function priceHistory(storage: Storage, now: () => number = Date.now) {
         }
       })) !== null,
     watched,
+    /** Calls `listener` after each change; gives back the way to stop that. */
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    /** What the round on opening is doing, or how the last one ended. */
+    status: (): "checking" | "offline" | "idle" =>
+      checking ? "checking" : offline ? "offline" : "idle",
     /** Looks at each watched product once, one after another. Gives the ones
      *  whose price has just fallen. */
     checkWatched(readProduct: ReadProduct): Promise<Watched[]> {
@@ -383,6 +409,7 @@ export function priceHistory(storage: Storage, now: () => number = Date.now) {
         .finally(() => {
           checking = undefined;
           reading = undefined;
+          tell();
         });
       return checking;
     },
