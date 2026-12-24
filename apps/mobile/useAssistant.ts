@@ -1,18 +1,12 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { explanation, match, status } from "@thriftto/comparison/assist";
+import { match, status } from "@thriftto/comparison/assist";
 import { fetch } from "expo/fetch";
 import { randomUUID } from "expo-crypto";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Alert, AppState } from "react-native";
-import {
-  type Ask,
-  assist,
-  matchProducts,
-  splitRequest,
-  withConsent,
-} from "./assist";
+import { type Ask, assist, matchProducts, withConsent } from "./assist";
 import type { Provider, ReviewItem } from "./capture";
-import { type autoAdjust, productsByName } from "./shopping";
+import { productsByName } from "./shopping";
 
 export type { Ask } from "./assist";
 
@@ -57,23 +51,13 @@ export function useAssistant() {
     return withConsent(
       async (input, signal) => {
         if (input.task !== "status") id ??= installId();
-        const answer = await assist(
+        return assist(
           input,
           signal,
           () => setEnabled(false),
           fetch,
           input.task === "status" ? probe : await id,
         );
-        if (
-          input.task === "savings" &&
-          !signal.aborted &&
-          !explanation.safeParse(answer).success
-        )
-          Alert.alert(
-            "Couldn’t explain this plan",
-            "Your plan hasn’t changed. Please try again in a moment.",
-          );
-        return answer;
       },
       (task, signal) =>
         new Promise<boolean>((resolve) => {
@@ -185,17 +169,4 @@ export function useProducts(
     products: action.value ?? groups,
     canAsk: !!ask && groups.length > 1,
   };
-}
-
-export function useExplanation(
-  ask: Ask | undefined,
-  plan: ReturnType<typeof autoAdjust> | undefined,
-) {
-  const input = splitRequest(plan);
-  const action = useAction(JSON.stringify(input), async (signal) => {
-    if (!ask || !input) return;
-    const answer = await ask(input, signal);
-    return explanation.safeParse(answer).data?.sentence;
-  });
-  return { ...action, enabled: !!ask && !!input };
 }

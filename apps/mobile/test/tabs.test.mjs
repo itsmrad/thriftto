@@ -41,7 +41,7 @@ function above(node) {
 
 async function open(t, options = {}) {
   const { first, stores, ...rest } = options;
-  const ui = await launch(t, first, stores, undefined, undefined, {
+  const ui = await launch(t, first, stores, undefined, {
     tabs: {},
     ...rest,
   });

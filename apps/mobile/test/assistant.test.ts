@@ -281,6 +281,23 @@ test("the list says that no store is confirmed before its choices", (t) => {
   assert.ok(note > 0 && note < ui.text().indexOf("1 × milk"));
 });
 
+test("the list says at each price of an unconfirmed store that it is one, also if no store is confirmed", (t) => {
+  const cases: Provider[][] = [["blinkit"], ["blinkit", "zepto"]];
+  for (const unconfirmed of cases) {
+    const ui = preview(t);
+    ui.render("560001", ["blinkit", "zepto"], unconfirmed);
+    ui.press("Search stores for 1 × milk 500 ml");
+    ui.finish((provider) => [found(provider, "Toned Milk", "500 ml")]);
+    const [, baskets = ""] = ui.text().split("Complete baskets");
+    const marks = baskets.match(/Location not confirmed/g) ?? [];
+    assert.equal(marks.length, unconfirmed.length);
+    for (const chip of ["Blinkit · ₹27", "Zepto · ₹95"].slice(0, marks.length))
+      ui.pressStarting(
+        `Toned Milk · 500 ml · ${chip} each · Location not confirmed`,
+      );
+  }
+});
+
 test("the pasted list sets a store with only some items apart, below the complete one", (t) => {
   const ui = preview(t);
   // Blinkit, connected first, is cheaper but has no onion.
@@ -375,24 +392,15 @@ test("an unreadable store is named when another line has no price anywhere", (t)
   assert.deepEqual(notCompared(ui), ["Not compared: Zepto."]);
 });
 
-test("an unreadable store is named when the plan has no total", (t) => {
-  const ui = preview(t);
-  ui.list("milk 500 ml");
-  ui.press(searchMilk);
-  ui.finish((p) => (p === "blinkit" ? milk(p) : undefined));
-  ui.pressStarting("Toned Milk · 500 ml · Blinkit");
-  // Blinkit's fees are not known, so there is no total and no plan card.
-  assert.doesNotMatch(ui.text(), /Possible plan/);
-  assert.deepEqual(notCompared(ui), ["Not compared: Zepto."]);
-});
-
 test("beside a plan card an unreadable store is named once", (t) => {
   const ui = preview(t);
   ui.list("milk 500 ml");
   ui.press(searchMilk);
   ui.finish((p) => (p === "zepto" ? milk(p) : undefined));
   ui.pressStarting("Toned Milk · 500 ml · Zepto");
-  assert.match(ui.text(), /Possible plan/);
+  assert.match(ui.text(), /All from Zepto: ₹95 for the items/);
+  // One store alone is not called the lowest.
+  assert.doesNotMatch(ui.text(), /Lowest|estimated|total/i);
   assert.equal(notCompared(ui).length, 1);
   assert.match(notCompared(ui).join(), /Blinkit/);
 });

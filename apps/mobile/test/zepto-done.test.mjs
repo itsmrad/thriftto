@@ -20,7 +20,7 @@ import {
  */
 const PLACE = "Sample Heights, Gurugram, Haryana";
 const shown = { place: PLACE };
-const done = { check: true, done: true };
+const done = { check: true, done: true, asks: true, byUser: true };
 const START = STORES.zepto.start;
 const bar = `<div role="dialog" ${box(0, 760, 390, 84)}><p>Get the app for faster delivery</p><button ${box(300, 780, 80, 40)}>Open app</button></div>`;
 const dimmed = `<div aria-modal="true" ${box(0, 0, 390, 844)}><p>Welcome offer: enter your code</p><input placeholder="Code" ${box(10, 300, 370, 40)}></div>`;
@@ -58,9 +58,9 @@ for (const [name, place] of [
     assert.equal(look(page, "zepto", done), "unknown");
   });
 for (const [name, extra] of [["", ""], ...Object.entries(covers)])
-  test(`after Done another PIN is still refused${name && `, also under ${name}`}`, () => {
+  test(`after Done another PIN is asked about, too${name && `, also under ${name}`}`, () => {
     const page = storePage("zepto", { shown: withPin("110005"), extra });
-    assert.match(look(page, "zepto", done), /^(?:manual|login)$/);
+    assert.equal(look(page, "zepto", done), "unknown");
   });
 test("after Done a page without a place is not asked about", () => {
   const page = storePage("zepto", { shown: { place: "Select Location" } });
@@ -72,10 +72,6 @@ test("after Done a check still ends everything", () => {
     extra: `<iframe src="https://zepto.com/captcha" ${box(0, 100, 390, 300)}></iframe>`,
   });
   assert.equal(look(page, "zepto", done), "captcha");
-});
-test("another store's Done answers as before", () => {
-  const page = storePage("blinkit", { extra: bar });
-  assert.equal(look(page, "blinkit", done), "manual");
 });
 
 /** Read on the store's own page on 24 December 2026: no PIN, and only the last part of our area's name. */
@@ -114,7 +110,7 @@ const target = (script) => JSON.parse(/const target=(.*?);/.exec(script)[1]);
 const isSearch = ({ source }) => source.uri?.includes("search");
 /** The user opens Zepto's page to choose the area. Zepto was never connected. */
 async function choosing(t) {
-  const ui = await launch(t, false, [], undefined, undefined, { area });
+  const ui = await launch(t, false, [], undefined, { area });
   await openStores(ui);
   await ui.press(/^Zepto, Set location/);
   await ui.load(webOf(ui, "zepto"));
@@ -174,7 +170,7 @@ test("Done, the question, yes, prices, a restart under a sheet: Zepto stays conn
   const { scope } = JSON.parse(ui.saved.get("thriftto.storeAccess"));
   ui.saved.set("thriftto.confirmedPin", JSON.stringify({ ...area, scope }));
   for (const extra of [bar, dimmed, "", null]) {
-    const again = await launch(t, false, undefined, undefined, undefined, {
+    const again = await launch(t, false, undefined, undefined, {
       kept: new Map(ui.saved),
     });
     await again.search();
@@ -193,8 +189,20 @@ test("Done, the question, yes, prices, a restart under a sheet: Zepto stays conn
       await again.send(web, text).catch(() => {});
     await again.tick(0);
     await openStores(again);
-    again.label(/^Zepto, Connected.*You confirmed this area$/);
-    assert.ok(again.hasPriceTile());
+    // With nothing to read the yes waits, and its price counts nowhere, until the same header is read again.
+    assert.equal(
+      JSON.parse(again.saved.get("thriftto.storeAccess")).byYou.zepto.held,
+      extra === null,
+    );
+    again.label(
+      extra === null
+        ? /^Zepto, Check your area.*Location not confirmed$/
+        : /^Zepto, Connected.*You confirmed this area$/,
+    );
+    assert.equal(
+      /₹29, on Zepto, Location not confirmed/.test(again.labels().join("\n")),
+      extra === null,
+    );
     await again.quit();
   }
 });
@@ -214,7 +222,7 @@ for (const [name, later, stays] of [
     await ui.quit();
     const { scope } = JSON.parse(ui.saved.get("thriftto.storeAccess"));
     ui.saved.set("thriftto.confirmedPin", JSON.stringify({ ...area, scope }));
-    const again = await launch(t, false, undefined, undefined, undefined, {
+    const again = await launch(t, false, undefined, undefined, {
       kept: new Map(ui.saved),
     });
     await again.search();
@@ -246,7 +254,7 @@ for (const [name, shown] of [
     await ui.quit();
     const { scope } = JSON.parse(ui.saved.get("thriftto.storeAccess"));
     ui.saved.set("thriftto.confirmedPin", JSON.stringify({ ...area, scope }));
-    const again = await launch(t, false, undefined, undefined, undefined, {
+    const again = await launch(t, false, undefined, undefined, {
       kept: new Map(ui.saved),
     });
     const waits = () =>
@@ -293,16 +301,14 @@ test("the time runs out after Done, but the header was read: the user is asked",
   await ui.tick(30_000);
   asked(ui);
 });
-test("after Done with another PIN Zepto's page stays, and nothing is connected", async (t) => {
+test("after Done with another PIN both places stand there, and nothing is connected without a yes", async (t) => {
   const ui = await choosing(t);
   await tapDone(ui, storePage("zepto", { shown: withPin("110005") }));
-  await ui.tick(30_000);
-  assert.ok(webOf(ui, "zepto"));
-  assert.match(ui.text(), /Area not confirmed\. Choose it, tap Done/);
-  assert.equal(
-    JSON.parse(ui.saved.get("thriftto.storeAccess")).zepto === "connected",
-    false,
-  );
+  assert.match(ui.text(), /Zepto shows another PIN\. Compare both:/);
+  assert.match(ui.text(), /Yours: .*PIN 122009 \| Zepto: .*110005/);
+  ui.label(/^Zepto, Check your area.*Location not confirmed$/);
+  const { unshown, byYou } = JSON.parse(ui.saved.get("thriftto.storeAccess"));
+  assert.deepEqual([unshown, byYou], [["zepto"], undefined]);
 });
 test("a yes ends when a later look reads another place", async (t) => {
   const ui = await choosing(t);
@@ -330,18 +336,20 @@ for (const [name, extra] of Object.entries(covers))
           token: "t",
           check: true,
           waits: true,
+          byUser: true,
         },
       });
       assert.deepEqual(page.presses, []);
       const header = said.find((text) => text.includes(":place:"));
       return [
-        JSON.parse(header.slice(header.indexOf("{"))).text,
+        header && JSON.parse(header.slice(header.indexOf("{"))).text,
         said.at(-1).split(":").at(-1),
       ];
     };
     for (const place of [PLACE, "Sample Heights 110005", "Select Location"]) {
       const [text, state] = at(place);
-      assert.equal(text, place);
-      assert.match(state, /^(?:manual|login)$/);
+      const none = place === "Select Location";
+      assert.equal(text, none ? undefined : place);
+      assert.match(state, none ? /^(?:manual|login)$/ : /^unknown$/);
     }
   });

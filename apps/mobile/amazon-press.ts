@@ -49,7 +49,7 @@ export function amazonKnows(control: Element, href: string) {
         )))
   )
     return true;
-  // amazon.in, for a guest: the PIN link and the button beside the PIN field.
+  // amazon.in: the PIN link and the button beside the PIN field.
   return (
     page === "front" &&
     ((control.matches(

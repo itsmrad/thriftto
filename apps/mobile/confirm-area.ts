@@ -10,8 +10,17 @@ import {
   words,
 } from "./place-words.ts";
 
-/** After the user's own Done these stores' header is theirs to judge: they are asked, whatever kept it from proving itself. */
-export const asksUser = (provider: Provider) => provider === "zepto";
+/**
+ * THE SWITCH. At these stores the user sets the place on the store's page, once: thriftto only reads that page and
+ * presses nothing, and only the user's yes to the header connects the store. A signed-in user of Amazon Now gets
+ * the same, but only its page knows who that is. Take a store out, and its automatic steps are back.
+ */
+export const BY_HAND: readonly Provider[] = ["zepto", "blinkit"];
+/** Where the user may set the place: until their yes the store isn't called connected. */
+export const userSets = (provider: Provider) =>
+  BY_HAND.includes(provider) || provider === "amazon-now";
+/** After the user's Done these stores ask about whatever their header says. */
+export const asksUser = (provider: Provider) => provider !== "instamart";
 
 /** What a store's page shows as its place. It can hold a home address: never log, save or send it. */
 export type Header = {
@@ -344,7 +353,7 @@ export function placeOf(
       );
   const [first] = against.sort((a, b) => Number(b.sure) - Number(a.sure));
   // Our PIN beside a road called after a city: where the user is asked, they can tell.
-  if (first && !(ownPin && !pin && asksUser(provider))) return first;
+  if (first && !(ownPin && !pin && BY_HAND.includes(provider))) return first;
   if (!locality) return { says: "nothing" };
   // A digit of another script could be a PIN this can't check.
   if (
@@ -366,9 +375,14 @@ export function placeOf(
         // A drawing's title or hidden text isn't what the user confirms. The pieces may touch.
         shown.includes(part.replaceAll(" ", "")) &&
         ![time, region].some((known) => known.test(part)) &&
-        part
-          .split(" ")
-          .some((word) => /\p{L}{2}/u.test(word) && !plain.has(word)),
+        part.split(" ").some(
+          (word) =>
+            /\p{L}{2}/u.test(word) &&
+            // A saved address may be shown by its label only.
+            (!plain.has(word) ||
+              (BY_HAND.includes(provider) &&
+                /^(?:home|work|office|other)$/.test(part))),
+        ),
     );
   // Our PIN is a place to ask about, also with no name beside it: "Home 122002".
   return named || (ownPin && asksUser(provider))

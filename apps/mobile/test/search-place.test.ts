@@ -5,7 +5,9 @@ import { parseHTML } from "linkedom";
 import { ELSEWHERE, nowListing, STILL_LOADING, unpriced } from "../bridge.ts";
 import { captureScript, cartScript } from "../capture.bundle.ts";
 import { PROVIDERS, type Provider } from "../capture.ts";
+import { type ListingMap, listingRows } from "../listing.ts";
 import { searchUrl } from "../search.ts";
+import { blinkit as blinkitAnswer } from "./listing-fixtures.ts";
 
 const headers: Record<Provider, string> = {
   blinkit: 'class="LocationBar__Container-sc-x8ezho-6"',
@@ -41,7 +43,7 @@ type Play = {
   /** The header's HTML at this moment, in ms since the script went in. Undefined: none. */
   header: (ms: number) => string | undefined;
   /** Without one the page is told no place. */
-  area?: typeof place | undefined;
+  area?: (typeof place & { yes?: string }) | undefined;
   /** The basket script instead of the reader. */
   add?: object;
   settle?: number;
@@ -49,6 +51,12 @@ type Play = {
   captcha?: number;
   /** Until this moment only placeholders stand where the products come. */
   cards?: number | undefined;
+  /** What stands where the products come, instead of them. */
+  main?: string;
+  /** Blinkit's own answer to the search. */
+  listing?: ListingMap;
+  /** Blinkit's window with this in it is open, and its whole body is marked as hidden. */
+  marked?: string;
   /** Until this moment a window that speaks of a place lies over the page. */
   window?: number;
 };
@@ -63,8 +71,9 @@ function play(t: TestContext, options: Play) {
       ? nowListing("milk")
       : searchUrl(provider, "milk");
   const { document } = parseHTML(
-    `<html><body>${options.window ? '<div id="over" role="dialog">Updating your location</div>' : ""}<header><div id="chip" ${headers[provider]}></div></header><main>${cards[provider]}</main></body></html>`,
+    `<html><body>${options.window ? '<div id="over" role="dialog">Updating your location</div>' : ""}<header><div id="chip" ${headers[provider]}></div></header><main>${options.main ?? cards[provider]}</main>${options.marked ? `<div class="ReactModalPortal"><div role="dialog" aria-modal="true">${options.marked}</div></div>` : ""}</body></html>`,
   );
+  if (options.marked) document.body.setAttribute("aria-hidden", "true");
   const chip = document.getElementById("chip");
   assert.ok(chip);
   const all = [...document.querySelectorAll<HTMLElement>("*")];
@@ -135,6 +144,7 @@ function play(t: TestContext, options: Play) {
       : code,
     {
       document,
+      ...(options.listing && { __thrifttoListing: options.listing }),
       location: new URL(href),
       window,
       top: window,
@@ -194,6 +204,22 @@ for (const provider of PROVIDERS)
       false,
     );
   });
+
+test("a page whose header shows the other PIN the user said yes to gives its prices, and any third PIN raises the alarm", async (t) => {
+  for (const provider of PROVIDERS) {
+    const area = { ...place, yes: "500001" };
+    const same = await read(t, { provider, area, header: () => other });
+    assert.equal(same.away, false, provider);
+    assert.deepEqual(
+      same.report,
+      (await read(t, { provider, header: () => ours })).report,
+    );
+    const third = () => "Example Park 110005";
+    const wrong = await read(t, { provider, area, header: third });
+    assert.equal(wrong.away, true, provider);
+    assert.doesNotMatch(wrong.text, /Example|110005|500001/);
+  }
+});
 
 test("once a window has left JioMart's results, a header with another place still counts against them", async (t) => {
   const after = (header: Play["header"]) =>
@@ -647,5 +673,65 @@ test("JioMart's default place over a page still without products doesn't mark th
     assert.equal(report.reason, "another_place");
     assert.equal(taps, 0);
     assert.ok(ms <= latest, `products at ${cards} ms: ${ms}`);
+  }
+});
+
+for (const [what, options] of [
+  [
+    "behind Blinkit's advert for its app",
+    {
+      marked:
+        "<p>Get the blinkit app</p> <p>Download the app now</p> <p>Continue on web</p>",
+    },
+  ],
+  [
+    "from Blinkit's own answer",
+    {
+      main: "<p>Free delivery above ₹199</p>",
+      listing: listingRows("blinkit", blinkitAnswer),
+    },
+  ],
+] as const)
+  test(`prices ${what} count under the user's place only`, async (t) => {
+    const provider = "blinkit";
+    const line = (place: string) => () =>
+      `<div>Delivery in 8 minutes</div><div>${place}</div>`;
+    const right = await read(t, { provider, header: line(ours), ...options });
+    assert.equal(right.away, false);
+    assert.equal(right.report.candidates.length, 1);
+    const wrong = await read(t, { provider, header: line(other), ...options });
+    assert.equal(wrong.away, true);
+    assert.deepEqual(wrong.report.candidates, []);
+    assert.doesNotMatch(wrong.text, /Example Park|500001/);
+  });
+
+test("an answer of Blinkit's that came under another place gives no price once the header shows the user's", async (t) => {
+  const run = await read(t, {
+    provider: "blinkit",
+    header: (ms) =>
+      `<div>Delivery in 8 minutes</div><div>${ms < 5_000 ? other : ours}</div>`,
+    main: "<p>Free delivery above ₹199</p>",
+    listing: listingRows("blinkit", blinkitAnswer),
+  });
+  assert.equal(run.away, false);
+  assert.deepEqual(run.report.candidates, []);
+});
+
+test("a second, hidden place bar behind Blinkit's advert lets no other place's prices through", async (t) => {
+  const bar = (place: string) =>
+    `<div>Delivery in 8 minutes</div><div>${place}</div>`;
+  for (const [place, count] of [
+    [other, 0],
+    [ours, 1],
+  ] as const) {
+    const run = await read(t, {
+      provider: "blinkit",
+      header: () => bar(place),
+      marked:
+        "<p>Get the blinkit app</p> <p>Download the app now</p> <p>Continue on web</p>",
+      main: `<div hidden ${headers.blinkit}>${bar(ours)}</div>${cards.blinkit}`,
+    });
+    assert.equal(run.away, !count, place);
+    assert.equal(run.report.candidates.length, count, place);
   }
 });
