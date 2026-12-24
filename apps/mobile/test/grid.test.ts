@@ -162,7 +162,11 @@ test("saved carts keep pins, load legacy lines as auto and reject forged pins", 
   assert.equal(grid.cartLines(pinned, quote("blinkit", "29"), "1 l").length, 0);
 });
 
-function render(component: string, props: Record<string, unknown>) {
+function render(
+  component: string,
+  props: Record<string, unknown>,
+  window = { width: 390, height: 844, fontScale: 1 },
+) {
   const source = readFileSync(
     new URL(
       component === "ProductSheet" ? "../Picker.tsx" : "../ProductGrid.tsx",
@@ -185,7 +189,7 @@ function render(component: string, props: Record<string, unknown>) {
       ScrollView: "scroll",
       Modal: "Modal",
       Image: "Image",
-      useWindowDimensions: () => ({ width: 390, height: 844, fontScale: 1 }),
+      useWindowDimensions: () => window,
     },
     "react-native-safe-area-context": { SafeAreaView: "SafeArea" },
     "expo-haptics": {
@@ -226,7 +230,14 @@ function render(component: string, props: Record<string, unknown>) {
   });
   const Component = module.exports[component];
   assert.ok(Component);
-  props = { connected: [], unconfirmed: [], missing: [], ...props };
+  props = {
+    connected: [],
+    unconfirmed: [],
+    missing: [],
+    results: {},
+    counts: () => true,
+    ...props,
+  };
   let renderer!: ReactTestRenderer;
   act(() => {
     renderer = create(createElement(Component, props));
@@ -245,6 +256,8 @@ function render(component: string, props: Record<string, unknown>) {
       .map((node) => [node.props.children].flat().join("").trim());
   return { renderer, label, texts, haptics };
 }
+
+const flat = (style: unknown) => Object.assign({}, ...[style].flat());
 
 const quotes = [
   quote("blinkit", "29", { mrpInr: "31" }),
@@ -468,7 +481,6 @@ test("a tile names up to two stores left out and counts more; the sheets name th
         missing: out.slice(0, count),
         now,
         reduced: true,
-        initial: 0,
         width: 112,
       });
       const line = renderer.root.find(
@@ -550,7 +562,6 @@ test("tile and sheets say how many stores were compared, and nothing with fewer 
       cart: [],
       now,
       reduced: true,
-      initial: 0,
       width: 160,
       ...props,
     });
@@ -643,15 +654,149 @@ test("the product page names the product once and compares stores before packs",
     cart: [],
     connected: ["blinkit", "zepto", "flipkart-minutes"],
     now,
-    initial: 0,
+    reduced: true,
   });
   const shown = texts();
   const at = (text: string) => shown.indexOf(text);
   assert.equal(shown.filter((x) => x === "Amul Taaza Toned Milk").length, 1);
-  assert.ok(at("Prices at your stores") > 0);
+  assert.ok(at("1 l") > 0);
+  assert.ok(at("1 l") < at("Prices at your stores"));
   assert.ok(at("Prices at your stores") < at("Zepto"));
   assert.ok(at("Zepto") < at("Compare packs by unit price"));
   act(() => renderer.unmount());
+});
+
+test("the product page's button is as wide in the cart as before, also with large text", () => {
+  const props = { product: product(quotes), now, reduced: true };
+  const width = (lines: cart.CartItem[], name: RegExp, ems: number) => {
+    const { renderer, label } = render("ProductSheet", {
+      ...props,
+      cart: lines,
+    });
+    const button = label(name);
+    const { minWidth, paddingHorizontal } = flat(button.props.style);
+    const { style, maxFontSizeMultiplier = Infinity } = button.findByType(
+      "Text" as unknown as ComponentType,
+    ).props;
+    act(() => renderer.unmount());
+    return Math.max(
+      minWidth,
+      ems * style.fontSize * Math.min(2, maxFontSizeMultiplier) +
+        2 * paddingHorizontal,
+    );
+  };
+  // The words' widths in Helvetica Bold.
+  assert.equal(
+    width([], /^Add Amul.* from Zepto/, 5.28),
+    width(cart.addToCart([], quote("zepto", "25")), /In cart from Zepto/, 3.35),
+  );
+});
+
+test("the product page's button keeps its place in the cart, in a row of its own with large text or a narrow screen", () => {
+  const bar = (
+    lines: cart.CartItem[],
+    size: { width: number; fontScale: number },
+    observedAt = now.toISOString(),
+  ) => {
+    const { renderer } = render(
+      "ProductSheet",
+      {
+        product: product([quote("zepto", "25", { observedAt })]),
+        cart: lines,
+        now,
+        reduced: true,
+      },
+      { height: 844, ...size },
+    );
+    const area = renderer.root.find(
+      (node) =>
+        String(node.type) === "SafeArea" && node.props.edges.includes("bottom"),
+    );
+    const buttons = area.findAll((node) => String(node.type) === "button");
+    const found = {
+      wrap: flat(area.props.style).flexWrap,
+      names: buttons.map((node) => String(node.props.accessibilityLabel)),
+      width: flat(buttons.at(-1)?.props.style).width,
+    };
+    act(() => renderer.unmount());
+    return found;
+  };
+  const added = cart.addToCart([], quote("zepto", "25"));
+  for (const [width, fontScale, own] of [
+    [390, 1, undefined],
+    [360, 1.39, undefined],
+    [390, 1.4, "100%"],
+    [359, 1, "100%"],
+  ] as const) {
+    const size = { width, fontScale };
+    assert.deepEqual(
+      bar([], size),
+      {
+        wrap: "wrap",
+        names: ["Add Amul Taaza Toned Milk from Zepto"],
+        width: own,
+      },
+      `${width} ${fontScale}`,
+    );
+    assert.deepEqual(
+      bar(added, size),
+      {
+        wrap: "wrap",
+        names: [
+          "Decrease quantity",
+          "Increase quantity",
+          "1 item · ₹25 · In cart from Zepto",
+        ],
+        width: own,
+      },
+      `${width} ${fontScale}`,
+    );
+    assert.deepEqual(
+      bar([], size, old),
+      { wrap: "wrap", names: ["Re-check prices"], width: own },
+      `${width} ${fontScale}`,
+    );
+  }
+});
+
+test("a refused tap on the product page can be repeated", () => {
+  const add = test.mock.fn(() => false);
+  const { renderer, label } = render("ProductSheet", {
+    product: product(quotes),
+    cart: [],
+    now,
+    reduced: true,
+    add,
+  });
+  const press = () =>
+    act(() => label("Add Amul Taaza Toned Milk from Zepto").props.onPress());
+  press();
+  press();
+  assert.equal(add.mock.callCount(), 2);
+  act(() => renderer.unmount());
+});
+
+test("a shown card in the searched size keeps its pack when another pack of that size comes", () => {
+  const packs = (...sizes: string[]) => [
+    {
+      key: "milk",
+      packs: groupByPack(
+        sizes.map((pack, i) => quote("zepto", `${50 - i}`, { pack })),
+        [],
+      ),
+    },
+  ];
+  const shown = (query: string, ...before: string[]) =>
+    grid.keepPlaces(
+      packs("500 ml", "1 l", "2 x 500 ml"),
+      packs(...before),
+      query,
+      [],
+    )[0]?.packs[0]?.pack;
+  assert.equal(shown("milk 1 l", "1 l"), "1 l");
+  assert.equal(shown("milk 500ml", "1 l"), "500 ml");
+  assert.equal(shown("milk 200 ml", "500 ml"), "500 ml");
+  assert.equal(shown("milk", "500 ml"), "500 ml");
 });
 
 test("the chosen pack stays chosen when a late store changes the order", () => {
@@ -662,6 +807,8 @@ test("the chosen pack stays chosen when a late store changes the order", () => {
     connected: ["zepto", "blinkit"],
     missing: [],
     unconfirmed: [],
+    results: {},
+    counts: () => true,
     now,
     reduced: true,
   });
@@ -839,7 +986,6 @@ test("tiles and sheets label an unconfirmed price, give it no badge and say it o
       unconfirmed,
       now,
       width: 120,
-      initial: 0,
     });
     const texts = view.texts();
     const labels = view.renderer.root

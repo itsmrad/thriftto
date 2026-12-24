@@ -96,18 +96,20 @@ test("spacing and radii come from core", () => {
 });
 
 test("selected text stays readable and the cursor stays strong", () => {
-  const all = ["App", "Assistant", "MapPicker", "Shop"].map((name) => {
-    const source = readFileSync(
-      new URL(`../${name}.tsx`, import.meta.url),
-      "utf8",
-    );
-    const count = (text: string) => source.split(text).length - 1;
-    const inputs = count("<TextInput\n");
-    assert.equal(count("selectionColor={c.selection}"), inputs, name);
-    // Android would take both from the see-through selection.
-    assert.equal(count("cursorColor={c.ivory}"), inputs, name);
-    assert.equal(count("selectionHandleColor={c.ivory}"), inputs, name);
-    return inputs;
-  });
-  assert.deepEqual(all, [3, 1, 3, 3]);
+  const all = ["App", "Assistant", "MapPicker", "Shop", "rides/PlaceField"].map(
+    (name) => {
+      const source = readFileSync(
+        new URL(`../${name}.tsx`, import.meta.url),
+        "utf8",
+      );
+      const count = (text: string) => source.split(text).length - 1;
+      const inputs = count("<TextInput\n");
+      assert.equal(count("selectionColor={c.selection}"), inputs, name);
+      // Android would take both from the see-through selection.
+      assert.equal(count("cursorColor={c.ivory}"), inputs, name);
+      assert.equal(count("selectionHandleColor={c.ivory}"), inputs, name);
+      return inputs;
+    },
+  );
+  assert.deepEqual(all, [3, 1, 3, 3, 1]);
 });
