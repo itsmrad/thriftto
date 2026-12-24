@@ -776,7 +776,8 @@ export function StorePage({
   background?: boolean;
   /** Another store waits: a set-up page that stays silent gives up its place early. */
   hurry?: boolean;
-  synced?: () => void;
+  /** The place was read: whether the page proved it. */
+  synced?: (proven: boolean) => void;
   /** The page's own location question is about to be answered. */
   answering?: () => void;
   /** The store took the location; only its prices are left to check. */
@@ -1300,7 +1301,7 @@ export function StorePage({
       return done(pinNotShown);
     }
     if (sync) accepted?.(pinNotShown);
-    if (sync && !pinNotShown) synced?.();
+    if (sync) synced?.(!pinNotShown);
     pricesAway.current = false;
     setRetry(false);
     setAskedAt(undefined);
@@ -2829,7 +2830,6 @@ export function ConnectStores({
   confirmArea,
   takeBack,
   synced = [],
-  off = [],
   area,
   editLocation,
   after,
@@ -2862,8 +2862,6 @@ export function ConnectStores({
   takeBack: (provider: Provider) => void;
   /** Their place was confirmed since the last sync, and nothing spoke against it. */
   synced?: readonly Provider[];
-  /** The user disconnected them. */
-  off?: readonly Provider[];
   area?: Area | undefined;
   editLocation: () => void;
   after?: Provider | undefined;
@@ -2893,14 +2891,12 @@ export function ConnectStores({
       : synced.includes(provider) &&
         (states[provider] === "retry" || sessions[provider] === "price-gate");
   const verified = PROVIDERS.filter(isSynced);
-  // A set-up that failed leaves a state, and Instamart's refusal only a result. What a store's own page said is no set-up.
+  // Every set-up leaves a state. What a store's own page said is no set-up.
   const unsynced = PROVIDERS.filter(
     (provider) =>
-      !verified.includes(provider) &&
+      states[provider] &&
       typeof states[provider] !== "object" &&
-      (states[provider] ||
-        (!off.includes(provider) &&
-          instamartRefused(provider, results[provider]))),
+      !verified.includes(provider),
   );
   const tried = verified.length + unsynced.length;
   // Not read yet since the start: no claim about the place, and no warning either.
