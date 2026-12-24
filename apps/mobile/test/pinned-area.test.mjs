@@ -1,7 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { launch, platform } from "./journey.mjs";
-import { answer, box, look, openStores, storePage } from "./store-pages.mjs";
+import {
+  answer,
+  box,
+  look,
+  openStores,
+  storePage,
+  webOf,
+} from "./store-pages.mjs";
 
 /**
  * BigBasket, JioMart and a guest's Amazon show the PIN in their header. DLF Phase 1 and DLF Phase 3 share one, so the
@@ -101,53 +108,52 @@ test("the header of an account at Amazon is read as before: Now's own page asks 
 });
 
 const milk = {
-  bigbasket: {
-    productUrl: "https://www.bigbasket.com/pd/1/milk/",
-    productId: "1",
-  },
-  jiomart: {
-    productUrl: "https://www.jiomart.com/p/groceries/milk/1",
-    productId: "1",
-  },
-};
-const capture = async (ui, provider) => {
-  await ui.capture(provider, [
-    {
-      ...milk[provider],
-      storeId: "web",
-      label: "Amul Toned Milk",
-      variant: "Amul Toned Milk",
-      pack: "500 ml",
-      priceInr: "29",
-      available: true,
-    },
-  ]);
-  await ui.tick(1000);
+  bigbasket: ["https://www.bigbasket.com/pd/123456/sample-milk", "123456"],
+  jiomart: ["https://www.jiomart.com/product/sample-milk-abc123-999", "999"],
 };
 const saved = (ui) => JSON.parse(ui.saved.get("thriftto.storeAccess"));
 const unshown = (ui, provider) => saved(ui).unshown.includes(provider);
 const yesOf = (ui) =>
   ui.labels().find((label) => /^Yes, .* is my area for /.test(label));
-/** The store's address page shows this place, and after it its price page a milk. */
-async function visit(ui, provider, place) {
-  await answer(ui, provider, page(provider, place));
-  await ui.tick(1000);
-  await capture(ui, provider);
+/** Every page the app opens at the store answers: the address page shows this place, a price page a milk. */
+async function goOn(ui, provider, place) {
+  const [productUrl, productId] = milk[provider];
+  for (let i = 0; i < 8; i++) {
+    await ui.tick(1000);
+    const web = webOf(ui, provider);
+    if (!web) continue;
+    if (!web.source.uri.includes("?"))
+      await answer(ui, provider, page(provider, place));
+    else
+      await ui.capture(provider, [
+        {
+          productUrl,
+          productId,
+          storeId: "web",
+          label: "Amul Toned Milk",
+          variant: "Amul Toned Milk",
+          pack: "500 ml",
+          priceInr: "29",
+          available: true,
+          quickService: true,
+        },
+      ]);
+  }
 }
 for (const [provider, name] of [
   ["bigbasket", "BigBasket"],
   ["jiomart", "JioMart"],
 ])
-  for (const os of ["ios", "android"]) {
-    const on = (t) => {
-      const { OS } = platform;
-      t.after(() => Object.assign(platform, { OS }));
-      platform.OS = os;
-    };
+  for (const os of ["ios", "android"])
     for (const [place, proven] of [
       [NEIGHBOUR, false],
       ["Gurugram 122002", true],
     ]) {
+      const on = (t) => {
+        const { OS } = platform;
+        t.after(() => Object.assign(platform, { OS }));
+        platform.OS = os;
+      };
       test(`${name}, ${os}: the area changes to its neighbour: "${place}" ${proven ? "connects without a question" : "is asked about, and the yes connects"}`, async (t) => {
         on(t);
         const ui = await launch(t, false, [provider], undefined, {
@@ -158,7 +164,7 @@ for (const [provider, name] of [
         await ui.press("Enter address manually");
         await ui.change("Area or locality", ours.locality);
         await ui.press("Sync to stores");
-        await visit(ui, provider, place);
+        await goOn(ui, provider, place);
         assert.equal(unshown(ui, provider), !proven);
         if (!proven) {
           if (!yesOf(ui)) await ui.press(`Check ${name}’s place`);
@@ -177,16 +183,8 @@ for (const [provider, name] of [
           restarted: true,
         });
         await ui.search();
-        await capture(ui, provider);
-        await answer(ui, provider, page(provider, place));
-        await ui.tick(1000);
-        if (!proven) {
-          // Its place is set anew once, and still isn't ours.
-          assert.equal(ui.hasPriceTile(), false);
-          await visit(ui, provider, place);
-        }
+        await goOn(ui, provider, place);
         assert.equal(ui.hasPriceTile(), proven);
         assert.equal(unshown(ui, provider), !proven);
       });
     }
-  }

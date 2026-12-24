@@ -531,9 +531,9 @@ const pinnedArea = () =>
   // The place of an account is always asked about, on Now's own page.
   (target.provider === "amazon-now" &&
     observeSession(document, target.provider, false, true) === "guest");
-/** Words of the header around its place: "Deliver to Selected Location", "Delivers in 25 mins", "Update location". */
+/** Words of the header around its place: "Deliver to Selected Location", "Delivers in 25 mins", "Pincode", "Change". */
 const headerWords =
-  / ?\b(?:update location|change|edit)$|^(?:deliver(?:s|y|ing)? (?:to|in)\b ?)?(?:(?:selected location|\d+ ?min(?:s|utes?)?)$)?/g;
+  / ?\b(?:update location|pin ?code|pin|change|edit)$|^(?:deliver(?:s|y|ing)? (?:to|in)\b ?)?(?:(?:selected location|\d+ ?min(?:s|utes?)?)$)?/g;
 /**
  * Beside our PIN nothing in the header speaks against us: it says no more than our city, or names our area. A name
  * known neither as ours nor as another place's is asked about, too.

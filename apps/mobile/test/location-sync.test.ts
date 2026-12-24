@@ -4827,6 +4827,7 @@ function onAmazon(
     provider = "amazon-now",
     asks = true,
     places,
+    locality = area.locality,
     link = '<a id="GLUXMobilePostalCodeLink">Enter a pincode</a>',
   }: Partial<{
     url: string;
@@ -4844,6 +4845,7 @@ function onAmazon(
     asks: boolean;
     /** Takes the headers it hands over. */
     places: string[];
+    locality: string;
     link: string;
   }> = {},
 ) {
@@ -4888,6 +4890,7 @@ function onAmazon(
     target: {
       provider,
       ...area,
+      locality,
       url,
       token: "test",
       check,
@@ -5020,6 +5023,8 @@ function amazonWindow(who: string, more = {}, applies = area.pin) {
     <div id="GLUXZipUpdate" hidden><input type="text" id="GLUXZipUpdateInput" value="110001"><input type="submit" id="apply" value="Apply"></div></div>`,
     {
       link: "",
+      // The header then names the user's own city.
+      locality: named,
       ...more,
       onTap: (id: string, document: Document) => {
         const at = (id: string) => document.getElementById(id);
@@ -6445,7 +6450,7 @@ test("BigBasket: no button on an address of the user's own is pressed", () => {
             if (!since || ++since < 5) return;
             document.querySelector("[role=dialog]")?.remove();
             const header = document.querySelector("[data-testid] p");
-            if (header) header.textContent = "Link Road, Mumbai, 400053";
+            if (header) header.textContent = "Link Road, Andheri West, Mumbai, 400053";
           },
           after: (id) => {
             if (id === "row1") since = 1;
