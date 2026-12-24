@@ -2038,12 +2038,19 @@ export function StorePage({
               return;
             }
             if (page.mode === "checkout") {
-              gone.current = true;
-              if (!design.ios) lateStart.current = event.nativeEvent.url;
+              // iOS keeps the page before: leaving that one may still lose a payment.
+              if (!design.ios) {
+                gone.current = true;
+                lateStart.current = event.nativeEvent.url;
+              }
               setLoaded(false);
               // iOS names the page before, which is the one still seen.
               shows(event.nativeEvent.url, true);
-              return warn("This page didn’t load.");
+              return warn(
+                design.ios
+                  ? "The next page didn’t load."
+                  : "This page didn’t load.",
+              );
             }
             verification.current?.cancel();
             verification.current = undefined;
