@@ -1091,7 +1091,11 @@ function alreadyThere(id: string) {
     ...card.element.querySelectorAll<HTMLElement>("*"),
   ].filter((el) => visible(el) && isCounter(el));
   const count = Number(counter?.children[1]?.textContent);
-  return counter && count && !other
+  // A number to choose beside an Add is not in the basket yet.
+  const add = [...card.element.querySelectorAll(CONTROLS)].some(
+    (el) => ADD.test(label(el)) && !counter?.contains(el),
+  );
+  return counter && count && !other && !add
     ? { ...card, button: counter, count, minus: undefined }
     : undefined;
 }
