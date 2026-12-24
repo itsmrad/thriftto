@@ -133,7 +133,7 @@ export function Tabs({ grocery }: { grocery: (tab: GroceryTab) => ReactNode }) {
                 groceriesBusy={busy}
                 onVisit={(shop) => {
                   const provider = groceryOf[shop];
-                  if (provider) setVisit({ provider, inFront: true });
+                  if (provider) setVisit({ provider, inFront: active });
                 }}
               />
             ),
