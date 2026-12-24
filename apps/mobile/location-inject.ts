@@ -71,6 +71,8 @@ type Target = {
   accountOnly?: boolean;
   /** The user says the place is set. */
   done?: boolean;
+  /** The user said yes to this store's header, or is still asked about it: a hidden look hands it over. */
+  saidYes?: boolean;
   askAccount?: boolean;
   /** Amazon Now: the user opened this page to set the place. */
   userOpened?: boolean;
@@ -2927,7 +2929,7 @@ export function sync() {
       asksUser(target.provider) &&
       target.check &&
       /^(?:manual|unknown|away|login|synced)$/.test(state) &&
-      (asks || state !== "synced") &&
+      (asks || target.saidYes || state !== "synced") &&
       !signInRoute.test(location.pathname) &&
       !visible("input[type=password],input[autocomplete=one-time-code]").length
     ) {
@@ -2942,6 +2944,9 @@ export function sync() {
       if (header) shown = header.el;
       if (asks && place) state = "unknown";
       else if (asks && state === "synced") state = "manual";
+      // Our PIN in the header doesn't answer for the user: their yes was for one header, or is still to come.
+      else if (target.saidYes && header && state === "synced")
+        state = "unknown";
     }
     // A tap on Instamart's own "Share location" must still get the chosen point.
     if (

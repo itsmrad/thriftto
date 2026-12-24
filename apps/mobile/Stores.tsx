@@ -807,6 +807,7 @@ export function StorePage({
   accepted,
   located,
   checkOnly = false,
+  saidYes = false,
   movedAway,
   read,
   limited,
@@ -838,6 +839,8 @@ export function StorePage({
   located?: boolean | undefined;
   /** Only reads whether the store still shows the chosen place. It changes nothing there and searches nothing. */
   checkOnly?: boolean;
+  /** The user said yes to the store's header, or is still asked about it: a look hands it over and proves nothing by itself. */
+  saidYes?: boolean;
   /** The store is changing its address by itself during the price check. */
   movedAway?: () => void;
   /** What the page shows as its place, when it doesn't prove it. Null: nothing clear. */
@@ -1294,6 +1297,7 @@ export function StorePage({
           ...(leg.current !== "start" && { byHand: true }),
           ...(card.current && { card: card.current }),
           ...(done && { done: true }),
+          ...(checkOnly && saidYes && { saidYes: true }),
         };
     if (!accountOnly) {
       setBlank(false);
