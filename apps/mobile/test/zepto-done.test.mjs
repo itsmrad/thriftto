@@ -189,8 +189,20 @@ test("Done, the question, yes, prices, a restart under a sheet: Zepto stays conn
       await again.send(web, text).catch(() => {});
     await again.tick(0);
     await openStores(again);
-    again.label(/^Zepto, Connected.*You confirmed this area$/);
-    assert.ok(again.hasPriceTile());
+    // With nothing to read the yes waits, and its price counts nowhere, until the same header is read again.
+    assert.equal(
+      JSON.parse(again.saved.get("thriftto.storeAccess")).byYou.zepto.held,
+      extra === null,
+    );
+    again.label(
+      extra === null
+        ? /^Zepto, Check your area.*Location not confirmed$/
+        : /^Zepto, Connected.*You confirmed this area$/,
+    );
+    assert.equal(
+      /₹29, on Zepto, Location not confirmed/.test(again.labels().join("\n")),
+      extra === null,
+    );
     await again.quit();
   }
 });

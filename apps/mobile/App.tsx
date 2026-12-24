@@ -49,6 +49,7 @@ import {
   type Header,
   hasCity,
   placeOf,
+  userSets,
   withCity,
 } from "./confirm-area";
 import type { TestAdd } from "./dev-e2e";
@@ -703,6 +704,7 @@ function Compare({
     inDoubt = [],
     saidYes = [],
     unproven,
+    yesTo,
     differs,
     sayYes,
     takeBack,
@@ -1027,7 +1029,11 @@ function Compare({
   /** A store's own page goes first: that store leaves the sync, and the others go on after it. */
   /** Without a place name the store's place can't be read, so it is asked for before a store is connected. The cart's PIN isn't enough. */
   function askPlace(next: Visible) {
-    if (area?.locality || (cartPin && connected.includes(next.provider)))
+    // Where the user sets the place, a page opened without one couldn't be asked about after Done.
+    if (
+      area?.locality ||
+      (cartPin && connected.includes(next.provider) && !userSets(next.provider))
+    )
       return false;
     setPendingStore(next);
     setPicker(true);
@@ -1118,16 +1124,13 @@ function Compare({
         setProven(provider, false);
         away(provider);
       },
-      yes: (provider) => yesTo.current[provider],
+      yes: yesTo,
     };
   });
-  /** The other place that a store's header names and the user has said yes to. */
-  const yesTo = useRef<Partial<Record<Provider, string>>>({});
-  function keepYes(provider: Provider, header?: Header | null) {
-    const place = placeOf(provider, header, area ?? { pin: "" });
-    if (header && place.says === "other") yesTo.current[provider] = place.shown;
-    else delete yesTo.current[provider];
-  }
+  /** Where the user sets the place, an open question stays open over a restart. */
+  const notYetRead = waking.filter(
+    (store) => !(BY_HAND.includes(store) && inDoubt.includes(store)),
+  );
   /** Whether each store's last header was the one the user said yes to. */
   const sameAsYes = useRef<Partial<Record<Provider, Promise<boolean>>>>({});
   /**
@@ -1135,19 +1138,17 @@ function Compare({
    * same, or that can't be read, says nothing of the kind.
    */
   async function isLost(provider: Provider) {
+    // Where the user sets the place, they are asked: a set-up of ours has nothing to press there.
     if (
-      !saidYes.includes(provider) &&
-      !(BY_HAND.includes(provider) && inDoubt.includes(provider))
+      BY_HAND.includes(provider) ||
+      (provider === "amazon-now" && sessions?.[provider] === "signed-in")
     )
-      return true;
+      return false;
+    if (!saidYes.includes(provider)) return true;
     const same = await sameAsYes.current[provider];
     const header = latestPlaces.current[provider];
-    const { says } = placeOf(provider, header, area ?? { pin: "" });
-    // Where the user sets the place, they are asked again: a set-up of ours has nothing to press there.
     return (
-      !same &&
-      says !== "nothing" &&
-      !(says === "place" && BY_HAND.includes(provider))
+      !same && placeOf(provider, header, area ?? { pin: "" }).says !== "nothing"
     );
   }
   /** A yes stands only for exactly the header it was given for. `mapped`: the store's map proved it, so it needs no user. */
@@ -1164,9 +1165,7 @@ function Compare({
         ? sayYes(provider, header, still, true)
         : heard(provider, header, still);
     sameAsYes.current[provider] = same;
-    const stands = await same;
-    if (still()) keepYes(provider, stands ? header : null);
-    if (!stands) return;
+    if (!(await same)) return;
     if (mapped) setProven(provider, true);
     if (drop) dropPrices(provider);
     else readInDoubt.current.delete(provider);
@@ -1183,7 +1182,6 @@ function Compare({
     const header = latestPlaces.current[provider];
     const still = () => latestPlaces.current[provider] === header;
     if (!header || !(await sayYes(provider, header, still))) return;
-    keepYes(provider, header);
     // Read before the yes, so maybe at another place.
     dropPrices(provider);
     compareAgain(provider);
@@ -2237,7 +2235,7 @@ function Compare({
             {showing && searched && (
               <Results
                 pending={queue}
-                unshown={unshown.filter((store) => !waking.includes(store))}
+                unshown={unshown.filter((store) => !notYetRead.includes(store))}
                 elsewhere={elsewhere}
                 states={states}
                 reduced={reduced}
@@ -2685,10 +2683,7 @@ function Compare({
           pending={queue}
           syncAll={() => syncStores()}
           unshown={unshown}
-          // Where the user sets the place, an open question stays open over a restart.
-          waking={waking.filter(
-            (store) => !(BY_HAND.includes(store) && inDoubt.includes(store)),
-          )}
+          waking={notYetRead}
           byYou={byYou}
           byMap={byMap}
           differs={differs}

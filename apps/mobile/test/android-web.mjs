@@ -32,7 +32,7 @@ export async function phone(t, stores, { ios = false, cart } = {}) {
         "thriftto.confirmedPin": place,
         "thriftto.storeAccess": {
           scope: "s",
-          placeRule: 2,
+          placeRule: 3,
           unshown: [],
           ...Object.fromEntries(stores.map((store) => [store, "connected"])),
         },

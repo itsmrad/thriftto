@@ -16,6 +16,9 @@ import {
  * the same, but only its page knows who that is. Take a store out, and its automatic steps are back.
  */
 export const BY_HAND: readonly Provider[] = ["zepto", "blinkit"];
+/** Where the user may set the place: until their yes the store isn't called connected. */
+export const userSets = (provider: Provider) =>
+  BY_HAND.includes(provider) || provider === "amazon-now";
 /** After the user's Done these stores ask about whatever their header says. */
 export const asksUser = (provider: Provider) =>
   provider !== "instamart" && provider !== "flipkart-minutes";
