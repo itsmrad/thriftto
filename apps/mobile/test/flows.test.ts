@@ -9081,6 +9081,13 @@ test("every amount in the cart can drop below its label at large text, whole, an
       String(node.type) === "Text" && /^All from|^No single/.test(words(node)),
   );
   assert.equal(single.props.numberOfLines, undefined, "never cut with dots");
+  const minimums = renderer.root.findAll(
+    (node) =>
+      String(node.type) === "Text" && /a minimum order of/.test(words(node)),
+  );
+  assert.ok(minimums.length);
+  for (const note of minimums)
+    assert.equal(note.props.numberOfLines, undefined, "never cut with dots");
   act(() => renderer.unmount());
 });
 
@@ -9766,13 +9773,18 @@ test("no web view ever gets an address without a host", () => {
 
   // Nothing goes round that one place.
   const folder = new URL("../", import.meta.url);
-  const direct = readdirSync(folder).filter(
+  const files = ["", "shell/", "shop/"].flatMap((name) =>
+    readdirSync(new URL(name, folder)).map((file) => name + file),
+  );
+  const direct = files.filter(
     (file) =>
       /\.tsx?$/.test(file) &&
       readFileSync(new URL(file, folder), "utf8").includes(
         '"react-native-webview"',
       ),
   );
+  for (const file of ["shell/Tabs.tsx", "shop/web.ts"])
+    assert.ok(files.includes(file), file);
   assert.deepEqual(direct, ["WebView.tsx"]);
 });
 
