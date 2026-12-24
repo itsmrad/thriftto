@@ -364,7 +364,12 @@ function poll() {
     !rows.length &&
     elapsed >= full &&
     report.flags.every((flag) => flag.code === "notProduct") &&
-    !/₹|no results|nothing found|out of stock/i.test(rendered())
+    !/no results|nothing found|out of stock/i.test(rendered()) &&
+    // A ₹ may be a price that we failed to read, and that differs. Blinkit's basket and offers have one too: there it's
+    // enough that the page shows none of the products.
+    (blinkit
+      ? ![...listing.values()].some(({ label }) => rendered().includes(label))
+      : !rendered().includes("₹"))
   ) {
     report.candidates = listingOnly(listing, url);
     if (report.candidates.length) {

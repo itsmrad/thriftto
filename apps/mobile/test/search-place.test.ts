@@ -5,7 +5,9 @@ import { parseHTML } from "linkedom";
 import { ELSEWHERE, nowListing, STILL_LOADING, unpriced } from "../bridge.ts";
 import { captureScript, cartScript } from "../capture.bundle.ts";
 import { PROVIDERS, type Provider } from "../capture.ts";
+import { type ListingMap, listingRows } from "../listing.ts";
 import { searchUrl } from "../search.ts";
+import { blinkit as blinkitAnswer } from "./listing-fixtures.ts";
 
 const headers: Record<Provider, string> = {
   blinkit: 'class="LocationBar__Container-sc-x8ezho-6"',
@@ -49,6 +51,10 @@ type Play = {
   captcha?: number;
   /** Until this moment only placeholders stand where the products come. */
   cards?: number | undefined;
+  /** What stands where the products come, instead of them. */
+  main?: string;
+  /** Blinkit's own answer to the search. */
+  listing?: ListingMap;
   /** Until this moment a window that speaks of a place lies over the page. */
   window?: number;
 };
@@ -63,7 +69,7 @@ function play(t: TestContext, options: Play) {
       ? nowListing("milk")
       : searchUrl(provider, "milk");
   const { document } = parseHTML(
-    `<html><body>${options.window ? '<div id="over" role="dialog">Updating your location</div>' : ""}<header><div id="chip" ${headers[provider]}></div></header><main>${cards[provider]}</main></body></html>`,
+    `<html><body>${options.window ? '<div id="over" role="dialog">Updating your location</div>' : ""}<header><div id="chip" ${headers[provider]}></div></header><main>${options.main ?? cards[provider]}</main></body></html>`,
   );
   const chip = document.getElementById("chip");
   assert.ok(chip);
@@ -135,6 +141,7 @@ function play(t: TestContext, options: Play) {
       : code,
     {
       document,
+      ...(options.listing && { __thrifttoListing: options.listing }),
       location: new URL(href),
       window,
       top: window,
@@ -665,3 +672,25 @@ test("JioMart's default place over a page still without products doesn't mark th
     assert.ok(ms <= latest, `products at ${cards} ms: ${ms}`);
   }
 });
+
+for (const [what, options] of [
+  [
+    "from Blinkit's own answer",
+    {
+      main: "<p>Free delivery above ₹199</p>",
+      listing: listingRows("blinkit", blinkitAnswer),
+    },
+  ],
+] as const)
+  test(`prices ${what} count under the user's place only`, async (t) => {
+    const provider = "blinkit";
+    const line = (place: string) => () =>
+      `<div>Delivery in 8 minutes</div><div>${place}</div>`;
+    const right = await read(t, { provider, header: line(ours), ...options });
+    assert.equal(right.away, false);
+    assert.equal(right.report.candidates.length, 1);
+    const wrong = await read(t, { provider, header: line(other), ...options });
+    assert.equal(wrong.away, true);
+    assert.deepEqual(wrong.report.candidates, []);
+    assert.doesNotMatch(wrong.text, /Example Park|500001/);
+  });
