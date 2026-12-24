@@ -337,7 +337,8 @@ export function nowAddLabel(value: string, name: string) {
 
 const NUTRIENT =
   "(?:protein|fib(?:re|er)|fat|sugars?|carbs?|carbohydrates?|calcium)";
-const GRAMS = String.raw`\d+(?:\.\d+)?\s*(?:g|gms?|grams?)`;
+// Two digits at most: "Sugar 500 g" is a pack.
+const GRAMS = String.raw`\d{1,2}(?:\.\d+)?\s*(?:g|gms?|grams?)`;
 const NUTRITION = new RegExp(
   String.raw`^(?:${GRAMS}\s*(?:of\s+)?${NUTRIENT}|${NUTRIENT}\s*:?\s*${GRAMS})$`,
   "i",
