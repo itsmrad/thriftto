@@ -12,32 +12,36 @@ import {
   type ReactTestInstance,
   type ReactTestRenderer,
 } from "react-test-renderer";
+import { opens } from "../rides/addresses.ts";
 import { companies, screenWords } from "../rides/companies.ts";
 import { ARM_MS, LIFT_MS } from "../rides/cover.ts";
-import { uberOwn, uberStart } from "../rides/uber/addresses.ts";
-import { madeUpUber, OUTSIDE } from "../rides/uber/made-up/server.mjs";
-import { UBER_ROW_ON } from "../rides/uber/switch.ts";
+import { madeUpOwn } from "../rides/own/made-up/server.mjs";
+import { sites } from "../rides/own/sites.ts";
+import { OLA_ON, UBER_ON } from "../rides/own/switch.ts";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 const require = createRequire(import.meta.url);
 const ORIGIN = "http://127.0.0.1:9456";
-const WARNING =
-  "A tap on Uber's page can call a real driver, and Uber may send a request by itself after a countdown or a payment step.";
-const RULES =
-  "Uber's own price, fees and rules apply. To cancel, use its page.";
-const KEEPS =
-  "Closing this page doesn't cancel a ride. If you booked, follow and cancel it at Uber.";
+const START = "https://m.uber.com/go/home";
+const CALLS = "This can call a real driver.";
+const COUNTDOWN =
+  "Uber may send a request by itself after a countdown or a payment step.";
+const RUNNING =
+  "Your ride may still be running. Check at Uber before you book again.";
 
-/** A small screen that uses the row and the page as Rides does. `on` replaces the switch. */
-async function bundle(on: boolean) {
+/**
+ * A small screen that uses the rows and the page as Rides does. `on` replaces the switches, `origin`
+ * makes it a test build. The web view is a stand-in, so no address here is ever loaded.
+ */
+async function bundle(on: boolean, origin = "") {
   const result = await build({
     stdin: {
       contents: `
         import { createElement } from "react";
-        import { useUber } from "./uber/Uber.tsx";
+        import { useOwnPage } from "./own/OwnPage.tsx";
         export function Screen({ trip, active }) {
-          const uber = useUber(trip, active);
-          return uber.page ?? createElement("Rides", null, uber.row);
+          const own = useOwnPage(trip, active);
+          return own.page ?? createElement("Rides", null, own.rows.uber, own.rows.ola);
         }`,
       resolveDir: fileURLToPath(new URL("../rides", import.meta.url)),
       loader: "tsx",
@@ -49,7 +53,7 @@ async function bundle(on: boolean) {
     jsx: "automatic",
     define: {
       __DEV__: "true",
-      "process.env.EXPO_PUBLIC_RIDES_MADE_UP": JSON.stringify(ORIGIN),
+      "process.env.EXPO_PUBLIC_RIDES_MADE_UP": JSON.stringify(origin),
     },
     plugins: [
       {
@@ -63,8 +67,8 @@ async function bundle(on: boolean) {
             ({ path }) => ({ path, external: true }),
           );
           if (on)
-            onLoad({ filter: /uber\/switch\.ts$/ }, () => ({
-              contents: "export const UBER_ROW_ON = true;",
+            onLoad({ filter: /own\/switch\.ts$/ }, () => ({
+              contents: "export const UBER_ON = true, OLA_ON = true;",
               loader: "ts",
             }));
         },
@@ -73,9 +77,10 @@ async function bundle(on: boolean) {
   });
   return result.outputFiles[0]?.text ?? "";
 }
-const [onBuild, shippedBuild] = await Promise.all([
+const [onBuild, shippedBuild, testBuild] = await Promise.all([
   bundle(true),
   bundle(false),
+  bundle(true, ORIGIN),
 ]);
 
 const place = (name: string, latitude: number) => ({
@@ -105,6 +110,10 @@ function phone(t: TestContext, code = onBuild, ios = false) {
   const keys: string[] = [];
   /** Every page made, also one that is gone. */
   const made: string[] = [];
+  /** What another app was asked to open, and the questions before it. */
+  const handed: string[] = [];
+  const questions: { text: string; answer: (label: string) => void }[] = [];
+  const phoneHas = { app: true };
   const listen =
     <T>(list: T[]) =>
     (_: string, listener: T) => {
@@ -116,7 +125,26 @@ function phone(t: TestContext, code = onBuild, ios = false) {
       ...Object.fromEntries(
         ["ScrollView", "Text", "TextInput", "View"].map((name) => [name, name]),
       ),
+      Alert: {
+        alert(
+          _: string,
+          text: string,
+          buttons: { text: string; onPress: () => void }[],
+        ) {
+          questions.push({
+            text,
+            answer: (label) =>
+              buttons.find((one) => one.text === label)?.onPress(),
+          });
+        },
+      },
       AppState: { addEventListener: listen(background) },
+      Linking: {
+        openURL: async (url: string) => {
+          if (!phoneHas.app) throw new Error("no app for it");
+          handed.push(url);
+        },
+      },
       BackHandler: { addEventListener: listen(back) },
       StyleSheet: { create: Object, hairlineWidth: 1 },
     },
@@ -152,8 +180,15 @@ function phone(t: TestContext, code = onBuild, ios = false) {
   const self = {
     all,
     button,
+    handed,
     keys,
     made,
+    phoneHas,
+    questions,
+    answer: (label: string) => act(async () => questions.at(-1)?.answer(label)),
+    /** The page wants to go somewhere: whether it may, by what the web view is told. */
+    go: (url: string, isTopFrame?: boolean) =>
+      self.tell("onShouldStartLoadWithRequest", { url, isTopFrame }),
     pages: () => all("WebView").length,
     words: () =>
       all("Text")
@@ -206,9 +241,9 @@ function phone(t: TestContext, code = onBuild, ios = false) {
       assert.ok(await self.press(/^Yes, open/));
       await self.wait(LIFT_MS);
     },
-    async open() {
+    async open(row = /^Uber\./) {
       await self.start();
-      assert.ok(await self.press(/^Uber\./));
+      assert.ok(await self.press(row));
       await self.confirm();
       assert.equal(self.pages(), 1);
       self.reachable(true);
@@ -234,53 +269,61 @@ function phone(t: TestContext, code = onBuild, ios = false) {
   return self;
 }
 
-test("the row is switched off, and then nothing of it can be reached", async (t) => {
-  assert.equal(UBER_ROW_ON, false);
+test("both rows are switched off, and then nothing of them can be reached", async (t) => {
+  assert.deepEqual([UBER_ON, OLA_ON], [false, false]);
   const app = phone(t, shippedBuild);
   await app.start();
   assert.equal(app.all("Rides").length, 1);
   assert.equal(app.all("Button").length + app.pages(), 0);
-  // What Rides says of Uber until then, in a normal and a test build.
-  for (const list of [companies(undefined), companies(ORIGIN)]) {
-    const uber = list.find(({ id }) => id === "uber");
-    assert.equal(uber?.note, "Uber fares aren't available in thriftto yet.");
-    assert.equal(uber.url, undefined);
-  }
+  // What Rides says of Uber until then.
+  const uber = companies(undefined).find(({ id }) => id === "uber");
+  assert.equal(uber?.note, "Uber fares aren't available in thriftto yet.");
+  assert.equal(uber.url, undefined);
 });
 
-test("the row has words where a fare would stand, and Uber never counts", async (t) => {
+test("a row has words where a fare would stand, and never counts", async (t) => {
   const app = phone(t);
   await app.start();
-  assert.equal(app.words(), "Uber\nPrice on Uber's page");
-  const label = app.button(/^Uber/)?.props.accessibilityLabel;
-  assert.doesNotMatch(label, /[₹\d]|low|cheap|dear|high|compare/i);
+  assert.equal(
+    app.words(),
+    "Uber\nPrice on Uber's page\nOla\nPrice on Ola's page",
+  );
+  for (const { props } of app.all("Button"))
+    assert.doesNotMatch(
+      props.accessibilityLabel,
+      /[₹\d]|low|cheap|dear|high|compare/i,
+    );
   // The lowest is found among fares, and Uber's row brings none.
-  for (const list of [companies(undefined), companies(ORIGIN)])
-    assert.equal(list.find(({ id }) => id === "uber")?.reads, false);
+  assert.equal(
+    companies(undefined).find(({ id }) => id === "uber")?.reads,
+    false,
+  );
   assert.doesNotMatch(
     Object.values(screenWords(companies(undefined))).join(),
     /compare/i,
   );
 });
 
-test("nothing is read: no script, no message, no fare code in the folder", async (t) => {
+test("nothing of ours runs in the page and nothing is read from it", async (t) => {
   const app = phone(t);
   await app.open();
-  // Every property is named, so a new one that reads the page fails here.
+  // Every property is named, so a new one that reads or changes the page fails here.
   assert.deepEqual(Object.keys(app.all("WebView")[0]?.props ?? {}).sort(), [
     "allowFileAccess",
     "geolocationEnabled",
     "javaScriptCanOpenWindowsAutomatically",
     "onContentProcessDidTerminate",
     "onError",
+    "onLoad",
     "onLoadStart",
     "onRenderProcessGone",
     "onShouldStartLoadWithRequest",
     "originWhitelist",
+    "renderError",
     "setSupportMultipleWindows",
     "source",
   ]);
-  const folder = new URL("../rides/uber/", import.meta.url);
+  const folder = new URL("../rides/own/", import.meta.url);
   const code = readdirSync(folder)
     .filter((name) => /\.tsx?$/.test(name))
     .map((name) => readFileSync(new URL(name, folder), "utf8"))
@@ -289,7 +332,81 @@ test("nothing is read: no script, no message, no fare code in the folder", async
   assert.ok(from.length > 5);
   for (const path of from)
     assert.doesNotMatch(path ?? "", /fares|CompanyRead|bundle|inject|shown/);
-  assert.doesNotMatch(code, /graphql|postMessage|injectJavaScript|fetch\(/);
+  assert.doesNotMatch(
+    code,
+    /graphql|postMessage|injectJavaScript|fetch\(|reload|goBack/,
+  );
+});
+
+test("Ola opens with the trip, Uber without it", async (t) => {
+  const [uber, ola] = sites(undefined);
+  // Read as text only: nothing here loads them.
+  assert.equal(uber?.start(TRIP), START);
+  const start = new URL(ola?.start(TRIP) ?? "");
+  assert.equal(start.origin + start.pathname, "https://book.olacabs.com/");
+  assert.deepEqual(Object.fromEntries(start.searchParams), {
+    lat: "22.01",
+    lng: "80.1",
+    drop_lat: "22.02",
+    drop_lng: "80.1",
+    pickup_name: "Lime Street, Old Quarter, Exampur",
+    drop_name: "Fern Park, Old Quarter, Exampur",
+  });
+  const odd = { ...TRIP, drop: place("A & B = 50% #1", 22.02) };
+  assert.equal(
+    new URL(ola?.start(odd) ?? "").searchParams.get("drop_name"),
+    "A & B = 50% #1, Old Quarter, Exampur",
+  );
+
+  const lines = (app: ReturnType<typeof phone>) =>
+    app
+      .all("Text")
+      .filter(({ props }) => props.selectable)
+      .map(({ props }) => [props.children].flat().join(""));
+  const app = phone(t);
+  await app.open();
+  // The page belongs to the trip it was opened for.
+  await app.set({ trip: OTHER });
+  assert.deepEqual(lines(app), [
+    "Pickup: Lime Street, Old Quarter, Exampur",
+    "Drop: Fern Park, Old Quarter, Exampur",
+  ]);
+  assert.equal(app.all("WebView")[0]?.props.source.uri, START);
+  await app.back();
+  await app.back();
+  await app.set({ trip: TRIP });
+  await app.press(/^Ola\./);
+  assert.deepEqual(lines(app), [], "nothing to copy on Ola's");
+  await app.confirm();
+  assert.equal(app.all("WebView")[0]?.props.source.uri, start.href);
+  assert.deepEqual(lines(app), []);
+});
+
+test("the warning says it all, and its buttons don't scroll away with the words", async (t) => {
+  const app = phone(t);
+  await app.start();
+  for (const name of ["Uber", "Ola"]) {
+    await app.press(new RegExp(`^${name}\\.`));
+    const inside = (type: string) =>
+      app
+        .all("ScrollView")
+        .flatMap((view) =>
+          view.findAll((node) => (node.type as unknown) === type),
+        );
+    const words = inside("Text").map(({ props }) =>
+      [props.children].flat().join(""),
+    );
+    assert.ok(words.includes(CALLS));
+    assert.ok(
+      words.includes(
+        `${name}'s own price, fees and rules apply. To cancel, use its page.`,
+      ),
+    );
+    assert.equal(words.includes(COUNTDOWN), name === "Uber");
+    assert.equal(inside("Button").length, 0);
+    assert.ok(app.button(/^Yes, open/) && app.button(/^Not now/));
+    await app.back();
+  }
 });
 
 test("one way in: the row, then the warning, then the page", async (t) => {
@@ -305,7 +422,7 @@ test("one way in: the row, then the warning, then the page", async (t) => {
   assert.equal(app.pages(), 0);
 
   await app.press(/^Uber\./);
-  assert.ok(app.words().includes(WARNING));
+  assert.ok(app.words().includes(CALLS));
   assert.equal(app.pages(), 0, "no page behind the warning");
   // The second half of a double tap.
   await app.wait(ARM_MS - 1);
@@ -325,7 +442,7 @@ test("one way in: the row, then the warning, then the page", async (t) => {
   await app.wait(1);
   assert.equal(app.made.length, 1, "the first page ever made");
   app.reachable(true);
-  assert.equal(app.all("WebView")[0]?.props.source.uri, `${ORIGIN}/uber`);
+  assert.equal(app.all("WebView")[0]?.props.source.uri, START);
 });
 
 test("a warning that isn't confirmed leaves nothing", async (t) => {
@@ -358,7 +475,7 @@ for (const ios of [false, true])
     await app.open();
     for (const away of [
       () => app.set({ active: false }),
-      () => app.app("inactive"),
+      () => app.app("background"),
     ]) {
       app.keys.length = 0;
       await away();
@@ -368,18 +485,18 @@ for (const ios of [false, true])
       await app.app("active");
       await app.wait(60_000);
       app.reachable(false);
-      assert.match(app.words(), /countdown on it can still run/);
+      assert.match(app.words(), /what was started there can go on/);
 
       // Back on the warning closes only the warning.
-      await app.press(/^Show Uber's page again/);
-      assert.ok(app.words().includes(WARNING));
+      await app.press(/^Go on on Uber's page/);
+      assert.ok(app.words().includes(CALLS));
       app.reachable(false);
       assert.equal(await app.press(/^Yes, open/), false, "too soon");
       await app.back();
       assert.doesNotMatch(app.words(), /can call a real driver/);
       app.reachable(false);
 
-      await app.press(/^Show Uber's page again/);
+      await app.press(/^Go on on Uber's page/);
       await app.confirm();
       app.reachable(true);
       assert.equal(app.made.length, 1, "the same page, not a new one");
@@ -397,15 +514,19 @@ for (const [name, back] of [
     app.reachable(false);
     assert.equal(app.pages(), 1, "covered and kept");
     // Uncovering goes through the warning.
-    await app.press(/^Show Uber's page again/);
+    await app.press(/^Go on on Uber's page/);
     app.reachable(false);
-    assert.ok(app.words().includes(WARNING));
+    assert.ok(app.words().includes(CALLS));
     await app.confirm();
     app.reachable(true);
     assert.equal(app.made.length, 1, "the same page");
 
     await back(app);
-    assert.ok(app.words().includes(KEEPS), "said before it is closed");
+    assert.match(
+      app.words(),
+      /doesn't cancel a ride/,
+      "said before it is closed",
+    );
     await back(app);
     assert.equal(app.pages(), 0);
     assert.equal(app.all("Rides").length, 1);
@@ -413,7 +534,7 @@ for (const [name, back] of [
     assert.equal(app.made.length, 1);
     // Another one needs the row and the warning.
     await app.press(/^Uber\./);
-    assert.ok(app.words().includes(WARNING));
+    assert.ok(app.words().includes(CALLS));
     assert.equal(app.made.length, 1);
     await app.confirm();
     assert.equal(app.made.length, 2);
@@ -423,9 +544,9 @@ for (const [name, back] of [
     const app = phone(t);
     await app.open();
     await back(app);
-    await app.press(/^Show Uber's page again/);
+    await app.press(/^Go on on Uber's page/);
     await back(app);
-    assert.ok(!app.words().includes(WARNING));
+    assert.ok(!app.words().includes(CALLS));
     assert.equal(app.pages(), 1, "the page stays, covered");
     app.reachable(false);
     await back(app);
@@ -441,11 +562,11 @@ test("two quick Backs never uncover the page or make one", async (t) => {
   assert.equal(app.pages(), 1);
   app.reachable(false);
   // On the warning: both only close it.
-  await app.press(/^Show Uber's page again/);
+  await app.press(/^Go on on Uber's page/);
   await app.back(2);
   assert.equal(app.pages(), 1);
   app.reachable(false);
-  assert.ok(!app.words().includes(WARNING));
+  assert.ok(!app.words().includes(CALLS));
   // One after the other: covered, then closed. The first warning: back to the fares.
   await app.back(2);
   assert.equal(app.all("Rides").length, 1);
@@ -464,134 +585,234 @@ test("while another tab is shown, Back is that tab's", async (t) => {
   assert.equal(app.pages(), 1);
 });
 
-test("the warning says it all, and its buttons don't scroll away with the words", async (t) => {
-  const app = phone(t);
-  await app.start();
-  await app.press(/^Uber\./);
-  const inside = (type: string) =>
-    app
-      .all("ScrollView")
-      .flatMap((view) =>
-        view.findAll((node) => (node.type as unknown) === type),
-      );
-  const words = inside("Text").map(({ props }) => props.children);
-  assert.ok(words.includes(WARNING) && words.includes(RULES));
-  assert.equal(inside("Button").length, 0);
-  assert.ok(app.button(/^Yes, open/) && app.button(/^Not now/));
-});
-
-test("a page that stops or doesn't load isn't opened again", async (t) => {
+test("a page that stops is taken away and never loaded again by us", async (t) => {
   for (const [event, words] of [
-    ["onRenderProcessGone", /stopped working/],
-    ["onContentProcessDidTerminate", /stopped working/],
-    ["onError", /Couldn't load/],
-  ] as const) {
+    ["onRenderProcessGone", RUNNING],
+    ["onContentProcessDidTerminate", RUNNING],
+    ["onError", "If you booked, your ride may still be running."],
+  ] as const)
     await t.test(event, async (t) => {
       const app = phone(t);
       await app.open();
       await app.tell(event, { nativeEvent: {} });
       assert.equal(app.pages(), 0);
-      assert.match(app.words(), words);
-      assert.ok(app.words().includes(KEEPS));
+      assert.ok(app.words().includes(words));
       await app.set({ active: false });
       await app.set({ active: true });
       await app.wait(60_000);
-      assert.equal(app.pages(), 0);
       assert.equal(app.made.length, 1);
       assert.equal(app.all("Button").length, 1, "only Back");
       await app.press(/^Back/);
-      assert.equal(app.all("Rides").length, 1);
+      await app.press(/^Uber\./);
+      assert.ok(app.words().includes(CALLS), "a new tap and the warning");
+      assert.equal(app.made.length, 1);
     });
-  }
 });
 
-test("our two addresses stay above the page and can be copied", async (t) => {
-  const app = phone(t);
+test("an iPhone keeps the page when only the next one doesn't load", async (t) => {
+  const app = phone(t, onBuild, true);
   await app.open();
-  // The page belongs to the trip it was opened for.
-  await app.set({ trip: OTHER });
-  const lines = app
-    .all("Text")
-    .filter(({ props }) => props.selectable)
-    .map(({ props }) => [props.children].flat().join(""));
-  assert.deepEqual(lines, [
-    "Pickup: Lime Street, Old Quarter, Exampur",
-    "Drop: Fern Park, Old Quarter, Exampur",
-  ]);
+  await app.tell("onLoad");
+  await app.tell("onError", { nativeEvent: {} });
+  app.reachable(true);
+  assert.match(app.words(), /That didn't load/);
+  assert.equal(await app.tell("renderError"), null);
+  await app.tell("onLoadStart");
+  assert.doesNotMatch(app.words(), /That didn't load/);
 });
 
-test("only Uber's page and its sign-in open, over https", () => {
-  // Read as text only: nothing here loads them.
-  assert.ok(uberOwn(uberStart(undefined), undefined));
-  assert.ok(uberOwn("https://auth.uber.com/v2/?next_url=x", undefined));
+test("on an iPhone a first page that doesn't load is taken away", async (t) => {
+  const app = phone(t, onBuild, true);
+  await app.open();
+  await app.tell("onError", { nativeEvent: {} });
+  assert.equal(app.pages(), 0);
+});
+
+test("any sealed page and frame loads, as in a browser", () => {
+  for (const top of [true, false, undefined])
+    for (const url of [
+      START,
+      "https://auth.uber.com/v2/?next_url=x",
+      "https://sign-in.example/frame",
+      "https://captcha.example/api2/anchor?k=1",
+      "https://bank.example:8443/3ds?id=1",
+    ])
+      assert.equal(opens(url, top, undefined), "load", url);
+  // An empty page in the page's place would lose it. In a frame it is ordinary.
   for (const url of [
-    ...OUTSIDE,
-    "http://m.uber.com/go/home",
-    "https://m.uber.com:8443/",
-    "https://uber.com/",
-    "https://www.uber.com/",
-    "https://m.uber.com.outside.example/",
-    "https://m.uber.com@outside.example/",
-    "https://outside.example/?u=https://m.uber.com/",
-    "uber://riderequest",
-    "intent://m.uber.com/#Intent;scheme=https;end",
-    "blob:https://m.uber.com/1",
-    "javascript:1",
     "about:blank",
-    ORIGIN,
+    "about:srcdoc",
+    "blob:https://m.uber.com/1",
+    "data:text/html,x",
+  ]) {
+    assert.equal(opens(url, false, undefined), "load", url);
+    assert.equal(opens(url, true, undefined), "stay", url);
+  }
+  for (const url of [
+    "https://user:pass@bank.example/",
+    "http://bank.example/",
+    "uber://riderequest",
+    "olacabs://app/launch",
+    "market://details?id=com.ubercab",
+    "itms-apps://itunes.example/app",
+    "intent://m.uber.com/#Intent;scheme=https;package=com.ubercab;end",
+    "file:///etc/hosts",
+    "javascript:1",
     "",
   ])
-    assert.equal(uberOwn(url, undefined), false, url);
+    for (const top of [true, false, undefined])
+      assert.equal(opens(url, top, undefined), "stay", url);
 });
 
-test("a test build refuses the real address", () => {
-  assert.equal(uberStart(ORIGIN), `${ORIGIN}/uber`);
-  assert.ok(uberOwn(`${ORIGIN}/uber/signed-in`, ORIGIN));
-  for (const url of [uberStart(undefined), "https://auth.uber.com/"])
-    assert.equal(uberOwn(url, ORIGIN), false, url);
+test("a payment app and the phone get their plain address", () => {
+  for (const [href, pays, url = href] of [
+    ["upi://pay?pa=a@b&am=1", "your UPI app"],
+    ["tez://upi/pay?am=1", "Google Pay"],
+    ["gpay://upi/pay?am=1", "Google Pay"],
+    ["phonepe://pay?am=1", "PhonePe"],
+    ["paytmmp://pay?am=1", "Paytm"],
+    ["bhim://pay?am=1", "BHIM"],
+    ["credpay://upi/pay?am=1", "CRED"],
+    [
+      "intent://pay?am=1#Intent;scheme=upi;package=com.example.any;S.browser_fallback_url=https%3A%2F%2Fexample.org;end",
+      "your UPI app",
+      "upi://pay?am=1",
+    ],
+  ] as [string, string, string?][])
+    assert.deepEqual(opens(href, undefined, undefined), { pays, url });
+  for (const url of ["tel:000", "sms:000?body=x"])
+    assert.deepEqual(opens(url, true, undefined), { url });
 });
 
-test("an address outside stays shut with one line; a page that got there is closed", async (t) => {
+test("a test build opens its own server only", async (t) => {
+  for (const site of sites(ORIGIN)) {
+    assert.ok(site.start(TRIP).startsWith(`${ORIGIN}/own/${site.id}`));
+    assert.equal(opens(site.start(TRIP), true, ORIGIN), "load");
+  }
+  for (const site of sites(undefined))
+    for (const top of [true, false, undefined])
+      assert.equal(opens(site.start(TRIP), top, ORIGIN), "stay");
+  const app = phone(t, testBuild);
+  await app.open(/^Ola\./);
+  assert.ok(
+    app
+      .all("WebView")[0]
+      ?.props.source.uri.startsWith(`${ORIGIN}/own/ola?lat=`),
+  );
+  assert.equal(await app.go(START), false);
+});
+
+test("sign-in, check and bank pages come and go without a word or a cover", async (t) => {
   const app = phone(t);
   await app.open();
-  const line = /leads outside Uber/;
-  assert.doesNotMatch(app.words(), line);
-  assert.equal(
-    await app.tell("onShouldStartLoadWithRequest", { url: `${ORIGIN}/uber` }),
-    true,
-  );
-  for (const url of [...OUTSIDE, "https://m.uber.com/go/home"]) {
-    assert.equal(
-      await app.tell("onShouldStartLoadWithRequest", { url }),
-      false,
-      url,
-    );
-    assert.equal(app.words().split(line).length, 2, "one line");
-    assert.equal(app.pages(), 1);
+  const before = app.words();
+  for (const [url, top] of [
+    ["https://sign-in.example/frame", false],
+    ["https://captcha.example/anchor", false],
+    ["about:srcdoc", false],
+    ["https://bank.example/3ds", true],
+    [START, true],
+    // A new window comes as the page's own next address.
+    ["https://help.example/", true],
+  ] as const) {
+    assert.equal(await app.go(url, top), true, url);
+    if (top) await app.tell("onLoadStart", { nativeEvent: { url } });
+    app.reachable(true);
+    assert.equal(app.words(), before);
   }
-  const start = (url?: string) =>
-    app.tell("onLoadStart", { nativeEvent: { url } });
-  await start(`${ORIGIN}/uber/x`);
-  assert.doesNotMatch(app.words(), line);
-  await start(OUTSIDE[0]);
-  assert.equal(app.pages(), 0);
-  assert.match(app.words(), /went outside Uber/);
+  assert.equal(app.all("WebView")[0]?.props.setSupportMultipleWindows, false);
+  assert.equal(app.all("WebView")[0]?.props.geolocationEnabled, true);
+  assert.equal(app.made.length, 1);
 });
 
-test("the made-up page has a sign-in, a countdown and the ways out", async (t) => {
-  const server = madeUpUber();
+test("a payment app opens after one question, and the page stays as it is", async (t) => {
+  const app = phone(t);
+  await app.open();
+  const link = "upi://pay?am=1";
+  assert.equal(await app.go(link), false);
+  assert.equal(await app.go(link), false);
+  assert.deepEqual(
+    app.questions.map(({ text }) => text),
+    ["Open your UPI app to pay?"],
+    "one question at a time",
+  );
+  await app.answer("Cancel");
+  assert.deepEqual(app.handed, []);
+  await app.go(link);
+  await app.answer("Open");
+  assert.deepEqual(app.handed, [link]);
+  assert.equal(app.made.length, 1);
+  app.reachable(true);
+
+  app.phoneHas.app = false;
+  await app.go("phonepe://pay?am=1");
+  await app.answer("Open");
+  assert.match(app.words(), /Couldn't open PhonePe.*Uber's page is still open/);
+  app.phoneHas.app = true;
+  await app.go("tel:000");
+  assert.deepEqual(app.handed, [link, "tel:000"], "the phone asks by itself");
+
+  // A covered page opens nothing.
+  await app.back();
+  await app.go("tel:000");
+  await app.go(link);
+  assert.equal(app.handed.length, 2);
+  assert.equal(app.questions.length, 3);
+  await app.press(/^Go on on Uber's page/);
+  await app.confirm();
+  assert.match(app.words(), /wanted to open another app while it was covered/);
+});
+
+test("a link to the company's app stays shut with a plain line", async (t) => {
+  const app = phone(t);
+  await app.open(/^Ola\./);
+  for (const [url, line] of [
+    [
+      "olacabs://app/launch",
+      "That opens Ola's app. thriftto stays on Ola's website.",
+    ],
+    [
+      "market://details?id=com.olacabs.customer",
+      "That opens Ola's app. thriftto stays on Ola's website.",
+    ],
+    ["someapp://x", "That can't open here. thriftto stays on Ola's website."],
+  ] as const) {
+    assert.equal(await app.go(url), false);
+    assert.ok(app.words().includes(line), url);
+    app.reachable(true);
+    assert.deepEqual([app.handed, app.questions], [[], []]);
+    await app.tell("onLoadStart", { nativeEvent: { url: START } });
+    assert.ok(!app.words().includes(line), "gone with the next page");
+  }
+});
+
+test("a system question on an iPhone doesn't cover the page", async (t) => {
+  const app = phone(t, onBuild, true);
+  await app.open();
+  await app.app("inactive");
+  app.reachable(true);
+  await app.app("active");
+  app.reachable(true);
+  await app.app("background");
+  app.reachable(false);
+});
+
+test("the made-up websites count a load and a request once", async (t) => {
+  const server = madeUpOwn();
   t.after(() => server.close());
   await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
   const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   const read = async (path: string) => (await fetch(origin + path)).text();
-  const first = await read("/uber");
-  assert.match(first, /action="\/uber\/signed-in"/);
-  for (const url of OUTSIDE) assert.ok(first.includes(`href="${url}"`), url);
-  assert.match(await read("/uber/signed-in"), /setTimeout\(send, 15000/);
-  await read("/uber/sent?how=countdown");
-  assert.deepEqual(JSON.parse(await read("/uber/ctl")), {
-    loads: 2,
-    sent: ["countdown"],
+  assert.match(
+    await read("/own/ola?pickup_name=Lime%3C&drop_name=Fern"),
+    /"Lime\\u003c to Fern"/,
+  );
+  assert.match(await read("/own/uber/pay"), /href="upi:/);
+  assert.match(await read("/own/uber/ride"), /setTimeout\(send, 15000/);
+  await read("/own/sent?how=tap");
+  assert.deepEqual(JSON.parse(await read("/own/ctl")), {
+    loads: 3,
+    sent: ["tap"],
   });
   assert.match(await read("/c/birch"), /Birch/, "the others are there too");
 });

@@ -1,9 +1,10 @@
 /**
- * Uber's row among the fares, and Uber's own page behind it. thriftto reads nothing on that page
- * and presses nothing: it has no fare of Uber's, so nothing here is ever compared.
+ * A ride company's own website inside thriftto, for the person's own account and own taps, and the
+ * row that opens it. It works as in a browser: thriftto runs nothing in it, reads nothing on it and
+ * changes nothing. It has no fare of theirs, so nothing here is ever compared.
  *
- * The page is made only after the person's tap on the row and the warning. It is never made hidden,
- * by itself, or a second time.
+ * The page is made only after the tap on the row and the warning. It is never made hidden, by
+ * itself, loaded again or sent again.
  */
 import {
   type ComponentRef,
@@ -14,8 +15,10 @@ import {
   useState,
 } from "react";
 import {
+  Alert,
   AppState,
   BackHandler,
+  Linking,
   ScrollView,
   StyleSheet,
   Text,
@@ -25,88 +28,87 @@ import {
 import type { RideTrip } from "../../../../packages/capture/src/rides/answer.ts";
 import { radius, space, type } from "../../tokens";
 import { Button, palette as c, design, Icon } from "../../ui";
+import { opens } from "../addresses.ts";
 import { ARM_MS, COVERED, cover, LIFT_MS } from "../cover.ts";
 import { placeLine } from "../places.ts";
 import { Web, webProps } from "../web.ts";
-import { uberOwn, uberStart } from "./addresses.ts";
-import { UBER_ROW_ON } from "./switch.ts";
-
-export const WARNING =
-  "A tap on Uber's page can call a real driver, and Uber may send a request by itself after a countdown or a payment step.";
-export const RULES =
-  "Uber's own price, fees and rules apply. To cancel, use its page.";
-export const KEEPS =
-  "Closing this page doesn't cancel a ride. If you booked, follow and cancel it at Uber.";
-export const SHUT =
-  "Something there leads outside Uber, so thriftto kept it shut.";
-const GONE = {
-  unreachable: "Couldn't load Uber's page. Check your connection.",
-  stopped: "Uber's page stopped working, so thriftto closed it.",
-  outside: "Uber's page went outside Uber, so thriftto closed it.",
-};
+import { type Site, sites } from "./sites.ts";
 
 /**
- * `row` goes among the fares, `page` in place of the whole Rides screen. Both are null while the
- * switch is off. The page belongs to the trip it was opened for.
+ * `rows`: by company, for its place among the fares; nothing while its switch is off. `page` goes
+ * in place of the whole Rides screen and belongs to the trip it was opened for.
  */
-export function useUber(
+export function useOwnPage(
   trip: RideTrip | undefined,
   active: boolean,
-): { row: ReactNode; page: ReactNode } {
-  const [opened, setOpened] = useState<RideTrip>();
-  if (!UBER_ROW_ON) return { row: null, page: null };
+): { rows: Record<string, ReactNode>; page: ReactNode } {
+  const [opened, setOpened] = useState<{ site: Site; trip: RideTrip }>();
+  const rows: Record<string, ReactNode> = {};
+  if (trip)
+    for (const site of sites())
+      if (site.on)
+        rows[site.id] = (
+          <Row
+            key={site.id}
+            name={site.name}
+            open={() => setOpened({ site, trip })}
+          />
+        );
   return {
-    row: trip ? <UberRow key="uber" open={() => setOpened(trip)} /> : null,
+    rows,
     page: opened ? (
-      <UberPage
-        trip={opened}
-        active={active}
-        leave={() => setOpened(undefined)}
-      />
+      <OwnPage {...opened} active={active} leave={() => setOpened(undefined)} />
     ) : null,
   };
 }
 
-function UberRow({ open }: { open: () => void }) {
+function Row({ name, open }: { name: string; open: () => void }) {
   return (
     <Button
-      accessibilityLabel="Uber. Price on Uber's page. Opens its page"
+      accessibilityLabel={`${name}. Price on ${name}'s page. Opens its page`}
       onPress={open}
       style={s.row}
     >
-      <Text style={s.name}>Uber</Text>
-      <Text style={s.detail}>Price on Uber's page</Text>
+      <Text style={s.name}>{name}</Text>
+      <Text style={s.detail}>Price on {name}'s page</Text>
     </Button>
   );
 }
 
-function UberPage({
+function OwnPage({
+  site,
   trip,
   active,
   leave,
 }: {
+  site: Site;
   trip: RideTrip;
   /** Whether Rides is the tab on the screen. */
   active: boolean;
   leave: () => void;
 }) {
+  const { name } = site;
   // The tap on the row asked for it, so it starts with the warning.
   const [state, dispatch] = useReducer(cover, COVERED, (covered) =>
     cover(covered, { type: "ask", at: Date.now(), allowed: true }),
   );
   const [armed, setArmed] = useState(false);
-  const [page, setPage] = useState<"none" | "there" | keyof typeof GONE>(
-    "none",
-  );
-  const [shut, setShut] = useState(false);
+  const [page, setPage] = useState<
+    "none" | "there" | "stopped" | "unreachable"
+  >("none");
+  /** Why something on the page didn't open. */
+  const [notice, setNotice] = useState("");
+  const loaded = useRef(false);
+  const asking = useRef(false);
   const field = useRef<ComponentRef<typeof TextInput>>(null);
   const { step } = state;
   const open = active && step === "open";
   if (open && page === "none") setPage("there");
 
   useEffect(() => {
+    // An iPhone is only "inactive" under a system question, a notice or the Control Centre.
     const subscription = AppState.addEventListener("change", (next) => {
-      if (next !== "active") dispatch({ type: "cover" });
+      if (next === "background") dispatch({ type: "cover" });
     });
     return () => subscription.remove();
   }, []);
@@ -153,12 +155,56 @@ function UberPage({
   }, [active]);
 
   /** The page is taken away for good: another one needs the row and the warning again. */
-  function gone(why: keyof typeof GONE) {
+  function gone(why: "stopped" | "unreachable") {
     dispatch({ type: "cover" });
     setPage(why);
   }
+  /** Gives another app the address the page asked for. The page stays as it is. */
+  function hand({ url, pays }: { url: string; pays?: string }) {
+    const go = () =>
+      void Linking.openURL(url).catch(() =>
+        setNotice(
+          `Couldn't open ${pays ?? "that"}. It may not be on this phone. ${name}'s page is still open.`,
+        ),
+      );
+    if (!pays) return go();
+    if (asking.current) return;
+    asking.current = true;
+    const answered = () => {
+      asking.current = false;
+    };
+    Alert.alert(
+      "Leave thriftto?",
+      `Open ${pays} to pay?`,
+      [
+        { text: "Cancel", style: "cancel", onPress: answered },
+        {
+          text: "Open",
+          onPress: () => {
+            answered();
+            go();
+          },
+        },
+      ],
+      { onDismiss: answered },
+    );
+  }
+  function mayLoad(request: { url: string; isTopFrame?: boolean }) {
+    const what = opens(request.url, request.isTopFrame);
+    if (what === "load") return true;
+    if (what === "stay")
+      setNotice(
+        `${site.app.test(request.url) ? `That opens ${name}'s app.` : "That can't open here."} thriftto stays on ${name}'s website.`,
+      );
+    else if (open) hand(what);
+    else
+      setNotice(
+        `${name}'s page wanted to open another app while it was covered.`,
+      );
+    return false;
+  }
 
-  const addresses = (
+  const addresses = site.copy && (
     <>
       <Text selectable style={s.address}>
         Pickup: {placeLine(trip.pickup)}
@@ -168,6 +214,8 @@ function UberPage({
       </Text>
     </>
   );
+  const keeps = `Closing this page doesn't cancel a ride. If you booked, follow and cancel it at ${name}.`;
+  const check = `Check at ${name} before you book again.`;
 
   return (
     <View style={s.fill}>
@@ -176,16 +224,16 @@ function UberPage({
           <Icon name="back" />
         </Button>
         <Text accessibilityRole="header" style={s.title}>
-          Uber
+          {name}
         </Text>
       </View>
-      {open && (
+      {open && (addresses || notice) && (
         // At the largest text the page keeps most of the screen.
         <ScrollView style={s.bar}>
           {addresses}
-          {shut && (
+          {!!notice && (
             <Text accessibilityLiveRegion="polite" style={s.warn}>
-              {SHUT}
+              {notice}
             </Text>
           )}
         </ScrollView>
@@ -198,26 +246,27 @@ function UberPage({
           importantForAccessibility={open ? "auto" : "no-hide-descendants"}
         >
           <Web
-            {...webProps(uberStart())}
-            onShouldStartLoadWithRequest={({ url }) => {
-              const own = uberOwn(url);
-              if (!own) setShut(true);
-              return own;
-            }}
-            {...{
-              // Android loads an address when the answer above is late, and never asks for a
-              // form's. A refused one doesn't start, but it does "end" there.
-              onLoadStart: ({
-                nativeEvent,
-              }: {
-                nativeEvent: { url: string };
-              }) =>
-                uberOwn(nativeEvent.url) ? setShut(false) : gone("outside"),
-            }}
-            // No onHttpError: Uber's own check page comes as an error and is the person's to pass.
-            onError={() => gone("unreachable")}
+            {...webProps(site.start(trip))}
+            // The phone asks the person before a page gets its place.
+            geolocationEnabled
+            onShouldStartLoadWithRequest={mayLoad}
+            // No onHttpError: a check page comes as an error and is the person's to pass.
+            onError={() =>
+              // An iPhone keeps the page before, and the person can go on with it.
+              design.ios && loaded.current
+                ? setNotice("That didn't load. Check your connection.")
+                : gone("unreachable")
+            }
             onRenderProcessGone={() => gone("stopped")}
             onContentProcessDidTerminate={() => gone("stopped")}
+            {...{
+              onLoadStart: () => setNotice(""),
+              onLoad: () => {
+                loaded.current = true;
+              },
+              // Else the library's own words lie over that page.
+              renderError: () => null,
+            }}
           />
         </View>
       )}
@@ -234,33 +283,48 @@ function UberPage({
           {step === "asking" ? (
             <>
               <Text accessibilityRole="header" style={s.title}>
-                Open Uber's page?
+                {page === "there" ? "Go on on" : "Open"} {name}'s page?
               </Text>
-              <Text style={s.warn}>{WARNING}</Text>
-              <Text style={s.warn}>{RULES}</Text>
+              <Text style={s.warn}>This can call a real driver.</Text>
+              {site.warning && <Text style={s.warn}>{site.warning}</Text>}
+              <Text style={s.warn}>
+                {name}'s own price, fees and rules apply. To cancel, use its
+                page.
+              </Text>
               <Text style={s.body}>
-                You sign in, see the price and book there yourself. thriftto
-                reads nothing on it. Your trip may not be filled in; these stay
-                above the page to copy:
+                It is {name}'s website and your own account there. thriftto
+                reads nothing on it.
               </Text>
+              {addresses && (
+                <Text style={s.body}>
+                  Your trip may not be filled in there. These stay above the
+                  page to copy:
+                </Text>
+              )}
               {addresses}
             </>
           ) : step === "lifting" ? (
-            <Text style={s.body}>Opening Uber's page…</Text>
+            <Text style={s.body}>Opening {name}'s page…</Text>
           ) : page === "there" ? (
             <>
               <Text style={s.body}>
-                Covered: nothing you tap reaches Uber's page. It is still open,
-                and a countdown on it can still run. Back closes it.
+                {name}'s page is covered: nothing you tap reaches it. It is
+                still open, and what was started there can go on. Back closes
+                it.
               </Text>
-              <Text style={s.body}>{KEEPS}</Text>
+              <Text style={s.body}>{keeps}</Text>
             </>
+          ) : page === "stopped" ? (
+            <Text style={s.body}>
+              {name}'s page stopped working. Your ride may still be running.{" "}
+              {check}
+            </Text>
           ) : (
-            page !== "none" && (
-              <>
-                <Text style={s.body}>{GONE[page]}</Text>
-                <Text style={s.body}>{KEEPS}</Text>
-              </>
+            page === "unreachable" && (
+              <Text style={s.body}>
+                Couldn't load {name}'s page. Check your connection. If you
+                booked, your ride may still be running. {check}
+              </Text>
             )
           )}
         </ScrollView>
@@ -269,7 +333,7 @@ function UberPage({
       {step === "asking" && (
         <View style={s.buttons}>
           <Button
-            accessibilityLabel="Yes, open Uber's page for my taps"
+            accessibilityLabel={`Yes, open ${name}'s page for my taps`}
             disabled={!armed}
             onPress={() => dispatch({ type: "confirm", at: Date.now() })}
             style={s.primary}
@@ -289,13 +353,13 @@ function UberPage({
       {step === "covered" && page === "there" && (
         <View style={s.buttons}>
           <Button
-            accessibilityLabel="Show Uber's page again"
+            accessibilityLabel={`Go on on ${name}'s page`}
             onPress={() =>
               dispatch({ type: "ask", at: Date.now(), allowed: true })
             }
             style={s.primary}
           >
-            <Text style={s.primaryText}>Show it again</Text>
+            <Text style={s.primaryText}>Go on on {name}'s page</Text>
           </Button>
         </View>
       )}
