@@ -1,33 +1,67 @@
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
-import { buildSync } from "esbuild";
-import { createElement as h, useEffect } from "react";
+import { build, buildSync } from "esbuild";
+import {
+  createContext,
+  createElement as h,
+  useContext,
+  useEffect,
+} from "react";
 import { act, create } from "react-test-renderer";
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 const require = createRequire(import.meta.url);
 /** The whole app with the fees of one test file, or with the real settings when that is null. */
-const bundle = (inject) =>
-  buildSync({
-    entryPoints: [require.resolve("../App.tsx")],
-    inject,
-    resolveExtensions: [".ts", ".tsx", ".js"],
-    loader: { ".png": "empty" },
-    bundle: true,
-    write: false,
-    packages: "external",
-    platform: "node",
-    format: "cjs",
-    jsx: "automatic",
-    define: {
-      __DEV__: "false",
-      "process.env.EXPO_PUBLIC_PRICES_ENDPOINT": '"https://example.invalid"',
-    },
-  }).outputFiles[0].text;
+const settings = (inject) => ({
+  entryPoints: [require.resolve("../App.tsx")],
+  inject,
+  resolveExtensions: [".ts", ".tsx", ".js"],
+  loader: { ".png": "empty" },
+  bundle: true,
+  write: false,
+  packages: "external",
+  platform: "node",
+  format: "cjs",
+  jsx: "automatic",
+  define: {
+    __DEV__: "false",
+    "process.env.EXPO_PUBLIC_PRICES_ENDPOINT": '"https://example.invalid"',
+  },
+});
+const bundle = (inject) => buildSync(settings(inject)).outputFiles[0].text;
 const bundles = {};
 const app = (fees) =>
   (bundles[fees] ??= bundle(fees ? [require.resolve(`./${fees}.ts`)] : []));
+/** With the Shop and Rides tabs of tabs-modes.ts, and the real tab and screen libraries. */
+const tabbedApp = async () => {
+  bundles.tabs ??= build({
+    ...settings([require.resolve("./known-fees.ts")]),
+    resolveExtensions: [".ts", ".tsx", ".native.js", ".js"],
+    packages: "bundle",
+    external: [
+      "react",
+      "react/*",
+      "react-native",
+      "react-native/*",
+      "react-native-safe-area-context",
+      "react-native-svg",
+      "react-native-webview",
+      "expo*",
+      "@react-native-async-storage/*",
+    ],
+    plugins: [
+      {
+        name: "modes",
+        setup: ({ onResolve }) =>
+          onResolve({ filter: /^\.\/modes$/ }, () => ({
+            path: require.resolve("./tabs-modes.ts"),
+          })),
+      },
+    ],
+  });
+  return (await bundles.tabs).outputFiles[0].text;
+};
 /** The app as if its stores had been set up since it was opened, not before: their places are read. */
 const sameRun = (code) => {
   const changed = code.replace("setAsleep(counted", "setAsleep([]");
@@ -41,6 +75,7 @@ const sameRun = (code) => {
 const noop = () => {};
 const subscribe = () => ({ remove: noop });
 const watching = new Set();
+const backs = [];
 const announced = [];
 const native = {
   Platform: { OS: "ios" },
@@ -52,7 +87,13 @@ const native = {
     isReduceMotionEnabled: async () => true,
     addEventListener: subscribe,
   },
-  BackHandler: { addEventListener: () => ({ remove() {} }) },
+  BackHandler: {
+    exitApp: noop,
+    addEventListener: (_, listener) => {
+      backs.push(listener);
+      return { remove: () => backs.splice(backs.indexOf(listener), 1) };
+    },
+  },
   AppState: {
     addEventListener: (_, listener) => {
       watching.add(listener);
@@ -111,6 +152,45 @@ for (const name of [
 ])
   native[name] = name;
 
+const insets = createContext({ top: 47, right: 0, bottom: 34, left: 0 });
+const animation = { start: (done) => done?.({ finished: true }) };
+/** The screen library's own native views, by their names. */
+const screenViews = new Set();
+const codegenNativeComponent = (name) => {
+  screenViews.add(name);
+  return name;
+};
+/** What the tab and screen libraries ask of React Native beyond the app. */
+const tabsNative = {
+  Platform: Object.assign(native.Platform, {
+    Version: "26",
+    select: (of) => of[native.Platform.OS] ?? of.default,
+  }),
+  StyleSheet: { ...native.StyleSheet, absoluteFill: {} },
+  Animated: {
+    ...native.Animated,
+    Value: class extends native.Animated.Value {
+      stopAnimation() {}
+    },
+    createAnimatedComponent: (of) => of,
+    timing: () => animation,
+    parallel: () => animation,
+  },
+  Dimensions: {
+    get: () => ({ width: 390, height: 844 }),
+    addEventListener: subscribe,
+  },
+  Easing: { ...native.Easing, in: noop, inOut: noop },
+  I18nManager: { getConstants: () => ({ isRTL: false }) },
+  Keyboard: { ...native.Keyboard, addListener: subscribe },
+  codegenNativeComponent,
+  codegenNativeCommands: () => ({}),
+  UIManager: { getViewManagerConfig: () => ({}) },
+  TurboModuleRegistry: { get: noop, getEnforcing: noop },
+  Linking: { addEventListener: subscribe, getInitialURL: async () => null },
+  useColorScheme: () => "light",
+};
+
 /** A test may set `OS` before it launches the app. */
 export const platform = native.Platform;
 
@@ -146,6 +226,10 @@ export async function launch(
     picked = { city: "Test City", postcode: "560002" },
     /** A made-up site: hears every script that is put into a store's page. */
     injected = noop,
+    /** Every switch on: what of React Native differs from the other tests, `{}` for nothing. */
+    tabs,
+    /** Stands for the web view. */
+    WebView = Web,
   } = {},
 ) {
   if (!replay && !kept)
@@ -189,6 +273,7 @@ export async function launch(
         replay?.list(props.data);
         return native.FlatList(props);
       },
+      ...(tabs && { ...tabsNative, ...tabs }),
       Alert: {
         alert: (title, note, buttons) => alerts.push({ title, note, buttons }),
       },
@@ -196,8 +281,16 @@ export async function launch(
     "react-native-safe-area-context": {
       SafeAreaProvider: "Provider",
       SafeAreaView: "Safe",
+      ...(tabs && {
+        SafeAreaInsetsContext: insets,
+        useSafeAreaInsets: () => useContext(insets),
+      }),
     },
-    "react-native-webview": { WebView: replay?.WebView ?? Web },
+    // Only the tabs use them, and only with a switch on.
+    "@react-navigation/bottom-tabs": { createBottomTabNavigator: noop },
+    "@react-navigation/native": { DefaultTheme: { fonts: {} } },
+    "react-native-screens": { enableScreens: noop },
+    "react-native-webview": { WebView: replay?.WebView ?? WebView },
     "react-native-svg": Object.assign(() => null, {
       Path: "Path",
       Defs: "Defs",
@@ -250,16 +343,20 @@ export async function launch(
     },
   };
   const module = { exports: {} };
+  const code = tabs ? await tabbedApp() : app(fees);
   new Function(
     "module",
     "require",
     "requestAnimationFrame",
-    restarted ? app(fees) : sameRun(app(fees)),
+    restarted ? code : sameRun(code),
   )(
     module,
-    (id) => deps[id] ?? require(id),
+    (id) =>
+      deps[id] ?? (tabs && id.startsWith("react-native/") ? {} : require(id)),
     (run) => setTimeout(run),
   );
+  // The tab library goes on without the screen library when that fails to load, and says nothing.
+  if (tabs) assert.ok(screenViews.has("RNSScreen"));
   let root;
   const scripts = new Map();
   await act(async () => {
@@ -272,7 +369,7 @@ export async function launch(
                 injected(s, props.source.uri);
               },
             }
-          : { scrollToOffset: noop, focus: noop },
+          : { scrollToOffset: noop, focus: noop, measure: noop },
     });
   });
   t.after(async () => act(async () => root.unmount()));
@@ -395,6 +492,15 @@ export async function launch(
       act(async () => {
         for (const listener of [...watching]) listener(state);
       }),
+    /** Android's Back goes to the newest listener first. Whether one took it; else the app closes. */
+    back: async () => {
+      let taken = false;
+      await act(async () => {
+        taken = backs.toReversed().some((listener) => listener());
+      });
+      return taken;
+    },
+    hosts,
     webs,
     load,
     send,
