@@ -6921,6 +6921,7 @@ function milkAt(
   labels: string[],
   cards: number,
   reason: string,
+  later?: string,
 ) {
   const real = require("../search.ts");
   const url = real.searchUrl(store, "milk");
@@ -6947,7 +6948,8 @@ function milkAt(
             pack: "500 ml",
             priceInr: "30",
             available: true,
-            ...(store === "blinkit" ? {} : { quickService: true }),
+            ...(store === "blinkit" ? {} : { quickService: !later }),
+            ...(later && { later }),
           };
         }),
         diagnostic: { cards, reason },
@@ -7042,6 +7044,27 @@ test("JioMart's own words answer a search without a price, and it counts as aske
   assert.equal(milkAt("blinkit", [], 14, "laterOnly").counted, false);
   // A later card never hides a quick one that fits.
   assert.equal(milkAt("jiomart", ["Toned Milk"], 14, "laterOnly").shown, 1);
+});
+
+test("a store with later prices alone shows them, keeps its words on the chip and counts as asked", () => {
+  for (const [store, reason, later, words] of [
+    [
+      "bigbasket",
+      "hoursOnly:10-10",
+      "in about 10 hours",
+      "BigBasket delivers in about 10 hours here",
+    ],
+    [
+      "jiomart",
+      "laterOnly",
+      "in 2 days or more",
+      "JioMart · Only later delivery for this search",
+    ],
+  ] as const) {
+    const at = milkAt(store, ["Toned Milk"], 1, reason, later);
+    assert.deepEqual([at.read, at.shown, at.counted], [1, 1, true], store);
+    assert.ok(at.text.includes(`"${words}"`), at.text);
+  }
 });
 
 test("an ordinary empty answer still says no matches at every store", () => {

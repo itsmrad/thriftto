@@ -339,6 +339,8 @@ function poll() {
       Date.now() - over.since < WINDOW_MS);
   const waitingForCards =
     !rows.length ||
+    // JioMart's quick list may still come above the goods that only come later.
+    (provider === "jiomart" && rows.every((row) => row.later)) ||
     placeless ||
     // Its long wait is for a page without products: goods that only come later are told as soon as before.
     (url.hostname === "www.bigbasket.com" &&

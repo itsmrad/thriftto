@@ -85,9 +85,8 @@ export function optimizeBasket({
   );
   const pin = cart[0]?.pin;
   const latest = new Map<string, ReviewItem>();
-  const quotes = [
-    ...latestQuotes(offers.filter((o) => o.pin === pin)).values(),
-  ];
+  const here = [...latestQuotes(offers.filter((o) => o.pin === pin)).values()];
+  const quotes = here.filter((o) => !o.later);
   const clash = new Set<Provider>();
   for (const provider of stores) {
     const candidates = quotes.filter((o) => o.provider === provider);
@@ -194,7 +193,9 @@ export function optimizeBasket({
         : items < cart.length
           ? old.has(provider)
             ? "prices out of date"
-            : count
+            : here.some((o) => o.later && o.provider === provider)
+              ? "later delivery"
+              : count
           : belowMinimum(fees[provider], paise)
             ? "order too small"
             : undefined;

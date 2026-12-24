@@ -5,6 +5,7 @@ import { packSize, quoteAge, unitPrice } from "./quotes.ts";
 import type { PackGroup } from "./search.ts";
 import {
   availableQuantity,
+  comes,
   type ProductPacks,
   searchedSize,
   UNCONFIRMED,
@@ -25,15 +26,22 @@ export function current(item: ReviewItem, now: Date) {
   );
 }
 
-/** Lowest confirmed price; `unconfirmed` stores may serve another area. Pass none to read a price for display only. */
+/**
+ * Lowest confirmed quick price; `unconfirmed` stores may serve another area. Pass none to read a price for display only.
+ * With `later` it is the lowest of the prices that come later, which is only ever shown.
+ */
 export function lowest(
   pack: PackGroup,
   now: Date,
   unconfirmed: readonly Provider[],
+  later = false,
 ) {
   const offers = pack.items
     .filter(
-      (item) => current(item, now) && !unconfirmed.includes(item.provider),
+      (item) =>
+        !!item.later === later &&
+        current(item, now) &&
+        !unconfirmed.includes(item.provider),
     )
     .sort(
       (a, b) =>
@@ -51,6 +59,20 @@ export function lowest(
     unit: unitPrice(pack.pack, value),
     others: new Set(offers.map((offer) => offer.provider)).size - 1,
   };
+}
+
+/** The price a card shows: a quick one, else one that comes later. A confirmed area goes first in both. */
+export function shownPrice(
+  pack: PackGroup,
+  now: Date,
+  unconfirmed: readonly Provider[],
+) {
+  return (
+    lowest(pack, now, unconfirmed) ??
+    lowest(pack, now, []) ??
+    lowest(pack, now, unconfirmed, true) ??
+    lowest(pack, now, [], true)
+  );
 }
 
 /**
@@ -73,6 +95,8 @@ export function lowestClaim(
       !missing.length &&
       !unconfirmed.length &&
       !pack.items.some((item) => item.available && !current(item, now)),
+    (lowest(pack, now, unconfirmed, true)?.pricePaise ?? Infinity) <
+      low.pricePaise,
   );
 }
 
@@ -85,12 +109,12 @@ export function sortProducts(
   if (sort === "Relevance") return [...products];
   const key = ({ packs: [pack] }: ProductPacks) => {
     const best = pack && lowest(pack, now, unconfirmed);
-    const low = best ?? (pack && lowest(pack, now, []));
-    if (!pack || !low) return { after: 2, value: Infinity };
+    const low = pack && shownPrice(pack, now, unconfirmed);
+    if (!pack || !low) return { after: 3, value: Infinity };
     if (sort === "Quantity")
       return { after: 0, value: packSize(pack.pack)?.quantity ?? Infinity };
     return {
-      after: best ? 0 : 1,
+      after: best ? 0 : low.item.later ? 2 : 1,
       value: sort === "Price" ? low.pricePaise : (low.unit?.rate ?? Infinity),
     };
   };
@@ -102,7 +126,7 @@ export function sortProducts(
 
 /**
  * Cards already shown keep their place and their pack, so a store that answers late can't put another product or pack
- * under a finger. New ones follow. A pack gives way if no store has it in stock, or once to the size named in the search,
+ * under a finger. New ones follow. A pack gives way if no store has it in stock with quick delivery, or once to the size named in the search,
  * but not while the product is in the cart: ADD or a pack's "+" would become another pack's "+".
  */
 export function keepPlaces(
@@ -113,7 +137,7 @@ export function keepPlaces(
 ) {
   const searched = searchedSize(query);
   const inStock = (pack: PackGroup) =>
-    pack.items.some((item) => item.available);
+    pack.items.some((item) => item.available && !item.later);
   const place = new Map(shown.map(({ key }, index) => [key, index]));
   const at = ({ key }: ProductPacks) => place.get(key) ?? shown.length;
   // Matching products across stores writes "500 ml" as "500ml".
@@ -165,7 +189,10 @@ export type StoreOption = {
   provider: Provider;
   item?: ReviewItem;
   deltaPaise?: number;
+  /** Why it can't be added. */
   reason?: string;
+  /** `reason` is that it comes later: its price still shows. */
+  slow?: true;
 };
 
 export function storeOptions(
@@ -185,7 +212,11 @@ export function storeOptions(
       const offers = pack.items.filter((item) => item.provider === provider);
       const item = offers
         .filter((offer) => current(offer, now))
-        .sort((a, b) => paise(a.priceInr) - paise(b.priceInr))[0];
+        .sort(
+          (a, b) =>
+            Number(!!a.later) - Number(!!b.later) ||
+            paise(a.priceInr) - paise(b.priceInr),
+        )[0];
       const shown = item ?? offers[0];
       const reason = !shown
         ? unconfirmed.includes(provider)
@@ -195,13 +226,16 @@ export function storeOptions(
           ? "Out of stock"
           : !item
             ? "Price outdated"
-            : !availableQuantity(cart, item)
-              ? `Cart limit or another ${STORES[provider].name} branch`
-              : undefined;
+            : item.later
+              ? comes(item)
+              : !availableQuantity(cart, item)
+                ? `Cart limit or another ${STORES[provider].name} branch`
+                : undefined;
       return {
         provider,
         ...(shown ? { item: shown } : {}),
         ...(reason ? { reason } : {}),
+        ...(item?.later ? { slow: true as const } : {}),
         ...(!reason && item && low && !unconfirmed.includes(provider)
           ? { deltaPaise: paise(item.priceInr) - low.pricePaise }
           : {}),
@@ -210,6 +244,7 @@ export function storeOptions(
     .sort(
       (a, b) =>
         Number(!!a.reason) - Number(!!b.reason) ||
+        Number(!a.slow) - Number(!b.slow) ||
         after(a) - after(b) ||
         amount(a) - amount(b) ||
         connected.indexOf(a.provider) - connected.indexOf(b.provider),

@@ -3,13 +3,14 @@ import { Modal, ScrollView, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { type Provider, type ReviewItem, STORES } from "./capture";
 import { type CartItem, MAX_QUANTITY, needsReview, paise } from "./cart";
-import { cartLines, current, lowest, lowestClaim } from "./grid";
+import { cartLines, current, lowest, lowestClaim, shownPrice } from "./grid";
 import { ProductImage } from "./ProductImage";
 import { price } from "./products";
 import { alternative, quoteAge, rankedPacks, unitPrice } from "./quotes";
 import type { StoreResult } from "./search";
 import {
   availableQuantity,
+  comes,
   NO_PRICE,
   notCompared,
   type ProductPacks,
@@ -85,7 +86,7 @@ export function ProductSheet({
   const other = gap && alternative(product.packs, gap, now, unconfirmed);
   const limit = availableQuantity(cart, item);
   const line =
-    stale || (offer && !item.available)
+    stale || item.later || (offer && !item.available)
       ? undefined
       : cartLines(cart, item, item.pack).find(
           (entry) => entry.key === keyOf(item),
@@ -98,6 +99,8 @@ export function ProductSheet({
     ? wait
     : price(line ? paise(line.priceInr) * line.quantity : value);
   const name = STORES[item.provider].name;
+  /** It isn't added: its store opens instead. */
+  const slow = !gone && comes(item);
   const unsure = (entry: ReviewItem) => unconfirmed.includes(entry.provider);
   const allUnsure = product.packs.every((pack) => pack.items.every(unsure));
   const best = lowest(group, now, unconfirmed)?.pricePaise;
@@ -106,7 +109,9 @@ export function ProductSheet({
     Math.max(
       0,
       ...group.items
-        .filter((entry) => current(entry, now) && !unsure(entry))
+        .filter(
+          (entry) => !entry.later && current(entry, now) && !unsure(entry),
+        )
         .map((entry) => paise(entry.priceInr)),
     ) - value;
   function choose(next: ReviewItem) {
@@ -168,6 +173,7 @@ export function ProductSheet({
               {` · ${offer ? age.label : wait}`}
               {unsure(item) ? ` · ${UNCONFIRMED}` : ""}
             </Text>
+            {slow && <Text style={s.meta}>{slow}</Text>}
           </View>
           {packs.length > 1 && (
             <>
@@ -184,13 +190,14 @@ export function ProductSheet({
                   contentContainerStyle={s.packs}
                 >
                   {packs.map((pack) => {
-                    const low = lowest(pack, now, unconfirmed);
-                    const from = low ?? lowest(pack, now, []);
+                    const from = shownPrice(pack, now, unconfirmed);
+                    const low = from && !unsure(from.item);
+                    const mark = from && comes(from.item);
                     return (
                       <Button
                         key={pack.pack}
                         accessibilityRole="radio"
-                        accessibilityLabel={`${pack.pack}, ${from ? price(from.pricePaise) : "No fresh price"}${from && !low && !allUnsure ? `, ${UNCONFIRMED}` : ""}`}
+                        accessibilityLabel={`${pack.pack}, ${from ? price(from.pricePaise) : "No fresh price"}${mark ? `, ${mark.toLowerCase()}` : ""}${from && !low && !allUnsure ? `, ${UNCONFIRMED}` : ""}`}
                         accessibilityState={{ checked: pack === group }}
                         style={[s.pack, pack === group && s.packOn]}
                         onPress={() => {
@@ -201,6 +208,7 @@ export function ProductSheet({
                         <Text style={s.meta}>
                           {from ? price(from.pricePaise) : "No fresh price"}
                         </Text>
+                        {mark && <Text style={s.meta}>{mark}</Text>}
                         {from && !low && !allUnsure && (
                           <Text style={s.meta}>{UNCONFIRMED}</Text>
                         )}
@@ -263,6 +271,7 @@ export function ProductSheet({
                   key={entry.id}
                   item={entry}
                   claim={
+                    !entry.later &&
                     current(entry, now) &&
                     !unsure(entry) &&
                     paise(entry.priceInr) === best
@@ -311,6 +320,7 @@ export function ProductSheet({
             {offer &&
               !stale &&
               savings > 0 &&
+              !slow &&
               !unsure(item) &&
               value === best && (
                 <Text style={s.save}>
@@ -336,6 +346,7 @@ export function ProductSheet({
             <Text numberOfLines={1} style={s.meta}>
               {group.pack} · {name}
             </Text>
+            {slow && <Text style={s.meta}>{slow}</Text>}
           </View>
           {stale ? (
             <Button
@@ -347,6 +358,19 @@ export function ProductSheet({
               }}
             >
               <Text style={s.outlineText}>Re-check</Text>
+            </Button>
+          ) : slow ? (
+            <Button
+              accessibilityLabel={`Open ${item.label} on ${name}`}
+              style={s.primary}
+              onPress={() => {
+                close();
+                buy(item);
+              }}
+            >
+              <Text maxFontSizeMultiplier={1.2} style={s.primaryText}>
+                Open on {name}
+              </Text>
             </Button>
           ) : (
             <>
@@ -433,7 +457,7 @@ function StoreOffer({
   choose: (item: ReviewItem) => void;
 }) {
   const age = quoteAge(item.observedAt, now);
-  const stock = item.available ? "In stock" : "Out of stock";
+  const stock = item.available ? (comes(item) ?? "In stock") : "Out of stock";
   const name = STORES[item.provider].name;
   const value = paise(item.priceInr);
   return (

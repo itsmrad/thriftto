@@ -117,6 +117,7 @@ import {
   initialConnection,
   instamartRefused,
   type Job,
+  lateText,
   leftOut,
   leftOutResult,
   missingStores,
@@ -1316,7 +1317,8 @@ function Compare({
         }
         noteStop(provider, result);
         // What the set-up said of its delivery no longer holds.
-        if (outcome.status === "found") noteLate(provider);
+        if (outcome.status === "found" && !lateText(provider, outcome))
+          noteLate(provider);
         setStoreResults((all) => ({ ...all, [provider]: result }));
         report?.(result);
       },
@@ -1830,6 +1832,13 @@ function Compare({
     }
     void addItem(item, quantity, pinned);
     return true;
+  }
+  function buy(item: ReviewItem) {
+    setPage({
+      provider: item.provider,
+      uri: item.productUrl,
+      mode: "buy",
+    });
   }
   function stepLine(line: CartItem, quantity: number) {
     void updateCart((current) => setQuantity(current, line.key, quantity));
@@ -2490,6 +2499,7 @@ function Compare({
           reduced={reduced}
           close={() => setAddFor(undefined)}
           add={addFound}
+          buy={buy}
         />
       )}
       {brandsOpen && (
@@ -2514,13 +2524,7 @@ function Compare({
           reduced={reduced}
           refresh={() => submit(query)}
           close={() => setDetails(undefined)}
-          buy={(item) =>
-            setPage({
-              provider: item.provider,
-              uri: item.productUrl,
-              mode: "buy",
-            })
-          }
+          buy={buy}
           add={(item, quantity) => addFound(item, quantity, true)}
           step={stepLine}
         />

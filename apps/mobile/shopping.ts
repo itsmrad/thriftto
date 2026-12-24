@@ -119,7 +119,13 @@ export function productsByName(
     .sort((a, b) => rank(b.packs[0]) - rank(a.packs[0]));
 }
 
+/** When a price that isn't quick comes, in the store's own time. */
+export const comes = (item: Pick<ReviewItem, "later">) =>
+  item.later && `Comes ${item.later}`;
+
 export function availableQuantity(cart: readonly CartItem[], item: ReviewItem) {
+  // The stores' carts are filled with quick goods only, and so no total holds a later price.
+  if (item.later) return 0;
   if (!item.available || cart.some((entry) => entry.pin !== item.pin)) return 0;
   if (
     cart.some(
@@ -160,6 +166,10 @@ export function addError(
   pin: string | undefined,
   now: Date,
 ) {
+  if (item.later) {
+    const { name } = STORES[item.provider];
+    return `${name} brings this ${item.later}. thriftto adds quick delivery only, so buy it on ${name}.`;
+  }
   if (
     cart.some(
       (entry) =>
@@ -199,8 +209,8 @@ export function refreshPrices(
     (offer.provider !== item.provider ||
       offer.storeId ===
         (item.storeId ?? branches.get(item.provider) ?? offer.storeId));
-  const fresh = [...latestQuotes(results).values()].filter((offer) =>
-    cart.some((item) => same(offer, item)),
+  const fresh = [...latestQuotes(results).values()].filter(
+    (offer) => !offer.later && cart.some((item) => same(offer, item)),
   );
   const latest = latestQuotes([...offers, ...fresh]);
   const unavailable: string[] = [];

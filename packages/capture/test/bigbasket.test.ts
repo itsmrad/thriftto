@@ -252,7 +252,7 @@ const hoursPage = (...times: string[]) => {
 };
 const badge = (time: string) => `<svg></svg>${time}`;
 
-test("BigBasket cards in hours give the hours read, never a price", () => {
+test("BigBasket cards in hours give the hours read, never a quick price", () => {
   // The header says minutes on every one of these pages.
   assert.deepEqual(hoursPage(badge("5 hrs"), badge("5 hrs")), [
     0,
@@ -300,4 +300,32 @@ test("a BigBasket card in hours is not quick, whatever bbnow mark it also has", 
   const related = '<a href="/pd/40175999/other-milk/">Other</a><p>5 hrs</p>';
   const flag = `<script id="__NEXT_DATA__" type="application/json">{"is_bbnow":true}</script>`;
   assert.deepEqual(quick(`${flag}${related}`), [true]);
+});
+
+test("each BigBasket card in hours carries its own time, one without a time carries none", () => {
+  const { document, url } = page(
+    ["10 mins", "10 hrs", "1 hr", "", "Tomorrow", "<i>5 hrs</i><i>9 hrs</i>"]
+      .map((time, i) =>
+        card(`4017576${i}`, "milk", `Sample Milk ${i}`, "83").replace(
+          "<div>10 mins</div>",
+          `<div>${time}</div>`,
+        ),
+      )
+      .join(""),
+    new URL("https://www.bigbasket.com/ps/?q=milk"),
+  );
+  assert.deepEqual(
+    readBigbasket(document, url).candidates.map((row) => [
+      row.quickService,
+      row.later,
+    ]),
+    [
+      [true, undefined],
+      [false, "in about 10 hours"],
+      [false, "in about 1 hour"],
+      [false, undefined],
+      [false, undefined],
+      [false, "later"],
+    ],
+  );
 });

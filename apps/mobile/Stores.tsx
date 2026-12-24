@@ -1683,7 +1683,8 @@ export function StorePage({
           return done(true);
         }
         observe?.(provider, state === "login" ? "price-gate" : outcome.session);
-        if (state === "connected" && outcome.status !== "found") late = outcome;
+        if (state === "connected" && lateText(provider, outcome))
+          late = outcome;
         if (state !== "connected") {
           if (background)
             logLeftSync(
@@ -4061,7 +4062,8 @@ export function Results({
                         ? `${name}: ${narrow ? "Couldn’t read" : "Couldn’t read results"}`
                         : `${name}: ${issue.hint}`))
                   : on && result?.status === "found"
-                    ? `${result.items.length} found`
+                    ? (lateText(provider, result) ??
+                      `${result.items.length} found`)
                     : on && result?.status === "no_results"
                       ? emptyText(result)
                       : retrySetup

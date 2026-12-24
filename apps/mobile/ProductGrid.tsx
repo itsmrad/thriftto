@@ -18,6 +18,7 @@ import {
   SORTS,
   type Sort,
   type Suggestion,
+  shownPrice,
   storeOptions,
 } from "./grid";
 import { ProductImage } from "./ProductImage";
@@ -26,6 +27,7 @@ import { quoteAge } from "./quotes";
 import type { StoreResult } from "./search";
 import {
   availableQuantity,
+  comes,
   NO_PRICE,
   noneConfirmed,
   notCompared,
@@ -265,9 +267,10 @@ export function ProductTile({
   const pack = product.packs[0];
   const first = pack?.items[0];
   if (!pack || !first) return null;
-  const best = lowest(pack, now, unconfirmed);
-  const low = best ?? lowest(pack, now, []);
-  const unsure = !!low && !best;
+  const low = shownPrice(pack, now, unconfirmed);
+  const unsure = !!low && unconfirmed.includes(low.item.provider);
+  /** No store has it with quick delivery: the card leads to the stores instead of ADD. */
+  const slow = low && comes(low.item);
   const claim = lowestClaim(pack, now, connected, missing, unconfirmed);
   const shown = low?.item ?? first;
   // Only the shown pack's, so + and − never change another pack. They repeat the most recent choice.
@@ -292,7 +295,7 @@ export function ProductTile({
     ? `, ${low.others} more store${low.others === 1 ? "" : "s"}`
     : "";
   const summary = low
-    ? `${price(low.pricePaise)}, ${claim ? `${claim.label.toLowerCase()} ` : ""}on ${store}${unsure ? `, ${UNCONFIRMED}` : others}${low.mrpPaise ? `, MRP ${price(low.mrpPaise)}` : ""}${unit ? `, ${unit}` : ""}`
+    ? `${price(low.pricePaise)}, ${claim ? `${claim.label.toLowerCase()} ` : ""}on ${store}${slow ? `, ${slow.toLowerCase()}` : ""}${unsure ? `, ${UNCONFIRMED}` : others}${low.mrpPaise ? `, MRP ${price(low.mrpPaise)}` : ""}${unit ? `, ${unit}` : ""}`
     : stale
       ? "price outdated"
       : "out of stock";
@@ -360,10 +363,12 @@ export function ProductTile({
             accessibilityLabel={
               stale
                 ? `Check prices for ${shown.label}`
-                : `Add ${shown.label}, ${pack.pack}${options ? `, ${options}` : ""}${inCart && `, ${inCart}`}`
+                : slow
+                  ? `View ${shown.label}, ${slow.toLowerCase()}`
+                  : `Add ${shown.label}, ${pack.pack}${options ? `, ${options}` : ""}${inCart && `, ${inCart}`}`
             }
             disabled={!low && !stale}
-            onPress={stale ? refresh : open}
+            onPress={stale ? refresh : slow ? details : open}
             style={[s.control, s.add, !low && !stale && s.addOff]}
           >
             <View style={s.addInner}>
@@ -375,7 +380,7 @@ export function ProductTile({
                   !low && !stale && s.addTextOff,
                 ]}
               >
-                {stale ? "CHECK" : "ADD"}
+                {stale ? "CHECK" : slow ? "VIEW" : "ADD"}
               </Text>
               {options && !stale ? (
                 <Text
@@ -433,11 +438,17 @@ export function ProductTile({
           {store ?? ""}
         </Text>
       </View>
+      {/* No line limit: the time is never cut. */}
+      {slow && (
+        <Text maxFontSizeMultiplier={GRID_TEXT_SCALE} style={s.meta}>
+          {slow}
+        </Text>
+      )}
       {unsure && !noneConfirmed(connected, unconfirmed) ? (
         <Text maxFontSizeMultiplier={GRID_TEXT_SCALE} style={s.meta}>
           {UNCONFIRMED}
         </Text>
-      ) : (
+      ) : slow ? null : (
         // Always takes its line, so the grid stays put while stores answer.
         <Text
           numberOfLines={1}
@@ -476,6 +487,7 @@ export function AddSheet({
   reduced,
   close,
   add,
+  buy,
 }: {
   product: ProductPacks;
   cart: readonly CartItem[];
@@ -491,6 +503,7 @@ export function AddSheet({
   reduced: boolean;
   close: () => void;
   add: (item: ReviewItem, quantity: number, pinned: boolean) => void;
+  buy: (item: ReviewItem) => void;
 }) {
   const [size, setSize] = useState(product.packs[0]?.pack);
   const [chosen, setChoice] = useState<Choice>("auto");
@@ -527,6 +540,11 @@ export function AddSheet({
   const picked =
     wait || option?.reason ? undefined : choice === "auto" ? low?.item : offer;
   const limit = picked ? availableQuantity(cart, picked) : 0;
+  // One that comes later isn't added: its store opens instead. Never by default beside a quick one.
+  const later =
+    !wait && (choice === "auto" ? !low : option?.slow) && offer?.later
+      ? offer
+      : undefined;
   const count = wait ? quantity : Math.max(0, Math.min(quantity, limit));
   const name =
     (low?.item ?? pack.items[0] ?? product.packs[0]?.items[0])?.label ?? "";
@@ -539,48 +557,66 @@ export function AddSheet({
       close={close}
       reduced={reduced}
       footer={
-        <View style={s.footer}>
-          <View style={s.stepperLarge}>
+        later ? (
+          <View style={s.footer}>
+            <Text style={[s.metaBody, s.grow]}>{comes(later)}</Text>
             <Button
-              accessibilityLabel="Decrease quantity"
-              disabled={count <= 1}
-              onPress={() => setQuantity(count - 1)}
-              style={s.stepLarge}
+              accessibilityLabel={`Open ${name} on ${STORES[later.provider].name}`}
+              onPress={() => {
+                close();
+                buy(later);
+              }}
+              style={s.primary}
             >
-              <Icon name="minus" size={16} color={c.ivory} />
-            </Button>
-            <Text
-              accessibilityLiveRegion="polite"
-              accessibilityLabel={`Quantity ${count}`}
-              style={s.stepLargeCount}
-            >
-              {count}
-            </Text>
-            <Button
-              accessibilityLabel="Increase quantity"
-              disabled={count >= limit}
-              onPress={() => setQuantity(count + 1)}
-              style={s.stepLarge}
-            >
-              <Icon name="plus" size={16} color={c.ivory} />
+              <Text style={s.primaryText}>
+                Open on {STORES[later.provider].name}
+              </Text>
             </Button>
           </View>
-          <Button
-            accessibilityLabel={`Add ${count} ${name}, ${pack.pack}, ${where}, ${total}`}
-            disabled={!picked || count < 1}
-            onPress={() => {
-              if (!picked) return;
-              void Haptics.notificationAsync(
-                Haptics.NotificationFeedbackType.Success,
-              ).catch(() => undefined);
-              add(picked, count, chosen !== "auto");
-              close();
-            }}
-            style={s.primary}
-          >
-            <Text style={s.primaryText}>{wait ?? `Add · ${total}`}</Text>
-          </Button>
-        </View>
+        ) : (
+          <View style={s.footer}>
+            <View style={s.stepperLarge}>
+              <Button
+                accessibilityLabel="Decrease quantity"
+                disabled={count <= 1}
+                onPress={() => setQuantity(count - 1)}
+                style={s.stepLarge}
+              >
+                <Icon name="minus" size={16} color={c.ivory} />
+              </Button>
+              <Text
+                accessibilityLiveRegion="polite"
+                accessibilityLabel={`Quantity ${count}`}
+                style={s.stepLargeCount}
+              >
+                {count}
+              </Text>
+              <Button
+                accessibilityLabel="Increase quantity"
+                disabled={count >= limit}
+                onPress={() => setQuantity(count + 1)}
+                style={s.stepLarge}
+              >
+                <Icon name="plus" size={16} color={c.ivory} />
+              </Button>
+            </View>
+            <Button
+              accessibilityLabel={`Add ${count} ${name}, ${pack.pack}, ${where}, ${total}`}
+              disabled={!picked || count < 1}
+              onPress={() => {
+                if (!picked) return;
+                void Haptics.notificationAsync(
+                  Haptics.NotificationFeedbackType.Success,
+                ).catch(() => undefined);
+                add(picked, count, chosen !== "auto");
+                close();
+              }}
+              style={s.primary}
+            >
+              <Text style={s.primaryText}>{wait ?? `Add · ${total}`}</Text>
+            </Button>
+          </View>
+        )
       }
     >
       <View style={s.hero}>
@@ -596,7 +632,7 @@ export function AddSheet({
             {name}
           </Text>
           <Text style={s.metaBody}>{pack.pack}</Text>
-          {only && claim?.all ? (
+          {only && claim?.all && !options.some((o) => o.slow) ? (
             <Text style={s.heroPrice}>Only on {STORES[only].name}</Text>
           ) : low ? (
             <Text style={s.heroPrice}>From {price(low.pricePaise)}</Text>
@@ -665,7 +701,7 @@ export function AddSheet({
             </View>
           </Button>
         )}
-        {options.map(({ provider, item, deltaPaise, reason: why }) => {
+        {options.map(({ provider, item, deltaPaise, reason: why, slow }) => {
           const store = STORES[provider].name;
           const reason = elsewhere.includes(provider)
             ? NO_PRICE
@@ -682,14 +718,15 @@ export function AddSheet({
               : deltaPaise === 0
                 ? ""
                 : `+${price(deltaPaise)}`;
+          const timed = slow && reason === why;
           const lead = deltaPaise === 0 ? claim : undefined;
           return (
             <Button
               key={provider}
               accessibilityRole="radio"
-              accessibilityState={{ checked: on, disabled: !!reason }}
-              accessibilityLabel={`${store}, ${reason ?? `${amount}, ${unchecked ? `${UNCONFIRMED}, ` : lead ? `${lead.label.toLowerCase()}, ` : deltaPaise && best ? `${delta} more than ${STORES[best.item.provider].name}, ` : ""}in stock, ${age?.label}`}`}
-              disabled={!!reason}
+              accessibilityState={{ checked: on, disabled: !!reason && !timed }}
+              accessibilityLabel={`${store}, ${timed ? `${amount}, ${reason?.toLowerCase()}${unchecked ? `, ${UNCONFIRMED}` : ""}, ${age?.label}` : (reason ?? `${amount}, ${unchecked ? `${UNCONFIRMED}, ` : lead ? `${lead.label.toLowerCase()}, ` : deltaPaise && best ? `${delta} more than ${STORES[best.item.provider].name}, ` : ""}in stock, ${age?.label}`)}`}
+              disabled={!!reason && !timed}
               onPress={() => setChoice(provider)}
               style={[s.option, on && s.optionOn]}
             >
@@ -701,7 +738,7 @@ export function AddSheet({
                 <Text numberOfLines={1} style={s.optionTitle}>
                   {store}
                 </Text>
-                <Text numberOfLines={1} style={s.meta}>
+                <Text numberOfLines={timed ? undefined : 1} style={s.meta}>
                   {reason ??
                     `In stock · ${age?.label.replace("Seen ", "") ?? ""}`}
                 </Text>
@@ -712,7 +749,7 @@ export function AddSheet({
                   <Text style={[s.meta, s.lowest]}>{lead.label}</Text>
                 )}
               </View>
-              {!reason && (
+              {(!reason || timed) && (
                 <View style={s.end}>
                   <Text style={s.optionPrice}>{amount}</Text>
                   <Text style={[s.meta, lead && s.lowest]}>

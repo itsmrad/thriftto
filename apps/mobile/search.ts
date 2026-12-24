@@ -651,6 +651,11 @@ export function fitting(
   };
 }
 
+type Found = Extract<StoreResult, { status: "found" }>;
+/** Every price it found comes later. */
+const onlyLater = (result: StoreResult): result is Found =>
+  result.status === "found" && result.items.every((item) => item.later);
+
 /** Whether a store answered a search, with products or without. */
 export const replied = (result: StoreResult | "loading" | undefined) =>
   typeof result === "object" &&
@@ -661,9 +666,15 @@ export function missingStores(
   results: Partial<Record<Provider, StoreResult | "loading">>,
   connected: readonly Provider[],
 ) {
-  return PROVIDERS.filter(
-    (provider) => !connected.includes(provider) || !replied(results[provider]),
-  );
+  return PROVIDERS.filter((provider) => {
+    const result = results[provider];
+    return (
+      !connected.includes(provider) ||
+      !replied(result) ||
+      // Beside later prices alone, a card that couldn't be confirmed may be a cheaper quick one.
+      (typeof result === "object" && onlyLater(result) && !!result.unconfirmed)
+    );
+  });
 }
 
 export const STATUS_TEXT: Record<StoreResult["status"] | "loading", string> = {
@@ -691,8 +702,13 @@ export function lateText(
   result: StoreResult | "loading" | undefined,
 ) {
   if (typeof result !== "object") return;
-  if (result.status === "no_results" && result.says) return emptyText(result);
-  if (result.status === "attention" && result.reason === "quickService")
+  const slow = onlyLater(result);
+  if ((slow || result.status === "no_results") && result.says)
+    return emptyText(result);
+  if (
+    slow ||
+    (result.status === "attention" && result.reason === "quickService")
+  )
     return `Couldn’t confirm quick delivery at ${STORES[provider].name}`;
 }
 
@@ -1039,8 +1055,11 @@ export function groupByPack(
     groups.set(key, [...(groups.get(key) ?? []), item]);
   }
   const paise = (item: ReviewItem) => Math.round(Number(item.priceInr) * 100);
+  // Any quick price goes before one that comes later.
   const rank = (item?: ReviewItem) =>
-    !item?.available ? 2 : Number(unconfirmed.includes(item.provider));
+    !item?.available
+      ? 4
+      : (item.later ? 2 : 0) + Number(unconfirmed.includes(item.provider));
   return [...groups.entries()]
     .map(([pack, group]) => {
       const sorted = [...group].sort(

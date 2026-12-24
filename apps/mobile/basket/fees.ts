@@ -82,15 +82,20 @@ export function feesFor(rule: StoreFees, subtotal: number): number | null {
   );
 }
 
-/** The one wording of "Lowest" for an item's price: plain, with the number of stores compared, or none. */
-export function lowestOf(count: number, all: boolean) {
-  if (all) return { all, label: "Lowest", short: "Lowest" };
+/**
+ * The one wording of "Lowest" for an item's price: plain, with the number of stores compared, or none.
+ * `quick`: a cheaper price that comes later stands beside it.
+ */
+export function lowestOf(count: number, all: boolean, quick = false) {
+  const label = quick ? "Lowest quick price" : "Lowest";
+  const short = quick ? "Lowest quick" : "Lowest";
+  if (all) return { all, label, short };
   return count < 2
     ? undefined
     : {
         all,
-        label: `Lowest of the ${count} stores checked`,
-        short: `Lowest of ${count}`,
+        label: `${label} of the ${count} stores checked`,
+        short: `${short} of ${count}`,
       };
 }
 

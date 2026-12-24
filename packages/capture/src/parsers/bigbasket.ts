@@ -269,6 +269,8 @@ export function readBigbasket(doc: Document, url: URL): PageRead {
     else if (quick === false) record(pageId, quick);
   }
   const hours: number[] = [];
+  /** The hours on each product's own cards. */
+  const times = new Map<string, Set<number>>();
   let others = false;
   const report = readStore(
     "bigbasket",
@@ -281,10 +283,22 @@ export function readBigbasket(doc: Document, url: URL): PageRead {
       const quick = delivery(card, hidden, hours);
       const late = hours.length > before;
       if (quick === false || !late) others = true;
+      else
+        times.set(
+          id,
+          new Set([...(times.get(id) ?? []), ...hours.slice(before)]),
+        );
       // A card that comes in hours isn't quick, whatever mark it also has.
       record(id, late ? false : quick);
     },
   );
+  for (const row of report.candidates) {
+    const [time, second] = times.get(row.productId) ?? [];
+    if (time)
+      row.later = second
+        ? "later"
+        : `in about ${time} ${time === 1 ? "hour" : "hours"}`;
+  }
   // Only the cards' own times, and only while every card gives one in hours.
   if (hours.length && !others && ![...service.values()].includes(true))
     report.flags.unshift({

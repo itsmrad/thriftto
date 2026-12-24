@@ -57,6 +57,7 @@ export function rankedPacks(
     const item = group.items.find(
       (item) =>
         item.available &&
+        !item.later &&
         !unconfirmed.includes(item.provider) &&
         !quoteAge(item.observedAt, now).stale,
     );
@@ -87,6 +88,7 @@ export function alternative(
         item.variant.trim().toLowerCase() ===
           selected.variant.trim().toLowerCase() &&
         item.available &&
+        !item.later &&
         item.pin === selected.pin &&
         !unconfirmed.includes(item.provider) &&
         !quoteAge(item.observedAt, now).stale,

@@ -18,6 +18,7 @@ import {
   connectionState,
   fitting,
   lateText,
+  missingStores,
   type StoreResult,
   searchUrl,
   settleSearch,
@@ -72,7 +73,7 @@ async function search(
 ) {
   const url = searchUrl(provider, query);
   const { document } = parseHTML(`<html><body>${html}</body></html>`);
-  const data = await new Promise((resolve) => {
+  const data = await new Promise<string>((resolve) => {
     runInNewContext(captureScript, {
       URL,
       URLSearchParams,
@@ -89,7 +90,7 @@ async function search(
   });
   return settle(provider, query, data);
 }
-function settle(provider: Provider, query: Query, data: unknown): StoreResult {
+function settle(provider: Provider, query: Query, data: string): StoreResult {
   const url = searchUrl(provider, query);
   const result = settleSearch(
     { id: provider, kind: "search", provider, url },
@@ -105,19 +106,23 @@ const itemsOf = (result: StoreResult) =>
   result.status === "found" ? result.items : [];
 function quick(query: Query, priceInr: string): ReviewItem {
   const [item] = itemsOf(
-    settle("blinkit", query, {
-      type: "thriftto-capture",
-      candidates: [
-        {
-          productUrl: "https://blinkit.com/prn/sample/prid/123",
-          productId: "123",
-          ...goods[query],
-          variant: goods[query].label,
-          priceInr,
-          available: true,
-        },
-      ],
-    }),
+    settle(
+      "blinkit",
+      query,
+      JSON.stringify({
+        type: "thriftto-capture",
+        candidates: [
+          {
+            productUrl: "https://blinkit.com/prn/sample/prid/123",
+            productId: "123",
+            ...goods[query],
+            variant: goods[query].label,
+            priceInr,
+            available: true,
+          },
+        ],
+      }),
+    ),
   );
   assert.ok(item);
   return item;
@@ -320,6 +325,27 @@ test("a later price proves no more of a store than before, and its row keeps the
   assert.equal(
     lateText("bigbasket", other),
     "BigBasket delivers in about 10 hours here",
+  );
+  assert.deepEqual(
+    missingStores({ bigbasket: result }, ["bigbasket"]).includes("bigbasket"),
+    false,
+  );
+  // Beside a card that says nothing the store hasn't answered for its quick prices.
+  const unsure = await search(
+    "bigbasket",
+    "milk",
+    `<ul>${pages.bigbasket("milk", "20", "10 hrs")}${pages.bigbasket("milk", "15", "", 40175765)}</ul>`,
+  );
+  assert.deepEqual(
+    itemsOf(unsure).map(({ priceInr, later }) => [priceInr, later]),
+    [["20", "in about 10 hours"]],
+  );
+  assert.ok(
+    missingStores({ bigbasket: unsure }, ["bigbasket"]).includes("bigbasket"),
+  );
+  assert.equal(
+    lateText("bigbasket", unsure),
+    "Couldn’t confirm quick delivery at BigBasket",
   );
   // A quick card beside it: the store does deliver quickly.
   const mixed = await search(

@@ -87,6 +87,7 @@ const CANDIDATE_KEYS = new Set([
   "priceInr",
   "available",
   "quickService",
+  "later",
   "imageUrl",
   "mrpInr",
   "brand",
@@ -160,6 +161,7 @@ function parserDiagnostic(value: unknown): ParserDiagnostic | undefined {
       ...(facts && { facts }),
     };
 }
+const LATER = /^(?:later|in about [1-9]\d? hours?|in [1-9]\d? days or more)$/;
 const PRICE = /^(0|[1-9]\d{0,13})(\.\d{1,2})?$/;
 const PIN = /^[1-9][0-9]{5}$/;
 const CONTROL = /[\p{Cc}\p{Bidi_Control}]/u;
@@ -189,6 +191,8 @@ export type ReviewItem = {
   mrpInr?: string;
   brand?: string;
   etaMinutes?: number;
+  /** BigBasket or JioMart, not quick: when it comes in the store's own time, or just "later". Never the lowest, the default or in a total. */
+  later?: string;
 };
 
 export type Page = "ok" | "login" | "location" | "captcha" | "blocked";
@@ -469,7 +473,7 @@ function parseCandidate(value: unknown, expected: Provider) {
   if ("quickService" in row && typeof row.quickService !== "boolean") return;
   const display: Pick<
     ReviewItem,
-    "imageUrl" | "mrpInr" | "brand" | "etaMinutes"
+    "imageUrl" | "mrpInr" | "brand" | "etaMinutes" | "later"
   > = {};
   if ("brand" in row) {
     if (!validText(row.brand)) return;
@@ -502,10 +506,18 @@ function parseCandidate(value: unknown, expected: Provider) {
   }
   const quick = row.quickService;
   const label = row.label;
-  if (QUICK_DROP.has(expected) && quick === false) {
+  if (
+    QUICK_CONFIRM.has(expected) &&
+    quick === false &&
+    typeof row.later === "string" &&
+    LATER.test(row.later)
+  )
+    display.later = row.later;
+  else if ("later" in row) return { drop: notQuickReason(label), label };
+  else if (QUICK_DROP.has(expected) && quick === false) {
     return { drop: notQuickReason(label), label };
   }
-  if (QUICK_CONFIRM.has(expected) && quick !== true) {
+  if (QUICK_CONFIRM.has(expected) && quick !== true && !display.later) {
     return { drop: unconfirmedQuickReason(label), label };
   }
   return {
@@ -660,7 +672,7 @@ export function toJsonl(items: ReviewItem[], pin: string) {
     items.some((item) => item.pin !== undefined && item.pin !== pin)
   )
     return;
-  const verified = items.filter((item) => !item.searchOnly);
+  const verified = items.filter((item) => !item.searchOnly && !item.later);
   if (!verified.length) return;
   return verified
     .map((item) => JSON.stringify(observation(item, pin)))
@@ -675,7 +687,9 @@ export function unsentObservations(
 ) {
   const rejected = new Set(result.rejected);
   let line = 0;
-  return items.filter((item) => item.searchOnly || rejected.has(++line));
+  return items.filter(
+    (item) => item.searchOnly || item.later || rejected.has(++line),
+  );
 }
 
 async function uploadResult(

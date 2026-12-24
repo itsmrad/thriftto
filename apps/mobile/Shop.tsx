@@ -241,8 +241,10 @@ export default function Shop({
       return;
     }
     setDropped(result.dropped);
-    if (result.items.length) {
-      setItems((current) => [...current, ...result.items]);
+    // Only quick prices are saved here.
+    const read = result.items.filter((item) => !item.later);
+    if (read.length) {
+      setItems((current) => [...current, ...read]);
     }
     if (!result.items.length && !result.dropped.length) {
       setMessage("No prices found on this page.");
@@ -250,8 +252,8 @@ export default function Shop({
     }
     setReview(true);
     setMessage(
-      result.items.length
-        ? `Saved ${result.items.length} ${result.items.length === 1 ? "price" : "prices"}.`
+      read.length
+        ? `Saved ${read.length} ${read.length === 1 ? "price" : "prices"}.`
         : "Nothing from this page was saved.",
     );
   }

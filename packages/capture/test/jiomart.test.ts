@@ -215,7 +215,10 @@ const read = (
   const report = list
     ? readJiomart(document, searchPage, list)
     : readJiomart(document, searchPage);
-  return [report.candidates.length, report.flags[0]?.code];
+  return [
+    report.candidates.filter((row) => row.quickService).length,
+    report.flags[0]?.code,
+  ];
 };
 const late = "Made-up later line";
 const sentence = "<p>Made-up sentence: no delivery at this place</p>";
@@ -234,8 +237,17 @@ test("only later delivery needs JioMart's own word on every card that isn't quic
     assert.notEqual(read(card(1, late) + unclear)[1], "laterOnly", unclear);
 });
 
-test("a later card never becomes a price", () => {
-  assert.equal(read(card(1, late))[0], 0);
+test("a later card is never a quick price, and says a time only where JioMart does", () => {
+  const { document } = page(
+    `<div class="product-listing__searchResultGrid">${card(1, late)}${card(2, "")}</div>`,
+    searchPage,
+  );
+  assert.deepEqual(
+    readJiomart(document, searchPage, words).candidates.map(
+      ({ priceInr, quickService, later }) => [priceInr, quickService, later],
+    ),
+    [["30", false, "later"]],
+  );
 });
 
 test("JioMart doesn't deliver here only by its own whole sentence outside the cards", () => {
@@ -266,30 +278,35 @@ test("JioMart's line over a list speaks for the cards of that list only", () => 
   const quick = grid(card(1, "Quick", true));
   const slow = grid(card(2, "") + card(3, ""));
   const all = `${head("ShopAll")}${line}`;
+  const time = "in 2 days or more";
   const says = (html: string) => {
     const report = readJiomart(page(html, searchPage).document, searchPage);
     return [
-      report.candidates.map((row) => row.quickService),
+      report.candidates.map((row) => row.later ?? row.quickService),
       report.flags.some((flag) => flag.code === "laterOnly"),
     ];
   };
   for (const [name, html, prices] of [
-    ["one list", all + slow, []],
+    ["one list", all + slow, [time, time]],
     [
       "each list in its own section",
       `<section>${head("Quick")}${quick}</section><section>${all}${slow}</section>`,
-      [true],
+      [true, time, time],
     ],
-    ["side by side", head("Quick") + quick + all + slow, [true]],
-    ["the line in a box with its heading", `<div>${all}</div>${slow}`, []],
+    ["side by side", head("Quick") + quick + all + slow, [true, time, time]],
+    [
+      "the line in a box with its heading",
+      `<div>${all}</div>${slow}`,
+      [time, time],
+    ],
     [
       "the line inside the grid",
       grid(`${line}${card(2, "")}${card(3, "")}`),
-      [],
+      [time, time],
     ],
   ] as const)
     assert.deepEqual(says(html), [prices, true], name);
-  for (const [name, html] of [
+  for (const [name, html, prices = []] of [
     ["no line", head("ShopAll") + slow],
     ["the line under the cards", slow + all],
     ["the line under the cards in their section", `<div>${slow}${all}</div>`],
@@ -298,11 +315,20 @@ test("JioMart's line over a list speaks for the cards of that list only", () => 
       "an empty list, then another one",
       `<section>${all}</section><section>${head("Offers")}${slow}</section>`,
     ],
-    ["a list over it without a mark", head("Quick") + slow + all + slow],
-    ["a card that says Quick", all + grid(card(2, "") + card(3, "Quick"))],
+    [
+      "a list over it without a mark",
+      head("Quick") + slow + all + slow,
+      [time, time],
+    ],
+    [
+      "a card that says Quick",
+      all + grid(card(2, "") + card(3, "Quick")),
+      [time],
+    ],
     [
       "a marked card without a price",
       all + grid(card(2, "") + card(3, "Quick", true).replace("₹30", "")),
+      [time],
     ],
     [
       "a longer sentence",
@@ -310,5 +336,5 @@ test("JioMart's line over a list speaks for the cards of that list only", () => 
     ],
     ["a hidden line", `${head("ShopAll")}<div hidden>${line}</div>${slow}`],
   ] as const)
-    assert.deepEqual(says(html), [[], false], name);
+    assert.deepEqual(says(html), [prices, false], name);
 });

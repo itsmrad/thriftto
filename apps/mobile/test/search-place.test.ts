@@ -195,6 +195,26 @@ for (const provider of PROVIDERS)
     );
   });
 
+test("a price that comes later is as gone as any other under another place", async (t) => {
+  const quick = { ...cards };
+  t.after(() => Object.assign(cards, quick));
+  cards.bigbasket = quick.bigbasket.replace("</a>", "</a><div>10 hrs</div>");
+  cards.jiomart = `<p>Delivery in 2 days or more</p>${quick.jiomart.replace(" quickDelivery", "")}`;
+  for (const [provider, later] of [
+    ["bigbasket", "in about 10 hours"],
+    ["jiomart", "in 2 days or more"],
+  ] as const) {
+    const right = await read(t, { provider, header: () => ours });
+    assert.deepEqual(
+      right.report.candidates.map((row: { later?: string }) => row.later),
+      [later],
+    );
+    const wrong = await read(t, { provider, header: () => other });
+    assert.equal(wrong.away, true);
+    assert.doesNotMatch(wrong.text, /27|later|hours|days/);
+  }
+});
+
 test("a page whose header shows the other PIN the user said yes to gives its prices, and any third PIN raises the alarm", async (t) => {
   for (const provider of PROVIDERS) {
     const area = { ...place, yes: "500001" };

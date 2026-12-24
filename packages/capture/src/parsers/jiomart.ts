@@ -81,9 +81,9 @@ function saysNotHere(doc: Document, words: Words): boolean {
 const CARD = "[data-product-slug]";
 const HEADING = "h1, h2, h3, h4, h5, h6, [role=heading]";
 
-/** The cards of the list that such a line stands over. None if the page doesn't show which list it belongs to. */
-function laterCards(doc: Document, words: Words): Set<Element> {
-  const found = new Set<Element>();
+/** The cards of the list that such a line stands over, each with the line's time. None if the page doesn't show which list it belongs to. */
+function laterCards(doc: Document, words: Words): Map<Element, string> {
+  const found = new Map<Element, string>();
   const lines = [...doc.querySelectorAll("body *")].filter(
     (el) =>
       !el.closest(`script, style, template, [hidden], ${CARD}`) &&
@@ -106,7 +106,10 @@ function laterCards(doc: Document, words: Words): Set<Element> {
       const cards = (end < 0 ? after : after.slice(0, end)).flatMap((el) =>
         el.matches(CARD) ? [el] : [...el.querySelectorAll(CARD)],
       );
-      for (const card of cards) found.add(card);
+      const time = /\bin \d{1,2} days or more$/i.exec(
+        (line.textContent ?? "").replace(/\s+/g, " ").trim(),
+      )?.[0];
+      for (const card of cards) found.set(card, time?.toLowerCase() ?? "later");
       // With cards only before it in its box, it is no line over a list.
       if (cards.length || end >= 0 || box.querySelector(CARD)) break;
       at = box;
@@ -332,16 +335,23 @@ function listing(doc: Document, url: URL, words: Words): PageRead | undefined {
   };
   const seen = new Set<string>();
   const inLaterList = laterCards(doc, words);
-  const later = [...cards].filter(
-    (card) =>
-      !looksQuick(card) &&
-      (inLaterList.has(card) ||
-        says(
-          card.querySelector(".productCard__deliveryPromiseMessage"),
-          words.later,
-        )),
-  ).length;
+  const later = new Map<Element, string>();
   for (const card of cards) {
+    if (looksQuick(card)) continue;
+    const time = inLaterList.get(card);
+    if (time) later.set(card, time);
+    else if (
+      says(
+        card.querySelector(".productCard__deliveryPromiseMessage"),
+        words.later,
+      )
+    )
+      later.set(card, "later");
+  }
+  // Quick cards first: a later one never takes a product or a place from them.
+  for (const card of [...cards].sort(
+    (a, b) => Number(later.has(a)) - Number(later.has(b)),
+  )) {
     if (result.candidates.length >= 40) break;
     const wrapper = card.querySelector(".productCard__cardWrapper");
     if (
@@ -383,6 +393,8 @@ function listing(doc: Document, url: URL, words: Words): PageRead | undefined {
       ambiguous: !priceInr || !!(mrpInr && Number(mrpInr) < Number(priceInr)),
     };
     if (wrapper.classList.contains("quickDelivery")) offer.quickService = true;
+    const time = later.get(card);
+    if (time) offer.quickService = false;
     if (pack) offer.pack = pack;
     if (priceInr) offer.priceInr = priceInr;
     if (mrpInr) offer.mrpInr = mrpInr;
@@ -393,11 +405,14 @@ function listing(doc: Document, url: URL, words: Words): PageRead | undefined {
     if ("flag" in row) result.flags.push(row.flag);
     else {
       seen.add(productId);
-      result.candidates.push(row.candidate);
+      result.candidates.push(
+        time ? { ...row.candidate, later: time } : row.candidate,
+      );
     }
   }
   // Every card counts, adverts and unreadable ones too: one that says neither leaves it open.
-  if (later && later + result.candidates.length === cards.length)
+  const quick = result.candidates.filter((row) => !row.later).length;
+  if (later.size && later.size + quick === cards.length)
     result.flags = [
       { code: "laterOnly", detail: "Every other card says it comes later" },
     ];

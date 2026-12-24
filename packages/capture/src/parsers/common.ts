@@ -51,6 +51,8 @@ export type Candidate = {
   etaMinutes?: number;
   /** Required for the four quick-service providers. Omit otherwise. */
   quickService?: boolean;
+  /** Not quick, but the store says when it comes: "in about 10 hours", or "later" without a time. */
+  later?: string;
   /** Image as rendered on the page. UI only. */
   imageUrl?: string;
   /** Struck MRP shown next to the selling price. UI only. */

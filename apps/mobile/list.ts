@@ -231,7 +231,10 @@ export function latestLines(lines: Line[]) {
       items: current,
       ...(answered ? { answered } : {}),
       ...(store ? { store } : {}),
-      ...(latest?.available && chosen && identical(latest, chosen)
+      ...(latest?.available &&
+      !latest.later &&
+      chosen &&
+      identical(latest, chosen)
         ? { chosen: latest }
         : {}),
     };
@@ -287,6 +290,7 @@ export function compareList(
         (item) =>
           chosen &&
           item.available &&
+          !item.later &&
           identical(item, chosen) &&
           currentPrice(item, pin, now),
       ) ?? [],

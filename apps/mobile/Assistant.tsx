@@ -33,6 +33,7 @@ import {
 } from "./search";
 import {
   anotherPlace,
+  comes,
   leftOut,
   NONE_CONFIRMED,
   noneConfirmed,
@@ -449,6 +450,16 @@ export function Assistant({
                   )
                   .map((item) => {
                     const label = `${item.label}${item.variant && item.variant !== item.label ? ` · ${item.variant}` : ""} · ${item.pack} · ${STORES[item.provider].name} · ${price(paise(item.priceInr))} each${unsure(item.provider) ? ` · ${UNCONFIRMED}` : ""}`;
+                    if (item.later)
+                      return (
+                        <Text
+                          key={`${item.provider}:${item.id}`}
+                          style={s.note}
+                        >
+                          {label} · {comes(item)}. Buy it on{" "}
+                          {STORES[item.provider].name}.
+                        </Text>
+                      );
                     return (
                       <Button
                         key={`${item.provider}:${item.id}`}
