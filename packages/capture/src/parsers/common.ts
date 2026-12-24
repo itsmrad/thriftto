@@ -369,6 +369,47 @@ export function isCounter(el: Element) {
   );
 }
 
+// As the add's own reader in the app's cart script names them.
+const MINUS =
+  /^(?:[-−–]|decrease(?: quantity)?|decrement|remove(?: one| item| from cart)?|minus)$/i;
+const PLUS =
+  /^(?:\+|increase(?: item)?(?: quantity)?|increment(?: quantity)?|add one(?: more)?|plus|add one item)$/i;
+const NUMBER = /^[1-9]\d?$/;
+
+/**
+ * One counter as the add reads it back after its press, confirmed at Zepto and JioMart: a number, and at most three
+ * levels up a box whose two buttons are named minus and plus. Buttons without a name don't count.
+ */
+export function hasNamedCounter(card: Element) {
+  const numbers = (root: Element) =>
+    [...root.querySelectorAll("*")].filter(
+      (el) =>
+        !el.childElementCount &&
+        NUMBER.test(el.textContent?.trim() ?? "") &&
+        !el.closest("button,select,[hidden],[aria-hidden=true]"),
+    );
+  const named = (count: Element) => {
+    let box = count.parentElement;
+    for (let i = 0; box && card.contains(box) && i < 3; i++) {
+      const buttons = [...box.querySelectorAll("button")];
+      const names = buttons.map((b) =>
+        (b.getAttribute("aria-label") || b.textContent || "").trim(),
+      );
+      if (
+        buttons.length === 2 &&
+        !buttons.some((b) => b.closest("[hidden]")) &&
+        numbers(box).length === 1 &&
+        names.some((name) => MINUS.test(name)) &&
+        names.some((name) => PLUS.test(name))
+      )
+        return true;
+      box = box.parentElement;
+    }
+    return false;
+  };
+  return numbers(card).filter(named).length === 1;
+}
+
 export function explicitStock(
   fields: Record<string, unknown>,
 ): boolean | undefined {
@@ -984,12 +1025,16 @@ export function domListing(
     if (price.minMrp) offer.mrpInr = price.minMrp;
     // Only where the card is the element itself: a box found round a link can hold the page's cart.
     const inBasket =
-      provider === "blinkit" &&
-      !anchor &&
       !SAYS_NO.test(text) &&
-      [...card.querySelectorAll("*")].filter(
-        (el) => !hidden(el) && isCounter(el),
-      ).length === 1;
+      ((provider === "blinkit" &&
+        !anchor &&
+        [...card.querySelectorAll("*")].filter(
+          (el) => !hidden(el) && isCounter(el),
+        ).length === 1) ||
+        (provider === "zepto" &&
+          url.pathname === "/search" &&
+          a.matches('[data-testid="product-card"]') &&
+          hasNamedCounter(a)));
     const available =
       availabilityFromText(text) ?? (add || inBasket ? true : undefined);
     if (available !== undefined) offer.available = available;
