@@ -35,11 +35,10 @@ open_link() {
 for name in "$@"; do
   began=$SECONDS
   # iOS asks before it opens the link. Maestro can stop on the very tap that answers, so the question
-  # has its own run, tried twice; the walk after it says whether the app is there.
-  for try in 1 2; do
-    open_link
-    flow 200 "$name-open$try" iphone-link/open.yaml && break
-  done
+  # has its own run, tried twice; the walk after it says whether the app is there. The link is opened
+  # once: after a second opening the app no longer counts as new and shows no first-run sheet.
+  open_link
+  flow 200 "$name-open1" iphone-link/open.yaml || flow 200 "$name-open2" iphone-link/open.yaml
   limit=900; [[ $name == madeup-again ]] && limit=360
   if flow "$limit" "$name" "iphone-link/$name.yaml"; then result=PASS; else
     code=$?; result=FAIL; status=1; [[ $code == 124 ]] && result="STOPPED at its time limit"
