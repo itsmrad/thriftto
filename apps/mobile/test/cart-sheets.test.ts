@@ -362,3 +362,128 @@ test("no other window is looked past, and nothing is pressed under BigBasket's a
     status: "failed",
   });
 });
+
+const sheet = (attrs: string, box: string, words: string) =>
+  `<div ${attrs} box="${box}" style="position:fixed;background-color:rgb(255, 255, 255)">${words}</div>`;
+const place =
+  "Allow bigbasket to detect the current location of this device<button>Allow</button>";
+const most = "0 200 400 600";
+
+test("what stops us without BigBasket's advert stops us with it, marked as a window or not", async () => {
+  for (const [name, html] of Object.entries({
+    "no delivery": sheet("", most, "We do not deliver here"),
+    "a sign-in": sheet("", most, "Sign in to continue"),
+    "a full basket": sheet("", most, "Your basket is full"),
+    "unknown words": sheet("", most, "Something new"),
+    "no words": sheet("", most, ""),
+    "a small window on a dimmed page":
+      sheet("", "0 0 400 800", "") +
+      sheet("", "50 300 300 150", "Select your slot"),
+    "a place prompt": sheet('role="alertdialog"', most, place),
+    "a place prompt below": sheet('role="alertdialog"', "0 450 400 350", place),
+    "a password field": '<input type="password">',
+    "an address gate": '<div data-testid="address-gate">Address</div>',
+  })) {
+    const put = (page: Document) =>
+      page.querySelector("#app")?.insertAdjacentHTML("beforeend", html);
+    const alone = await add(basket, {
+      tick: (page, ms) => {
+        if (ms >= 1900 && !page.querySelector("#was")) {
+          put(page);
+          append(page, '<i id="was" hidden></i>');
+        }
+      },
+    });
+    assert.deepEqual(alone, inDoubt, `${name}, no advert`);
+    assert.deepEqual(await behind(put), inDoubt, `${name}, behind the advert`);
+    assert.deepEqual(
+      await behind((page) =>
+        append(page, `<div aria-hidden="true">${html}</div>`),
+      ),
+      inDoubt,
+      `${name}, beside the advert`,
+    );
+  }
+  assert.deepEqual(
+    await behind((page) =>
+      append(page, sheet("", most, "We do not deliver here")),
+    ),
+    inDoubt,
+    "on the advert",
+  );
+  // A small one is a window all the same.
+  assert.deepEqual(
+    await behind((page) =>
+      page
+        .querySelector("#app")
+        ?.insertAdjacentHTML(
+          "beforeend",
+          sheet('role="alertdialog"', "20 600 300 100", place),
+        ),
+    ),
+    inDoubt,
+  );
+  assert.deepEqual(
+    await behind((page) => append(page, appAdvert)),
+    inDoubt,
+    "two adverts",
+  );
+});
+
+test("BigBasket's advert alone is no hindrance, however it is built, nor are the page's own bars", async () => {
+  const words =
+    '<p box="20 540 300 30">Get the bigbasket app for Better experience</p><button box="20 600 300 40">Download App now</button><button box="20 660 300 40">Continue with web</button>';
+  const dim =
+    'box="0 0 400 800" style="position:fixed;background-color:rgba(0, 0, 0, 0.5)"';
+  const white = "background-color:rgb(255, 255, 255)";
+  for (const [name, advert] of Object.entries({
+    "the dimmed page holds it": `<div id="advert" ${dim}><div role="dialog" box="0 500 400 300" style="${white}">${words}</div></div>`,
+    "it holds the dimmed page": `<div id="advert" role="dialog" aria-modal="true"><div ${dim}></div><div box="0 500 400 300" style="position:fixed;${white}">${words}</div></div>`,
+    "both side by side": `<div id="advert"><div aria-hidden="true" ${dim}></div><div role="dialog" box="0 500 400 300" style="position:fixed;${white}">${words}</div></div>`,
+    "the whole screen": `<div id="advert" role="dialog" box="0 0 400 800" style="position:fixed;${white}">${words}</div>`,
+    "nothing dimmed": `<div id="advert" role="dialog" box="0 500 400 300" style="position:fixed;${white}">${words}</div>`,
+  }))
+    assert.deepEqual(await behind(undefined, advert), inCart, name);
+  const bars = {
+    ...basket,
+    html: basket.html.replace(
+      "<main>",
+      '<header box="0 0 400 50" style="position:fixed;background-color:rgb(255, 255, 255)">bigbasket</header><nav box="0 740 400 60" style="position:fixed;background-color:rgb(255, 255, 255)">Home</nav><main>',
+    ),
+  };
+  assert.deepEqual(await add(bars, {}), inCart);
+  assert.deepEqual(await behind(undefined, undefined, bars), inCart, "bars");
+});
+
+test("the advert is looked past at BigBasket only and while it stands there, and the count must stay 1.5 s behind it", async () => {
+  const jiomart = {
+    href: "https://www.jiomart.com/products?q=milk",
+    params: basket.params,
+    stepper: basket.stepper,
+    html: '<div id="app" box="0 0 400 800"><div class="product-listing__searchResultGrid"><div data-product-slug="milk-abc123-123" box="20 60 200 140"><div class="productCard__cardWrapper quickDelivery"><h3 box="20 60 60 20">Milk</h3><span box="80 60 40 20">500 ml</span><span class="PriceContainer__currentPrice" box="20 100 40 20">₹27</span><button box="20 130 90 40">Add</button></div></div></div></div>',
+  };
+  assert.deepEqual(await add(jiomart, {}), inCart);
+  assert.deepEqual(await behind(undefined, undefined, jiomart), inDoubt);
+  // The advert goes, and the page stays marked: something else hides it now.
+  assert.deepEqual(
+    await add(basket, {
+      tick: (page, ms) => {
+        cover(page);
+        if (ms >= 1000)
+          page.querySelector("#advert")?.setAttribute("hidden", "");
+      },
+    }),
+    inDoubt,
+  );
+  assert.deepEqual(
+    await add(basket, {
+      tick: (page, ms) => {
+        cover(page);
+        const count = page.querySelector("[role=group] span");
+        if (count) count.textContent = Math.floor(ms / 750) % 2 ? "1" : "2";
+      },
+    }),
+    inDoubt,
+    "a count that comes and goes",
+  );
+});
