@@ -548,6 +548,42 @@ test("a search that starts behind Shop leaves its keyboard open", async (t) => {
   assert.equal(closed, 0);
 });
 
+test("a tab that goes behind gives up its text field, before the next tab can take one", async (t) => {
+  const log = [];
+  const ui = await open(t, {
+    tabs: {
+      Keyboard: {
+        addListener: () => ({ remove() {} }),
+        dismiss: () => log.push("closed"),
+      },
+      // The first thing the made-up tabs do when they come in front with a page open.
+      BackHandler: {
+        addEventListener: () => {
+          log.push("in front");
+          return { remove() {} };
+        },
+      },
+    },
+  });
+  await ui.go("Shop");
+  await act(async () => ui.mode("shop").openPage(true));
+  await ui.go("Rides");
+  await act(async () => ui.mode("rides").openPage(true));
+  for (const name of ["Shop", "Rides"]) {
+    log.length = 0;
+    await ui.go(name);
+    assert.deepEqual(log, ["closed", "in front"]);
+    // Its own tab tapped again, and whatever goes on behind it.
+    await ui.go(name);
+    await ui.tick(60_000);
+    assert.equal(log.length, 2);
+  }
+  log.length = 0;
+  await ui.go("Grocery");
+  assert.equal(log.filter((what) => what === "closed").length, 1);
+  assert.equal(log[0], "closed");
+});
+
 test("the bar grows with the text, up to twice the size", async (t) => {
   let fontScale;
   const ui = await open(t, {

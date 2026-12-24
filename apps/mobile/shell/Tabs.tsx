@@ -4,8 +4,8 @@ import {
   NavigationContainer,
   useIsFocused,
 } from "@react-navigation/native";
-import { type ReactNode, useState } from "react";
-import { StyleSheet, useWindowDimensions } from "react-native";
+import { type ReactNode, useLayoutEffect, useState } from "react";
+import { Keyboard, StyleSheet, useWindowDimensions } from "react-native";
 import {
   SafeAreaProvider,
   useSafeAreaInsets,
@@ -62,7 +62,14 @@ const ICON = 24;
  * Otherwise what sits at its bottom would keep clear of the home indicator a second time.
  */
 function Scene({ children }: { children: (active: boolean) => ReactNode }) {
-  return <SafeAreaProvider>{children(useIsFocused())}</SafeAreaProvider>;
+  const active = useIsFocused();
+  // Its text field would keep the focus behind another tab, and take Enter from a keyboard there. This runs as the
+  // tab goes behind, before anything in the tab in front can take the focus.
+  useLayoutEffect(
+    () => (active ? () => Keyboard.dismiss() : undefined),
+    [active],
+  );
+  return <SafeAreaProvider>{children(active)}</SafeAreaProvider>;
 }
 
 /** All tabs are mounted from the start and stay attached: a page taken out of the window would reload or stop. */
