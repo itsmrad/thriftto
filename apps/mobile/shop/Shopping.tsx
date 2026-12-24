@@ -18,7 +18,6 @@ import {
   palette as c,
   design,
   Icon,
-  Skeleton,
   scheme,
   useQuoteTime,
 } from "../ui";
@@ -91,8 +90,10 @@ export function Shopping({
   const searching = useRef<AbortController>(undefined);
   const looking = useRef<AbortController>(undefined);
   const now = useQuoteTime();
-  const { fontScale } = useWindowDimensions();
-  const columns = fontScale > 1.5 ? 1 : 2;
+  const { width, fontScale } = useWindowDimensions();
+  const columns =
+    fontScale > 1.5 ? 1 : fontScale > 1.2 || width < 360 ? 2 : 3;
+  const tile = `${100 / columns}%` as const;
   useEffect(
     () => () => {
       searching.current?.abort();
@@ -184,7 +185,7 @@ export function Shopping({
             maxLength={80}
             autoCorrect={false}
             keyboardAppearance={scheme}
-            placeholder={`Search ${shops.map(({ name }) => name).join(", ")}`}
+            placeholder="Search shops"
             placeholderTextColor={c.placeholder}
             selectionColor={c.selection}
             cursorColor={c.ivory}
@@ -213,7 +214,7 @@ export function Shopping({
                   card={card}
                   claim={lowest(card, shops, reads, now)}
                   now={now}
-                  width={columns === 1 ? "100%" : "50%"}
+                  width={tile}
                   open={show}
                 />
               ))}
@@ -235,6 +236,7 @@ export function Shopping({
                     name={source.name}
                     read={reads[source.id]}
                     waiting={groceriesBusy}
+                    now={now}
                     again={() => ask(source, words)}
                     open={() =>
                       enter(
@@ -247,6 +249,17 @@ export function Shopping({
                 ))}
               </View>
             )
+          }
+          ListFooterComponent={
+            words !== undefined &&
+            !groceriesBusy &&
+            shops.some(({ id }) => !reads[id]) ? (
+              <Loading
+                count={list.length ? columns : 2 * columns}
+                width={tile}
+                scale={fontScale}
+              />
+            ) : undefined
           }
         />
       </View>
@@ -285,17 +298,47 @@ export function Shopping({
   );
 }
 
-/** What a shop has to say, other than its results. */
+/** Results to come, in the size of a result. The shop's row says it aloud. */
+function Loading({
+  count,
+  width,
+  scale,
+}: {
+  count: number;
+  width: `${number}%`;
+  scale: number;
+}) {
+  const bone = (height: number, width: `${number}%`) => (
+    <View style={[s.bone, { height: height * scale, width }]} />
+  );
+  return (
+    <View aria-hidden style={[s.row, s.wrap]}>
+      {Array.from({ length: count }, (_, i) => `tile-${i}`).map((id) => (
+        <View key={id} style={[s.tile, { width }]}>
+          <View style={[s.bone, s.square]} />
+          {bone(t.price.lineHeight, "60%")}
+          {bone(3 * t.label.lineHeight, "100%")}
+          {bone(t.meta.lineHeight, "50%")}
+          {bone(t.meta.lineHeight, "80%")}
+        </View>
+      ))}
+    </View>
+  );
+}
+
+/** What a shop has to say, other than its results: one row. */
 function ShopState({
   name,
   read,
   waiting,
+  now,
   again,
   open,
 }: {
   name: string;
   read: Said | undefined;
   waiting: boolean;
+  now: Date;
   again: () => void;
   open: () => void;
 }) {
@@ -309,32 +352,35 @@ function ShopState({
         style={s.state}
       >
         <Text style={s.note}>{label}</Text>
-        {!waiting && <Skeleton />}
-        {!waiting && <Skeleton />}
       </View>
     );
   }
   if (read.state === "ok")
     return (
-      <Text accessibilityLiveRegion="polite" style={[s.note, s.state]}>
-        {read.data.offers.length}{" "}
-        {read.data.offers.length === 1 ? "result" : "results"} at {name}, in its
-        own order
-      </Text>
+      <View style={s.fault}>
+        <Text accessibilityLiveRegion="polite" style={[s.note, s.why]}>
+          {read.data.offers.length}{" "}
+          {read.data.offers.length === 1 ? "result" : "results"} at {name}, in
+          its own order
+        </Text>
+        {quoteAge(read.at, now).stale && (
+          <Button accessibilityLabel={`Check ${name} again`} onPress={again}>
+            <Text style={s.link}>Check again</Text>
+          </Button>
+        )}
+      </View>
     );
   const { title, text, open: visit } = problem(read, name);
   return (
-    <View accessibilityLiveRegion="polite" style={s.state}>
-      <Text style={s.head}>{title}</Text>
-      <Text style={s.note}>{text}</Text>
+    <View accessibilityLiveRegion="polite" style={s.fault}>
+      <View style={s.why}>
+        <Text style={s.strong}>{title}</Text>
+        <Text style={s.note}>{text}</Text>
+      </View>
       <View style={s.actions}>
         {visit && (
-          <Button
-            accessibilityLabel={`Open ${name}`}
-            onPress={open}
-            style={s.act}
-          >
-            <Text style={s.actText}>Open {name}</Text>
+          <Button accessibilityLabel={`Open ${name}`} onPress={open}>
+            <Text style={s.link}>Open {name}</Text>
           </Button>
         )}
         {read.state !== "empty" && read.state !== "no-search" && (
@@ -358,7 +404,7 @@ function Result({
   card: Card;
   claim: string | undefined;
   now: Date;
-  width: "50%" | "100%";
+  width: `${number}%`;
   open: (offer: Offer) => void;
 }) {
   const [offer = card[0], ...rest] = byPrice(card, now);
@@ -407,12 +453,9 @@ function Result({
           large
         />
       </View>
-      <Text numberOfLines={3} style={s.title}>
-        {card[0].title}
-      </Text>
       <View style={s.prices}>
         <Text style={[s.price, offer.pricePaise === null && s.none]}>
-          {priceText(offer)} <Text style={s.note}>{shop}</Text>
+          {priceText(offer)}
         </Text>
         {offer.sponsored && <Ad />}
       </View>
@@ -423,6 +466,10 @@ function Result({
         </Text>
       )}
       {cheaper && <Text style={s.note}>{cheaper}</Text>}
+      <Text numberOfLines={3} style={s.title}>
+        {card[0].title}
+      </Text>
+      <Text style={s.note}>{shop}</Text>
       {delivery && <Text style={s.note}>{delivery}</Text>}
       <Text style={s.note}>{seen}</Text>
       {others.map((line) => (
@@ -454,11 +501,22 @@ const s = StyleSheet.create({
   state: { paddingHorizontal: space.s, paddingVertical: space.s, gap: space.s },
   head: { ...t.heading, color: c.ivory },
   note: { ...t.meta, color: c.muted, ...numerals },
-  actions: { flexDirection: "row", flexWrap: "wrap", gap: space.s },
-  act: { backgroundColor: c.green, paddingHorizontal: space.l },
-  actText: { ...t.bodyStrong, color: c.onGreen },
+  strong: { ...t.label, color: c.ivory },
+  // The links stand beside the words, or under them when there is no room.
+  fault: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    alignItems: "center",
+    paddingHorizontal: space.s,
+    paddingVertical: space.xs,
+  },
+  why: { flexGrow: 1, flexShrink: 1, flexBasis: 180 },
+  actions: { flexDirection: "row", flexWrap: "wrap" },
   link: { ...t.bodyStrong, color: c.mint, paddingHorizontal: space.s },
   row: { flexDirection: "row" },
+  wrap: { flexWrap: "wrap" },
+  bone: { borderRadius: radius.s, backgroundColor: c.surface },
+  square: { width: "100%", aspectRatio: 1, marginBottom: space.xs },
   tile: {
     flexDirection: "column",
     alignItems: "stretch",

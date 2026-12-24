@@ -58,6 +58,8 @@ function load(
   extra: readonly object[] = others,
   sameOn = false,
 ) {
+  /** The phone's screen. */
+  const size = { width: 360, height: 720, fontScale: 1 };
   const back: (() => boolean)[] = [];
   const asked: string[] = [];
   const stored = new Map<string, string>();
@@ -65,13 +67,17 @@ function load(
   let ids = 0;
   const stubs: Record<string, unknown> = {
     "react-native": {
-      StyleSheet: { create: (styles: unknown) => styles, absoluteFill: {} },
+      StyleSheet: {
+        create: (styles: unknown) => styles,
+        absoluteFill: {},
+        hairlineWidth: 1,
+      },
       View: "View",
       Text: "Text",
       TextInput: "TextInput",
       ScrollView: "ScrollView",
       Keyboard: { dismiss: () => void asked.push("keyboard away") },
-      useWindowDimensions: () => ({ width: 360, height: 720, fontScale: 1 }),
+      useWindowDimensions: () => ({ ...size }),
       BackHandler: {
         addEventListener: (_: string, listener: () => boolean) => {
           back.push(listener);
@@ -81,6 +87,7 @@ function load(
       FlatList: (props: {
         data: object[];
         ListHeaderComponent: unknown;
+        ListFooterComponent: unknown;
         keyExtractor: (item: object) => string;
         renderItem: (row: { item: object }) => unknown;
       }) =>
@@ -96,6 +103,7 @@ function load(
                 props.renderItem({ item }) as never,
               ) as never,
           ),
+          props.ListFooterComponent as never,
         ),
     },
     "react-native-safe-area-context": { SafeAreaView: "SafeArea" },
@@ -109,7 +117,7 @@ function load(
       },
     },
     "../ui": {
-      palette: {},
+      palette: { green: "green" },
       scheme: "light",
       design: { target: 44 },
       Button: "button",
@@ -165,7 +173,7 @@ function load(
     modules.set(name, module.exports);
     return module.exports;
   }
-  return { file, back, stored, asked };
+  return { file, back, stored, asked, size };
 }
 
 type Page = { url: string; name: string; sender?: string };
@@ -351,9 +359,10 @@ test("a search reads one page and shows what it says", async (t) => {
   assert.equal(s.loads(), 1);
   const text = s.text();
   assert.match(text, /4 results at Amazon/);
-  assert.match(text, /₹16,499 Amazon\nMRP ₹26,999/);
+  // Picture, price, name, shop.
+  assert.match(text, /₹16,499\nMRP ₹26,999\nRedmi 15C 5G[^\n]*\nAmazon\n/);
   assert.match(text, /₹99 delivery Tomorrow 12 pm - 4 pm, PIN 400017/);
-  assert.match(text, /Out of stock Amazon/);
+  assert.match(text, /Out of stock\n[^₹]*\nAmazon\n/);
   assert.match(text, /Seen just now/);
   assert.doesNotMatch(text, /lowest|best|\bAd\b/i);
   assert.equal(s.heard.length, 1);
@@ -780,11 +789,10 @@ test("one list: shops take turns, and what was seen keeps its place", async (t) 
   );
   await s.results(myntra, undefined, 3);
   const both = [
-    ...first.slice(0, 2),
+    ...first.slice(0, 3),
     "Kurta 1",
-    first[2],
-    "Kurta 2",
     first[3],
+    "Kurta 2",
     "Kurta 3",
   ];
   assert.deepEqual(s.tiles(), both);
@@ -859,7 +867,156 @@ test("three shops: each has its own results, fault and second try", async (t) =>
   assert.equal(tiles.length, 9);
   for (const { props } of tiles) {
     const style = Object.assign({}, ...[props.style].flat()) as Json;
-    assert.deepEqual([style.width, style.flex], ["50%", undefined]);
+    assert.deepEqual([style.width, style.flex], [`${100 / 3}%`, undefined]);
+  }
+});
+
+test("three results side by side from 360 points, fewer with large text", async (t) => {
+  for (const [width, fontScale, columns] of [
+    [360, 1, 3],
+    [412, 1.2, 3],
+    [359, 1, 2],
+    [412, 1.3, 2],
+    [412, 2, 1],
+  ] as const) {
+    const s = await shopsBeside(t);
+    Object.assign(s.app.size, { width, fontScale });
+    await s.search();
+    await s.results(amazon);
+    const [row] = s.renderer.root.findAll(
+      (node) => String(node.type) === "row",
+    );
+    const tiles = row?.findAll((node) => String(node.type) === "button") ?? [];
+    assert.equal(tiles.length, columns, `${width} ${fontScale}`);
+    assert.equal(tiles[0]?.props.style[1].width, `${100 / columns}%`);
+    await act(async () => s.renderer.unmount());
+    t.mock.timers.reset();
+  }
+});
+
+test("while a shop is read, places stand in the size of its results", async (t) => {
+  const s = await shopsBeside(t);
+  const places = () =>
+    s.renderer.root
+      .findAll(
+        (node) => String(node.type) === "View" && !!node.props["aria-hidden"],
+      )
+      .flatMap(({ children }) => children)
+      .map((node) => typeof node !== "string" && node.props.style);
+  assert.equal(places().length, 0);
+  await s.search();
+  assert.equal(places().length, 6);
+  await s.results(amazon);
+  // One more row, behind what is there.
+  assert.equal(places().length, 3);
+  const [tile] = s.renderer.root
+    .findAll((node) => String(node.type) === "row")
+    .flatMap((row) => row.findAll((node) => String(node.type) === "button"));
+  assert.deepEqual(places()[0], tile?.props.style);
+  await s.tell({ groceriesBusy: true });
+  assert.equal(places().length, 0);
+  await s.tell({ groceriesBusy: false });
+  await s.results(myntra, undefined, 1);
+  await s.fire("onError", { code: -8, description: "" }, meesho);
+  assert.equal(places().length, 0);
+});
+
+test("each shop's trouble is one row, and one button at most is filled", async (t) => {
+  const s = await shopsBeside(t);
+  const under = (node: { parent: unknown; props: Json } | null): boolean =>
+    !!node &&
+    (!!node.props.accessibilityElementsHidden || under(node.parent as never));
+  const filled = () =>
+    s.renderer.root
+      .findAll((node) => String(node.type) === "button" && !under(node))
+      .filter(({ props }) => {
+        const style = Object.assign({}, ...[props.style].flat()) as Json;
+        return style.backgroundColor === "green";
+      })
+      .map(({ props }) => props.accessibilityLabel);
+  const [box] = s.renderer.root.findAll(
+    (node) => String(node.type) === "TextInput",
+  );
+  assert.equal(box?.props.placeholder, "Search shops");
+  await s.search();
+  await s.answer({ url: SEARCH, name: "signin" });
+  await s.fire("onHttpError", { statusCode: 403 }, myntra);
+  await s.fire("onError", { code: -1009, description: "" }, meesho);
+  assert.match(
+    s.text(),
+    /Amazon asks you to sign in[\s\S]*Myntra refused this request[\s\S]*You’re offline/,
+  );
+  const rows = s.renderer.root.findAll(
+    ({ type, props }) =>
+      String(type) === "View" && props.accessibilityLiveRegion === "polite",
+  );
+  assert.equal(rows.length, 3);
+  for (const { props } of rows) assert.equal(props.style.flexDirection, "row");
+  assert.deepEqual(filled(), ["Search"]);
+  await act(async () => t.mock.timers.tick(60_001));
+  await s.press("Try Amazon again");
+  await s.answer({ url: SEARCH, name: "search" });
+  await s.press(/^Redmi 15C 5G Prime Edition/);
+  assert.deepEqual(filled(), ["Open on Amazon"]);
+});
+
+test("an old price offers to check again, beside the shop and on the product", async (t) => {
+  const s = await screen(t, undefined, []);
+  await s.search();
+  await s.answer({ url: SEARCH, name: "search" });
+  assert.doesNotMatch(s.text(), /Check again/);
+  // The clock of the screen moves on; a new word from the app draws it anew.
+  const later = async () => {
+    await act(async () => t.mock.timers.tick(31 * 60_000));
+    await s.tell({});
+  };
+  await later();
+  assert.match(s.text(), /Seen 31 min ago/);
+  await s.press("Check Amazon again");
+  assert.equal(s.loads(), 2);
+  await s.answer({ url: SEARCH, name: "search" });
+  assert.doesNotMatch(s.text(), /Check again/);
+  await s.press(/^Redmi 15C 5G Prime Edition/);
+  await s.answer({ url: PHONE, name: "product" });
+  assert.doesNotMatch(s.text(), /Check again/);
+  await later();
+  // The list's own link lies under the product.
+  const links = s.renderer.root.findAll(
+    ({ type, props }) =>
+      String(type) === "button" &&
+      props.accessibilityLabel === "Check Amazon again",
+  );
+  assert.equal(links.length, 2);
+  await act(async () => links[1]?.props.onPress());
+  assert.equal(s.loads(), 4);
+  assert.equal(s.web().source.uri, PHONE);
+});
+
+test("a product's price has the size of the design, its facts break at large text", async (t) => {
+  for (const [fontScale, way] of [
+    [1, "row"],
+    [2, "column"],
+  ] as const) {
+    const s = await shopsBeside(t);
+    s.app.size.fontScale = fontScale;
+    await s.search();
+    await s.results(amazon, asPhone(20_000), 1);
+    await s.press(/^Zentra Nova 5/);
+    const styles = s.renderer.root
+      .findAll(({ type }) => ["View", "Text"].includes(String(type)))
+      .map(({ props }) => ({
+        props,
+        style: Object.assign({}, ...[props.style].flat()) as Json,
+      }));
+    const price = styles.find(({ style }) => style.fontSize === 24)?.style;
+    assert.equal(price?.lineHeight, 30);
+    const facts = styles.filter(
+      ({ props, style }) => props.accessible && style.borderTopWidth === 1,
+    );
+    assert.ok(facts.length > 0);
+    assert.equal(facts[0]?.style.flexDirection, way);
+    await act(async () => s.renderer.unmount());
+    t.mock.timers.reset();
   }
 });
 
@@ -901,10 +1058,10 @@ test("an ad and a price with offers stand beside the price, never as it", async 
   const text = s.text();
   assert.match(
     text,
-    /Kurta 1\n₹721 Myntra\nAd\n₹555 with offers, conditions not known/,
+    /₹721\nAd\n₹555 with offers, conditions not known\nKurta 1\nMyntra/,
   );
-  assert.match(text, /Kurta 2\n₹721 Myntra\n₹555 with offers/);
-  assert.match(text, /Kurta 3\nNo price shown Myntra\n₹555 with offers/);
+  assert.match(text, /₹721\n₹555 with offers[^\n]*\nKurta 2\nMyntra/);
+  assert.match(text, /No price shown\n₹555 with offers[^\n]*\nKurta 3\n/);
   const labels = s.renderer.root
     .findAll((node) => String(node.type) === "button")
     .map((node) => String(node.props.accessibilityLabel));
@@ -1073,7 +1230,7 @@ test("a product page that fails keeps the row and says so", async (t) => {
   await s.answer({ url: PHONE, name: "signin" });
   assert.match(s.text(), /₹16,499/);
   assert.match(s.text(), /asks you to sign in/);
-  await s.press("Check Amazon again");
+  await s.press("Try Amazon again");
   assert.equal(s.loads(), 3);
   // Leaving stops the load.
   await s.press("Back to results");
@@ -1148,6 +1305,11 @@ test("the bar names another site when the shop's page has moved there", async (t
           .onNavigationStateChange?.({ url, canGoBack: true } as never),
     );
   assert.match(s.text(), /Amazon\nIts own page/);
+  const own = s.renderer.root.find(
+    ({ type, children }) =>
+      String(type) === "Text" && children[0] === "Its own page",
+  );
+  assert.equal(own.props.numberOfLines, undefined);
   await moved("https://www.amazon.in.evil.test/ap/signin");
   assert.match(s.text(), /www\.amazon\.in\.evil\.test\nNot Amazon’s own page/);
   assert.doesNotMatch(s.text(), /Its own page/);
