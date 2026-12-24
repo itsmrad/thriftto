@@ -1,0 +1,15 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'com.itsmrad.thriftto'
+version = '1.0.0'
+
+android {
+  namespace "com.itsmrad.thriftto.tabfocus"
+  defaultConfig {
+    versionCode 1
+    versionName '1.0.0'
+  }
+}

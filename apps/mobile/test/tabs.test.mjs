@@ -584,6 +584,37 @@ test("a tab that goes behind gives up its text field, before the next tab can ta
   assert.equal(log[0], "closed");
 });
 
+test("on Android a hidden tab refuses the keyboard's focus, and its pages stay", async (t) => {
+  platform.OS = "android";
+  t.after(() => {
+    platform.OS = "ios";
+  });
+  const ui = await open(t, { WebView: Page });
+  await ui.search();
+  const pages = mounted;
+  const behind = () => {
+    const tabs = ui.hosts().filter((n) => n.type === "TabFocus");
+    // Everything of a tab lies in its own one.
+    assert.equal(tabs[0].findAllByType("Web").length, ui.webs().length);
+    assert.equal(tabs[1].findAllByProps({ testID: "shop" }).length > 0, true);
+    assert.equal(tabs[2].findAllByProps({ testID: "rides" }).length > 0, true);
+    return tabs.map((n) => n.props.behind);
+  };
+  assert.deepEqual(behind(), [false, true, true]);
+  await ui.go("Shop");
+  assert.deepEqual(behind(), [true, false, true]);
+  await ui.go("Rides");
+  assert.deepEqual(behind(), [true, true, false]);
+  await ui.go("Grocery");
+  assert.deepEqual(behind(), [false, true, true]);
+  assert.equal(mounted, pages);
+});
+
+test("an iPhone gets no view of ours around a tab", async (t) => {
+  const ui = await open(t);
+  assert.ok(!ui.hosts().some((n) => n.type === "TabFocus"));
+});
+
 test("the bar grows with the text, up to twice the size", async (t) => {
   let fontScale;
   const ui = await open(t, {
