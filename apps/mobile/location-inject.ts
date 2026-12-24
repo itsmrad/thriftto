@@ -3454,7 +3454,7 @@ export function sync() {
         !target.done &&
         !target.waits &&
         // Beside our PIN another state is asked about, too: BigBasket writes "New Delhi" for a place in Gurugram.
-        !(pinnedArea() && namesChosen(chip));
+        !(pinnedArea() && shownPins(chip).includes(target.pin));
     const dialogs = visible(
       '[role=dialog],[aria-modal=true],dialog[open],[data-testid="address-bottom-sheet"],[data-testid="location-picker"]',
     );

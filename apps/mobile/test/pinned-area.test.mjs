@@ -103,6 +103,15 @@ for (const provider of PINNED) {
       assert.equal(at(provider, place, phase1, { check: true }), "manual");
   });
 }
+test("BigBasket's lines may run together: the other city beside our PIN is still asked about", () => {
+  const place = "DLF Phase IV, Sector 29, New Delhi, 122009";
+  const made = storePage("bigbasket", {
+    handler: "[data-none]",
+    head: () =>
+      heads.bigbasket(place).replaceAll("</span> <span", "</span><span"),
+  });
+  assert.equal(look(made, "bigbasket", { ...phase5, check: true }), "unknown");
+});
 test("the header of an account at Amazon is read as before: Now's own page asks its owner", () => {
   for (const place of ["Zorblax - Gurugram 122002", NEIGHBOUR])
     assert.equal(
