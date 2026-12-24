@@ -4,15 +4,8 @@ import {
   NavigationContainer,
   useIsFocused,
 } from "@react-navigation/native";
-import { requireNativeView } from "expo";
 import { type ReactNode, useLayoutEffect, useState } from "react";
-import {
-  Keyboard,
-  Platform,
-  StyleSheet,
-  useWindowDimensions,
-  type ViewProps,
-} from "react-native";
+import { Keyboard, StyleSheet, useWindowDimensions } from "react-native";
 import {
   SafeAreaProvider,
   useSafeAreaInsets,
@@ -65,12 +58,6 @@ const theme = {
 const ICON = 24;
 
 /**
- * Android's keyboard focus would go into a tab behind another one: React Native can't forbid that for all it holds.
- * Our own view in modules/tab-focus does.
- */
-const TabFocus = undefined;
-
-/**
  * Beside the bar a tab reaches less far down than the screen, so it measures its own safe area.
  * Otherwise what sits at its bottom would keep clear of the home indicator a second time.
  */
@@ -82,14 +69,7 @@ function Scene({ children }: { children: (active: boolean) => ReactNode }) {
     () => (active ? () => Keyboard.dismiss() : undefined),
     [active],
   );
-  const scene = <SafeAreaProvider>{children(active)}</SafeAreaProvider>;
-  return TabFocus ? (
-    <TabFocus behind={!active} style={s.scene}>
-      {scene}
-    </TabFocus>
-  ) : (
-    scene
-  );
+  return <SafeAreaProvider>{children(active)}</SafeAreaProvider>;
 }
 
 /** All tabs are mounted from the start and stay attached: a page taken out of the window would reload or stop. */
@@ -153,7 +133,7 @@ export function Tabs({ grocery }: { grocery: (tab: GroceryTab) => ReactNode }) {
                 groceriesBusy={busy}
                 onVisit={(shop) => {
                   const provider = groceryOf[shop];
-                  if (provider) setVisit({ provider, inFront: true });
+                  if (provider) setVisit({ provider, inFront: active });
                 }}
               />
             ),
@@ -164,5 +144,3 @@ export function Tabs({ grocery }: { grocery: (tab: GroceryTab) => ReactNode }) {
     </NavigationContainer>
   );
 }
-
-const s = StyleSheet.create({ scene: { flex: 1 } });

@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { PROVIDERS, STORES } from "../apps/mobile/capture.ts";
 import { fixtures, zeptoId } from "../apps/mobile/test/listing-fixtures.ts";
+import { readShopLink } from "../packages/core/src/links.ts";
 
 const chips = {
   blinkit: 'class="LocationBar__Container"',
@@ -95,6 +96,31 @@ export function page(url, store) {
   });
   </script>`;
 }
+/** The shopping screen's saved pages, whole and unchanged. The search words choose one. */
+function shopPage(url) {
+  const shop = /^www\.(amazon|flipkart|meesho|myntra)\.(?:in|com)$/.exec(
+    url.host,
+  )?.[1];
+  const words = [...url.searchParams.values()];
+  const name =
+    readShopLink(url.href).status === "product"
+      ? "product"
+      : (["blocked", "signin", "changed", "empty"].find((word) =>
+          words.includes(word),
+        ) ?? "search");
+  return readFileSync(
+    new URL(
+      `../packages/capture/test/fixtures/shop-${shop}-${name}.html`,
+      import.meta.url,
+    ),
+    "utf8",
+  );
+}
+const HEADERS = {
+  "Content-Type": "text/html; charset=utf-8",
+  "Content-Security-Policy":
+    "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; form-action 'none'",
+};
 export function mockServer() {
   const photo = readFileSync(
     new URL("../apps/mobile/assets/products/milk.png", import.meta.url),
@@ -113,14 +139,18 @@ export function mockServer() {
     try {
       if (url.startsWith("/store/"))
         target = URL.parse(decodeURIComponent(url.slice(7)));
+      if (url.startsWith("/shop/")) {
+        const shop = URL.parse(decodeURIComponent(url.slice(6)));
+        if (shop?.protocol === "https:") {
+          // Throws without a saved page, before anything is sent.
+          const html = shopPage(shop);
+          return res.writeHead(200, HEADERS).end(html);
+        }
+      }
     } catch {}
     const store = PROVIDERS.find((id) => STORES[id].host === target?.host);
     if (!store || target.protocol !== "https:") return res.writeHead(404).end();
-    res.writeHead(200, {
-      "Content-Type": "text/html; charset=utf-8",
-      "Content-Security-Policy":
-        "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; form-action 'none'",
-    });
+    res.writeHead(200, HEADERS);
     res.end(
       `<!doctype html><meta name="viewport" content="width=device-width"><body>${page(target, store)}</body>`,
     );
