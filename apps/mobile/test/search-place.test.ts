@@ -553,8 +553,7 @@ test("JioMart's header that asks again after it showed the user's place is waite
   for (const until of [3_000, Infinity]) {
     const options = (): Play => ({
       provider: "jiomart",
-      header: (ms) =>
-        ms < 1_000 || (ms >= 1_800 && ms < until) ? asks : ours,
+      header: (ms) => (ms < 1_000 || (ms >= 1_800 && ms < until) ? asks : ours),
       cards: 1_000,
     });
     const search = await read(t, options());
