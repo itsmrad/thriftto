@@ -118,60 +118,6 @@ export function Warning({ size }: { size: number }) {
   );
 }
 
-/** Words on a small ground, never a button. */
-export function Tag({
-  label,
-  kind,
-}: {
-  label: string;
-  kind: "low" | "plain" | "warn";
-}) {
-  const sign = t.caption.lineHeight * useWindowDimensions().fontScale;
-  return (
-    <View style={[s.tag, kind === "low" && s.low]}>
-      {kind === "warn" && <Warning size={sign} />}
-      <Text style={[s.tagText, kind === "low" && s.lowText]}>{label}</Text>
-    </View>
-  );
-}
-
-/** A square to press with its name under it. Its parent wraps: with large text two stand side by side, or one if a word needs the width. */
-export function Tile({
-  label,
-  spoken = label,
-  onPress,
-  children,
-  width,
-}: {
-  label: string;
-  /** What a screen reader says, if the name alone doesn't tell what a press does. */
-  spoken?: string;
-  onPress: () => void;
-  children: ReactNode;
-  width: number;
-}) {
-  const { down, touch } = usePress();
-  const { fontScale } = useWindowDimensions();
-  const large = fontScale >= LARGE_TEXT;
-  return (
-    <Button
-      {...touch}
-      ownPress
-      accessibilityLabel={spoken}
-      onPress={onPress}
-      style={[
-        s.tile,
-        large
-          ? [s.tileLarge, { minWidth: space.xxl * 2 * fontScale }]
-          : { width },
-      ]}
-    >
-      <View style={[s.square, { width }, down && s.pressed]}>{children}</View>
-      <Text style={[s.tileText, large && s.beside]}>{label}</Text>
-    </Button>
-  );
-}
-
 /** With `onPress` the whole row is one button with an arrow, or with `end`, which then only shows something; without it, `end` may be a control. */
 export function Row({
   title,
@@ -184,7 +130,7 @@ export function Row({
 }: {
   title: string;
   detail?: string;
-  /** Without it the phone reads every word in the row, a tag in `end` too. */
+  /** Without it the phone reads every word in the row, also in `end`. */
   spoken?: string;
   end?: ReactNode;
   lead?: ReactNode;
@@ -247,50 +193,6 @@ const s = StyleSheet.create({
   chosen: { backgroundColor: c.ivory, borderColor: c.ivory },
   chipText: { ...t.label, flexShrink: 1, textAlign: "center" },
   pressed: { backgroundColor: c.press },
-  tag: {
-    flexDirection: "row",
-    alignItems: "center",
-    alignSelf: "flex-start",
-    maxWidth: "100%",
-    flexShrink: 1,
-    gap: space.xs,
-    paddingHorizontal: space.s,
-    paddingVertical: space.xs,
-    // Round ends on one line; `pill` would cut the words of a tag with several.
-    borderRadius: radius.m,
-    backgroundColor: c.band,
-  },
-  tagText: {
-    ...t.caption,
-    fontWeight: weights.semibold,
-    color: c.ivory,
-    flexShrink: 1,
-  },
-  low: { backgroundColor: c.ivory },
-  lowText: { color: c.ink },
-  tile: {
-    flexDirection: "column",
-    justifyContent: "flex-start",
-    gap: space.s,
-    borderRadius: 0,
-  },
-  tileLarge: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    flexGrow: 1,
-    flexBasis: "40%",
-  },
-  square: {
-    aspectRatio: 1,
-    alignItems: "center",
-    justifyContent: "center",
-    borderRadius: radius.xl,
-    borderCurve: "continuous",
-    overflow: "hidden",
-    backgroundColor: c.tile,
-  },
-  tileText: { ...t.label, color: c.ivory, textAlign: "center" },
-  beside: { flexShrink: 1, textAlign: "left" },
   row: {
     flexDirection: "row",
     alignItems: "center",
@@ -304,7 +206,7 @@ const s = StyleSheet.create({
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: c.border,
   },
-  // A long tag beside it wraps before the title gets less than this.
+  // What stands beside it wraps before the title gets less than this.
   words: { flex: 1, minWidth: "40%", gap: space.xs },
   title: { ...t.bodyStrong, color: c.ivory },
   detail: { ...t.meta, color: c.muted },
