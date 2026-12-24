@@ -825,6 +825,35 @@ test("a fall ends when the other line is sold out", async () => {
   assert.equal((await h.one()).fall, null);
 });
 
+test("sold out ends a fall, however the page says it", async () => {
+  const quiet = { pricePaise: null, inStock: false, audience: null };
+  for (const gone of [
+    quiet,
+    { pricePaise: 90_000, inStock: false },
+    { pricePaise: 95_000, inStock: false, audience: null },
+  ]) {
+    const h = setup();
+    await h.tracker.watch(h.at(T0));
+    let time = T0;
+    const check = async (changes: Partial<Offer>) => {
+      time += DAY;
+      const sighting = h.at(time, changes);
+      const fallen = await h.tracker.checkWatched(async () => found(sighting));
+      return fallen.map((w) => [w.fall?.was?.paise, w.fall?.paise]);
+    };
+    const told = [[100_000, 90_000]];
+    assert.deepEqual(await check({ pricePaise: 90_000 }), told);
+    assert.deepEqual(await check(gone), []);
+    // Back at the same price: no news, and the old notice stays away.
+    assert.deepEqual(await check({ pricePaise: 90_000 }), []);
+    assert.equal((await h.one()).fall, null);
+    assert.deepEqual(await check(gone), []);
+    // Back for less: one new notice.
+    assert.deepEqual(await check({ pricePaise: 70_000 }), [[90_000, 70_000]]);
+    assert.deepEqual(await check({ pricePaise: 70_000 }), []);
+  }
+});
+
 test("a stretch in stock ends where the product was sold out", async () => {
   const h = setup();
   await h.see(T0);

@@ -163,6 +163,12 @@ function notice(item: Item, line: Line, point: Point, now: number) {
   line.base = { paise: price, at };
 }
 
+/** Sold out on either line is the product: it ends every fall. */
+function endFalls(item: Item, at: number) {
+  for (const line of Object.values(item.lines))
+    if (line.fall && line.fall.at <= at) delete line.fall;
+}
+
 /** The cap counts both lines; the oldest point goes, whichever it is in. */
 function trim(item: Item) {
   const lines = Object.values(item.lines);
@@ -192,6 +198,7 @@ export function record(item: Item, offer: Offer, now: number): boolean {
     if (at <= Math.max(end, soldAt(line, now))) return false;
     line.soldOutAt = at;
     item.lines[to] = line;
+    endFalls(item, at);
     return true;
   }
   const line: Line = item.lines[name] ?? { points: [] };
@@ -223,7 +230,8 @@ export function record(item: Item, offer: Offer, now: number): boolean {
   trim(item);
   // Older than what the other line has seen: like a stock that isn't known.
   const told = at < newest ? -1 : stock;
-  if (stock !== 0) notice(item, line, [at, at, price, told, 0], now);
+  if (stock === 0) endFalls(item, at);
+  else notice(item, line, [at, at, price, told, 0], now);
   return true;
 }
 
@@ -232,13 +240,7 @@ export function standing(item: Item | undefined, now: number): Fall | null {
   const seen = latest(item, now);
   const last = seen?.points.at(-1);
   const fall = seen?.line.fall;
-  const holds =
-    fall &&
-    last?.[2] === fall.paise &&
-    last[3] !== 0 &&
-    // Sold out on either line is the product.
-    !Object.values(item?.lines ?? {}).some((l) => soldAt(l, now) > fall.at);
-  return holds ? fall : null;
+  return fall && last?.[2] === fall.paise ? fall : null;
 }
 
 const iso = (ms: number) => new Date(ms).toISOString();
