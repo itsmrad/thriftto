@@ -29,6 +29,7 @@ import {
   type Page,
   pageState,
   placeComes,
+  setUp,
 } from "./page-state";
 import { capturePath } from "./paths";
 import { press } from "./press";
@@ -69,6 +70,10 @@ const started = Date.now();
 const elapsedNow = () =>
   early ? Math.min(Date.now() - started, 7_000) : Date.now() - started;
 const STABLE_MS = 1_200;
+/** The early reader's cards rest longer, all that is read from them: a page may draw them in steps. */
+const REST_MS = early ? 3_000 : STABLE_MS;
+/** The early reader waits for a header that names a place: a default place's products may be drawn before it. */
+const unplaced = () => early && !setUp.knowsHeader();
 /** A window over JioMart's results that speaks of a place may go by itself: it gets this long. */
 const WINDOW_MS = 5_000;
 const left =
@@ -182,7 +187,7 @@ function post(message: string) {
       const parsed = provider && parseCandidate(row, provider);
       return parsed && "item" in parsed && parsed.item.available;
     });
-    if (lookAway() !== undefined || !prices) return later(500);
+    if (lookAway() !== undefined || unplaced() || !prices) return later(500);
   }
   if (
     __DEV__ &&
@@ -233,7 +238,7 @@ function hold(cards: typeof steady & object) {
   const now = Date.now();
   if (
     now >= until ||
-    (now - cards.since >= STABLE_MS && (lookAway() ?? SURE_MS) >= SURE_MS)
+    (now - cards.since >= REST_MS && (lookAway() ?? SURE_MS) >= SURE_MS)
   )
     return post(cards.message);
   if (!observer && typeof MutationObserver === "function") {
@@ -323,7 +328,7 @@ function facts(rule: string, gate: Page | undefined, more: string[]) {
 function poll() {
   if (!current()) return observer?.disconnect();
   // What was read under another place is read again.
-  const away = lookAway() !== undefined;
+  const away = lookAway() !== undefined || unplaced();
   everAway ||= away;
   if (away !== wasAway) {
     wasAway = away;
@@ -587,7 +592,9 @@ function poll() {
   // A check seen once is the answer: cards read after it don't take it back.
   if (page === "captcha" || !rows.length || !wait) return post(message);
   // What stood there without a place must hold still again under one.
-  const cards = `${page} ${rows.length}/${report?.cardsSeen ?? 0}`;
+  const cards = early
+    ? message
+    : `${page} ${rows.length}/${report?.cardsSeen ?? 0}`;
   if (steady?.cards === cards) steady.message = message;
   else {
     if (told && !steady) until = Date.now() + full;

@@ -175,3 +175,21 @@ test("Android, Amazon Now: the page that was left may still end its load, and th
   await tell("amazon.in", "onLoad", { url: home });
   assert.equal(usual(scripts).length, 1);
 });
+
+test("Android, Instamart: a search that moved on to its second address isn't ended by the first one's late end of load", async (t) => {
+  const { web, open, tell, scripts, ui } = await phone(t, ["instamart"]);
+  await ui.search();
+  const { uri } = web("swiggy.com").source;
+  await open("swiggy.com");
+  const { searchDestinations } = await import("../bridge.ts");
+  const next = searchDestinations(uri)[1];
+  const page = await open("swiggy.com", next);
+  await page.drawn();
+  assert.equal(early(scripts).length, 1);
+  await tell("swiggy.com", "onLoad", { url: uri });
+  assert.ok(web("swiggy.com"), "the search ended");
+  assert.equal(usual(scripts).length, 0);
+  await page.loaded();
+  assert.equal(usual(scripts).length, 1);
+  assert.ok(acts(usual(scripts)[0], page.mark(), next));
+});

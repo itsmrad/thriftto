@@ -41,6 +41,41 @@ const cards: Partial<Record<Provider, (n: number) => string>> = {
   "flipkart-minutes": (n) =>
     `<article data-id="SAMPLE123456789${n}"><a href="/sample/p/itm0123456789ab${n}?marketplace=HYPERLOCAL&pid=SAMPLE123456789${n}" aria-label="Sample Milk ${n}">Milk</a><span>500 ml</span><span>₹2${n}</span><button>Add</button></article>`,
 };
+/** Those that only the Android tests need. */
+const drawnCards: typeof cards = {
+  ...cards,
+  // These stores' product IDs have a fixed length.
+  "flipkart-minutes": (n) =>
+    (cards["flipkart-minutes"]?.(n) ?? "")
+      .replaceAll(
+        /SAMPLE123456789\d+/g,
+        `SAMPLE12345678${`${n}`.padStart(2, "0")}`,
+      )
+      .replace(
+        /itm0123456789ab\d+/,
+        `itm0123456789a${`${n}`.padStart(2, "0")}`,
+      ),
+  zepto: (n) =>
+    (cards.zepto?.(n) ?? "").replace(/ad0\d+/, `ad${`${n}`.padStart(2, "0")}`),
+  jiomart: (n) =>
+    `<div class="product-listing__searchResultGrid"><div data-product-slug="milk-abc123-12${n}"><div class="productCard__cardWrapper quickDelivery"><h3 class="productCard__productTitle">Sample Milk ${n}</h3><span class="productCard__sizeSpan">500 ml</span><span class="PriceContainer__currentPrice">₹2${n}</span><button aria-label="Add to cart">Add</button></div></div></div>`,
+  "amazon-now": (n) =>
+    `<div data-csa-c-search-result-count="1"><div role="button"><img alt="Sample Milk ${n}"><p>500 ml</p><p>₹<span>2${n}</span></p><button data-csa-c-content-id="AsinFaceout-AddToCart-SAMPLE12${`${n}`.padStart(2, "0")}">Add</button></div></div>`,
+};
+const headers: Record<Provider, string> = {
+  blinkit: 'class="LocationBar__Container-sc-x8ezho-6"',
+  zepto: 'data-testid="user-address"',
+  instamart: 'data-testid="address-bar"',
+  bigbasket: 'data-testid="addressDropdown"',
+  jiomart: 'class="DeliverySection__addressCntAndDropdown"',
+  "amazon-now": 'data-testid="delivery-address"',
+  "flipkart-minutes": 'data-testid="delivery-pincode"',
+};
+const area = { pin: "560001", locality: "Sample Nagar, Bengaluru" };
+const ours = "Sample Nagar, Bengaluru 560001";
+/** A page with a header that shows this place, and so many products. */
+const shop = (provider: Provider, count: number, place = ours) =>
+  `<header><div ${headers[provider]}>${place}</div></header><main>${Array.from({ length: count }, (_, i) => drawnCards[provider]?.(i + 1)).join("")}</main>`;
 const listing = (provider: Provider, count: number) =>
   Array.from({ length: count }, (_, i) => cards[provider]?.(i + 1)).join("");
 
@@ -79,6 +114,15 @@ type Play = {
   drawn?: number;
 };
 
+/** Each element has a line of its own on the screen, so that nothing lies on another. */
+function layOut(document: Document) {
+  const all = [...document.querySelectorAll("*")];
+  for (const [top, el] of all.entries())
+    el.getBoundingClientRect = () =>
+      ({ left: 0, top, width: 40, height: 1 }) as DOMRect;
+  document.elementFromPoint = (_, y) => all[Math.floor(y)] ?? null;
+}
+
 /** One search on a fake clock: the app's own job limit, and the reader inside each load of the page. */
 function play(t: TestContext, options: Play) {
   t.mock.timers.reset();
@@ -106,12 +150,18 @@ function play(t: TestContext, options: Play) {
   const { url, id } = job;
   const at = options.at ?? url;
   const typed = "storefrontQuery" in job ? job.storefrontQuery : undefined;
+  const placed = (code: string) =>
+    options.area
+      ? `(()=>{const target=${JSON.stringify({ provider, ...options.area })};${code}})();`
+      : code;
   const channel = bridge("job", url, undefined, typed);
   assert.ok(channel.commit(at));
   const ends = jobEnds(job);
   const reader = (more = "") =>
     channel.script(
-      `${more}${typed ? `window.__thrifttoQuery=${JSON.stringify(typed)};` : ""}window.__thrifttoSettle=${settleMs(provider)};${options.blind ? "" : `window.__thrifttoEnds=${ends};`}${options.debug ? captureDebugScript : captureScript}`,
+      placed(
+        `${more}${typed ? `window.__thrifttoQuery=${JSON.stringify(typed)};` : ""}window.__thrifttoSettle=${settleMs(provider)};${options.blind ? "" : `window.__thrifttoEnds=${ends};`}${options.debug ? captureDebugScript : captureScript}`,
+      ),
     );
   let context: Record<string, unknown> | undefined;
   const loads = [...options.ends];
@@ -126,6 +176,7 @@ function play(t: TestContext, options: Play) {
     if (live && live.html !== html) {
       live.document.body.innerHTML = html;
       live.html = html;
+      if (options.area) layOut(live.document);
     }
     if (live && options.marked)
       live.document.body.setAttribute(
@@ -177,6 +228,7 @@ function play(t: TestContext, options: Play) {
           elementFromPoint: (_: number, y: number) => all()[Math.floor(y)],
         });
       }
+      if (options.area) layOut(document);
       const { on } = options;
       for (const [selector, top] of [
         ["i", 0],
@@ -220,7 +272,6 @@ function play(t: TestContext, options: Play) {
         location: new URL(at),
         window,
         top: window,
-        ...(options.area && { target: { provider, ...options.area } }),
         ...(options.debug && { scrollTo: options.debug }),
         URL,
         URLSearchParams,
@@ -2110,47 +2161,122 @@ test("Android: BigBasket's and Zepto's late products count as if the reader had 
   ] as const) {
     const run = play(t, {
       provider,
+      area,
       drawn: 1_000,
       ends: [end],
-      page: (ms) => listing(provider, ms < first ? 0 : 2),
+      page: (ms) => shop(provider, ms < first ? 0 : 2),
     });
     assert.equal(run.count, 2, `${provider}: ${run.outcome} at ${run.ms}`);
   }
   // The minutes come late, too.
   const badge = play(t, {
     provider: "bigbasket",
+    area,
     drawn: 1_000,
     ends: [15_000],
     page: (ms) =>
-      ms < 20_000 ? unbadged(listing("bigbasket", 2)) : listing("bigbasket", 2),
+      ms < 20_000 ? unbadged(shop("bigbasket", 2)) : shop("bigbasket", 2),
   });
   assert.equal(badge.count, 2, `${badge.outcome} at ${badge.ms}`);
 });
 
 test("Android: a good page's prices come before its load ends, also if that never ends", (t) => {
-  for (const provider of Object.keys(cards) as Provider[])
+  for (const provider of PROVIDERS)
     for (const ends of [[15_000], []]) {
       const run = play(t, {
         provider,
+        area,
+        ...(provider === "amazon-now" && { at: nowResults }),
         drawn: 1_000,
         ends,
-        page: (ms) => listing(provider, ms < 2_000 ? 0 : 2),
+        page: (ms) => shop(provider, ms < 2_000 ? 0 : 2),
       });
       assert.equal(run.count, 2, `${provider}: ${run.outcome}`);
-      assert.ok(run.ms < 5_000, `${provider}: ${run.ms}`);
+      assert.ok(run.ms < 7_000, `${provider}: ${run.ms}`);
     }
 });
 
+test("Android: products drawn in steps are all there, and the usual reader waits for none of it", (t) => {
+  for (const provider of PROVIDERS) {
+    const at = provider === "amazon-now" && { at: nowResults };
+    const start = { provider, area, ...at, drawn: 1_000 };
+    for (const rest of [1_300, 2_500]) {
+      const run = play(t, {
+        ...start,
+        ends: [],
+        page: (ms) =>
+          shop(provider, ms < 2_000 ? 0 : ms < 2_000 + rest ? 4 : 20),
+      });
+      assert.equal(run.count, 20, `${provider}, rest ${rest}: ${run.outcome}`);
+    }
+    // The load ends while the early reader still waits.
+    const page = (ms: number) => shop(provider, ms < 2_000 ? 0 : 9);
+    const run = play(t, { ...start, ends: [2_500], page });
+    const main = play(t, { provider, area, ...at, ends: [2_500], page });
+    assert.equal(run.count, 9);
+    assert.equal(run.ms, main.ms, provider);
+  }
+  // As many cards, but one gets its minutes later.
+  const late = (shown: string) =>
+    shop("bigbasket", 1) +
+    (cards.bigbasket?.(2) ?? "").replace("10 mins", shown);
+  const run = play(t, {
+    provider: "bigbasket",
+    area,
+    drawn: 1_000,
+    ends: [],
+    page: (ms) => late(ms < 3_500 ? "" : "10 mins"),
+  });
+  assert.equal(run.count, 2);
+});
+
+test("Android: products under a header without the user's place don't count before the end of the load", (t) => {
+  for (const provider of PROVIDERS) {
+    const start = {
+      provider,
+      area,
+      ...(provider === "amazon-now" && { at: nowResults }),
+      ends: [12_000],
+    };
+    for (const before of ["", "Example Park 500001"]) {
+      // The default place's three products, then the header, then the user's two.
+      const run = play(t, {
+        ...start,
+        drawn: 1_000,
+        ends: [],
+        page: (ms) =>
+          ms < 7_000
+            ? shop(provider, 3, before)
+            : shop(provider, ms < 8_000 ? 3 : 2),
+      });
+      assert.equal(run.count, 2, `${provider}, "${before}": ${run.outcome}`);
+      assert.ok(run.ms >= 11_000, `${provider}: ${run.ms}`);
+    }
+    // A header that stays empty: the usual reader answers, as ever.
+    const page = () => shop(provider, 2, "");
+    const run = play(t, { ...start, drawn: 1_000, page });
+    const main = play(t, { ...start, page });
+    assert.equal(run.outcome, main.outcome, provider);
+    assert.equal(run.count, main.count, provider);
+    assert.equal(run.ms, main.ms, provider);
+    assert.ok(run.ms > 12_000, provider);
+  }
+});
+
 test("Android: reading from the drawn page on never gives up earlier, says less or ends later than from the load's end on", (t) => {
-  const words = (html: string) => (_: Provider) => html;
+  const words = (html: string) => (provider: Provider) =>
+    shop(provider, 0, "") + html;
   const pages: [string, (provider: Provider) => string][] = [
-    ["blank", words("")],
+    ["blank", () => ""],
+    ["empty shop", (provider) => shop(provider, 0)],
     ["place prompt", words("<p>Select your delivery location</p>")],
     ["sign-in", words("<p>Log in to continue</p>")],
     ["sheet", words('<div role="dialog"><p>Welcome</p></div>')],
     ["check", words("<p>Verify you are human</p>")],
-    ["no minutes", (provider) => unbadged(listing(provider, 2))],
+    ["no minutes", (provider) => unbadged(shop(provider, 2))],
+    ["another place", (provider) => shop(provider, 2, "Example Park 500001")],
   ];
+  let early = 0;
   for (const provider of PROVIDERS)
     for (const late of [false, true])
       for (const end of [1_025, 8_000, 14_000])
@@ -2158,21 +2284,23 @@ test("Android: reading from the drawn page on never gives up earlier, says less 
           for (const first of [3_000, 12_000, 25_000, Infinity]) {
             const options: Play = {
               provider,
+              area,
               late,
               begins: 500,
               ends: [end],
               ...(provider === "amazon-now" && { at: nowResults }),
-              page: (ms) =>
-                ms < first ? before(provider) : listing(provider, 2),
+              page: (ms) => (ms < first ? before(provider) : shop(provider, 2)),
             };
             const main = play(t, options);
             const run = play(t, { ...options, drawn: 1_000 });
             const what = `${provider}, late ${late}, load ${end}, ${name} until ${first}: ${main.outcome} ${main.count} at ${main.ms}, now ${run.outcome} ${run.count} at ${run.ms}`;
             assert.ok(run.ms <= main.ms, what);
             assert.ok(run.count >= main.count, what);
+            if (run.ms < main.ms) early++;
             if (!run.count) {
               assert.equal(run.outcome, main.outcome, what);
               assert.equal(run.ms, main.ms, what);
             }
           }
+  assert.ok(early > 100, `the early reader answered ${early} times`);
 });

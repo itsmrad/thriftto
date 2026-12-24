@@ -3158,10 +3158,10 @@ function JobPage({
     if (atDocumentEnd || (injectedCart.current && url === job.url)) return;
     // Android: this document already has the script.
     if (!design.ios && injected.current === channel) return;
-    // Android: that page was left for the next one before its load had ended.
-    if (early.current?.url === url && started.current !== url) return;
+    // Android: a page was left for this search's next one before its load had ended.
+    if (early.current && started.current !== url) return;
     // The early reader's page is committed already. Closed: its prices were the answer.
-    if (early.current && started.current === url) {
+    if (early.current) {
       if (!channel.script("")) return;
     } else if (!started.current || !channel.commit(url)) return reject(url);
     const code =
