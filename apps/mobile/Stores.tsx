@@ -2146,7 +2146,8 @@ export function StorePage({
                 // Now's own page doesn't show the PIN, and the user has seen it: their "Done" ends it, unconfirmed.
                 (state === "manual" && homeAgain.current && saidDone.current) ||
                 (state === "unknown" &&
-                  addressUrl === page.uri &&
+                  // A guest's place is read on amazon.in, so there they are asked about it.
+                  (addressUrl === page.uri || guestHeader.current) &&
                   // On the open page the user first gets the chance to set the place.
                   (saidDone.current ||
                     page.provider === "instamart" ||

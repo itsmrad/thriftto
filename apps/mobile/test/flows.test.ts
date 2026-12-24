@@ -11297,6 +11297,41 @@ test("Now's home without a place control sets the PIN on amazon.in and connects"
   act(() => now.renderer.unmount());
 });
 
+test("a guest whose amazon.in header doesn't prove the place is asked about it, never sent to set it again", () => {
+  for (const background of [true, false]) {
+    const now = nowSetup({ background });
+    now.load(nowHomePage);
+    now.say("no-control");
+    now.load(amazonIn);
+    const look = () => {
+      now.say("session:guest");
+      now.say(shownPlace);
+      now.say("unknown");
+    };
+    look();
+    if (!background) {
+      // On the open page they first get the chance to set it.
+      assert.equal(now.searches.length, 0);
+      now.tap(/^Done with Amazon Now/);
+      look();
+    }
+    now.price();
+    assert.equal(now.done.mock.calls[0]?.arguments[0], true);
+    if (background) assert.equal(now.unverified.mock.callCount(), 0);
+    act(() => now.renderer.unmount());
+  }
+  // Without a place to read there is nothing to say yes to.
+  const bare = nowSetup();
+  bare.load(nowHomePage);
+  bare.say("no-control");
+  bare.load(amazonIn);
+  bare.say("session:guest");
+  bare.say("unknown");
+  assert.equal(bare.unverified.mock.calls[0]?.arguments[0], "address");
+  assert.equal(bare.done.mock.callCount(), 0);
+  act(() => bare.renderer.unmount());
+});
+
 test("Amazon Now's place is set though Amazon adds a query, also after the PIN reloads the page", () => {
   for (const background of [true, false]) {
     const now = nowSetup({ background });
