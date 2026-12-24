@@ -6881,10 +6881,15 @@ test("JioMart's row named by its stage is our area's stage, if it is the only on
   const rest = "Bengaluru, Karnataka, India";
   const go = (
     rows: readonly (readonly [string, string])[],
-    { locality = "Indiranagar 1st Stage, Bengaluru", pin = "560038" } = {},
+    {
+      locality = "Indiranagar 1st Stage, Bengaluru",
+      pin = "560038",
+      /** What stands in the window before anything is typed. */
+      own = "",
+    } = {},
   ) =>
     setUp(
-      `<header box="0 0 400 60"><div ${headers.jiomart} id="open" box="20 10 300 40">Delivery to: Other City 400001</div></header><div role="dialog" id="picker" box="0 60 400 740" style="${over}"><p box="20 70 300 30">Select delivery location</p><input type="text" placeholder="Search for area, landmark or pincode" box="20 110 360 40"><div class="AddressListModal__search-results" box="0 190 400 600"></div></div>`,
+      `<header box="0 0 400 60"><div ${headers.jiomart} id="open" box="20 10 300 40">Delivery to: Other City 400001</div></header><div role="dialog" id="picker" box="0 60 400 740" style="${over}"><p box="20 70 300 30">Select delivery location</p><input type="text" placeholder="Search for area, landmark or pincode" box="20 110 360 40">${own}<div class="AddressListModal__search-results" box="0 190 400 600"></div></div>`,
       "jiomart",
       locality,
       undefined,
@@ -6976,6 +6981,14 @@ test("JioMart's row named by its stage is our area's stage, if it is the only on
     assert.deepEqual(pressed, [], JSON.stringify(rows));
     assert.equal(state, "manual", JSON.stringify(rows));
   }
+  // The same address stood there before we typed: it is the user's own.
+  for (const name of ["", "<i>Home</i>"])
+    assert.deepEqual(
+      go([stage], {
+        own: `<div data-testid="address-suggestion" id="own" box="20 155 360 30">${name}<b>Stage 1</b><p>Indiranagar, ${rest}</p></div>`,
+      }).pressed,
+      [],
+    );
   // An area without a stage, or another stage, never takes the row.
   for (const locality of [
     "Indiranagar, Bengaluru",
