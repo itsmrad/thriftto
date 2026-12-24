@@ -13,6 +13,7 @@ import {
   Appearance,
   AppState,
   Easing,
+  Image,
   KeyboardAvoidingView,
   Linking,
   Modal,
@@ -34,6 +35,7 @@ import {
 } from "react-native-safe-area-context";
 import Svg, { Path } from "react-native-svg";
 import type { Provider } from "./products";
+import { useStoreIcon } from "./store-icons";
 import { motion, radius, space, themes, type } from "./tokens";
 
 const ios = Platform.OS === "ios";
@@ -277,7 +279,7 @@ export function Skeleton() {
   );
 }
 
-/** Wordmark initial, brand background, brand ink: one squircle per store, never a redrawn logo. */
+/** Wordmark initial, brand background, brand ink: what stands for a store until, or unless, its own icon is here. */
 const marks: Record<Provider, [string, string, string]> = {
   blinkit: ["b", "#F8CB46", "#1C1C1C"],
   zepto: ["z", "#4B1A8C", "#FFFFFF"],
@@ -298,6 +300,11 @@ export function StoreMark({
   size?: number;
 }) {
   const [mark, backgroundColor, color] = marks[provider];
+  const icon = useStoreIcon(provider);
+  /** The letter stays until the picture has really drawn, and for good if it can't. */
+  const [drawn, setDrawn] = useState<string>();
+  const [broken, setBroken] = useState<string>();
+  const shown = !!icon && drawn === icon;
   return (
     <View
       aria-hidden
@@ -310,22 +317,35 @@ export function StoreMark({
           borderRadius: Math.round(size * 0.28),
         },
         { backgroundColor },
+        shown && styles.icon,
       ]}
     >
-      <Text
-        allowFontScaling={false}
-        style={[
-          styles.mark,
-          { color },
-          mark.length > 1 && { fontSize: 19 },
-          small && { fontSize: mark.length > 1 ? 13 : 16 },
-          size !== undefined && {
-            fontSize: Math.round(size * (mark.length > 1 ? 0.4 : 0.5)),
-          },
-        ]}
-      >
-        {mark}
-      </Text>
+      {!shown && (
+        <Text
+          allowFontScaling={false}
+          style={[
+            styles.mark,
+            { color },
+            mark.length > 1 && { fontSize: 19 },
+            small && { fontSize: mark.length > 1 ? 13 : 16 },
+            size !== undefined && {
+              fontSize: Math.round(size * (mark.length > 1 ? 0.4 : 0.5)),
+            },
+          ]}
+        >
+          {mark}
+        </Text>
+      )}
+      {icon && icon !== broken && (
+        <Image
+          source={{ uri: icon }}
+          resizeMode="contain"
+          fadeDuration={0}
+          onLoad={() => setDrawn(icon)}
+          onError={() => setBroken(icon)}
+          style={[StyleSheet.absoluteFill, !shown && styles.unseen]}
+        />
+      )}
     </View>
   );
 }
@@ -598,6 +618,14 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   mark: { fontSize: 24, fontWeight: "700", letterSpacing: -1 },
+  // White behind a see-through icon, in dark too; the hairline shows where a white or a black one ends.
+  icon: {
+    backgroundColor: "#FFFFFF",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: palette.border,
+    overflow: "hidden",
+  },
+  unseen: { opacity: 0 },
   bar: {
     flexDirection: "row",
     alignItems: "center",

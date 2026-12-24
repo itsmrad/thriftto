@@ -182,6 +182,7 @@ function loadParts(
     "expo-glass-effect": {},
     "expo-haptics": { selectionAsync: async () => {} },
     "expo-system-ui": { setBackgroundColorAsync: async () => {} },
+    "./store-icons": { useStoreIcon: () => undefined },
     "./tokens": tokens,
     "../tokens": tokens,
   };
