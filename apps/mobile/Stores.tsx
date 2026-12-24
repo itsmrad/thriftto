@@ -2087,7 +2087,9 @@ export function StorePage({
                 !homeAgain.current
               ) {
                 const again = restarted.current;
-                const said = saidDone.current;
+                // Also a "Done" on Now's home that led here.
+                const said =
+                  !background && (saidDone.current || ownChoice.current);
                 reload();
                 restarted.current = again;
                 homeAgain.current = opened.current = true;

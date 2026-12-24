@@ -20,6 +20,7 @@ import {
   STORES,
 } from "../capture.ts";
 import * as cart from "../cart.ts";
+import { BY_HAND } from "../confirm-area.ts";
 import { lowest } from "../grid.ts";
 import type { Area } from "../location.ts";
 import * as placeWatch from "../place-watch.ts";
@@ -2672,13 +2673,18 @@ test("an unshown PIN keeps priced results, marked as unconfirmed", () => {
       // The open page first lets the user set the place; "Done" says that it is set.
       assert.equal(search, undefined);
       press("Done with Blinkit");
-      act(() =>
-        web.props.onMessage({
-          nativeEvent: { url: page.uri, data: "thriftto-location:job:unknown" },
-        }),
-      );
-    }
-    act(() => search.done([offer]));
+      for (const said of [`place:${place}`, "unknown"])
+        act(() =>
+          web.props.onMessage({
+            nativeEvent: {
+              url: page.uri,
+              data: `thriftto-location:job:${said}`,
+            },
+          }),
+        );
+      // The user is asked at once, before any price is looked for.
+      assert.equal(search, undefined);
+    } else act(() => search.done([offer]));
     assert.equal(done.mock.callCount(), 1);
     assert.equal(done.mock.calls[0]?.arguments[0], true);
     assert.equal(unverified.mock.callCount(), 0);
@@ -2686,6 +2692,8 @@ test("an unshown PIN keeps priced results, marked as unconfirmed", () => {
   }
 });
 
+/** A header that names a place, which only the user can judge. */
+const shownPlace = `place:${JSON.stringify({ text: "Sample Heights", label: "", parts: ["Sample Heights"] })}`;
 /** Zepto's page in the setup or opened by the user, with every look the app takes at it. */
 function zeptoPage(props: Record<string, unknown> = {}, dev = false) {
   const uri = "https://www.zepto.com/";
@@ -2774,9 +2782,15 @@ test("Zepto's open page stays when no place could be chosen, and a milk price ne
     assert.equal(zepto.done.mock.callCount(), 0);
     // Done reads the place again and changes nothing on the page.
     zepto.press("Done with Zepto");
-    assert.deepEqual(zepto.looks, [false, true]);
+    assert.deepEqual(zepto.looks, [true, true]);
+    // Without a place there is nothing to ask about.
     zepto.answer("unknown");
-    act(() => zepto.searches[0]?.done([{ ...offer, provider: "zepto" }]));
+    assert.equal(zepto.done.mock.callCount(), 0);
+    zepto.press("Done with Zepto");
+    zepto.answer(shownPlace);
+    zepto.answer("unknown");
+    // The user is asked at once.
+    assert.equal(zepto.searches.length, 0);
     assert.equal(zepto.done.mock.calls[0]?.arguments[0], true);
     act(() => zepto.renderer.unmount());
   }
@@ -2799,13 +2813,13 @@ test("a price alone never confirms a PIN whose area has no name", () => {
   act(() => zepto.renderer.unmount());
 });
 
-test("Zepto's place is read again after another page load, and chosen again only once", () => {
+test("Zepto's place is read again after another page load, and never chosen", () => {
   const cut = zeptoPage();
   for (const _ of [1, 2, 3, 4]) {
     cut.start();
     cut.load();
   }
-  assert.deepEqual(cut.looks, [false, false, true, true]);
+  assert.deepEqual(cut.looks, [true, true, true, true]);
   act(() => cut.renderer.unmount());
   // A place the user has set by then is only read.
   const set = zeptoPage();
@@ -2813,7 +2827,7 @@ test("Zepto's place is read again after another page load, and chosen again only
   set.answer("manual");
   set.start();
   set.load();
-  assert.deepEqual(set.looks, [false, true]);
+  assert.deepEqual(set.looks, [true, true]);
   set.answer("unknown");
   assert.equal(set.searches.length, 0);
   act(() => set.renderer.unmount());
@@ -3391,6 +3405,11 @@ function doneAfterMove(provider: Provider, moved: string, loads = false) {
     disabled: () =>
       renderer.root.findByProps({ accessibilityLabel: label }).props.disabled,
     read:
+      // The user may have gone anywhere in the store: its script then takes the address that stands there.
+      (sent.includes(
+        `location.origin!==${JSON.stringify(new URL(page.uri).origin)}`,
+      ) &&
+        sent.includes("target.url=location.href;")) ||
       sent.includes(`location.href!==${JSON.stringify(moved)}`) ||
       sent.includes(
         `location.href.split(/[?#]/)[0]!==${JSON.stringify(moved.split("?")[0])}`,
@@ -3580,7 +3599,7 @@ for (const provider of PROVIDERS)
   });
 
 for (const provider of PROVIDERS)
-  test(`after a pick on ${STORES[provider].name}'s page, thriftto takes over without Done`, () => {
+  test(`after a pick on ${STORES[provider].name}'s page, ${BY_HAND.includes(provider) ? "only Done and the user's yes count" : "thriftto takes over without Done"}`, () => {
     const { setupPage } = require("../search.ts");
     const page = setupPage(provider, "address");
     for (const background of [false, true]) {
@@ -3637,9 +3656,10 @@ for (const provider of PROVIDERS)
       // Not while thriftto is still choosing the place itself.
       assert.equal(watches().length, 0);
       answer("job1", "manual");
-      // Only on a page the user sees.
-      assert.equal(watches().length, background ? 0 : 1, provider);
-      if (!background) {
+      // Only on a page the user sees, and never where only the user's yes counts.
+      const watched = !background && !BY_HAND.includes(provider);
+      assert.equal(watches().length, watched ? 1 : 0, provider);
+      if (watched) {
         const token = /"token":"(job\d+)"/.exec(watches()[0] ?? "")?.[1];
         assert.ok(token);
         answer(token, "synced");
@@ -9015,7 +9035,10 @@ test("Done at Zepto that reads no area says so", () => {
   silent.answer("manual");
   silent.press("Done with Zepto");
   act(() => test.mock.timers.tick(60_000));
-  assert.ok(shows(silent));
+  assert.match(
+    JSON.stringify(silent.renderer.toJSON()),
+    /Couldn’t read your area on Zepto\. Go to its home page, choose Sample Area, then tap Done again/,
+  );
   act(() => silent.renderer.unmount());
   test.mock.timers.reset();
 });
@@ -11477,7 +11500,14 @@ test("the set-up of a lost place only reads a signed-in user's amazon.in, and le
     assert.match(now.scripts.at(-1) ?? "", /"own":true/);
     now.say("session:signed-in");
     now.say(state);
-    assert.equal(now.web().source.uri, amazonIn);
+    if (state === "signed-in") {
+      // What Now's own page shows is the user's to judge.
+      assert.equal(now.web().source.uri, nowHomePage);
+      now.load(nowHomePage);
+      assert.match(now.scripts.at(-1) ?? "", /"check":true,"waits":true/);
+      now.say(shownPlace);
+      now.say("unknown");
+    } else assert.equal(now.web().source.uri, amazonIn);
     now.price();
     assert.equal(now.done.mock.calls[0]?.arguments[0], true, state);
     act(() => now.renderer.unmount());
@@ -11530,10 +11560,11 @@ test("without our PIN on Now's own page a signed-in user is told to choose an ad
     );
     open.bounce();
     assert.equal(open.web().source.uri, nowHomePage);
-    // Their Done goes on, with the place unconfirmed.
+    // Their Done goes on, with the place unconfirmed: they are asked about it at once.
     open.tap(/^Done with Amazon Now/);
+    open.say(shownPlace);
     open.say(state === "manual" ? state : "unknown");
-    open.price();
+    assert.equal(open.searches.length, 0);
     assert.equal(open.done.mock.calls[0]?.arguments[0], true);
     act(() => open.renderer.unmount());
   }
@@ -11562,8 +11593,9 @@ test("the PIN a signed-in user sets by hand counts for nothing while Now's own p
     assert.equal(now.done.mock.callCount(), 0, state);
     if (state) {
       now.tap(/^Done with Amazon Now/);
+      now.say(shownPlace);
       now.say(state);
-      now.price();
+      assert.equal(now.searches.length, 0);
       assert.equal(now.done.mock.calls[0]?.arguments[0], true, state);
     }
     act(() => now.renderer.unmount());
@@ -11651,6 +11683,15 @@ test("after Now's home asked for a sign-in amazon.in sets the PIN only for a gue
   assert.deepEqual(own.tapped, []);
 });
 
+/** The Done on amazon.in counts on Now's own page too: no second one is needed. */
+function asksAtHome(now: ReturnType<typeof nowSetup>) {
+  assert.equal(now.web().source.uri, nowHomePage);
+  now.load(nowHomePage);
+  assert.match(now.scripts.at(-1) ?? "", /"done":true/);
+  now.say(shownPlace);
+  now.say("unknown");
+  assert.equal(now.searches.length, 0);
+}
 test("the open page of a signed-in user stays when they choose themselves, and their Done goes on", () => {
   const now = nowSetup({ background: false });
   now.load(nowHomePage);
@@ -11669,11 +11710,11 @@ test("the open page of a signed-in user stays when they choose themselves, and t
   assert.equal(now.done.mock.callCount(), 0);
   assert.equal(now.searches.length, 0);
   assert.equal(now.web().source.uri, amazonIn);
-  // Their Done goes on, with the place unconfirmed.
+  // Their Done goes on to Now's own page, and they are asked about what that shows.
   now.tap(/^Done with Amazon Now/);
   assert.match(now.scripts.at(-1) ?? "", /"check":true/);
   now.say("signed-in");
-  now.price();
+  asksAtHome(now);
   assert.equal(now.done.mock.calls[0]?.arguments[0], true);
   act(() => now.renderer.unmount());
 });
@@ -11687,7 +11728,7 @@ test("what the user chose on Now's home before Done is left alone on amazon.in",
   now.load(amazonIn);
   assert.match(now.scripts.at(-1) ?? "", /"own":true/);
   now.say("signed-in");
-  now.price();
+  asksAtHome(now);
   assert.equal(now.done.mock.calls[0]?.arguments[0], true);
   act(() => now.renderer.unmount());
 });
