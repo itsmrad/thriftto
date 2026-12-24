@@ -84,6 +84,17 @@ for url in sorted(
 if (b"check EXPO_PUBLIC_ONLY_STORES" in bundle) != (variant == "test"):
     problems.append("the test build's top line is in the wrong file")
 
+# The web inspector is only a yes or no in the compiled file, so the source it was built from is asked.
+dev_only = 'webviewDebuggingEnabled: typeof __DEV__ !== "undefined" && __DEV__,'
+uses = subprocess.run(
+    ["git", "grep", "--untracked", "-h", "webviewDebuggingEnabled", "--", "apps/mobile", ":!apps/mobile/test"],
+    capture_output=True,
+    text=True,
+).stdout.split("\n")
+uses = {line.strip() for line in uses} - {"", "webviewDebuggingEnabled?: boolean;"}
+if variant == "user" and uses != {dev_only}:
+    problems.append(f"the web inspector is on, or can't be read from the source: {sorted(uses)}")
+
 abis = {entry.split("/")[1] for entry in entries if entry.startswith("lib/")}
 if abis != {"arm64-v8a", "x86_64"}:
     problems.append(f"processor types: {sorted(abis)}")

@@ -1,37 +1,25 @@
 diff --git a/apps/mobile/Stores.tsx b/apps/mobile/Stores.tsx
-index bb939b40a349d6529c32f384870772ea910c202f..2b3ee840bf0d7d823b83b8ebe2d97ac4b5d7ab1f 100644
+index 78ed45a..690bfe6 100644
 --- a/apps/mobile/Stores.tsx
 +++ b/apps/mobile/Stores.tsx
-@@ -78,6 +78,7 @@ import {
-   logLeftSync,
-   logLocationTrace,
+@@ -80,2 +80,3 @@ import {
  } from "./location-trace";
 +import { logShape, SHAPE } from "./look-shape";
  import { closedMinutes } from "./minutes-hours";
- import { mock } from "./mock-origin";
- import { allowedStore } from "./only-stores";
-@@ -262,7 +263,8 @@ const shared = {
-   originWhitelist: ["*"],
-   setSupportMultipleWindows: false,
+@@ -263,3 +264,4 @@ const shared = {
    javaScriptCanOpenWindowsAutomatically: false,
 -  webviewDebuggingEnabled: typeof __DEV__ !== "undefined" && __DEV__,
-+  // LOOK BUILD ONLY: the inspector for every store page in the Android test file, too.
++  // LOOK BUILD ONLY: the inspector in the Android test file, too.
 +  webviewDebuggingEnabled: true,
  };
- 
- /** The user's own yes to what a store's page shows, by its digest. It is never the store's proof: the store stays in `unshown`. */
-@@ -1917,6 +1919,9 @@ export function StorePage({
-                 leg.current = "over";
-                 return;
+@@ -1918,2 +1920,5 @@ export function StorePage({
                }
 +              // LOOK BUILD ONLY
 +              if (state.startsWith(SHAPE))
 +                return logShape(state.slice(SHAPE.length));
                if (state.startsWith("trace:")) {
-                 if (typeof __DEV__ !== "undefined" && __DEV__)
-                   logLocationTrace(page.provider, state.slice(6));
 diff --git a/apps/mobile/bridge.ts b/apps/mobile/bridge.ts
-index 6dd5d969e187eea1dcceec6a002622a62bf5d0de..17c6aa26769163f51ac6507a959a9400974213e2 100644
+index 6dd5d96..17c6aa2 100644
 --- a/apps/mobile/bridge.ts
 +++ b/apps/mobile/bridge.ts
 @@ -5,6 +5,7 @@ import {
@@ -55,55 +43,114 @@ index 6dd5d969e187eea1dcceec6a002622a62bf5d0de..17c6aa26769163f51ac6507a959a9400
            (typeof __DEV__ === "undefined" || __DEV__) &&
            product &&
 diff --git a/apps/mobile/cart-inject.ts b/apps/mobile/cart-inject.ts
-index 8e4db6d4ce55c5966a2d6efdc92e233601cfe1a0..fedee814edd6ca7a84df7991e6741c1d70f82190 100644
+index 8e4db6d..7aacd58 100644
 --- a/apps/mobile/cart-inject.ts
 +++ b/apps/mobile/cart-inject.ts
 @@ -23,6 +23,7 @@ import {
  } from "./cover";
  import type { ListingMap } from "./listing";
  import { lookAway, SURE_MS } from "./location-inject";
-+import { cardShape, tellShape } from "./look-shape";
++import { cardShape, classes, saidOn, tellShape } from "./look-shape";
  import { pageState, placeComes } from "./page-state";
  import { sensitivePath } from "./paths";
  import { refuses, saying } from "./press";
-@@ -718,6 +719,27 @@ function scopedListing(id: string, readback: boolean) {
+@@ -718,6 +719,72 @@ function scopedListing(id: string, readback: boolean) {
    }
  }
  
-+/** LOOK BUILD ONLY: the card before our press, and each time it is built differently in the 10 s after it. */
-+function watchCard(id: string) {
-+  const find = () =>
-+    [...document.querySelectorAll("a[href]")].find(
-+      (el) =>
-+        productIdFromUrl(
-+          "flipkart-minutes",
-+          parseUrl(el.getAttribute("href") ?? "", url)?.href ?? "",
-+        ) === id,
-+    );
-+  const tell = (at: string) =>
-+    tellShape(
-+      (data) => view.ReactNativeWebView?.postMessage(data),
-+      at,
-+      () => cardShape(find()),
-+    );
-+  tell("before");
-+  for (let ms = 250; ms <= 10_000; ms += 250)
-+    setTimeout(() => tell("after"), ms);
++/** LOOK BUILD ONLY: Minutes' card before our press, and each time a look after it finds it built differently. */
++function tellCard(id: string, at: string) {
++  tellShape(
++    (data) => view.ReactNativeWebView?.postMessage(data),
++    at,
++    () =>
++      cardShape(
++        [...document.querySelectorAll("a[href]")].find(
++          (el) =>
++            productIdFromUrl(
++              "flipkart-minutes",
++              parseUrl(el.getAttribute("href") ?? "", url)?.href ?? "",
++            ) === id,
++        ),
++      ),
++  );
++}
++
++/** LOOK BUILD ONLY: BigBasket's advert (`windows`), each box over the page (`layers`) and the box hidden from screen readers (`mark`). */
++function advertShape(card: Element) {
++  const now = lookedAt?.isConnected ? lookedAt : card;
++  const said = saidOn();
++  /** Tag, role, class, position, an aria-label in it, aria-modal, left, top, width, height, dims the page, has words, boxes in it, other than div and span. */
++  const row = (el: Element) => {
++    const { left, top, width, height } = el.getBoundingClientRect();
++    const parts = all(el);
++    return [
++      el.localName,
++      el.getAttribute("role") ?? "",
++      classes(el, said),
++      getComputedStyle(el).position ?? "",
++      parts.some((part) => part.hasAttribute("aria-label")),
++      el.getAttribute("aria-modal") === "true",
++      ...[left, top, width, height].map(Math.round),
++      parts.some(fills),
++      /\p{L}/u.test(el.textContent ?? ""),
++      parts.length - 1,
++      parts.filter((part) => !part.matches("div,span")).length,
++    ];
++  };
++  const windows = [
++    ...document.querySelectorAll(`${dialogs},[role="alertdialog"]`),
++  ].filter(onScreen);
++  // An advert that isn't marked as a window: the smallest box with its words.
++  const plain = windows.length
++    ? undefined
++    : all(document.body).findLast(
++        (el) =>
++          /\bget the bigbasket app/i.test(el.textContent ?? "") &&
++          /continue with web/i.test(el.textContent ?? ""),
++      );
++  if (plain && plain !== document.body && onScreen(plain)) windows.push(plain);
++  const mark = now.closest('[aria-hidden="true"],[inert]');
++  const layers = pageLayers().filter((layer) => !layer.contains(now));
++  if (!windows.length && !mark && !layers.length) return;
++  const advert = appAdvert();
++  return {
++    view: [[innerWidth, innerHeight]],
++    advert: !!advert,
++    foreign: !!advert && foreignVeil(advert, now),
++    windows: windows.slice(0, 3).map(row),
++    layers: layers.slice(0, 4).map(row),
++    mark: mark ? [row(mark)] : [],
++  };
 +}
 +
  /** A price to pay on a listing card: not struck out, and not what only Flipkart's "XtraSaver" offers it for. */
  function payable(el: Element) {
    if (
-@@ -1156,6 +1178,7 @@ async function tap(
+@@ -1156,6 +1223,7 @@ async function tap(
    const old = new Map(notices(card).map((el) => [el, el.textContent]));
    const asking = askingSheets().length;
    const windows = sizeWindows();
-+  if (minutes) watchCard(id);
++  if (minutes) tellCard(id, "before");
    control.click();
    const start = Date.now();
    if (__DEV__) {
+@@ -1180,6 +1248,13 @@ async function tap(
+       const advert = appAdvert();
+       // From here on the page behind it is judged as without it: what lies over it stops us there, too.
+       lookPast(advert);
++      if (minutes) tellCard(id, "after");
++      if (hostProvider(url) === "bigbasket")
++        tellShape(
++          (data) => view.ReactNativeWebView?.postMessage(data),
++          "advert",
++          () => advertShape(card),
++        );
+       const page = pageState(0);
+       if (page === "blocked" || page === "captcha") {
+         if (__DEV__) note("unread", page);
 diff --git a/apps/mobile/location-inject.ts b/apps/mobile/location-inject.ts
-index 65de2112842ab47aac9440b7a5c259b89b61fc3a..6d37986300fd5e73a9c01205ac4798557bbd4223 100644
+index 65de211..6d37986 100644
 --- a/apps/mobile/location-inject.ts
 +++ b/apps/mobile/location-inject.ts
 @@ -19,6 +19,7 @@ import {
@@ -215,11 +262,11 @@ index 65de2112842ab47aac9440b7a5c259b89b61fc3a..6d37986300fd5e73a9c01205ac479855
          post(`card:${says}`);
 diff --git a/apps/mobile/look-shape.ts b/apps/mobile/look-shape.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..12db6bb0ab1bb08e23ed1723ad543fa32bf91b04
+index 0000000..3bebdb6
 --- /dev/null
 +++ b/apps/mobile/look-shape.ts
-@@ -0,0 +1,167 @@
-+/** LOOK BUILD ONLY, never merged. How a page of Flipkart Minutes is built: tags, classes, sizes and yes/no, no word of it. */
+@@ -0,0 +1,173 @@
++/** LOOK BUILD ONLY, never merged. How a page of Flipkart Minutes or BigBasket is built: tags, classes, sizes and yes/no, no word of it. */
 +export const SHAPE = "thriftto-shape:";
 +type Row = (string | number | boolean)[];
 +const NODES = 90;
@@ -250,7 +297,7 @@ index 0000000000000000000000000000000000000000..12db6bb0ab1bb08e23ed1723ad543fa3
 +}
 +
 +/** A class that has a word of the page in it is left out. */
-+function classes(el: Element, said: ReadonlySet<string>) {
++export function classes(el: Element, said: ReadonlySet<string>) {
 +  return attr(el, "class")
 +    .split(/\s+/)
 +    .filter((name) => /^[a-z_][\w-]{0,39}$/i.test(name))
@@ -264,7 +311,7 @@ index 0000000000000000000000000000000000000000..12db6bb0ab1bb08e23ed1723ad543fa3
 +    .slice(0, 12)
 +    .join(" ");
 +}
-+const saidOn = () =>
++export const saidOn = () =>
 +  new Set(
 +    // biome-ignore lint/performance/useDomNodeTextContent: the words the user sees.
 +    `${document.body.innerText ?? document.body.textContent ?? ""}`
@@ -331,7 +378,7 @@ index 0000000000000000000000000000000000000000..12db6bb0ab1bb08e23ed1723ad543fa3
 +const WORDS =
 +  /^(?:svg|picture|field|box|empty|short|price|add|number|text|static|relative|absolute|fixed|sticky|area|stage|city|state|pin|distance|heading|known|other|)$/;
 +const NAMES =
-+  /^(?:rows|boxes|fields|parts|beside|alone|gone|pins|headings|buttons|fits)$/;
++  /^(?:rows|boxes|fields|parts|beside|alone|gone|pins|headings|buttons|fits|view|advert|foreign|windows|layers|mark)$/;
 +/** In the app, before anything is logged: only what has the shape of our own words, counts and yes/no comes through. */
 +export function safeShape(raw: string) {
 +  const cell = (value: unknown, at: number, name: string) => {
@@ -347,11 +394,17 @@ index 0000000000000000000000000000000000000000..12db6bb0ab1bb08e23ed1723ad543fa3
 +        (at === 3 && /^[\w? -]{0,500}$/.test(text) && !/\d{4}/.test(text))
 +        ? text
 +        : "?";
++    if (/^(?:windows|layers|mark)$/.test(name))
++      return (at === 0 && TAG.test(text)) ||
++        (at === 1 && /^[a-z]{1,20}$/.test(text)) ||
++        (at === 2 && /^[\w? -]{0,500}$/.test(text) && !/\d{4}/.test(text))
++        ? text
++        : "?";
 +    return at === 0 && TAG.test(text) ? text : "?";
 +  };
 +  const data: unknown = JSON.parse(raw);
 +  if (!data || typeof data !== "object" || !("at" in data)) return;
-+  const at = ["before", "after", "map", "pressed"].find(
++  const at = ["before", "after", "map", "pressed", "advert"].find(
 +    (known) => known === data.at,
 +  );
 +  if (!at) return;
@@ -363,7 +416,7 @@ index 0000000000000000000000000000000000000000..12db6bb0ab1bb08e23ed1723ad543fa3
 +        .slice(0, NODES)
 +        .map((row) =>
 +          Array.isArray(row)
-+            ? row.slice(0, 9).map((one, i) => cell(one, i, name))
++            ? row.slice(0, 14).map((one, i) => cell(one, i, name))
 +            : "?",
 +        );
 +    else if (typeof value === "boolean" || typeof value === "number")
@@ -380,9 +433,9 @@ index 0000000000000000000000000000000000000000..12db6bb0ab1bb08e23ed1723ad543fa3
 +    const all = Array.isArray(rows) ? rows : [];
 +    for (let from = 0; from === 0 || from < all.length; from += 12)
 +      console.log(
-+        `[thriftto-shape] flipkart-minutes ${JSON.stringify({ ...rest, ...(rows ? { from, of: all.length, rows: all.slice(from, from + 12) } : {}) })}`,
++        `[thriftto-shape] ${shape.at === "advert" ? "bigbasket" : "flipkart-minutes"} ${JSON.stringify({ ...rest, ...(rows ? { from, of: all.length, rows: all.slice(from, from + 12) } : {}) })}`,
 +      );
 +  } catch {
-+    console.log("[thriftto-shape] flipkart-minutes: a line was held back");
++    console.log("[thriftto-shape] a line was held back");
 +  }
 +}
