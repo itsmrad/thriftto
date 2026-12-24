@@ -274,7 +274,7 @@ const detailsMissing: Rule = (a, b, kind) => {
     if ((a.brand || b.brand) !== "apple" || !a.words.includes("iphone"))
       need("ramGb");
   }
-  if (is("fashion")) need("size");
+  if (is("fashion") || a.watch || b.watch) need("size");
   if (kind !== "packed") need("colour");
   else if (!a.pack.amount || !b.pack.amount) names.add("pack");
   // Two used items or two bundles are not alike by that word alone.
