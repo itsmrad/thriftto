@@ -1902,8 +1902,9 @@ const splitRun = (
     pin = "122002",
     /** An address of the user's own, line by line, that stands there before we type. */
     own = [] as string[],
-    /** The address in Zepto's last window, if it shows one. */
+    /** The address in Zepto's last window, if it shows one, and its button. */
     asks = "",
+    button = "Confirm Action",
   } = {},
 ) => {
   const { pressed, state } = setUp(
@@ -1945,7 +1946,7 @@ const splitRun = (
         if (asks && id !== "last")
           return page.body.insertAdjacentHTML(
             "beforeend",
-            `<div role="dialog" box="0 400 400 400" style="position:fixed;background-color:rgb(255, 255, 255);z-index:10"><p box="20 420 360 20">Order will be delivered here</p><p box="20 450 360 20">${asks}</p><button id="last" box="20 720 360 50">Confirm Action</button></div>`,
+            `<div role="dialog" box="0 400 400 400" style="position:fixed;background-color:rgb(255, 255, 255);z-index:10"><p box="20 420 360 20">Order will be delivered here</p><p box="20 450 360 20">${asks}</p><button id="last" box="20 720 360 50">${button}</button></div>`,
           );
         const chip = page.querySelector("#open");
         if (chip) chip.innerHTML = header;
@@ -6704,6 +6705,8 @@ const zeptoMap = ({
   line = "Order will be delivered here",
   address = "Block B, Sample Area, Sector 26, Sample City, Maharashtra, India",
   place = "fixed",
+  /** What the store shows over its page once the window has closed. */
+  next = "",
 } = {}) => {
   const over = "position:fixed;background-color:rgb(255, 255, 255);z-index:";
   const header = `<header box="0 0 400 60"><button box="20 10 300 40"><h3 data-testid="user-address" id="open" box="20 10 300 40">${before}</h3></button></header><p box="20 100 150 40">Milk ₹27</p>`;
@@ -6724,6 +6727,11 @@ const zeptoMap = ({
       }
       if (id !== "last") return;
       if (closes) document.querySelector("#window")?.remove();
+      if (next)
+        document.body.insertAdjacentHTML(
+          "beforeend",
+          `<div role="dialog" box="0 200 400 600" style="${over}30">${next}</div>`,
+        );
       const place = document.querySelector("#open");
       if (place) place.textContent = after;
     },
@@ -7424,6 +7432,62 @@ test("Zepto's last window stays the user's when it asks for more beside its box,
   }
   // A name that is cut off may be a longer one.
   assert.doesNotMatch(`${zeptoMap({ after: "Block B…" }).state}`, /mapped/);
+});
+
+test('Zepto\'s "Confirm & Continue" counts beside "Confirm Action": once, on our own place, and nothing is pressed after it', () => {
+  const last =
+    '<button id="last" box="20 720 360 50">Confirm &amp; Continue</button>';
+  const run = (opts: Parameters<typeof zeptoMap>[0]) => {
+    const { pressed, state } = zeptoMap({ button: last, ...opts });
+    return [pressed, state];
+  };
+  assert.deepEqual(run({}), [["row", "last"], "mapped"]);
+  // A window that stays there is not pressed again, and proves nothing.
+  const stays = run({ closes: false });
+  assert.deepEqual(stays[0], ["row", "last"]);
+  assert.doesNotMatch(`${stays[1]}`, /synced|mapped/);
+  // Without our own row before it, in other words, twice, on another place, or beside anything more: the user's.
+  assert.deepEqual(run({ chosen: false })[0], []);
+  for (const opts of [
+    { button: last.replace("Continue", "Continue to pay") },
+    { button: last.replace("Confirm &amp; Continue", "Continue") },
+    { button: last.replace("&amp;", "") },
+    { button: last + last.replace('"last"', '"other"').replace("720", "660") },
+    { address: "Block B, Other Area, Sample City, Maharashtra, India" },
+    { more: '<input placeholder="Landmark" box="20 600 300 30">' },
+    { more: '<p box="20 600 300 30">Save this address</p>' },
+    { more: '<p box="20 600 300 30">House / Flat No.</p>' },
+    { more: '<p box="20 600 300 30">House number</p>' },
+    { more: '<p box="20 600 300 30">Receiver</p>' },
+    { more: '<p box="20 600 300 30">Pay now</p>' },
+    { more: '<p box="20 600 300 30">Terms of use</p>' },
+    // The same button stood on the page before our row.
+    { before: "Home</h3><b>Confirm &amp; Continue</b><h3>" },
+  ]) {
+    const [pressed, state] = run(opts);
+    assert.deepEqual(pressed, ["row"], JSON.stringify(opts));
+    assert.doesNotMatch(`${state}`, /synced|mapped/, JSON.stringify(opts));
+  }
+  // Whatever comes after it is left alone, and the place stays unconfirmed.
+  for (const next of [
+    '<input placeholder="House / Flat No." box="20 300 300 40"><button id="save" box="20 720 360 50">Save address</button>',
+    '<input type="tel" placeholder="Phone number" box="20 300 300 40"><button id="login" box="20 720 360 50">Continue</button>',
+    '<p box="20 300 300 40">One more thing</p><button id="more" box="20 720 360 50">Confirm &amp; Continue</button>',
+    '<p box="20 300 300 40">One more thing</p><button id="more" box="20 720 360 50">Confirm location</button>',
+  ]) {
+    const [pressed, state] = run({ next });
+    assert.deepEqual(pressed, ["row", "last"], next);
+    assert.doesNotMatch(`${state}`, /synced|mapped/, next);
+  }
+  // Tester A's own window for "DLF Phase 3-U Block" names no phase: our row is pressed, the button is the user's.
+  for (const button of ["Confirm Action", "Confirm &amp; Continue"])
+    assert.deepEqual(
+      splitRun([uBlock], uHeader, {
+        asks: "1-52, U Block, Gurgaon, Gurugram, HR, India",
+        button,
+      }),
+      [["row0"], "manual"],
+    );
 });
 
 test("Instamart's long wait ends when an unmarked sheet with words covers the page, not for a loading screen", () => {
