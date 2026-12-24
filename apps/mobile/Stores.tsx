@@ -1356,6 +1356,8 @@ export function StorePage({
   }, [syncing, blank, name, page.provider, moves]);
   const [checkoutLogin, setCheckoutLogin] = useState(false);
   const [shownHost, setShownHost] = useState("");
+  /** At checkout: the store's cart is the page there, and not a later step, where a payment may be on its way. */
+  const [atCart, setAtCart] = useState(true);
   /** Android ends the load of a page that answered with an error only after it has told the error. */
   const itsOwnLoad = useRef(false);
   const doubt = `If you were paying, check your ${name} orders or your bank before you pay again.`;
@@ -1421,6 +1423,7 @@ export function StorePage({
     if (!web || !/^https?:$/.test(web.protocol)) return;
     const own = !paysAt(url);
     if (!own) setPaid(true);
+    setAtCart(own && /^\/cart(\/bag)?\/?$/.test(web.pathname));
     if (touched.current) setNotice((said) => (said.stays ? QUIET : said));
     setShownHost((shown) =>
       !sure && own && shown && !ownHost(page.provider, shown)
@@ -2244,6 +2247,16 @@ export function StorePage({
   useEffect(() => {
     if (starts) started();
   }, [starts, attempt]);
+  // JioMart's cart was seen to stay empty at its first opening and to be right when opened anew. Why isn't known.
+  // Only the user can tell: at checkout thriftto reads nothing, so nothing is opened anew by itself.
+  const again =
+    paying &&
+    page.provider === "jiomart" &&
+    atCart &&
+    !paid &&
+    !checkoutLogin &&
+    !notice.failed &&
+    !busy;
   const hint: Notice =
     page.mode === "session" || page.mode === "buy" || paid
       ? QUIET
@@ -2259,12 +2272,12 @@ export function StorePage({
                 short: "Sign in to check out",
               }
           : {
-              text: `Check your ${name} cart, choose payment and pay on ${name}.${page.provider === "blinkit" || page.provider === "amazon-now" ? " If the cart stays closed, tap the store’s cart button." : page.provider === "jiomart" ? " If JioMart asks you to sign in, do that first. If the page stays empty, close it and open it again." : ""}`,
+              text: `Check your ${name} cart, choose payment and pay on ${name}.${page.provider === "blinkit" || page.provider === "amazon-now" ? " If the cart stays closed, tap the store’s cart button." : page.provider === "jiomart" ? " If JioMart asks you to sign in, do that first." : ""}${again ? " If the page stays empty, tap “Open JioMart’s cart again”." : ""}`,
               short:
                 page.provider === "blinkit" || page.provider === "amazon-now"
                   ? "Cart closed? Tap the cart button"
-                  : page.provider === "jiomart"
-                    ? "Page blank? Reopen it"
+                  : again
+                    ? "Page blank? Tap below"
                     : "Check your cart, then pay",
             }
         : chooseAddress
@@ -2559,8 +2572,24 @@ export function StorePage({
           browser
         )}
         {/* Around its content: Android gives an empty one no height, and the phone's home bar crossed the strip. */}
-        <SafeAreaView edges={["bottom"]} style={strip && s.foot}>
+        <SafeAreaView edges={["bottom"]} style={(strip || again) && s.foot}>
           {strip}
+          {again && (
+            <Button
+              accessibilityLabel="Open JioMart’s cart again"
+              disabled={!loaded}
+              onPress={backToStore}
+              style={s.stripButton}
+            >
+              <Text
+                numberOfLines={1}
+                maxFontSizeMultiplier={1.2}
+                style={s.action}
+              >
+                Open JioMart’s cart again
+              </Text>
+            </Button>
+          )}
           {reconcile && !foreign && (
             <Button
               accessibilityLabel={`I checked my cart on ${name}`}
