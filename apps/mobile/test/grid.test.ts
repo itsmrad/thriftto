@@ -810,13 +810,11 @@ test("the product page says why a store has no price, below every price", () => 
   assert.ok(reason > shown.indexOf("₹25"));
   assert.ok(reason > shown.indexOf("₹27"));
 
-  // A store at another place says that it has no price, unless something stopped it.
+  // A store at another place says so, unless something stopped it.
   const away = (results: Record<string, unknown>) =>
     page({ elsewhere: ["bigbasket"], missing: ["bigbasket"], results }).said;
-  assert.deepEqual(away({}), ["BigBasket, No price for your area"]);
-  assert.deepEqual(away({ bigbasket: "loading" }), [
-    "BigBasket, No price for your area",
-  ]);
+  assert.deepEqual(away({}), ["BigBasket showed another place, not your area"]);
+  assert.deepEqual(away({ bigbasket: "loading" }), ["BigBasket: Searching…"]);
   assert.deepEqual(away({ bigbasket: stopped("captcha") }), [
     "BigBasket: The store wants you to complete a check",
   ]);
@@ -826,6 +824,37 @@ test("the product page says why a store has no price, below every price", () => 
   // Nothing to say of a store that is still asked, or that has no such product.
   for (const result of ["loading", { status: "no_results" }])
     assert.deepEqual(page({ results: { bigbasket: result } }).said, []);
+  // Its place may be confirmed by the time it answers.
+  const unsure = { unconfirmed: ["bigbasket"], missing: ["bigbasket"] };
+  const asked = page({ ...unsure, results: { bigbasket: "loading" } });
+  assert.deepEqual(asked.said, []);
+  assert.ok(asked.shown.includes("Not compared: BigBasket."));
+
+  // No search asks a store that is closed or not set up to the end, so its state says why. Each is named once.
+  const states = {
+    blinkit: "login",
+    instamart: "address",
+    "amazon-now": "retry",
+    "flipkart-minutes": { status: "closed", opens: "3:00 PM", until: 0 },
+  };
+  const missing = [...Object.keys(states), "bigbasket"];
+  const ended = page({ missing, states, results: {} });
+  assert.deepEqual([...ended.said].sort(), [
+    "Amazon Now: Prices unverified",
+    "Blinkit: blinkit login",
+    "Flipkart Minutes: flipkart-minutes closed",
+    "Instamart: Set location",
+  ]);
+  assert.deepEqual(
+    ended.shown.filter((text) => text.startsWith("Not compared")),
+    ["Not compared: BigBasket."],
+  );
+  const minutes = (state: string, more = {}) =>
+    page({ states: { "flipkart-minutes": state }, results: {}, ...more }).said;
+  assert.deepEqual(minutes("login"), ["Flipkart Minutes: Sign in to Flipkart"]);
+  assert.deepEqual(minutes("address", { pending: ["flipkart-minutes"] }), [
+    "Flipkart Minutes: Syncing…",
+  ]);
 });
 
 test("the product page covers the tab bar, and its button stands below the scrolled prices, clear of the system bar", () => {

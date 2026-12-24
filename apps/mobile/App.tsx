@@ -2461,6 +2461,8 @@ function Compare({
           product={latestOffers(details)}
           unconfirmed={unsureOn(latestOffers(details))}
           results={outcomes}
+          states={states}
+          pending={queue}
           connected={connected}
           elsewhere={elsewhere}
           missing={missing}

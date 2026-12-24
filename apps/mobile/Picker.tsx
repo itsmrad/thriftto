@@ -17,6 +17,7 @@ import { alternative, quoteAge, rankedPacks, unitPrice } from "./quotes";
 import { connectionLabel } from "./Stores";
 import {
   ATTENTION_TEXT,
+  type Connections,
   connectionState,
   INSTAMART_BUSY,
   instamartRefused,
@@ -24,8 +25,8 @@ import {
   type StoreResult,
 } from "./search";
 import {
+  anotherPlace,
   availableQuantity,
-  NO_PRICE,
   notCompared,
   type ProductPacks,
   UNCONFIRMED,
@@ -44,6 +45,10 @@ type Props = {
   missing: readonly Provider[];
   /** What each store answered in this search, or what stopped it, as the results list has it. */
   results: Partial<Record<Provider, StoreResult | "loading">>;
+  /** How each store's set-up stands, and until when one is closed. */
+  states?: Connections;
+  /** Stores whose location is still being set. */
+  pending?: readonly Provider[];
   reduced: boolean;
   buy: (item: ReviewItem) => void;
   /** False when it was refused. */
@@ -54,17 +59,6 @@ type Props = {
 /** As in the cart: an offer's `id` changes each time its store is read. */
 const keyOf = (item: ReviewItem) => `${item.provider}:${item.productId}`;
 const size = (pack: string) => pack.toLowerCase().replace(/\s/g, "");
-
-/** Why a store that was asked has no price, in the words of the results list. */
-function reason(provider: Provider, result?: StoreResult | "loading") {
-  if (typeof result !== "object") return undefined;
-  if (instamartRefused(provider, result)) return INSTAMART_BUSY;
-  const state = connectionState(result);
-  if (typeof state === "object" || state === "address")
-    return connectionLabel(provider, state);
-  if (result.status === "attention") return ATTENTION_TEXT[result.reason];
-  return result.status === "timed_out" ? STATUS_TEXT.timed_out : undefined;
-}
 
 /** Full-page product view: every store's price on the first screen, over a sticky add bar. */
 export function ProductSheet({
@@ -77,6 +71,8 @@ export function ProductSheet({
   unconfirmed,
   missing,
   results,
+  states = {},
+  pending = [],
   reduced,
   buy,
   add,
@@ -130,22 +126,46 @@ export function ProductSheet({
   const name = STORES[item.provider].name;
   const unsure = (entry: ReviewItem) => unconfirmed.includes(entry.provider);
   const allUnsure = product.packs.every((pack) => pack.items.every(unsure));
-  /** The stores without a row of their own that have something to say for it. */
-  const silent = PROVIDERS.flatMap((provider) => {
+  /** Why a store has no price here, in the words of the results list. Nothing for one that was never set up. */
+  function reason(provider: Provider) {
+    const state = states[provider];
+    const result = results[provider];
     const on = connected.includes(provider);
     const away = on && elsewhere.includes(provider);
+    // From its state, as no search asks a closed store again.
+    if (typeof state === "object") return connectionLabel(provider, state);
+    if (!on && pending.includes(provider)) return "Syncing…";
+    if (result === "loading")
+      return on && !away ? undefined : STATUS_TEXT.loading;
+    if (result && instamartRefused(provider, result)) return INSTAMART_BUSY;
+    if (result && connectionState(result) === "address")
+      return connectionLabel(provider, "address");
+    if (result?.status === "attention") return ATTENTION_TEXT[result.reason];
+    if (result?.status === "timed_out") return STATUS_TEXT.timed_out;
+    if (away) return anotherPlace(provider);
+    if (on)
+      return !allUnsure && unconfirmed.includes(provider)
+        ? UNCONFIRMED
+        : undefined;
+    if (state === "address") return "Set location";
+    if (state === "retry") return ATTENTION_TEXT.unverified;
+    if (state !== "login") return undefined;
+    return provider === "flipkart-minutes"
+      ? "Sign in to Flipkart"
+      : connectionLabel(provider, state);
+  }
+  /** The stores without a price here that have something to say for it. */
+  const silent = PROVIDERS.flatMap((provider) => {
+    const away = connected.includes(provider) && elsewhere.includes(provider);
     if (!away && group.items.some((entry) => entry.provider === provider))
       return [];
-    const answered = on && results[provider] !== "loading" && !allUnsure;
-    const why =
-      reason(provider, results[provider]) ??
-      (away
-        ? NO_PRICE
-        : answered && unconfirmed.includes(provider)
-          ? UNCONFIRMED
-          : undefined);
+    const why = reason(provider);
     return why ? [{ provider, why }] : [];
   });
+  /** Each store is named once: here, or in its own row with the reason. */
+  const unnamed = notCompared(
+    missing.filter((store) => !silent.some((row) => row.provider === store)),
+  );
   const best = lowest(group, now, unconfirmed)?.pricePaise;
   const claim = lowestClaim(group, now, connected, missing, unconfirmed);
   const savings =
@@ -246,12 +266,10 @@ export function ProductSheet({
             </ScrollView>
           )}
           <View style={s.section}>
-            <Text accessibilityRole="header" style={s.heading}>
+            <Text accessibilityRole="header" style={s.name}>
               Prices at your stores
             </Text>
-            {!!missing.length && (
-              <Text style={s.meta}>{notCompared(missing)}</Text>
-            )}
+            {unnamed && <Text style={s.meta}>{unnamed}</Text>}
             <View
               accessibilityRole="radiogroup"
               accessibilityLabel="Choose a store"
@@ -281,22 +299,17 @@ export function ProductSheet({
             </View>
             {silent.map(({ provider, why }) => {
               const store = STORES[provider].name;
+              const named = why.includes(store);
               return (
                 <View
                   key={provider}
                   accessible
-                  accessibilityLabel={
-                    why === NO_PRICE
-                      ? `${store}, ${why}`
-                      : why.includes(store)
-                        ? why
-                        : `${store}: ${why}`
-                  }
+                  accessibilityLabel={named ? why : `${store}: ${why}`}
                   style={[s.offer, s.away]}
                 >
                   <StoreMark provider={provider} size={32} />
                   <View style={s.grow}>
-                    <Text style={s.rowText}>{store}</Text>
+                    {!named && <Text style={s.rowText}>{store}</Text>}
                     <Text style={s.meta}>{why}</Text>
                   </View>
                 </View>
@@ -546,7 +559,6 @@ const s = StyleSheet.create({
   muted: { color: c.muted },
   warning: { color: c.warning },
   section: { paddingHorizontal: space.l, paddingTop: space.xl, gap: space.s },
-  heading: { ...t.title, color: c.ivory },
   packs: { gap: space.s, paddingHorizontal: space.l, paddingTop: space.l },
   pack: {
     gap: space.s,
