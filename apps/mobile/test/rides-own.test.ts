@@ -377,6 +377,7 @@ test("Ola opens with the trip, Uber without it", async (t) => {
   ]);
   assert.equal(app.all("WebView")[0]?.props.source.uri, START);
   await app.back();
+  await app.wait(ARM_MS);
   await app.back();
   await app.set({ trip: TRIP });
   await app.press(/^Ola\./);
@@ -531,6 +532,7 @@ for (const [name, back] of [
       /doesn't cancel a ride/,
       "said before it is closed",
     );
+    await app.wait(ARM_MS);
     await back(app);
     assert.equal(app.pages(), 0);
     assert.equal(app.all("Rides").length, 1);
@@ -553,6 +555,7 @@ for (const [name, back] of [
     assert.ok(!app.words().includes(CALLS));
     assert.equal(app.pages(), 1, "the page stays, covered");
     app.reachable(false);
+    await app.wait(ARM_MS);
     await back(app);
     assert.equal(app.pages(), 0);
   });
@@ -571,14 +574,75 @@ test("two quick Backs never uncover the page or make one", async (t) => {
   assert.equal(app.pages(), 1);
   app.reachable(false);
   assert.ok(!app.words().includes(CALLS));
-  // One after the other: covered, then closed. The first warning: back to the fares.
-  await app.back(2);
+  // The first warning: back to the fares.
+  await app.wait(ARM_MS);
+  await app.back();
   assert.equal(app.all("Rides").length, 1);
   await app.press(/^Uber\./);
   await app.back(2);
   assert.equal(app.all("Rides").length, 1);
   await app.wait(60_000);
   assert.equal(app.made.length, 1);
+});
+
+test("just after any cover, Back and the arrow don't take the page away", async (t) => {
+  const covers: [
+    string,
+    (app: ReturnType<typeof phone>) => Promise<unknown>,
+  ][] = [
+    ["Back", (app) => app.back()],
+    ["the arrow", (app) => app.press(/^Back/)],
+    ["the background", (app) => app.app("background")],
+    [
+      "another tab",
+      async (app) => {
+        await app.set({ active: false });
+        await app.set({ active: true });
+      },
+    ],
+    [
+      "Back on the warning",
+      async (app) => {
+        await app.app("background");
+        await app.wait(60_000);
+        await app.press(/^Go on on Uber's page/);
+        await app.back();
+      },
+    ],
+    [
+      "Not now",
+      async (app) => {
+        await app.app("background");
+        await app.press(/^Go on on Uber's page/);
+        await app.wait(ARM_MS);
+        await app.press(/^Not now/);
+      },
+    ],
+    [
+      "Back while it opens",
+      async (app) => {
+        await app.app("background");
+        await app.press(/^Go on on Uber's page/);
+        await app.wait(ARM_MS);
+        await app.press(/^Yes, open/);
+        await app.back();
+      },
+    ],
+  ];
+  for (const [name, cover] of covers)
+    await t.test(name, async (t) => {
+      const app = phone(t);
+      await app.open();
+      await cover(app);
+      await app.wait(ARM_MS - 1);
+      await app.back();
+      await app.press(/^Back/);
+      assert.equal(app.pages(), 1, "still there");
+      assert.match(app.words(), /doesn't cancel a ride/);
+      await app.wait(1);
+      await app.press(/^Back/);
+      assert.equal(app.pages(), 0);
+    });
 });
 
 test("while another tab is shown, Back is that tab's", async (t) => {
@@ -862,6 +926,7 @@ test("a new window lies over the page, and closing it leaves the page as it was"
   app.reachable(true);
   await app.back();
   app.reachable(false);
+  await app.wait(ARM_MS);
   await app.back();
   assert.equal(app.all("Rides").length, 1);
 });

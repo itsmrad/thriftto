@@ -10,6 +10,7 @@ import {
   type ComponentRef,
   type ReactNode,
   useEffect,
+  useLayoutEffect,
   useReducer,
   useRef,
   useState,
@@ -104,6 +105,8 @@ function OwnPage({
   const [extra, setExtra] = useState<{ n: number; url: string }>();
   const loaded = useRef(false);
   const asking = useRef(false);
+  /** When the page, the warning or the lifting was last covered, by whatever. */
+  const stepped = useRef(0);
   const field = useRef<ComponentRef<typeof TextInput>>(null);
   const { step } = state;
   const open = active && step === "open";
@@ -132,6 +135,12 @@ function OwnPage({
       };
     }
   }, [step]);
+  useLayoutEffect(() => {
+    if (step === "covered") return;
+    return () => {
+      stepped.current = Date.now();
+    };
+  }, [step]);
   // A warning that wasn't confirmed leaves nothing behind.
   useEffect(() => {
     if (step === "covered" && page === "none") leave();
@@ -146,15 +155,16 @@ function OwnPage({
   const close = () => setExtra(undefined);
   /**
    * Back, and the arrow, closes the page's extra window, then covers the page, or closes the
-   * warning. Only from the covered page it takes the page away. No other button of ours closes the
+   * warning. Only from the covered page it takes the page away, and not with the second half of a
+   * double one: a ride may be running, and the words that say so just came. No other button of ours closes the
    * window: one over the page would leave the second half of a double tap to the page.
    */
-  const back = () =>
-    step === "covered"
-      ? leave()
-      : open && extra
-        ? close()
-        : dispatch({ type: "cover" });
+  function back() {
+    if (step === "covered") {
+      if (Date.now() - stepped.current >= ARM_MS) leave();
+    } else if (open && extra) close();
+    else dispatch({ type: "cover" });
+  }
   const latest = useRef(back);
   latest.current = back;
   useEffect(() => {
