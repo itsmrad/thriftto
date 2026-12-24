@@ -987,13 +987,29 @@ test("a new window is covered with the page, and ends without harm to it", async
     await app.tell(event, { nativeEvent: {} }, 1);
     assert.equal(app.pages(), 1, event);
     app.reachable(true);
-    assert.equal(/That didn't load/.test(app.words()), event === "onError");
+    assert.match(app.words(), /That didn't load/, event);
     await app.window(help);
     await app.tell("onLoadStart", undefined, 1);
     assert.equal(app.pages(), 2);
   }
   await app.tell("onContentProcessDidTerminate", { nativeEvent: {} });
   assert.equal(app.pages(), 0, "the page is gone, so is its window");
+});
+
+test("a window asked for by a page that just stopped is never made", async (t) => {
+  const app = phone(t);
+  await app.open();
+  // Both before the screen is drawn again.
+  const page = app.all("WebView")[0]?.props;
+  await act(async () => {
+    page?.onRenderProcessGone();
+    page?.onOpenWindow({
+      nativeEvent: { targetUrl: "https://help.example/ride" },
+    });
+  });
+  assert.equal(app.pages(), 0);
+  assert.equal(app.made.length, 1);
+  assert.ok(app.words().includes(RUNNING));
 });
 
 test("a new window for an app, or an empty one, gets a line or the app and no window", async (t) => {

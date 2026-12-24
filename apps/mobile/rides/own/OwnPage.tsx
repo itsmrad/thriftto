@@ -178,6 +178,11 @@ function OwnPage({
     return () => listener.remove();
   }, [active]);
 
+  /** The extra window ended by itself. The page stays. */
+  function lost() {
+    close();
+    setNotice(FAILED);
+  }
   /** The page is taken away for good: another one needs the row and the warning again. */
   function gone(why: "stopped" | "unreachable") {
     dispatch({ type: "cover" });
@@ -317,18 +322,15 @@ function OwnPage({
           />
         </Shown>
       )}
-      {extra && (
+      {page === "there" && extra && (
         <Shown shown={open}>
           <Web
             key={extra.n}
             {...webProps(extra.url)}
             {...browser}
-            onError={() => {
-              close();
-              setNotice(FAILED);
-            }}
-            onRenderProcessGone={close}
-            onContentProcessDidTerminate={close}
+            onError={lost}
+            onRenderProcessGone={lost}
+            onContentProcessDidTerminate={lost}
           />
         </Shown>
       )}
