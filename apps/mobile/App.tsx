@@ -2053,10 +2053,23 @@ function Compare({
         setProven(page.provider, false);
         setDoubted((stores) => [...stores, page.provider]);
       }
-      compareAgain(page.provider);
       // What the store showed is the user's to judge, right away.
-      if (pinNotShown && page.mode === "address" && asksUser(page.provider))
-        setStoresOpen(page.provider);
+      const asks =
+        pinNotShown && page.mode === "address" && asksUser(page.provider);
+      if (asks) setStoresOpen(page.provider);
+      const place = placeOf(
+        page.provider,
+        latestPlaces.current[page.provider],
+        area ?? { pin: "" },
+      );
+      // Searched before the yes to another place, its page would only take the question away. The yes starts the search.
+      if (
+        !asks ||
+        place.says !== "other" ||
+        !place.sure ||
+        place.shown === yesTo(page.provider)
+      )
+        compareAgain(page.provider);
     }
     setPage(undefined);
   }
