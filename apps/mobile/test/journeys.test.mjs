@@ -8947,19 +8947,19 @@ test("BigBasket's hours never prove its place: the user is asked, also without a
     });
 });
 
-test("only quick delivery is forgiven: what isn't read, refused or another store's stays a fault", async (t) => {
+test("only quick delivery is forgiven: what isn't read or is another store's is said beside the proven place, and a refusal stays a fault", async (t) => {
   for (const [store, answer, row] of [
     [
       "bigbasket",
       priceCheck("priceAmbiguous"),
-      /^BigBasket, Syncing|^BigBasket, Retry/,
+      /^BigBasket, Couldn’t read this store/,
     ],
     [
       "jiomart",
       priceCheck("hoursOnly:5-5"),
-      /^JioMart, Syncing|^JioMart, Retry/,
+      /^JioMart, Couldn’t read this store/,
     ],
-    ["zepto", priceCheck("hoursOnly:5-5"), /^Zepto, Syncing|^Zepto, Retry/],
+    ["zepto", priceCheck("hoursOnly:5-5"), /^Zepto, Couldn’t read this store/],
     [
       "bigbasket",
       JSON.stringify({

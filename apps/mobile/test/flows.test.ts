@@ -8510,6 +8510,7 @@ test("the cart suggests one store by item prices, moves everything there and pin
           label,
           variant: label,
           priceInr: String(row[j]),
+          observedAt: new Date().toISOString(),
         };
       },
     ),

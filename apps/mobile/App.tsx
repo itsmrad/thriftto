@@ -2714,13 +2714,18 @@ function Compare({
                   (outcome?.status === "attention" &&
                     outcome.reason === "error" &&
                     !outcome.busy);
+                /** Silent, or a page without a readable price: neither says anything of the place. */
+                const noPrices =
+                  silent ||
+                  (outcome?.status === "attention" &&
+                    outcome.reason === "unreadable");
                 /** What the set-up read of its place, before it looked for prices: false if that proved it. */
                 const missing = located.current.get(`${runId}:${provider}`);
                 const stays = (byYes: boolean) => {
                   answered(provider);
                   connectStore(provider, byYes);
                   // Only its prices are missing. The next search asks for them.
-                  if (silent && outcome) {
+                  if (noPrices && outcome) {
                     noteLate(provider, outcome);
                     setStoreResults((all) => ({ ...all, [provider]: outcome }));
                   }
@@ -2752,7 +2757,7 @@ function Compare({
                         !outcome.share,
                     );
                   }
-                  if (silent && (byYes || missing === false))
+                  if (noPrices && (byYes || missing === false))
                     return stays(byYes);
                   // A renamed area cannot prove itself twice: its header no longer changes.
                   const keep =
@@ -2781,7 +2786,7 @@ function Compare({
                 const same =
                   !recheck &&
                   // Its map may have said yes in this very set-up, which `saidYes` doesn't know yet.
-                  (silent
+                  (noPrices
                     ? missing
                     : answer &&
                       state === "address" &&
@@ -2790,7 +2795,7 @@ function Compare({
                   sameAsYes.current[provider];
                 if (!same) return ended();
                 void same.then((it) => {
-                  if (silent || !it || syncRun.current !== runId)
+                  if (noPrices || !it || syncRun.current !== runId)
                     return ended(it);
                   stays(true);
                 });

@@ -141,7 +141,7 @@ function alarm(provider, place, script) {
 }
 /**
  * Every page of the store that is open or opens now answers once. `stop`: how its search ends without a price;
- * "silent" says nothing, "http403" is refused by the server. `look`: the same for the look at its place.
+ * "silent" says nothing, "http403" is refused by the server, "unreadable" shows no price, "elsewhere" another place. `look`: the same for the look at its place.
  */
 async function live(ui, provider, made, { stop, look, rounds = 12 } = {}) {
   const seen = new Set();
@@ -186,10 +186,14 @@ async function live(ui, provider, made, { stop, look, rounds = 12 } = {}) {
       }
       const data = JSON.stringify({
         type: "thriftto-capture",
-        page: end ?? "ok",
-        candidates: end ? [] : [price(provider)],
+        page: !end || end === "unreadable" || end === "elsewhere" ? "ok" : end,
+        candidates: end && end !== "elsewhere" ? [] : [price(provider)],
+        ...(end === "unreadable" && {
+          diagnostic: { cards: 0, reason: "searchIncomplete" },
+        }),
       });
-      const away = !end && alarm(provider, made.place, script);
+      const away =
+        end === "elsewhere" || (!end && alarm(provider, made.place, script));
       await ui.send(
         web,
         JSON.stringify({
@@ -446,71 +450,91 @@ for (const provider of ALL) {
   /** How often the app opened a page of this store. */
   const opened = (ui) =>
     ui.loads.filter((uri) => new URL(uri).hostname === hostOf(provider)).length;
-  for (const by of ["proven", "yes"])
-    test(`${provider}: at the first search after a start, a check for prices without an answer takes no store out, ${by === "yes" ? "connected by a yes" : "its area proven"}, and the next search asks it again`, async (t) => {
-      const yes = by === "yes" && (await given(t, provider, mine(provider)));
-      const first =
-        yes.ui || (await launch(t, false, [provider], undefined, { area }));
-      const made = yes.made || saying(page(provider, HERE), "synced");
-      const ui = await restart(t, first);
-      await ui.search();
-      await live(ui, provider, made, { stop: "silent" });
-      const loads = opened(ui);
-      await ui.tick(10 * 60_000);
-      assert.equal(opened(ui), loads, "loaded by itself");
+  const NO_PRICES = {
+    silent: "without an answer",
+    unreadable: "that can't be read",
+  };
+  for (const [stop, how] of Object.entries(NO_PRICES))
+    for (const by of ["proven", "yes"])
+      test(`${provider}: at the first search after a start, a check for prices ${how} takes no store out, ${by === "yes" ? "connected by a yes" : "its area proven"}, and the next search asks it again`, async (t) => {
+        const yes = by === "yes" && (await given(t, provider, mine(provider)));
+        const first =
+          yes.ui || (await launch(t, false, [provider], undefined, { area }));
+        const made = yes.made || saying(page(provider, HERE), "synced");
+        const ui = await restart(t, first);
+        await ui.search();
+        await live(ui, provider, made, { stop });
+        const loads = opened(ui);
+        await ui.tick(10 * 60_000);
+        assert.equal(opened(ui), loads, "loaded by itself");
+        await openStores(ui);
+        assert.ok(ui.list().connected.includes(provider), ui.text());
+        await ui.press("Close store list");
+        assert.equal(ui.hasPriceTile(), false);
+        if (yes) assert.ok(saved(ui).byYou[provider], "the yes is kept");
+        await ui.press("Compare prices");
+        await live(ui, provider, made);
+        assert.ok(opened(ui) > loads, "not asked again");
+        assert.equal(ui.hasPriceTile(), true, ui.text());
+      });
+  for (const [stop, how] of Object.entries(NO_PRICES))
+    for (const by of ["proven", "yes", "unproven"])
+      test(`${provider}: "Sync to stores" with checks for prices ${how}, ${by}: ${by === "unproven" ? "not connected, as ever" : "the store stays"}`, async (t) => {
+        const yes = by === "yes" && (await given(t, provider, mine(provider)));
+        const ui =
+          yes.ui ||
+          (await launch(t, false, ["instamart"], undefined, { area }));
+        const made = yes
+          ? yes.made
+          : saying(
+              page(provider, HERE),
+              by === "proven" ? "synced" : "unknown",
+            );
+        if (!has(ui, "Close store list")) await openStores(ui);
+        await ui.press("Sync location to all stores");
+        const before = opened(ui);
+        await setUp(ui, provider, made, stop);
+        const most = stop === "silent" ? 4 : provider === "amazon-now" ? 3 : 2;
+        assert.ok(opened(ui) - before <= most, `${opened(ui) - before} loads`);
+        const loads = opened(ui);
+        await ui.tick(10 * 60_000);
+        assert.equal(opened(ui), loads, "loaded by itself");
+        const now = await state(ui, provider);
+        if (by === "unproven") {
+          assert.equal(now.counts, false);
+          return;
+        }
+        assert.deepEqual(
+          [now.counts, now.yes],
+          [true, yes ? "stands" : "none"],
+          JSON.stringify(now),
+        );
+        await ui.search();
+        await live(ui, provider, made);
+        assert.ok(opened(ui) > loads, "not asked again");
+        assert.equal(ui.hasPriceTile(), true);
+      });
+  for (const [stop, how] of Object.entries(NO_PRICES))
+    test(`${provider}: a new area with checks for prices ${how} keeps the store whose area it proved`, async (t) => {
+      const ui = await launch(t, false, [provider], undefined, { area });
       await openStores(ui);
-      assert.ok(ui.list().connected.includes(provider), ui.text());
-      await ui.press("Close store list");
-      assert.equal(ui.hasPriceTile(), false);
-      if (yes) assert.ok(saved(ui).byYou[provider], "the yes is kept");
-      await ui.press("Compare prices");
-      await live(ui, provider, made);
-      assert.ok(opened(ui) > loads, "not asked again");
-      assert.equal(ui.hasPriceTile(), true, ui.text());
-    });
-  for (const by of ["proven", "yes", "unproven"])
-    test(`${provider}: "Sync to stores" with two checks for prices without an answer, ${by}: ${by === "unproven" ? "not connected, as ever" : "the store stays"}`, async (t) => {
-      const yes = by === "yes" && (await given(t, provider, mine(provider)));
-      const ui =
-        yes.ui || (await launch(t, false, ["instamart"], undefined, { area }));
-      const made = yes
-        ? yes.made
-        : saying(page(provider, HERE), by === "proven" ? "synced" : "unknown");
-      if (!has(ui, "Close store list")) await openStores(ui);
-      await ui.press("Sync location to all stores");
-      const before = opened(ui);
-      await setUp(ui, provider, made, "silent");
-      assert.ok(opened(ui) - before <= 4, "two rounds at the most");
-      const loads = opened(ui);
-      await ui.tick(10 * 60_000);
-      assert.equal(opened(ui), loads, "loaded by itself");
-      const now = await state(ui, provider);
-      if (by === "unproven") {
-        assert.equal(now.counts, false);
-        return;
-      }
-      assert.deepEqual(
-        [now.counts, now.yes],
-        [true, yes ? "stands" : "none"],
-        JSON.stringify(now),
+      await ui.press(/^Edit default delivery location/);
+      await ui.send(
+        ui.webs().find((w) => w.source.html),
+        JSON.stringify({ lat: 12, lng: 77 }),
       );
-      await ui.search();
-      await live(ui, provider, made);
-      assert.ok(opened(ui) > loads, "not asked again");
-      assert.equal(ui.hasPriceTile(), true);
+      await ui.tick(401);
+      await ui.press("Confirm location");
+      await setUp(ui, provider, saying(page(provider, HERE), "synced"), stop);
+      assert.equal((await state(ui, provider)).counts, true);
     });
-  test(`${provider}: a new area with two checks for prices without an answer keeps the store whose area it proved`, async (t) => {
-    const ui = await launch(t, false, [provider], undefined, { area });
+  test(`${provider}: "Sync to stores" whose check for prices shows another place doesn't count`, async (t) => {
+    const ui = await launch(t, false, ["instamart"], undefined, { area });
     await openStores(ui);
-    await ui.press(/^Edit default delivery location/);
-    await ui.send(
-      ui.webs().find((w) => w.source.html),
-      JSON.stringify({ lat: 12, lng: 77 }),
-    );
-    await ui.tick(401);
-    await ui.press("Confirm location");
-    await setUp(ui, provider, saying(page(provider, HERE), "synced"), "silent");
-    assert.equal((await state(ui, provider)).counts, true);
+    await ui.press("Sync location to all stores");
+    const made = saying(page(provider, HERE), "synced");
+    await setUp(ui, provider, made, "elsewhere");
+    assert.equal((await state(ui, provider)).counts, false);
   });
   for (const stop of ["captcha", "blocked", "login", "location"])
     test(`${provider}: "Sync to stores" that ends "${stop}" still takes the store out`, async (t) => {

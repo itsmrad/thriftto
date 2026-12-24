@@ -532,6 +532,29 @@ test("restart: a lost place at Amazon Now may be the user's own choice, so its s
   assert.match(await ui.load({ source: { uri: home } }), /"own":true/);
 });
 
+test("restart: a lost place at Amazon Now that is set again stays, though its check can't read a price", async (t) => {
+  const unreadable = JSON.stringify({
+    type: "thriftto-capture",
+    page: "ok",
+    candidates: [],
+    diagnostic: { cards: 0, reason: "searchIncomplete" },
+  });
+  const ui = await restarted(t, ["amazon-now"]);
+  await ui.search();
+  await ui.capture("amazon", unreadable);
+  await ui.tick(1000);
+  await say(ui, "amazon-now", "manual");
+  await ui.tick(1000);
+  await say(ui, "amazon-now", "synced");
+  await ui.capture("amazon", unreadable);
+  const loads = times(ui, "amazon-now");
+  await ui.tick(600_000);
+  assert.equal(times(ui, "amazon-now"), loads, "loaded by itself");
+  await openStores(ui);
+  assert.ok(ui.list().connected.includes("amazon-now"));
+  assert.ok(!ui.list().unshown.includes("amazon-now"));
+});
+
 test("restart: a search page that asks for the place needs no look before the place is set", async (t) => {
   withAutomaticSteps(t);
   const ui = await restarted(t, ["blinkit"]);
