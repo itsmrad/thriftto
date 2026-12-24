@@ -544,8 +544,9 @@ const s = StyleSheet.create({
     borderRadius: radius.l,
     backgroundColor: c.surface,
   },
-  company: { ...type.bodyStrong, color: c.ivory, paddingTop: space.s },
+  company: { ...type.title, color: c.ivory },
   what: { flexGrow: 1, flexShrink: 1, minWidth: 0 },
-  end: { alignItems: "flex-end" },
+  /** At the right edge, also on a line of its own under the name. */
+  end: { alignItems: "flex-end", marginLeft: "auto" },
   fare: { ...type.price, ...numerals, color: c.ivory },
 });
