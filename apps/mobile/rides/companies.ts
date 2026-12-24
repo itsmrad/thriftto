@@ -4,6 +4,7 @@ import type {
 } from "../../../packages/capture/src/rides/answer.ts";
 import { pageScripts } from "../capture.bundle.ts";
 import { madeUp } from "./build.ts";
+import { OLA_ON, olaUrl } from "./ola.ts";
 import { placeLine } from "./places.ts";
 
 export type Company = {
@@ -17,6 +18,8 @@ export type Company = {
   script: string;
   /** Said on its row instead of a fare. */
   note: string;
+  /** Said when it wants a sign-in. Its row then opens its page for that. */
+  signIn?: string;
 };
 
 const none = (id: string, name: string): Company => ({
@@ -41,12 +44,23 @@ const rapido: Company = {
     `https://m.rapido.bike/unup-home/seo/${words(pickup)}/${words(drop)}?version=v3`,
 };
 
+const ola: Company = {
+  id: "ola",
+  name: "Ola",
+  reads: true,
+  script: pageScripts.ola ?? "",
+  note: "",
+  signIn: "Sign in to Ola to see its fares.",
+  url: olaUrl,
+};
+
 /**
  * A build with a made-up server shows the made-up companies and loads no real company's page;
  * every other build has none of them.
  */
-export function companies(origin = madeUp): Company[] {
-  if (!origin) return [rapido, none("ola", "Ola"), none("uber", "Uber")];
+export function companies(origin = madeUp, olaOn = OLA_ON): Company[] {
+  if (!origin)
+    return [rapido, olaOn ? ola : none("ola", "Ola"), none("uber", "Uber")];
   const demo = (id: string, name: string): Company => ({
     id,
     name,
