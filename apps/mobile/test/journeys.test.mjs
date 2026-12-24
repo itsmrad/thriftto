@@ -4507,7 +4507,7 @@ test("Instamart's check page with its 405 stays open for the user, who can solve
   await ui.load(page);
   assert.ok(pageOf(ui, "swiggy"));
   assert.match(ui.text(), new RegExp(check));
-  assert.doesNotMatch(ui.text(), /Instamart is busy/);
+  assert.doesNotMatch(ui.text(), /Instamart doesn’t open inside thriftto/);
 });
 for (const page of ["captcha", "blocked"])
   test(`a price page read as "${page}" is not tried again`, async (t) => {
@@ -7982,7 +7982,7 @@ for (const [what, words, again, ...answers] of [
       const { name } = STORES[provider];
       const busy = provider === "instamart" && words === refusal;
       const said = busy
-        ? "Instamart is busy. Retry in a minute"
+        ? "Instamart doesn’t open inside thriftto right now"
         : `${name}: ${words}`;
       assert.ok(text.includes(said), said);
       ui.label(again && !busy ? `${again}${name}. ${words}` : said);
