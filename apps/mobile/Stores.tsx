@@ -858,6 +858,8 @@ export function StorePage({
   );
   useEffect(() => () => verification.current?.cancel(), []);
   const name = STORES[page.provider].name;
+  /** At checkout: thriftto can't know whether a payment went through. */
+  const unsure = `If you were paying, check with ${name} or your bank before you pay again.`;
   const signIn =
     page.mode === "buy" || page.mode === "checkout" ? undefined : page.provider;
   const chooseAddress =
@@ -1117,7 +1119,10 @@ export function StorePage({
       settled.current = true;
       if (busy)
         setNotice({
-          text: INSTAMART_BUSY,
+          text:
+            page.mode === "checkout"
+              ? `Instamart is busy. ${unsure}`
+              : INSTAMART_BUSY,
           short: "Instamart is busy",
           failed: true,
         });
@@ -1284,12 +1289,24 @@ export function StorePage({
   const [shownHost, setShownHost] = useState("");
   /** At checkout, for whichever page didn't load: the payment may have gone through before it. */
   const pageUnloaded: Notice = {
-    text: `This page didn’t load. If you were paying, check with ${name} or your bank before you pay again.`,
+    text: `This page didn’t load. ${unsure}`,
     short: "Couldn’t load. Check before paying again",
     failed: true,
   };
-  /** A question about a payment app is open: a page that asks again gets no second one. */
-  const asking = useRef(false);
+  /** The open question about a payment app, and since when: a page that asks again gets no second one. */
+  const asking = useRef<{ at: number }>(undefined);
+  const paying = page.mode === "checkout";
+  useEffect(() => {
+    if (!paying) return;
+    // A question raised while the app goes behind another is lost without an answer, and must not block the next one.
+    // One that stood there longer still stands on iOS. Android takes it away by itself for the next.
+    const left = AppState.addEventListener("change", (state) => {
+      const at = asking.current?.at ?? 0;
+      if (state === "background" && (!design.ios || Date.now() - at < 1000))
+        asking.current = undefined;
+    });
+    return () => left.remove();
+  }, [paying]);
   /** At checkout: the page left the store's, and can go back there. */
   const [away, setAway] = useState(false);
   /** Whether a page at checkout isn't the store's: nothing it answers is the store's doing. */
@@ -1499,10 +1516,13 @@ export function StorePage({
         ? checkoutDecision(url, top, page.provider)
         : visibleDecision(url, top, page.provider, !signIn);
     if (typeof decision === "object") {
-      if (asking.current) return false;
-      asking.current = true;
+      // Neither system shows a question in the background.
+      if (asking.current || AppState.currentState === "background")
+        return false;
+      const question = { at: Date.now() };
+      asking.current = question;
       confirmExternal(decision.url, decision.app, () => {
-        asking.current = false;
+        if (asking.current === question) asking.current = undefined;
       });
     } else if (decision === "external") confirmExternal(url);
     return decision === "load";
@@ -1822,6 +1842,7 @@ export function StorePage({
             }
             if (page.mode === "checkout") {
               setLoaded(false);
+              freshLoad.current = false;
               // iOS names the page before, which is the one still seen.
               const seen = URL.parse(event.nativeEvent.url)?.hostname;
               if (seen) setShownHost(seen);
@@ -1860,9 +1881,11 @@ export function StorePage({
               notLoaded.current = undefined;
               return;
             }
-            setNotice((said) =>
-              said.text === pageUnloaded.text ? QUIET : said,
-            );
+            // iOS says so for a mere change of address too: the page that didn't load is still the last one asked for.
+            if (freshLoad.current)
+              setNotice((said) =>
+                said.text === pageUnloaded.text ? QUIET : said,
+              );
             if (paysAt(event.nativeEvent.url)) {
               setCheckoutLogin(false);
               return setLoaded(true);

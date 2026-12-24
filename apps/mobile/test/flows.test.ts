@@ -143,7 +143,10 @@ function loadScreen(
   const realButton = overrides.realButton ? loadUiButton(iosNative) : undefined;
   const deps: Record<string, unknown> = {
     "react-native": {
-      AppState: { ...iosNative.AppState, currentState: "active" },
+      AppState: overrides.AppState ?? {
+        ...iosNative.AppState,
+        currentState: "active",
+      },
       Linking: overrides.Linking,
       StyleSheet: { create: (styles: unknown) => styles },
       View: "View",
@@ -4335,6 +4338,7 @@ test("thriftto reads and presses nothing on a payment page, keeps no word of it,
       act(() => web().onError({ nativeEvent }));
       const unloaded = /This page didn’t load/;
       assert.match(JSON.stringify(renderer.toJSON()), unloaded);
+      act(() => web().onLoadStart({ nativeEvent }));
       act(() => web().onLoad({ nativeEvent }));
       assert.doesNotMatch(JSON.stringify(renderer.toJSON()), unloaded);
       assert.equal(web().onMessage, undefined);
@@ -4429,6 +4433,10 @@ test("a page that doesn't load at checkout is never put down to the store, nor i
           hostname === "blinkit.com" ? "Pay on Blinkit" : hostname,
           words,
         );
+        // iOS says so too when the page before only changes its address.
+        act(() => web().onLoad({ nativeEvent: { url: named } }));
+        assert.match(shows(), /before you pay again/, words);
+        starts(to);
         act(() => web().onLoad({ nativeEvent: { url: to } }));
         assert.doesNotMatch(shows(), /didn’t load/, words);
       }
@@ -4489,6 +4497,111 @@ test("a page that asks for a payment app again and again gets one question at a 
   alerts.at(-1)?.[3]?.onDismiss?.();
   assert.equal(asks("upi://pay?am=5", true), 4);
   act(() => renderer.unmount());
+});
+
+test("a payment app question that got lost never keeps the next one from being asked", () => {
+  const upi = "upi://pay?am=1";
+  for (const ios of [true, false]) {
+    const heard = new Set<(state: string) => void>();
+    const AppState = {
+      currentState: "active",
+      addEventListener: (_: string, hear: (state: string) => void) => {
+        heard.add(hear);
+        return { remove: () => heard.delete(hear) };
+      },
+    };
+    const goes = (state: string) => {
+      AppState.currentState = state;
+      for (const hear of heard) hear(state);
+    };
+    const confirmExternal = test.mock.fn();
+    const { find, renderer } = renderScreen(
+      "Stores",
+      {
+        page: {
+          provider: "blinkit",
+          mode: "checkout",
+          uri: "https://b.example/",
+        },
+      },
+      {
+        AppState,
+        "./ui": {
+          design: { ios },
+          palette: {},
+          Button: "button",
+          Bar: "bar",
+          Icon: "icon",
+          confirmExternal,
+        },
+      },
+      "StorePage",
+    );
+    const asks = () => {
+      const { onShouldStartLoadWithRequest } = find("web").props;
+      onShouldStartLoadWithRequest({ url: upi, isTopFrame: true });
+      return confirmExternal.mock.callCount();
+    };
+    const answers = (question: number) =>
+      confirmExternal.mock.calls[question - 1]?.arguments[2]();
+    assert.equal(asks(), 1);
+    answers(1);
+    // Behind the payment app neither system shows a question.
+    goes("inactive");
+    goes("background");
+    assert.equal(asks(), 1, `${ios}: none in the background`);
+    goes("active");
+    assert.equal(asks(), 2, `${ios}: the tap after it asks`);
+    // Asked just before thriftto heard that it is in the background: lost as well, without an answer.
+    goes("background");
+    goes("active");
+    assert.equal(asks(), 3, `${ios}: lost on the way out`);
+    // A late word about an old question says nothing about the open one.
+    answers(2);
+    assert.equal(asks(), 3, `${ios}: still one at a time`);
+    // Out and back with a question that stood there: iOS would lay another over it, Android takes the old one away.
+    const now = Date.now();
+    const clock = test.mock.method(Date, "now", () => now + 60_000);
+    goes("inactive");
+    goes("active");
+    assert.equal(asks(), 3, `${ios}: only looked away`);
+    goes("background");
+    goes("active");
+    assert.equal(asks(), ios ? 3 : 4, `${ios}: it still stands on iOS`);
+    clock.mock.restore();
+    answers(ios ? 3 : 4);
+    assert.equal(asks(), ios ? 4 : 5);
+    act(() => renderer.unmount());
+    assert.equal(heard.size, 0);
+  }
+});
+
+test("a store that refuses its page at checkout invites nobody to pay again", () => {
+  for (const mode of ["checkout", "buy"]) {
+    const uri = cart.CHECKOUT_PAGES.instamart.url;
+    const limited = test.mock.fn();
+    const { find, renderer } = renderScreen(
+      "Stores",
+      { page: { provider: "instamart", mode, uri }, limited },
+      {},
+      "StorePage",
+    );
+    const nativeEvent = { url: uri, statusCode: 429 };
+    act(() => find("web").props.onLoadStart({ nativeEvent }));
+    act(() => find("web").props.onHttpError({ nativeEvent }));
+    act(() => find("web").props.onLoad({ nativeEvent }));
+    const shown = JSON.stringify(renderer.toJSON());
+    if (mode === "checkout") {
+      assert.doesNotMatch(shown, /retry/i);
+      assert.match(
+        shown,
+        /Instamart is busy\. If you were paying, check with Instamart or your bank before you pay again\./,
+      );
+    } else assert.match(shown, /Instamart is busy\. Retry in a minute/);
+    // The store rests all the same.
+    assert.equal(limited.mock.callCount(), 1);
+    act(() => renderer.unmount());
+  }
 });
 
 test("a payment app is asked about by its name, and a missing one is told in plain words", async () => {
