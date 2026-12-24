@@ -362,6 +362,10 @@ test("Amazon Now is said to be missing when its place isn't confirmed after a tr
   assert.doesNotMatch(ui.text(), /₹27/);
   assert.equal(ui.searching().length, 0);
   assert.equal(ui.asked(), 1);
+  // The product page says the same.
+  await ui.press(/^Amul Toned Milk, 500 ml, ₹29/);
+  assert.match(ui.text().split("Prices at your stores")[1], LEFT_OUT);
+  await ui.press("Close product");
   // The user's own search asks it again.
   await ui.press("Compare prices");
   assert.equal(ui.searching().length, 1);

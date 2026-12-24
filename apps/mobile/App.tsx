@@ -921,6 +921,12 @@ function Compare({
     ]),
   ) as typeof storeResults;
   const missing = missingStores(answers, counting);
+  const outcomes = {
+    // A store that stopped in its setup has no answer here, but a reason.
+    ...stops,
+    ...(refusal && { instamart: refusal }),
+    ...answers,
+  };
 
   const now = useQuoteTime();
   const matches = useProducts(
@@ -2129,6 +2135,7 @@ function Compare({
             missing={missing}
             now={now}
             width={tileWidth}
+            sort={sort.by}
             open={() => {
               Keyboard.dismiss();
               setAddFor(product);
@@ -2208,12 +2215,7 @@ function Compare({
                 states={states}
                 reduced={reduced}
                 connected={connected}
-                results={{
-                  // A store that stopped in its setup has no answer here, but a reason.
-                  ...stops,
-                  ...(refusal && { instamart: refusal }),
-                  ...answers,
-                }}
+                results={outcomes}
                 late={lateStore}
                 hasProducts={products.length > 0}
                 ask={(provider) => {
@@ -2236,6 +2238,7 @@ function Compare({
             )}
             {showing && searched && products.length > 0 && (
               <FilterBar
+                missing={missing}
                 sort={sort.by}
                 setSort={(by) => setSort({ by })}
                 brand={brand}
@@ -2245,7 +2248,7 @@ function Compare({
               />
             )}
             {showing && loading && !products.length && (
-              <GridSkeleton width={tileWidth} count={columns * 2} />
+              <GridSkeleton width={tileWidth} count={columns * 3} />
             )}
             {showing && searched && matches.canAsk && (
               <>
@@ -2310,6 +2313,10 @@ function Compare({
                     states={states}
                     connected={connected}
                     unconfirmed={unshown}
+                    pending={queue}
+                    elsewhere={elsewhere}
+                    waking={waking}
+                    stops={stops}
                     recent={recentItems.items}
                     search={(name) => submit(name)}
                     focus={() => input.current?.focus()}
@@ -2459,7 +2466,9 @@ function Compare({
         <ProductSheet
           product={latestOffers(details)}
           unconfirmed={unsureOn(latestOffers(details))}
-          results={answers}
+          results={outcomes}
+          states={states}
+          pending={queue}
           connected={connected}
           elsewhere={elsewhere}
           missing={missing}
@@ -2970,7 +2979,7 @@ export default function App() {
 
 const s = StyleSheet.create({
   disclosure: { ...type.body, color: c.ivory },
-  gridRow: { gap: space.m, marginBottom: space.xl },
+  gridRow: { gap: space.m, marginBottom: space.s },
   root: { flex: 1, backgroundColor: c.ink },
   grow: { flex: 1 },
   shrink: { flexShrink: 1 },

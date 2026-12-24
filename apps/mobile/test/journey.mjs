@@ -184,7 +184,6 @@ const tabsNative = {
     Value: class extends native.Animated.Value {
       stopAnimation() {}
     },
-    createAnimatedComponent: (of) => of,
     timing: () => animation,
     parallel: () => animation,
   },

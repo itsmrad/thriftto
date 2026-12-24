@@ -10,18 +10,24 @@ export function ProductImage({
   provider,
   large = false,
   bare = false,
+  wide = false,
+  raised = false,
 }: {
   uri: string | undefined;
   /** `shop`: a shop's picture, whose host was checked with its answer. */
   provider: Provider | "shop" | undefined;
   large?: boolean;
   bare?: boolean;
+  /** A little lower than a square, so more rows fit. */
+  wide?: boolean;
+  /** Smaller and higher, so a bar over the lower edge covers nothing. */
+  raised?: boolean;
 }) {
   const [loaded, setLoaded] = useState<string>();
   const uri = provider === "shop" ? source : mediaUrl(provider, source);
   const ready = !!uri && loaded === uri;
   const ground = bare
-    ? [styles.large, styles.bare]
+    ? [styles.large, styles.bare, wide && styles.wide]
     : large
       ? styles.large
       : styles.tile;
@@ -39,6 +45,7 @@ export function ProductImage({
           source={{ uri: mock ? `${mock}/photo` : uri }}
           style={[
             large ? styles.inset : StyleSheet.absoluteFill,
+            raised && styles.raised,
             !ready && styles.loading,
           ]}
           resizeMode="contain"
@@ -74,6 +81,7 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   bare: { borderRadius: 0, borderWidth: 0 },
+  wide: { aspectRatio: 1.25 },
   inset: {
     position: "absolute",
     top: space.s,
@@ -81,6 +89,7 @@ const styles = StyleSheet.create({
     bottom: space.m,
     left: space.s,
   },
+  raised: { bottom: 36 },
   // Store photos come on white, in dark too.
   ready: { backgroundColor: c.pack },
   loading: { opacity: 0 },

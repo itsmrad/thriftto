@@ -18,7 +18,7 @@ Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 const require = createRequire(import.meta.url);
 
 /** Files that take every size and colour from tokens.ts. Each new screen of the look joins the list. */
-const LOOK = ["kit/parts.tsx"];
+const LOOK = ["Home.tsx", "kit/parts.tsx"];
 
 const sized =
   /^(padding|margin|gap$|rowGap$|columnGap$|fontSize$|lineHeight$|radius$)|Radius$/;
@@ -90,7 +90,7 @@ type Style = Record<string, unknown>;
 const flatten = (style: unknown): Style =>
   Object.assign({}, ...[style].flat(Number.POSITIVE_INFINITY));
 
-/** Reaches its end at once; `at` is where a style stands now. */
+/** Reaches its end at once, or with `held` when the test ends it; `at` is where a style stands now. */
 class Value {
   now: number;
   constructor(now: number) {
@@ -103,16 +103,20 @@ class Value {
     return { at: () => Number(from) + (Number(to) - Number(from)) * this.now };
   }
 }
-const timings: { duration: number }[] = [];
+const timings: { duration: number; finish: () => void }[] = [];
+let held = false;
 const Animated = {
   Value,
   View: "Animated.View",
   createAnimatedComponent: (component: unknown) => component,
   timing: (value: Value, to: { toValue: number; duration: number }) => ({
     start(done?: (end: { finished: boolean }) => void) {
-      timings.push(to);
-      value.now = to.toValue;
-      done?.({ finished: true });
+      const finish = () => {
+        value.now = to.toValue;
+        done?.({ finished: true });
+      };
+      timings.push({ ...to, finish });
+      if (!held) finish();
     },
     stop() {},
   }),
@@ -189,7 +193,7 @@ function loadParts(
   const ui = load("../ui.tsx");
   modules["../ui"] = ui;
   return { ...load("../kit/parts.tsx"), Sheet: ui.Sheet } as Record<
-    "Action" | "Chip" | "Tag" | "Tile" | "Row" | "Sheet",
+    "Action" | "Chip" | "Row" | "Sheet",
     ComponentType<Record<string, unknown>>
   >;
 }
@@ -232,12 +236,6 @@ const palettes = Object.entries(tokens.themes);
 const samples: [Parameters<typeof show>[0], Record<string, unknown>][] = [
   ["Action", { label: "Connect stores", kind: "main", onPress: nothing }],
   ["Chip", { label: "Lowest price", chosen: false, onPress: nothing }],
-  ["Tag", { label: "Lowest of the 6 stores checked", kind: "low" }],
-  ["Tag", { label: "Price from yesterday", kind: "warn" }],
-  [
-    "Tile",
-    { label: "Vegetables", width: 80, children: "icon", onPress: nothing },
-  ],
   ["Row", { title: "Sector 29", detail: "Gurugram", onPress: nothing }],
 ];
 
@@ -338,24 +336,6 @@ test("a chip says and shows that it is chosen", () => {
     }
 });
 
-test("a warning tag always has its sign and its words, and no tag is a button", () => {
-  for (const [scheme, c] of palettes)
-    for (const kind of ["warn", "low", "plain"]) {
-      const root = show("Tag", { label: "Price is old", kind }, { scheme });
-      assert.deepEqual(textOf(root), ["Price is old"]);
-      assert.equal(all(root, "Pressable").length, 0);
-      const signs = all(root, "Path");
-      assert.deepEqual(
-        signs.map((sign) => sign.props.fill),
-        kind === "warn" ? [c.amber] : [],
-      );
-    }
-  const sign = (fontScale: number) =>
-    only(show("Tag", { label: "Old", kind: "warn" }, { fontScale }), "Svg")
-      .props.width;
-  assert.equal(sign(3), 3 * sign(1));
-});
-
 test("words and signs stand out from the ground of their part", () => {
   for (const [scheme, c] of palettes) {
     for (const kind of ["main", "quiet", "danger"])
@@ -372,23 +352,13 @@ test("words and signs stand out from the ground of their part", () => {
           `${scheme} ${kind} ${disabled}`,
         );
       }
-    assert.ok(tokens.contrast(c.ivory, c.band) >= 4.5, `${scheme} tag`);
-    assert.ok(tokens.contrast(c.amber, c.band) >= 3, `${scheme} sign`);
+    for (const ground of [c.ink, c.tile])
+      assert.ok(tokens.contrast(c.amber, ground) >= 3, `${scheme} sign`);
     assert.ok(tokens.contrast(c.outline, c.ink) >= 3, `${scheme} chip edge`);
   }
 });
 
-test("large text puts a tile's words beside the square and a row's end under its title", () => {
-  const tile = { label: "Vegetables", width: 80, onPress: nothing };
-  const small = styleOf(only(show("Tile", tile), "Pressable"));
-  assert.equal(small.flexDirection, "column");
-  assert.equal(small.width, 80);
-  const large = styleOf(
-    only(show("Tile", tile, { fontScale: 1.4 }), "Pressable"),
-  );
-  assert.equal(large.flexDirection, "row");
-  assert.equal(large.width, undefined);
-
+test("large text puts a row's end under its title", () => {
   const row = { title: "Milk", end: createElement("Price") };
   const beside = (fontScale: number) => {
     const root = show("Row", row, { fontScale });
@@ -398,23 +368,11 @@ test("large text puts a tile's words beside the square and a row's end under its
   assert.equal(beside(1.4), false);
 });
 
-test("a long tag at a row's end wraps and leaves the title its width", () => {
-  const { Row, Tag } = loadParts("ios", "light", 1);
-  let tree!: ReactTestRenderer;
-  act(() => {
-    tree = create(
-      createElement(Row, {
-        title: "Milk",
-        end: createElement(Tag, {
-          label: "Lowest of the 6 stores checked",
-          kind: "low",
-        }),
-      }),
-    );
-  });
-  const [, words, tag] = all(tree.root, "View").map(styleOf);
-  assert.equal(words?.minWidth, "40%");
-  assert.equal(tag?.flexShrink, 1);
+test("what stands at a row's end leaves the title its width", () => {
+  const root = show("Row", { title: "Milk", end: createElement("Price") });
+  const words = only(root, "Text").parent;
+  assert.ok(words);
+  assert.equal(styleOf(words).minWidth, "40%");
 });
 
 test("a row to press is one button that leaves its words to the screen reader; the last row has no line", () => {
@@ -431,6 +389,22 @@ test("a row to press is one button that leaves its words to the screen reader; t
   assert.equal(styleOf(box).borderBottomWidth, undefined);
 });
 
+test("a row to press has an arrow unless something else stands there; a spoken name wins over the words", () => {
+  const arrows = (props: object) =>
+    all(show("Row", { title: "Milk", ...props }), "Path").length;
+  assert.equal(arrows({ onPress: nothing }), 1);
+  assert.equal(arrows({}), 0);
+  assert.equal(arrows({ onPress: nothing, end: "₹29" }), 0);
+  for (const [name, props] of [
+    ["Row", { title: "Milk" }],
+    ["Chip", { label: "Milk" }],
+  ] as const) {
+    const spoken = "Search for Milk";
+    const part = show(name, { ...props, spoken, onPress: nothing });
+    assert.equal(only(part, "Pressable").props.accessibilityLabel, spoken);
+  }
+});
+
 test("a pressed part changes its ground, a chosen chip stays filled", () => {
   const c = tokens.themes.light;
   const pressed = (name: Parameters<typeof show>[0], props: object) => {
@@ -438,16 +412,12 @@ test("a pressed part changes its ground, a chosen chip stays filled", () => {
     act(() => only(root, "Pressable").props.onPressIn());
     return root;
   };
-  const ground = (root: ReactTestInstance, type = "Pressable") =>
-    styleOf(all(root, type)[0] as ReactTestInstance).backgroundColor;
+  const ground = (root: ReactTestInstance) =>
+    styleOf(only(root, "Pressable")).backgroundColor;
   const row = pressed("Row", { title: "Milk" });
   assert.equal(ground(row), c.press);
   act(() => only(row, "Pressable").props.onPressOut());
   assert.equal(ground(row), undefined);
-  assert.equal(
-    ground(pressed("Tile", { label: "Milk", width: 80 }), "View"),
-    c.press,
-  );
   assert.equal(
     ground(pressed("Chip", { label: "Milk", chosen: false })),
     c.press,
@@ -498,7 +468,6 @@ test("a press shrinks a filled button, dims a bare one and only changes a row's 
   for (const [name, props] of [
     ["Row", { title: "Milk" }],
     ["Chip", { label: "Milk", chosen: false }],
-    ["Tile", { label: "Milk", width: 80 }],
   ] as const)
     assert.deepEqual(press(name, props).down, [undefined, undefined], name);
 });
@@ -534,6 +503,57 @@ test("a sheet stands on the page's own ground, comes up from below, and only fad
   const still = sheet(true).root;
   assert.equal(timings.length, 0);
   assert.equal(only(still, "Modal").props.animationType, "fade");
+});
+
+test("a sheet rises from below the screen, and the phone's own fade never shows the page through it", (t) => {
+  held = true;
+  t.after(() => {
+    held = false;
+  });
+  const stands = (root: ReactTestInstance) => {
+    const sheet = root.find(({ props }) => props.accessibilityViewIsModal);
+    const { transform } = styleOf(sheet) as {
+      transform?: { translateY: ReturnType<Value["interpolate"]> }[];
+    };
+    return [
+      transform?.[0]?.translateY.at(),
+      only(root, "Modal").props.animationType,
+    ];
+  };
+  for (const [os, first] of [
+    ["ios", "none"],
+    ["android", "fade"],
+  ] as const) {
+    timings.length = 0;
+    const root = show(
+      "Sheet",
+      { title: "Brand", closeLabel: "Close", close: nothing, reduced: false },
+      { os },
+    );
+    assert.deepEqual(stands(root), [844, first], os);
+    act(() => timings[0]?.finish());
+    // From here on it can fade out.
+    assert.deepEqual(stands(root), [0, "fade"], os);
+  }
+});
+
+test("the back key and a touch above a sheet close it", () => {
+  let closed = 0;
+  const root = show("Sheet", {
+    title: "Brand",
+    closeLabel: "Close",
+    close: () => closed++,
+  });
+  act(() => only(root, "Modal").props.onRequestClose());
+  assert.equal(closed, 1);
+  const above = root.find(
+    ({ type, props }) =>
+      String(type) === "Pressable" && props.accessible === false,
+  );
+  act(() => above.props.onPress());
+  assert.equal(closed, 2);
+  // The room above the sheet lets the touch through.
+  assert.equal(only(root, "SafeArea").props.pointerEvents, "box-none");
 });
 
 test("a sheet's end clears the home bar, also in a tab whose page ends above the tab bar", () => {
