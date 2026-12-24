@@ -1644,9 +1644,9 @@ test("Done on a store's page during the setup keeps the search on the screen", a
   await ui.press("Done with Zepto");
   await answerSync(ui, () => pageOf(ui, "zepto"), "synced");
   await ui.capture("zepto", [milk("zepto", 0, 27)]);
-  // The search runs once more, now with Zepto, and the setup waits for it.
+  // Only Zepto is searched once more, and the setup waits for it.
   assert.deepEqual(syncing(ui), []);
-  await ui.capture("blinkit", [milk("blinkit", 0, 29)]);
+  assert.ok(!pageOf(ui, "blinkit"));
   await ui.capture("zepto", [milk("zepto", 0, 27)]);
   assert.match(ui.text(), /₹27/);
   assert.match(ui.text(), /Lowest of 2/);
@@ -2159,10 +2159,10 @@ for (const store of PROVIDERS) {
     });
   test(`${store}: new prices after a visit to its own page replace the old ones`, async (t) => {
     const { ui, host, name, other } = await atOwnPage(t, store);
+    // The set-up's own check, then the search on the screen, for this store alone.
     await ui.capture(host, [sampleMilk(store, "27")]);
-    for (const next of PROVIDERS.filter((p) => p === store || p === other))
-      if (next === store) await ui.capture(host, [sampleMilk(store, "27")]);
-      else await ui.capture(other, [milk(other, 0, 30)]);
+    await ui.capture(host, [sampleMilk(store, "27")]);
+    assert.ok(!pageOf(ui, other));
     if (has(ui, "Close store list")) await ui.press("Close store list");
     ui.label(new RegExp(`^${name}: 1 found`));
     await ui.press("Add Amul Toned Milk, 500 ml");
@@ -2170,6 +2170,108 @@ for (const store of PROVIDERS) {
     assert.doesNotMatch(ui.text(), /₹29/);
   });
 }
+/** Blinkit, Zepto and BigBasket answered a search, but for the stores in `open`. */
+async function searchedThree(t, open = []) {
+  const stores = ["blinkit", "zepto", "bigbasket"];
+  const ui = await launch(t, false, stores);
+  await ui.search();
+  for (const [store, price] of [
+    ["blinkit", "29"],
+    ["zepto", "30"],
+    ["bigbasket", "35"],
+  ])
+    if (!open.includes(store))
+      await ui.capture(store, [sampleMilk(store, price)]);
+  return ui;
+}
+/** The store's own page, its Done, and the price check of that set-up. */
+async function setAgain(ui, store) {
+  await openStores(ui);
+  await ui.press(new RegExp(`^${STORES[store].name}, Connected`));
+  await ui.tick(0);
+  await answerSync(ui, () => pageOf(ui, store), "synced");
+  await ui.capture(store, [sampleMilk(store, "27")]);
+  if (has(ui, "Close store list")) await ui.press("Close store list");
+}
+/** The loads of each of the three stores since `before`. */
+const since = (ui, before) => {
+  const now = loadsByStore(ui);
+  return ["blinkit", "zepto", "bigbasket"].map((p) => now[p] - before[p]);
+};
+test("Done at one store searches that store alone, however often, and the others' prices stay", async (t) => {
+  const ui = await searchedThree(t);
+  for (let times = 1; times < 4; times++) {
+    const before = loadsByStore(ui);
+    await setAgain(ui, "zepto");
+    ui.label("Blinkit: 1 found");
+    ui.label("BigBasket: 1 found");
+    ui.label("Zepto: Searching…");
+    assert.ok(ui.hasPriceTile());
+    await ui.capture("zepto", [sampleMilk("zepto", `2${times}`)]);
+    await ui.tick(600_000);
+    // Its own page, the check for prices there, and the search on the screen.
+    assert.deepEqual(since(ui, before), [0, 3, 0]);
+    ui.label("Zepto: 1 found");
+    assert.match(ui.text(), new RegExp(`₹2${times}`));
+  }
+});
+test("a store that is still loading goes on while the user sets the place of another", async (t) => {
+  const ui = await searchedThree(t, ["bigbasket"]);
+  const before = loadsByStore(ui);
+  assert.equal(before.bigbasket, 1);
+  await setAgain(ui, "zepto");
+  ui.label("BigBasket: Searching…");
+  await ui.capture("bigbasket", [sampleMilk("bigbasket", "20")]);
+  await ui.capture("zepto", [sampleMilk("zepto", "27")]);
+  await ui.tick(600_000);
+  assert.deepEqual(since(ui, before), [0, 3, 0]);
+  ui.label(/₹20, lowest of the 3 stores checked on BigBasket/);
+  for (const name of ["Blinkit", "Zepto", "BigBasket"])
+    ui.label(`${name}: 1 found`);
+});
+test("Done at a second store while the first one's search goes on costs neither a load more", async (t) => {
+  const ui = await searchedThree(t);
+  const before = loadsByStore(ui);
+  await setAgain(ui, "zepto");
+  await setAgain(ui, "blinkit");
+  ui.label("Zepto: Searching…");
+  ui.label("Blinkit: Searching…");
+  await ui.capture("zepto", [sampleMilk("zepto", "27")]);
+  await ui.tick(0);
+  await ui.capture("blinkit", [sampleMilk("blinkit", "26")]);
+  await ui.tick(600_000);
+  assert.deepEqual(since(ui, before), [3, 3, 0]);
+  for (const name of ["Blinkit", "Zepto", "BigBasket"])
+    ui.label(`${name}: 1 found`);
+});
+test("a yes to one store loads no other, and prices from before another header don't come back", async (t) => {
+  const ui = await unsureZepto(t);
+  const before = loadsByStore(ui);
+  await sayYes(ui);
+  await ui.press("Close store list");
+  ui.label("Blinkit: 3 found");
+  assert.match(ui.text(), /₹29/);
+  assert.doesNotMatch(ui.text(), /₹30/);
+  await zeptoAgain(ui);
+  await ui.tick(600_000);
+  assert.deepEqual(since(ui, before), [0, 1, 0]);
+});
+test("a yes while its search is still going on lets that answer count, with no second load", async (t) => {
+  const ui = await launch(t);
+  await visitZepto(ui);
+  await shows(ui, "zepto", zeptoPlace);
+  await ui.press("Close store list");
+  await ui.search();
+  await ui.capture("blinkit", [milk("blinkit", 0, 29)]);
+  const before = loadsByStore(ui);
+  await openStores(ui);
+  await sayYes(ui);
+  await ui.press("Close store list");
+  await zeptoAgain(ui);
+  ui.label(zeptoLowest);
+  await ui.tick(600_000);
+  assert.deepEqual(since(ui, before), [0, 0, 0]);
+});
 test("a store that asks for its place in the price check loses the prices from before", async (t) => {
   const { ui, host } = await atOwnPage(t, "blinkit");
   await ui.capture(host, [], "location");
@@ -2695,6 +2797,11 @@ async function sayYes(ui, store = "zepto") {
   await ui.tick(0);
 }
 const byYou = /^Zepto, Connected.*You confirmed this area$/;
+/** After its place was set or confirmed only that store is searched again: the others' answers stay. */
+const zeptoAgain = async (ui) => {
+  assert.deepEqual(uris(ui), ["https://www.zepto.com/search?query=milk"]);
+  await ui.capture("zepto", [milk("zepto", 0, 20)]);
+};
 const cheapZepto = async (ui) => {
   await ui.capture("blinkit", [milk("blinkit", 0, 29)]);
   await ui.capture("zepto", [milk("zepto", 0, 20)]);
@@ -2742,8 +2849,8 @@ test("a user's yes to the shown place lets the store count, and says whose word 
     /Location synced on 1 of 2 stores\. Not synced: Zepto/,
   );
   await ui.press("Close store list");
-  assert.equal(searching(ui), 2);
-  await cheapZepto(ui);
+  assert.equal(searching(ui), 1);
+  await zeptoAgain(ui);
   ui.label(zeptoLowest);
   assert.ok(ui.text().includes(lowestOf2));
   // The place itself is only on the screen.
@@ -2791,9 +2898,9 @@ test("a store that calls the user's place by another name is confirmed from the 
   await ui.tick(0);
   ui.label(byYou);
   await ui.press("Close store list");
-  // What was read before the yes doesn't count.
-  assert.ok(!ui.labels().some((label) => /₹20/.test(label)));
-  await cheapZepto(ui);
+  // Searched after exactly this header was read, so its prices count at once.
+  assert.deepEqual(uris(ui), []);
+  assert.equal(ui.loads.length, loads);
   ui.label(zeptoLowest);
   // The next time the list is the plain one.
   await openStores(ui);
@@ -2938,7 +3045,7 @@ for (const [name, parts, state, now] of [
     const ui = await unsureZepto(t);
     await sayYes(ui);
     await ui.press("Close store list");
-    await cheapZepto(ui);
+    await zeptoAgain(ui);
     await visitZepto(ui);
     await shows(ui, "zepto", parts, state);
     await ui.tick(0);
@@ -2962,7 +3069,7 @@ test("a yes stands after a visit when only the delivery time changed", async (t)
   await ui.press(yes);
   await ui.tick(0);
   await ui.press("Close store list");
-  await cheapZepto(ui);
+  await zeptoAgain(ui);
   await visitZepto(ui);
   ui.label(/^Zepto, Check your area.*Location not confirmed$/);
   await shows(ui, "zepto", ["25 mins", ...zeptoPlace.slice(1)]);
@@ -3316,7 +3423,7 @@ test("Not my area takes a yes back at once", async (t) => {
   const ui = await unsureZepto(t);
   await sayYes(ui);
   await ui.press("Close store list");
-  await cheapZepto(ui);
+  await zeptoAgain(ui);
   await openStores(ui);
   await ui.press("Not my area, take back for Zepto");
   ui.label("Check Zepto’s place");
@@ -3358,7 +3465,6 @@ test("a yes waits, and counts for nothing, when the store asks for a sign-in", a
   const ui = await unsureZepto(t);
   await sayYes(ui);
   await ui.press("Close store list");
-  await ui.capture("blinkit", [milk("blinkit", 0, 29)]);
   await ui.capture("zepto", [], "login");
   await openStores(ui);
   // A sign-in names no other place. Only the same header, read again, makes it count.
@@ -3417,7 +3523,6 @@ for (const [reason, says] of [
     const ui = await unsureZepto(t);
     await sayYes(ui);
     await ui.press("Close store list");
-    await ui.capture("blinkit", [milk("blinkit", 0, 29)]);
     await ui.capture("zepto", [], reason);
     await openStores(ui);
     ui.label(new RegExp(`^Zepto, ${says}`));
@@ -6233,7 +6338,6 @@ test("a price read while the store was elsewhere is in no comparison after the y
   await ui.press("Close store list");
   assert.doesNotMatch(ui.text(), /₹10/);
   await ui.capture("blinkit", [milk("blinkit", 0, 20)]);
-  await ui.capture("zepto", [milk("zepto", 0, 30)]);
   assert.doesNotMatch(ui.text(), /₹10/);
   ui.label(/^Amul Toned Milk, 500 ml, ₹20, lowest of .* on Blinkit/);
   await ui.tick(600_000);

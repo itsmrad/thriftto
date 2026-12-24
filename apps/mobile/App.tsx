@@ -1049,9 +1049,16 @@ function Compare({
   function visitStore(provider: Provider) {
     if (placing.includes(provider)) cutOff(provider);
     delete resting.current[provider];
-    cancelSearch();
+    // The other stores' answers stay, and those still loading go on.
+    endSearch(provider);
+    if (storeResults[provider] === "loading")
+      setStoreResults(({ [provider]: _, ...rest }) => rest);
     setRetried((stores) => stores.filter((store) => store !== provider));
     setQueue((stores) => stores.filter((store) => store !== provider));
+  }
+  function endSearch(provider: Provider) {
+    run.current?.end(provider);
+    extraRun.current?.end(provider);
   }
   function cancelSearch() {
     request.current?.abort();
@@ -1179,10 +1186,25 @@ function Compare({
       provider,
     ]);
   }
+  /** The header each store showed last when the search on screen asked it. */
+  const searchedUnder = useRef<{ [P in Provider]?: Header | null | undefined }>(
+    {},
+  );
   async function confirmArea(provider: Provider) {
     const header = latestPlaces.current[provider];
     const still = () => latestPlaces.current[provider] === header;
     if (!header || !(await sayYes(provider, header, still))) return;
+    // Searched since exactly this header was read, and it didn't change: those prices count from the yes on.
+    const answer = storeResults[provider];
+    if (
+      searchedUnder.current[provider] === header &&
+      !elsewhere.includes(provider) &&
+      (answer === "loading" || (answer && answer.status === "found"))
+    ) {
+      readInDoubt.current.delete(provider);
+      unconfirmLines(provider);
+      return dropOffers(provider);
+    }
     // Read before the yes, so maybe at another place.
     dropPrices(provider);
     compareAgain(provider);
@@ -1255,6 +1277,8 @@ function Compare({
     // for a sign-in. The user's own search asks it, and so does their Done on that store's page.
     const before = (provider: Provider) =>
       asked || report || provider === forStore ? undefined : stops[provider];
+    for (const provider of providers)
+      searchedUnder.current[provider] = latestPlaces.current[provider];
     const score = relevance(next);
     if (providers.includes("instamart") && !before("instamart"))
       setRefusal(undefined);
@@ -1950,14 +1974,17 @@ function Compare({
     };
   }, [ready]);
 
-  function dropPrices(provider: Provider) {
-    readInDoubt.current.delete(provider);
+  function unconfirmLines(provider: Provider) {
     // The latest cart: a line may have been added while the store was being checked.
     void updateCart((current) =>
       current.some((item) => item.provider === provider && item.observedAt)
         ? unconfirmPrices(current, { provider })
         : current,
     );
+  }
+  function dropPrices(provider: Provider) {
+    readInDoubt.current.delete(provider);
+    unconfirmLines(provider);
     dropFound(provider);
     dropResult(provider);
   }
@@ -2076,24 +2103,47 @@ function Compare({
     }
     setPage(undefined);
   }
-  /** The store counts again, so the search on screen runs once more with it. */
+  /** The store counts again, so the search on screen asks it once more. What the others answered stays. */
   function compareAgain(store: Provider) {
     if (!showing) {
       // No search now, so old results without this store must not come back.
       setStoreResults({});
       setFound([]);
-    } else if (query.trim() && (unshown.includes(store) || storeResults[store]))
+    } else if (
+      query.trim() &&
+      (unshown.includes(store) || storeResults[store])
+    ) {
       // A failed check may have disconnected it, and this render doesn't know it is back.
-      submit(
-        query,
-        area,
-        PROVIDERS.filter(
-          (provider) => provider === store || connected.includes(provider),
-        ),
-        // The app repeats it by itself, so it clears no refusal.
-        false,
-        store,
-      );
+      const others = connected.filter((provider) => provider !== store);
+      // The app repeats it by itself, so it clears no refusal.
+      if (!others.some((provider) => storeResults[provider]))
+        return submit(query, area, [...others, store], false, store);
+      endSearch(store);
+      setFound((items) => items.filter((item) => item.provider !== store));
+      const waits = !!extraRun.current;
+      setUnanswered((now) => {
+        const stores = (now?.stores ?? []).filter((other) => other !== store);
+        if (waits) stores.push(store);
+        return stores.length
+          ? { text: query, asked: false, stores }
+          : undefined;
+      });
+      // One such search at a time: the next begins when it ends.
+      if (waits) {
+        clearStops([store]);
+        setStoreResults((all) => ({ ...all, [store]: "loading" }));
+      } else
+        searchStores(
+          query,
+          area?.pin,
+          [store],
+          undefined,
+          false,
+          false,
+          store,
+          true,
+        );
+    }
   }
 
   return (
