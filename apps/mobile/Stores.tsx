@@ -268,9 +268,8 @@ const noPage = (url: string) =>
   !/^(?:https?|about):/i.test(url);
 /**
  * Android ends a load only once every picture and frame is there, and its web view tells nothing before that. So the
- * page is asked, after each "load started", to say when it is drawn: the moment an iPhone puts our script in. Who
- * answers is known by a one-time code and by the page's own mark from `pageDocument`, and what follows goes into that
- * one document only. Without an answer all waits for the end of the load.
+ * page is asked, after each "load started", to say when it is drawn. Who answers is known by a one-time code and by
+ * the page's own mark from `pageDocument`. Without an answer all waits for the end of the load.
  */
 function drawnPage() {
   let code = "";
@@ -295,9 +294,6 @@ function drawnPage() {
     },
   };
 }
-/** Nothing of ours runs in the page that came after the one that was drawn. */
-const onlyIn = (page: string) =>
-  `String(window.__thrifttoDocument)===${JSON.stringify(page)}`;
 /** What a page's HTTP status alone says: a refusal, or a check, which Instamart shows with a 405. */
 function stopStatus(status: number): "blocked" | "captcha" | undefined {
   if (status === 405) return "captcha";
@@ -1067,14 +1063,6 @@ export function StorePage({
   const watching = useRef("");
   const restarted = useRef(false);
   const [identity] = useState(() => pageDocument(randomUUID));
-  const [drawn] = useState(drawnPage);
-  /**
-   * Android: the document whose place step began when it was drawn. There is no second step in it, only a look.
-   * `held`: a new start would have allowed one, and it isn't known yet whether that was a new document.
-   */
-  const drawnIn = useRef<{ page: string; held?: true }>(undefined);
-  /** The address it stood under then. */
-  const drawnAt = useRef<string>(undefined);
   /** The place step has begun to set a place on this page. */
   const chose = useRef(false);
   const activeUrl = useRef(page.uri);
@@ -1310,7 +1298,6 @@ export function StorePage({
     begun.current = {};
     settled.current = false;
     opened.current = false;
-    drawnIn.current = undefined;
     restarted.current = false;
     // After "Confirm" the guard in `fallback` against a second round of presses stays.
     leg.current = confirmed.current ? "map" : "start";
@@ -1403,12 +1390,7 @@ export function StorePage({
     syncLocation(true);
   }
   /** `moved`: the store is on its way to this page by itself, and it may not be there yet. */
-  function syncLocation(
-    check: boolean,
-    done = false,
-    moved = false,
-    only?: string,
-  ) {
+  function syncLocation(check: boolean, done = false, moved = false) {
     if ((!sync && !accountOnly) || !storefront.current) return;
     header.current = null;
     guestHeader.current = guestSaid.current = false;
@@ -1479,7 +1461,7 @@ export function StorePage({
       // Android gives a page a new code when it reports its start once more.
       target.token = channel.current;
       storefront.current?.injectJavaScript(
-        `(()=>{if(window!==top||${done && asks && page.provider !== "amazon-now" ? `location.origin!==${JSON.stringify(URL.parse(target.url)?.origin)}` : amazonPlacePage(target.url) ? `location.href.split(/[?#]/)[0]!==${JSON.stringify(target.url.split(/[?#]/)[0])}` : `location.href!==${JSON.stringify(target.url)}`})return;${only ? `if(!(${onlyIn(only)}))return;` : ""}${once}const target=${JSON.stringify(target)};${done && asks && page.provider !== "amazon-now" ? "target.url=location.href;" : ""}${design.ios ? "" : `${renewable}target.say=renewable(target.token,(token,state)=>window.ReactNativeWebView.postMessage("thriftto-location:"+token+":"+state));`}${typeof __DEV__ !== "undefined" && __DEV__ && isLocationPage(target.url) ? locationDebugScript : locationScript}\n})();true;`,
+        `(()=>{if(window!==top||${done && asks && page.provider !== "amazon-now" ? `location.origin!==${JSON.stringify(URL.parse(target.url)?.origin)}` : amazonPlacePage(target.url) ? `location.href.split(/[?#]/)[0]!==${JSON.stringify(target.url.split(/[?#]/)[0])}` : `location.href!==${JSON.stringify(target.url)}`})return;${once}const target=${JSON.stringify(target)};${done && asks && page.provider !== "amazon-now" ? "target.url=location.href;" : ""}${design.ios ? "" : `${renewable}target.say=renewable(target.token,(token,state)=>window.ReactNativeWebView.postMessage("thriftto-location:"+token+":"+state));`}${typeof __DEV__ !== "undefined" && __DEV__ && isLocationPage(target.url) ? locationDebugScript : locationScript}\n})();true;`,
       );
     };
     early.current = moved ? inject : undefined;
@@ -1855,7 +1837,7 @@ export function StorePage({
     const last = begun.current[`start ${url.split(/[?#]/)[0]}`];
     if (last) last.count--;
   }
-  function beginLocation(url: string, moved = false, only?: string) {
+  function beginLocation(url: string, moved = false) {
     clearTimeout(silence.current);
     // After a check, a refusal or a 503 nothing is read or pressed.
     if (halted.current) return;
@@ -1883,7 +1865,6 @@ export function StorePage({
       opened.current && samePlacePage(url, addressUrl),
       doneThere.current,
       moved,
-      only,
     );
     opened.current = true;
   }
@@ -1992,19 +1973,13 @@ export function StorePage({
                 code,
                 code && decided,
                 (is) => {
-                  if (!is) {
-                    loadEnded.current.page = loadEnded.current.start;
-                    if (drawnIn.current?.held) opened.current = false;
-                    drawnIn.current = undefined;
-                  } else if (drawnIn.current) delete drawnIn.current.held;
+                  if (!is) loadEnded.current.page = loadEnded.current.start;
                   if (code || !is) return;
                   sameStart(nativeEvent.url);
                   // A mere change of address ends no load, so Done would stay off. A page still on its first load waits.
                   if (loadEnded.current.page) setLoaded(true);
                 },
               );
-              if (background && !over && addressUrl === page.uri)
-                drawn.ask(storefront.current);
               if (code) return;
             } else setLoaded(false);
             dropSignIn();
@@ -2013,8 +1988,7 @@ export function StorePage({
               !restarted.current &&
               (page.provider === "zepto" || (background && !chose.current));
             if ((page.provider === "instamart" || again) && channel.current) {
-              if (drawnIn.current) drawnIn.current.held = true;
-              else opened.current = false;
+              opened.current = false;
               restarted.current = true;
             }
             channel.current = "";
@@ -2058,20 +2032,6 @@ export function StorePage({
               nativeEvent,
             }: NativeEvent<{ data: string; url: string }>) => {
               if (identity.heard(nativeEvent.url, nativeEvent.data)) return;
-              const ready = drawn.heard(nativeEvent.data);
-              if (ready) {
-                if (
-                  background &&
-                  addressUrl === page.uri &&
-                  ready.url === shown.current &&
-                  ready.page !== drawnIn.current?.page
-                ) {
-                  drawnIn.current = { page: ready.page };
-                  drawnAt.current = ready.url;
-                  beginLocation(ready.url, false, ready.page);
-                }
-                return;
-              }
               if (
                 background &&
                 nativeEvent.data === "thriftto-location-ready"
@@ -2407,13 +2367,6 @@ export function StorePage({
               notLoaded.current = undefined;
               return;
             }
-            // Android: that page was left for the next one before its load had ended.
-            if (
-              event.nativeEvent.url === drawnAt.current &&
-              (drawnAt.current !== shown.current ||
-                !isLocationPage(drawnAt.current))
-            )
-              return;
             if (paying) {
               // Android ends a load that was refused too, under the address that never opened.
               if (!/^(?:https?|about):/i.test(event.nativeEvent.url)) return;
@@ -3148,8 +3101,8 @@ function JobPage({
   const injectedCart = useRef(false);
   const [identity] = useState(() => pageDocument(randomUUID));
   const [drawn] = useState(drawnPage);
-  /** Android: the address of the page that got its script when it was drawn. */
-  const drawnAt = useRef<string>(undefined);
+  /** Android: the page that got the early reader when it was drawn. */
+  const early = useRef<{ page: string; url: string }>(undefined);
   const injected = useRef<typeof channel>(undefined);
   const reloaded = useRef(false);
   const canReload = (url: string) =>
@@ -3206,8 +3159,11 @@ function JobPage({
     // Android: this document already has the script.
     if (!design.ios && injected.current === channel) return;
     // Android: that page was left for the next one before its load had ended.
-    if (drawnAt.current === url && started.current !== url) return;
-    if (!started.current || !channel.commit(url)) return reject(url);
+    if (early.current?.url === url && started.current !== url) return;
+    // The early reader's page is committed already. Closed: its prices were the answer.
+    if (early.current && started.current === url) {
+      if (!channel.script("")) return;
+    } else if (!started.current || !channel.commit(url)) return reject(url);
     const code =
       job.kind === "cart"
         ? `window.__thrifttoCart=${JSON.stringify(job)};window.__thrifttoConfirmed=()=>window.ReactNativeWebView.postMessage(${JSON.stringify(receipt)});window.__thrifttoUntapped=${JSON.stringify(beforeTap)};${diagnostic && cartDebugScript ? cartDebugScript : cartScript}`
@@ -3223,22 +3179,31 @@ function JobPage({
         alive: true,
       });
     web.current?.injectJavaScript(
-      channel.script(placed(job.provider, area, code, yes)),
+      // The early reader stops for the usual one.
+      (early.current ? "window.__thrifttoLoaded=true;" : "") +
+        channel.script(placed(job.provider, area, code, yes)),
     );
   }
-  /** Android: as on an iPhone, the script goes in once for every address of this search. */
-  function injectDrawn({ page, url }: { page: string; url: string }) {
+  /**
+   * Android: a reader that only looks, and answers with prices or not at all. It has no time limit and presses
+   * nothing. At the end of the load the usual script takes its place, with its whole time, as if this one never was.
+   */
+  function readEarly(ready: { page: string; url: string }) {
     if (
       job.kind !== "search" ||
       injected.current === channel ||
-      started.current !== url ||
+      early.current?.page === ready.page ||
+      started.current !== ready.url ||
+      // Amazon's home shows no prices: there the search is typed, and only into a page that has loaded.
+      (job.provider === "amazon-now" &&
+        !URL.parse(ready.url)?.searchParams.has("searchKeyword")) ||
+      // As on an iPhone, for every address of this search.
       (!channel.script("") && !channel.commit(job.url))
     )
       return;
-    injected.current = channel;
-    drawnAt.current = url;
+    early.current = ready;
     web.current?.injectJavaScript(
-      `if(${onlyIn(page)})${channel.script(placed(job.provider, area, searchScript(job), yes))}`,
+      `if(String(window.__thrifttoDocument)===${JSON.stringify(ready.page)})${channel.script(placed(job.provider, area, `window.__thrifttoEarly=true;${searchScript(job)}`, yes))}`,
     );
   }
   const injectListing = useEffectEvent(() => inject(job.url));
@@ -3355,7 +3320,7 @@ function JobPage({
     onMessage: ({ nativeEvent }) => {
       if (identity.heard(nativeEvent.url, nativeEvent.data)) return;
       const ready = drawn.heard(nativeEvent.data);
-      if (ready) return injectDrawn(ready);
+      if (ready) return readEarly(ready);
       if (!started.current) return;
       if (nativeEvent.data === ALIVE) {
         const origin = URL.parse(job.url)?.origin;

@@ -75,6 +75,8 @@ type Play = {
   debug?: () => void;
   /** A slow phone: every timer of a second or more comes this much later. */
   slow?: number;
+  /** Android: when the page is drawn, before its only load ends. The early reader starts then. */
+  drawn?: number;
 };
 
 /** One search on a fake clock: the app's own job limit, and the reader inside each load of the page. */
@@ -106,9 +108,12 @@ function play(t: TestContext, options: Play) {
   const typed = "storefrontQuery" in job ? job.storefrontQuery : undefined;
   const channel = bridge("job", url, undefined, typed);
   assert.ok(channel.commit(at));
-  const script = channel.script(
-    `${typed ? `window.__thrifttoQuery=${JSON.stringify(typed)};` : ""}window.__thrifttoSettle=${settleMs(provider)};${options.blind ? "" : `window.__thrifttoEnds=${jobEnds(job)};`}${options.debug ? captureDebugScript : captureScript}`,
-  );
+  const ends = jobEnds(job);
+  const reader = (more = "") =>
+    channel.script(
+      `${more}${typed ? `window.__thrifttoQuery=${JSON.stringify(typed)};` : ""}window.__thrifttoSettle=${settleMs(provider)};${options.blind ? "" : `window.__thrifttoEnds=${ends};`}${options.debug ? captureDebugScript : captureScript}`,
+    );
+  let context: Record<string, unknown> | undefined;
   const loads = [...options.ends];
   const limit = options.late
     ? LATE_PAGE_MS
@@ -128,8 +133,12 @@ function play(t: TestContext, options: Play) {
         String(options.marked(ms)),
       );
     // The app closes the page of a job that has its answer.
-    if (loads[0] === ms && !updates.length) {
+    if (context && loads[0] === ms && !updates.length) {
       loads.shift();
+      context.__thrifttoLoaded = true;
+      runInNewContext(reader(), context);
+    } else if ((loads[0] === ms || options.drawn === ms) && !updates.length) {
+      if (options.drawn === undefined) loads.shift();
       run.event(id, { type: "loading", url: at });
       const { document, DOMParser } = parseHTML(
         `<html><body aria-hidden="${!!options.marked?.(ms)}">${html}</body></html>`,
@@ -206,7 +215,7 @@ function play(t: TestContext, options: Play) {
           },
         },
       };
-      runInNewContext(script, {
+      const shownPage = {
         document,
         location: new URL(at),
         window,
@@ -235,7 +244,12 @@ function play(t: TestContext, options: Play) {
             () => live === page && fn(),
             delay + (delay >= 1_000 ? (options.slow ?? 0) : 0),
           ),
-      });
+      };
+      if (options.drawn !== undefined) context = shownPage;
+      runInNewContext(
+        reader(context && "window.__thrifttoEarly=true;"),
+        shownPage,
+      );
     }
     t.mock.timers.tick(25);
   }
@@ -2085,4 +2099,80 @@ test("BigBasket's cards that are only for later give no price, early or late, an
     assert.ok(run.ms <= answered, `cards after ${cardsAt} ms: ${run.ms}`);
     t.diagnostic(`${cardsAt} -> ${run.ms}`);
   }
+});
+
+const unbadged = (html: string) => html.replaceAll("10 mins", "");
+test("Android: BigBasket's and Zepto's late products count as if the reader had only begun at the end of the load", (t) => {
+  for (const [provider, end, first] of [
+    ["bigbasket", 8_000, 25_000],
+    ["bigbasket", 10_000, 25_000],
+    ["zepto", 8_000, 17_000],
+  ] as const) {
+    const run = play(t, {
+      provider,
+      drawn: 1_000,
+      ends: [end],
+      page: (ms) => listing(provider, ms < first ? 0 : 2),
+    });
+    assert.equal(run.count, 2, `${provider}: ${run.outcome} at ${run.ms}`);
+  }
+  // The minutes come late, too.
+  const badge = play(t, {
+    provider: "bigbasket",
+    drawn: 1_000,
+    ends: [15_000],
+    page: (ms) =>
+      ms < 20_000 ? unbadged(listing("bigbasket", 2)) : listing("bigbasket", 2),
+  });
+  assert.equal(badge.count, 2, `${badge.outcome} at ${badge.ms}`);
+});
+
+test("Android: a good page's prices come before its load ends, also if that never ends", (t) => {
+  for (const provider of Object.keys(cards) as Provider[])
+    for (const ends of [[15_000], []]) {
+      const run = play(t, {
+        provider,
+        drawn: 1_000,
+        ends,
+        page: (ms) => listing(provider, ms < 2_000 ? 0 : 2),
+      });
+      assert.equal(run.count, 2, `${provider}: ${run.outcome}`);
+      assert.ok(run.ms < 5_000, `${provider}: ${run.ms}`);
+    }
+});
+
+test("Android: reading from the drawn page on never gives up earlier, says less or ends later than from the load's end on", (t) => {
+  const words = (html: string) => (_: Provider) => html;
+  const pages: [string, (provider: Provider) => string][] = [
+    ["blank", words("")],
+    ["place prompt", words("<p>Select your delivery location</p>")],
+    ["sign-in", words("<p>Log in to continue</p>")],
+    ["sheet", words('<div role="dialog"><p>Welcome</p></div>')],
+    ["check", words("<p>Verify you are human</p>")],
+    ["no minutes", (provider) => unbadged(listing(provider, 2))],
+  ];
+  for (const provider of PROVIDERS)
+    for (const late of [false, true])
+      for (const end of [1_025, 8_000, 14_000])
+        for (const [name, before] of pages)
+          for (const first of [3_000, 12_000, 25_000, Infinity]) {
+            const options: Play = {
+              provider,
+              late,
+              begins: 500,
+              ends: [end],
+              ...(provider === "amazon-now" && { at: nowResults }),
+              page: (ms) =>
+                ms < first ? before(provider) : listing(provider, 2),
+            };
+            const main = play(t, options);
+            const run = play(t, { ...options, drawn: 1_000 });
+            const what = `${provider}, late ${late}, load ${end}, ${name} until ${first}: ${main.outcome} ${main.count} at ${main.ms}, now ${run.outcome} ${run.count} at ${run.ms}`;
+            assert.ok(run.ms <= main.ms, what);
+            assert.ok(run.count >= main.count, what);
+            if (!run.count) {
+              assert.equal(run.outcome, main.outcome, what);
+              assert.equal(run.ms, main.ms, what);
+            }
+          }
 });

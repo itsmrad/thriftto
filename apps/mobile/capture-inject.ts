@@ -16,7 +16,7 @@ import {
   searchDestinations,
   unpriced,
 } from "./bridge";
-import { type Provider, storeHost } from "./capture";
+import { type Provider, parseCandidate, storeHost } from "./capture";
 import { bodyMarked, lookPastBody, measurable } from "./cover";
 import { deliveryTrace } from "./delivery-trace";
 import { applyListing, type ListingMap, listingOnly } from "./listing";
@@ -41,6 +41,7 @@ type CaptureWindow = Window & {
   __thrifttoSettle?: unknown;
   __thrifttoEnds?: unknown;
   __thrifttoQuery?: unknown;
+  __thrifttoEarly?: unknown;
 };
 
 /**
@@ -56,7 +57,17 @@ const errorWords =
 const view = window as CaptureWindow;
 const settle = view.__thrifttoSettle;
 const full = typeof settle === "number" && settle > 0 ? settle : 0;
+/**
+ * Android, from the moment the page is drawn to the end of its load: this reader only looks. It says prices or nothing,
+ * presses nothing and knows no limit. All else is for the usual reader, which starts anew once the page has loaded.
+ */
+const early = view.__thrifttoEarly === true;
+const replaced = () =>
+  early && !!(globalThis as { __thrifttoLoaded?: boolean }).__thrifttoLoaded;
 const started = Date.now();
+/** The early reader's stands still before anything runs out. */
+const elapsedNow = () =>
+  early ? Math.min(Date.now() - started, 7_000) : Date.now() - started;
 const STABLE_MS = 1_200;
 /** A window over JioMart's results that speaks of a place may go by itself: it gets this long. */
 const WINDOW_MS = 5_000;
@@ -65,7 +76,7 @@ const left =
     ? view.__thrifttoEnds - started
     : Infinity;
 /** The whole wait would run past the app's limit. */
-const cut = full > left;
+const cut = !early && full > left;
 // Cards first seen later than this couldn't hold steady before the limit anyway.
 const wait = full && (cut ? Math.max(1, left - STABLE_MS) : full);
 const href = location.href;
@@ -110,10 +121,14 @@ const ready =
 /** The app knows that nothing came so far. It decides how long this page stays open. */
 let told = false;
 /** Cards that never hold steady are sent then. */
-let until = started + (left > 0 ? wait : full);
+let until = early ? Infinity : started + (left > 0 ? wait : full);
 
 function current() {
-  return destinations.includes(location.href) && document === initialDocument;
+  return (
+    destinations.includes(location.href) &&
+    document === initialDocument &&
+    !replaced()
+  );
 }
 
 /** Development only: ms from this script's start to BigBasket's first cards, and whether its cards were looked at. */
@@ -158,7 +173,24 @@ function trace(message: string) {
 }
 
 function post(message: string) {
-  if (__DEV__ && !traced && wait && location.hostname === "www.bigbasket.com")
+  if (early) {
+    if (!current()) return observer?.disconnect();
+    const provider = blinkit ? "blinkit" : storeHost(new URL(href).hostname);
+    const { candidates = [] } = JSON.parse(message);
+    // The app's own rule for a price that it shows.
+    const prices = candidates.some((row: unknown) => {
+      const parsed = provider && parseCandidate(row, provider);
+      return parsed && "item" in parsed && parsed.item.available;
+    });
+    if (lookAway() !== undefined || !prices) return later(500);
+  }
+  if (
+    __DEV__ &&
+    !early &&
+    !traced &&
+    wait &&
+    location.hostname === "www.bigbasket.com"
+  )
     try {
       return trace(message);
     } catch {
@@ -187,7 +219,7 @@ function sheet(page: string) {
 }
 
 function tell(message: string) {
-  if (told) return;
+  if (told || early) return;
   told = true;
   view.ReactNativeWebView?.postMessage(STILL_LOADING + message);
 }
@@ -308,7 +340,7 @@ function poll() {
       enteredSearch = true;
       submit = nowSearch(view.__thrifttoQuery);
     }
-    const elapsed = Date.now() - started;
+    const elapsed = elapsedNow();
     const results = url.searchParams.has("searchKeyword");
     // A check is read before anything is typed or pressed, on or beside a sheet, too.
     const gate =
@@ -353,11 +385,11 @@ function poll() {
   const read = readerFor(url);
   if (!read) return;
   let report: PageRead | undefined;
-  const elapsed = Date.now() - started;
+  const elapsed = elapsedNow();
   const gate =
     interruption(elapsed >= full) ?? (blinkit ? markedWindow() : undefined);
   // An advert that hides nothing stays, and a check is read before anything is pressed.
-  if (gate && gate !== "captcha" && gate !== "blocked") {
+  if (!early && gate && gate !== "captcha" && gate !== "blocked") {
     const { became, again } = closeAdvert(press);
     advert = became ?? advert;
     if (again) {
