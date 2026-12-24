@@ -91,8 +91,7 @@ export function Shopping({
   const looking = useRef<AbortController>(undefined);
   const now = useQuoteTime();
   const { width, fontScale } = useWindowDimensions();
-  const columns =
-    fontScale > 1.5 ? 1 : fontScale > 1.2 || width < 360 ? 2 : 3;
+  const columns = fontScale > 1.5 ? 1 : fontScale > 1.2 || width < 360 ? 2 : 3;
   const tile = `${100 / columns}%` as const;
   useEffect(
     () => () => {
