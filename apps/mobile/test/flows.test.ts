@@ -4474,6 +4474,46 @@ test("no question before leaving a page that didn't load, or the store's own aft
   }
 });
 
+test("on Android the late start of a page that didn't load brings no question back, and every real load does", () => {
+  const DEAD = "https://dead.example/pay";
+  for (const [then, next, asks] of [
+    ["the late start", ["start"], 0],
+    ["the same page tried once more", ["start", "start"], 1],
+    ["no late start, and the page loads", ["load"], 1],
+    ["another page", ["other"], 1],
+  ] as const) {
+    const ui = checkout(false);
+    ui.at(ui.uri);
+    ui.at(GATEWAY);
+    // As an Android phone tells it: end, error, and only then the start.
+    ui.loads(DEAD);
+    act(() => ui.web().onError({ nativeEvent: { url: DEAD } }));
+    for (const step of next) {
+      if (step === "load") ui.loads(DEAD);
+      else ui.starts(step === "other" ? BANK : DEAD);
+    }
+    if (!asks) assert.match(ui.text(), /This page didn’t load\./);
+    ui.back();
+    assert.equal(ui.asked.length, asks, then);
+    if (!asks) assert.match(ui.text(), DOUBT);
+    act(() => ui.renderer.unmount());
+  }
+});
+
+test("on Android the store's page is there once its load ends, whatever the progress says", () => {
+  const ui = checkout(false);
+  ui.at(ui.uri);
+  ui.at(GATEWAY);
+  ui.back();
+  ui.answers("Leave");
+  ui.starts(ui.uri);
+  ui.loads(ui.uri, true);
+  ui.touches();
+  ui.starts(`${ui.uri}pay`);
+  assert.doesNotMatch(ui.text(), DOUBT);
+  act(() => ui.renderer.unmount());
+});
+
 test("after leaving a payment the store's fresh page says to check first, until the user goes on there", () => {
   for (const ios of [true, false]) {
     const ui = checkout(ios, { props: { reconcile() {} } });

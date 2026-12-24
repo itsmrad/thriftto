@@ -1314,6 +1314,8 @@ export function StorePage({
   }
   /** At checkout: the page was ended or never loaded, so leaving it loses nothing. */
   const gone = useRef(false);
+  /** Android tells a page that didn't load as end, error, and then its start: that one start is no new load. */
+  const lateStart = useRef<string>(undefined);
   function ended() {
     gone.current = true;
     setLoaded(false);
@@ -1649,7 +1651,9 @@ export function StorePage({
             freshLoad.current = true;
             // Android says so once the page is there. iOS before anything loads, and never says that a page stopped it.
             if (paying) shows(nativeEvent.url, !design.ios);
-            gone.current = false;
+            if (!lateStart.current || lateStart.current !== nativeEvent.url)
+              gone.current = false;
+            lateStart.current = undefined;
             if (nativeEvent.url && !paysAt(nativeEvent.url)) {
               const { url } = nativeEvent;
               // Opened after all, by the user: its end counts.
@@ -1922,6 +1926,7 @@ export function StorePage({
             }
             if (page.mode === "checkout") {
               gone.current = true;
+              if (!design.ios) lateStart.current = event.nativeEvent.url;
               setLoaded(false);
               // iOS names the page before, which is the one still seen.
               shows(event.nativeEvent.url, true);
@@ -1964,6 +1969,7 @@ export function StorePage({
             if (paying) {
               // Android ends a load that was refused too, under the address that never opened.
               if (!/^(?:https?|about):/i.test(event.nativeEvent.url)) return;
+              if (!design.ios) gone.current = false;
               // iOS says so for a mere change of address too, without a start.
               if (itsOwnLoad.current) freshLoad.current = false;
               itsOwnLoad.current = false;
@@ -2085,7 +2091,8 @@ export function StorePage({
               else fallback(noteSignIn(request.url) ? "login" : "address");
               return false;
             }
-            // iOS asks before it sends a form once more, whether the user or the page goes back. Android never sends it.
+            // iOS asks before it sends a form once more, whether the user or the page goes back. Android never sends it
+            // on the way back, but does when a payment page loads itself again, and doesn't ask us.
             if (paying && request.navigationType === "formresubmit") {
               warn(
                 "Going back could send your payment again, so it was stopped.",
