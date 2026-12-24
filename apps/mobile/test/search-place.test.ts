@@ -195,25 +195,44 @@ for (const provider of PROVIDERS)
     );
   });
 
-test("a price that comes later is as gone as any other under another place", async (t) => {
-  const quick = { ...cards };
-  t.after(() => Object.assign(cards, quick));
-  cards.bigbasket = quick.bigbasket.replace("</a>", "</a><div>10 hrs</div>");
-  cards.jiomart = `<p>Delivery in 2 days or more</p>${quick.jiomart.replace(" quickDelivery", "")}`;
-  for (const [provider, later] of [
-    ["bigbasket", "in about 10 hours"],
-    ["jiomart", "in 2 days or more"],
-  ] as const) {
-    const right = await read(t, { provider, header: () => ours });
+/** The same card, brought later. */
+const laterCards = {
+  bigbasket: cards.bigbasket.replace("</a>", "</a><div>10 hrs</div>"),
+  jiomart: `<p>Delivery in 2 days or more</p>${cards.jiomart.replace(" quickDelivery", "")}`,
+};
+const readLater = async (
+  t: TestContext,
+  provider: keyof typeof laterCards,
+  header: string,
+) => {
+  const quick = cards[provider];
+  cards[provider] = laterCards[provider];
+  try {
+    return await read(t, { provider, header: () => header });
+  } finally {
+    cards[provider] = quick;
+  }
+};
+for (const [provider, later] of [
+  ["bigbasket", "in about 10 hours"],
+  ["jiomart", "in 2 days or more"],
+] as const) {
+  test(`a price that comes later is read at ${provider} for the user's own area`, async (t) => {
+    const { away, report } = await readLater(t, provider, ours);
+    assert.equal(away, false);
     assert.deepEqual(
-      right.report.candidates.map((row: { later?: string }) => row.later),
+      report.candidates.map((row: { later?: string }) => row.later),
       [later],
     );
-    const wrong = await read(t, { provider, header: () => other });
-    assert.equal(wrong.away, true);
-    assert.doesNotMatch(wrong.text, /27|later|hours|days/);
-  }
-});
+  });
+  test(`a price that comes later is as gone as any other under another place at ${provider}`, async (t) => {
+    const { away, report, text } = await readLater(t, provider, other);
+    assert.equal(away, true);
+    assert.deepEqual(report.candidates, []);
+    // Neither the price nor when it would come there.
+    assert.doesNotMatch(text, /27|later|hours|days/i);
+  });
+}
 
 test("a page whose header shows the other PIN the user said yes to gives its prices, and any third PIN raises the alarm", async (t) => {
   for (const provider of PROVIDERS) {
