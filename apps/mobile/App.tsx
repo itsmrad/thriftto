@@ -33,6 +33,7 @@ import { useBack } from "./back";
 import { CartSheet, checkoutPage, useCart } from "./Cart.tsx";
 import { PROVIDERS, type Provider, type ReviewItem, STORES } from "./capture";
 import {
+  type AddResult,
   type CartItem,
   type Drops,
   dropped,
@@ -552,6 +553,8 @@ function Compare({
   const [found, setFound] = useState<ReviewItem[]>([]);
   const [basketOffers, setBasketOffers] = useState<ReviewItem[]>([]);
   const [basketHeard, setBasketHeard] = useState<readonly string[]>([]);
+  // Here, because the cart closes when a store's page opens.
+  const [asks, setAsks] = useState<Record<string, AddResult>>({});
   const hear: Hear = (item, answered, asked = PROVIDERS) =>
     setBasketHeard((previous) => {
       const old = asked.map((provider) => heardKey(provider, item));
@@ -2531,6 +2534,12 @@ function Compare({
           offers={basketOffers}
           heard={basketHeard}
           hear={hear}
+          asks={asks}
+          setAsks={(key, result) =>
+            setAsks(({ [key]: _, ...rest }) =>
+              result ? { ...rest, [key]: result } : rest,
+            )
+          }
           orders={orders}
           setOrders={setOrders}
           cart={cart}

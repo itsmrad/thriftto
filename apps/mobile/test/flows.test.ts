@@ -10,6 +10,7 @@ import {
   createElement,
   type ReactNode,
   useEffect,
+  useState,
 } from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import * as basket from "../basket/index.ts";
@@ -8591,7 +8592,7 @@ test("a cart line stays free after a page too slow to tap, and locked when a tap
     [
       "pick_size",
       true,
-      "Not added: Blinkit asks you to choose the size. Add 500 ml on its page.",
+      "Not added by thriftto: Blinkit asks you to choose the size. Add 500 ml on its page.",
     ],
     ["timed_out", false, "Quantity not confirmed."],
     ["not_confirmed", false, "Quantity not confirmed."],
@@ -8599,7 +8600,6 @@ test("a cart line stays free after a page too slow to tap, and locked when a tap
     ["not_deliverable", false, "Blinkit: not deliverable to this location."],
   ] as const) {
     let current = lines;
-    const opened: object[] = [];
     let options!: Parameters<typeof cart.startCheckout>[0];
     const { renderer, find, press } = renderScreen(
       "Cart",
@@ -8607,7 +8607,6 @@ test("a cart line stays free after a page too slow to tap, and locked when a tap
         cart: current,
         connected: stores,
         offers: [],
-        open: (page: object) => opened.push(page),
         update: async (change: (previous: typeof lines) => typeof lines) => {
           current = change(current);
           return true;
@@ -8640,14 +8639,134 @@ test("a cart line stays free after a page too slow to tap, and locked when a tap
     assert.equal(current[0]?.uncertain, free ? undefined : true);
     assert.equal(current[0]?.added, 0);
     renderer.root.findByProps({ children: text });
-    if (reason === "pick_size") {
-      press(`Choose the size of ${item.label} on Blinkit`);
-      assert.deepEqual(
-        opened.map((page) => ({ ...page })),
-        [{ provider: "blinkit", uri: item.productUrl, mode: "buy" }],
-      );
-    }
     act(() => renderer.unmount());
+  }
+});
+
+test("a line that only the user can choose lets the next one go first, and can be marked as added by hand", async () => {
+  const [milk, bread] = lines;
+  assert.ok(milk && bread);
+  const savedArea = { pin: "110001", locality: "Sample Area" };
+  for (const reason of ["pick_size", "two_alike"] as const) {
+    let current: typeof lines = [];
+    const tried: string[] = [];
+    let options!: Parameters<typeof cart.startCheckout>[0];
+    const { CartSheet } = loadScreen("Cart", {
+      "./cart": {
+        ...cart,
+        startCheckout: (next: typeof options) => {
+          options = next;
+          const [item] = next.cart;
+          assert.ok(item);
+          tried.push(item.key);
+          next.mount([
+            { ...item, kind: "cart", id: item.key, url: item.productUrl },
+          ]);
+          return { cancel() {} };
+        },
+      },
+    }) as unknown as typeof import("../Cart.tsx");
+    // The whole app: the cart closes when a store's page opens, and what it learned must outlast that.
+    const app = renderScreen(
+      "App",
+      {},
+      {
+        "./Cart.tsx": {
+          useCart: () => {
+            const [state, setState] = useState(lines);
+            current = state;
+            return {
+              cart: state,
+              ready: true,
+              savedArea,
+              update: async (
+                change: (previous: typeof lines) => typeof lines,
+              ) => {
+                setState(change);
+                return true;
+              },
+            };
+          },
+          CartSheet,
+        },
+        "./Stores": {
+          useConnected: () => ({
+            connected: stores,
+            states: {},
+            record() {},
+            connect() {},
+          }),
+          HiddenPages: "jobs",
+          StorePage: "page",
+          Results: "results",
+        },
+      },
+    );
+    const openCart = () =>
+      act(() =>
+        app.renderer.root
+          .find(
+            (node) =>
+              String(node.type) === "button" &&
+              /^View cart/.test(node.props.accessibilityLabel ?? ""),
+          )
+          .props.onPress(),
+      );
+    const checkout = async (result: object) => {
+      app.press("Checkout on Blinkit");
+      await act(async () => app.find("approval").props.onConfirm());
+      const [item] = options.cart;
+      assert.ok(item);
+      await act(async () =>
+        options.done([{ item, result: result as cart.AddResult }]),
+      );
+    };
+    const marks = () =>
+      app.renderer.root.findAllByProps({
+        accessibilityLabel: "Mark Milk, 500 ml, as added on Blinkit",
+      }).length;
+    openCart();
+    assert.equal(marks(), 0);
+    await checkout({ status: "failed", added: 0, reason });
+    assert.equal(marks(), 1);
+    app.press("Add Milk on Blinkit");
+    const { provider, uri, mode } = app.find("page").props.page;
+    assert.deepEqual(
+      [provider, uri, mode],
+      ["blinkit", milk.productUrl, "buy"],
+    );
+    act(() => app.find("page").props.done());
+    openCart();
+    assert.equal(marks(), 1);
+    // The next checkout reaches the bread, and still says what the milk needs.
+    await checkout({ status: "added", added: 1, readback: true });
+    assert.deepEqual(tried, [milk.key, bread.key]);
+    app.renderer.root.find(
+      (node) =>
+        String(node.type) === "Text" &&
+        /choose the size|can’t tell them apart/.test(
+          String(node.props.children),
+        ),
+    );
+    assert.equal(current[1]?.added, 1);
+    // Alone, it is looked at again.
+    app.press("Edit cart");
+    await checkout({ status: "failed", added: 0, reason: "too_slow" });
+    assert.deepEqual(tried, [milk.key, bread.key, milk.key]);
+    app.press("Mark Milk, 500 ml, as added on Blinkit");
+    assert.deepEqual(
+      current.map(({ added, quantity, uncertain }) => [
+        added,
+        quantity,
+        uncertain,
+      ]),
+      [
+        [1, 1, undefined],
+        [1, 1, undefined],
+      ],
+    );
+    assert.equal(marks(), 0);
+    act(() => app.renderer.unmount());
   }
 });
 

@@ -582,7 +582,9 @@ function scopedListing(id: string, readback: boolean) {
   const adds = buttons.filter((el) =>
     provider === "amazon-now"
       ? nowAddLabel(label(el), title)
-      : ADD.test(label(el)),
+      : ADD.test(label(el)) ||
+        // Found, so that it can be told. It is never pressed.
+        (asksSize(el) && ADD.test(label(el).replace(OPTIONS, ""))),
   );
   const button = adds[0];
   if (!readback) {
@@ -1052,16 +1054,18 @@ const basketKnown = () =>
   );
 
 /** JioMart's "ADD / 2 options": it opens a window with the sizes and adds nothing by itself. */
+const OPTIONS = /\s*\d+\s*options?\b/i;
 const asksSize = (button: Element) =>
   hostProvider(url) === "jiomart" &&
   (button.matches('[class*="addButtonWithOptions"]') ||
-    /\d\s*options?\b/i.test(button.textContent ?? ""));
-/** That window. It says nowhere that it is a dialog. */
-const sizeWindow = () =>
-  hostProvider(url) === "jiomart" &&
-  [...document.querySelectorAll(".ProductOptionsDialog__visible")].some(
-    visible,
-  );
+    OPTIONS.test(`${label(button)} ${button.textContent}`));
+/** The parts of that window. It says nowhere that it is a dialog, and one may stand off screen all the time. */
+const sizeWindows = () =>
+  hostProvider(url) === "jiomart"
+    ? [...document.querySelectorAll(".ProductOptionsDialog__visible")].filter(
+        visible,
+      ).length
+    : 0;
 
 /**
  * Taps once and decides whether the store took it. Every confirmed quantity comes from here.
@@ -1089,6 +1093,7 @@ async function tap(
   const known = from > 0 || basketKnown();
   const old = new Map(notices(card).map((el) => [el, el.textContent]));
   const asking = askingSheets().length;
+  const windows = sizeWindows();
   control.click();
   const start = Date.now();
   if (__DEV__) {
@@ -1117,15 +1122,10 @@ async function tap(
       if (__DEV__ && away !== undefined) note("unread", "away");
       if (away !== undefined)
         return away >= SURE_MS ? { away: true as const } : undefined;
-      if (sizeWindow()) {
+      // Whether the press added something as well isn't known.
+      if (sizeWindows() > windows) {
         if (__DEV__) note("unread", "sheet");
-        // Nothing went in only if our card still offers its "Add".
-        return {
-          reason:
-            !drawn && target(id)?.count === 0
-              ? ("pick_size" as const)
-              : ("not_confirmed" as const),
-        };
+        return { reason: "not_confirmed" as const };
       }
       const lines = notices(card);
       const fresh = lines.filter((el) => old.get(el) !== el.textContent);
@@ -1352,7 +1352,9 @@ async function run(id: string, quantity: number, expected: string) {
     if (late && !added && unmarked)
       return post({ status: "failed", reason: "not_quick", added }, untapped);
     if (current && asksSize(current.button))
-      return post({ status: "failed", reason: "pick_size", added }, untapped);
+      return added
+        ? post({ status: "failed", reason: "not_confirmed", added })
+        : post({ status: "failed", reason: "pick_size", added }, untapped);
     if (late && !added && current && paise(current.priceInr) !== paise(seen))
       return post(
         { status: "price_changed", added, priceInr: current.priceInr },

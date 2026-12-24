@@ -812,6 +812,46 @@ function runCart(
 
 const target = { productId: pvid, pack: "500 ml", quantity: 1, priceInr: "27" };
 
+test("JioMart: a counter that asks for a size after the first piece is not pressed, and frees nothing", async () => {
+  const href =
+    "https://www.jiomart.com/product/sample-milk-500-ml-mffn0a-7000001";
+  const { document } = parseHTML(
+    `<html><head><link rel="canonical" href="${href}"></head><body><script type="application/ld+json">{"@type":"Product","name":"Sample Milk 500 ml","url":"${href}","offers":{"@type":"Offer","price":"27","priceCurrency":"INR","availability":"https://schema.org/InStock"}}</script><main data-product-id="7000001"><h1>Sample Milk</h1><div>500 ml</div><div>₹27</div><div id="slot"><button>Add</button></div></main></body></html>`,
+  );
+  for (const tag of ["div", "button", "span", "main", "h1"])
+    Object.getPrototypeOf(document.createElement(tag)).getBoundingClientRect =
+      () => ({ width: 40, height: 20 });
+  let presses = 0;
+  const slot = document.querySelector("#slot") as unknown as HTMLElement;
+  const add = slot.querySelector("button");
+  assert.ok(add);
+  add.onclick = () => {
+    presses++;
+    slot.innerHTML =
+      '<button>-</button><span>1</span><button class="add-button__addButtonWithOptions">+</button>';
+    for (const button of slot.querySelectorAll("button"))
+      button.onclick = () => {
+        presses++;
+      };
+  };
+  const reports: unknown[] = [];
+  // runCart itself refuses the code that frees a line after a press.
+  const result = await runCart(
+    document,
+    href,
+    { productId: "7000001", pack: "500 ml", quantity: 2, priceInr: "27" },
+    reports,
+  );
+  assert.equal(reports.length, 1, JSON.stringify(result));
+  assert.equal(presses, 1);
+  assert.deepEqual(result, {
+    type: "thriftto-cart",
+    status: "failed",
+    reason: "not_confirmed",
+    added: 1,
+  });
+});
+
 test("Now cart reads only an exact service listing query", () => {
   const href = nowListing("toned milk");
   assert.ok(canInspect(href));

@@ -539,6 +539,14 @@ test("JioMart: a button that says it has options is never pressed, and the line 
     // Either sign is enough.
     { html: html.replace("<span>2 options</span>", "") },
     { html: html.replace("add-button__addButtonWithOptions", "") },
+    // The button's own words name them.
+    { html: html.replace('aria-label="Add to cart"', "") },
+    {
+      html: html.replace(
+        'aria-label="Add to cart"',
+        'aria-label="ADD 12 options"',
+      ),
+    },
     // It says so only just before the press.
     {
       found: (doc: Document) =>
@@ -564,46 +572,70 @@ test("JioMart: a button that says it has options is never pressed, and the line 
   });
   assert.equal(other.result.status, "added");
   assert.deepEqual(other.pressed, [first.jiomart]);
+  // Nor does a product's own name.
+  const named = jiomartPage.replace(
+    /(<h3 class="productCard__productTitle">)[^<]*/,
+    "$1Sample 2 options Milk 500 ml",
+  );
+  assert.notEqual(named, jiomartPage);
+  const mild = await add("jiomart", { html: named });
+  assert.equal(mild.result.status, "added");
+  assert.deepEqual(mild.pressed, [first.jiomart]);
 });
 
-test("JioMart: a size window that a plain Add opens is told at once, and nothing in it is pressed", async () => {
-  for (const [counted, reason] of [
-    [false, "pick_size"],
-    // The card counts as well: that piece may be in.
-    [true, "not_confirmed"],
-  ] as const) {
-    let presses = 0;
-    let at = 0;
-    const { result, elapsed, coded } = await add("jiomart", {
-      found: (doc) => {
-        const button = doc.querySelector<HTMLElement>(
-          "[data-product-slug] button",
-        );
-        assert.ok(button);
-        const count = button.onclick;
-        button.onclick = (event) => {
-          presses++;
-          if (counted) count?.call(button, event);
-        };
-      },
-      tick: (now, doc) => {
-        if (!presses) at = now;
-        else if (now - at >= 1_500 && !doc.querySelector("#sizes")) {
-          const sheet = doc.createElement("div");
-          sheet.id = "sizes";
-          sheet.innerHTML = sizes;
-          for (const button of sheet.querySelectorAll("button"))
-            button.onclick = () => {
-              presses++;
-            };
-          doc.body.append(sheet);
-        }
-      },
-    });
-    assert.equal(presses, 1);
-    assert.equal(result.reason, reason);
-    assert.equal(result.added, 0);
-    assert.ok(!coded);
-    assert.ok(elapsed - at < 2_500, `${elapsed - at}`);
-  }
+test("JioMart: a size window that stood there before the press says nothing about it", async () => {
+  const { result, pressed } = await add("jiomart", {
+    tick: (_, doc) => {
+      if (doc.querySelector("#sizes")) return;
+      const sheet = doc.createElement("div");
+      sheet.id = "sizes";
+      sheet.innerHTML = sizes;
+      doc.body.append(sheet);
+    },
+  });
+  assert.equal(result.status, "added", JSON.stringify(result));
+  assert.deepEqual(pressed, [first.jiomart]);
+});
+
+test("JioMart: after a press that opens the size window the line is never free, and nothing in it is pressed", async () => {
+  // Whether the card counts as well or not, and whether the window comes with the press or later.
+  for (const counted of [false, true])
+    for (const wait of [0, 1_500]) {
+      const seen = `${counted} ${wait}`;
+      let presses = 0;
+      let at = 0;
+      const open = (doc: Document) => {
+        const sheet = doc.createElement("div");
+        sheet.id = "sizes";
+        sheet.innerHTML = sizes;
+        for (const button of sheet.querySelectorAll("button"))
+          button.onclick = () => {
+            presses++;
+          };
+        doc.body.append(sheet);
+      };
+      const { result, elapsed, coded } = await add("jiomart", {
+        found: (doc) => {
+          const button = doc.querySelector<HTMLElement>(
+            "[data-product-slug] button",
+          );
+          assert.ok(button);
+          const count = button.onclick;
+          button.onclick = (event) => {
+            presses++;
+            if (counted) count?.call(button, event);
+            if (!wait) open(doc);
+          };
+        },
+        tick: (now, doc) => {
+          if (!presses) at = now;
+          else if (now - at >= wait && !doc.querySelector("#sizes")) open(doc);
+        },
+      });
+      assert.equal(presses, 1, seen);
+      assert.equal(result.reason, "not_confirmed", seen);
+      assert.equal(result.added, 0, seen);
+      assert.ok(!coded, seen);
+      assert.ok(elapsed - at < 2_500, `${seen} ${elapsed - at}`);
+    }
 });
