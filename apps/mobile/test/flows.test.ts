@@ -12886,3 +12886,35 @@ test("a long place ends in dots after the words that say what to do, on one line
   assert.equal(props.ellipsizeMode ?? "tail", "tail");
   act(() => zepto.renderer.unmount());
 });
+
+test("at checkout a refused or broken page can't be answered with I checked my cart, and the bar doesn't say to pay there", () => {
+  const wrong: string[] = [];
+  for (const [provider, { url: uri }] of Object.entries(cart.CHECKOUT_PAGES))
+    for (const answer of [403, 429, 500, 503, "check"] as const) {
+      const { renderer, find } = renderScreen(
+        "Stores",
+        { page: { provider, mode: "checkout", uri }, reconcile: () => {} },
+        { "./capture.bundle": require("../capture.bundle.ts") },
+        "StorePage",
+        false,
+        { injectJavaScript: () => {} },
+      );
+      const web = () => find("web").props;
+      const url = answer === "check" ? `${new URL(uri).origin}/challenge` : uri;
+      act(() => web().onLoadStart({ nativeEvent: { url } }));
+      if (answer !== "check")
+        act(() =>
+          web().onHttpError({ nativeEvent: { url, statusCode: answer } }),
+        );
+      // The store's error page is a page too, so its end is reported.
+      act(() => web().onLoad({ nativeEvent: { url } }));
+      const { disabled } = renderer.root.find((node) =>
+        /^I checked my cart on/.test(node.props.accessibilityLabel ?? ""),
+      ).props;
+      if (!disabled) wrong.push(`${provider} ${answer}: button`);
+      if (/choose payment and pay/.test(JSON.stringify(renderer.toJSON())))
+        wrong.push(`${provider} ${answer}: words`);
+      act(() => renderer.unmount());
+    }
+  assert.deepEqual(wrong, []);
+});
