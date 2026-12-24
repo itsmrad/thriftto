@@ -297,7 +297,9 @@ export async function launch(
     multiGet: async (keys) => keys.map((k) => [k, saved.get(k) ?? null]),
   };
   const alerts = [],
-    requests = [];
+    requests = [],
+    /** Every sheet of the phone's browser that was asked for: `resolve` and `reject` answer as the phone does. */
+    sheets = [];
   loads.length = 0;
   const deps = {
     "react-native": {
@@ -353,6 +355,12 @@ export async function launch(
       NotificationFeedbackType: { Success: "success" },
     },
     "expo-location": {},
+    "expo-web-browser": {
+      openBrowserAsync: (...call) =>
+        new Promise((resolve, reject) => {
+          sheets.push({ call, resolve, reject });
+        }),
+    },
     "expo-system-ui": { setBackgroundColorAsync: async () => {} },
     "expo/fetch": {
       fetch: async (url, options) => {
@@ -507,6 +515,7 @@ export async function launch(
     /** The phone ends the app. What is saved stays. */
     quit: () => act(async () => root.unmount()),
     alerts,
+    sheets,
     loads,
     read,
     script: (url) => scripts.get(url),

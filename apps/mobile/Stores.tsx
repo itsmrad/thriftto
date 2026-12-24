@@ -73,6 +73,7 @@ import {
   parseHeader,
   placeOf,
 } from "./confirm-area";
+import { openSheet } from "./instamart-sheet";
 import type { Area, Coordinates } from "./location";
 import {
   logByYou,
@@ -229,15 +230,22 @@ function LocalWeb({ ref, ...props }: WebProps) {
     onError: (e) => props.onError?.(event(e)),
   });
 }
-/** The way out after a refusal: the store in the user's own browser or its app, once they say yes. */
+/** The way out after a refusal: the store in the phone's own browser, of which thriftto sees nothing. */
 function OpenOutside() {
+  const { start } = STORES.instamart;
   return (
-    <Button
-      accessibilityLabel="Open Instamart outside thriftto"
-      onPress={() => confirmExternal(STORES.instamart.start)}
-    >
-      <Text style={s.action}>Open Instamart in your browser or app</Text>
-    </Button>
+    <View style={s.outside}>
+      <Button
+        accessibilityLabel="Open Instamart in your browser"
+        onPress={() => void openSheet(start, () => confirmExternal(start))}
+      >
+        <Text style={s.action}>Open Instamart</Text>
+      </Button>
+      <Text style={s.note}>
+        Opens in your browser. Prices and your cart there don’t show in
+        thriftto.
+      </Text>
+    </View>
   );
 }
 let instamartBlockedUntil = 0;
@@ -4204,6 +4212,7 @@ const s = StyleSheet.create({
   note: { color: c.muted, fontSize: 14, lineHeight: 20, marginTop: 2 },
   warn: { color: c.warning },
   action: { color: c.mint, fontWeight: "600", fontSize: 15, flexShrink: 1 },
+  outside: { alignItems: "flex-start", flexShrink: 1 },
   row: {
     borderWidth: 1,
     borderColor: c.border,

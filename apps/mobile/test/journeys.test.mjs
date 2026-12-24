@@ -3613,6 +3613,7 @@ async function syncPage(ui) {
   }
   return page;
 }
+const OUTSIDE = "Open Instamart in your browser";
 test("a refused Instamart sync keeps the store connected and says that it doesn’t open here", async (t) => {
   const ui = await launch(t, false, ["instamart"]);
   await ui.search();
@@ -3627,9 +3628,29 @@ test("a refused Instamart sync keeps the store connected and says that it doesn�
   assert.match(ui.text(), /Instamart doesn’t open/);
   assert.doesNotMatch(ui.text(), /Finish location on Instamart/);
   assert.doesNotMatch(ui.text(), /busy|minute/);
-  // The one button of the row leaves thriftto, and asks first.
+  // The one button of the row opens the phone's own browser over thriftto.
   assert.ok(!ui.labels().includes("Open Instamart’s page"));
-  await ui.press("Open Instamart outside thriftto");
+  assert.match(ui.text(), /Prices and your cart there don’t show in thriftto/);
+  const asked = ui.alerts.length;
+  const shown = [ui.text(), ui.labels(), new Map(ui.saved), ui.loads.length];
+  await ui.press(OUTSIDE);
+  await ui.press(OUTSIDE);
+  assert.deepEqual(
+    ui.sheets.map(({ call }) => call),
+    [[instamart]],
+  );
+  await act(async () => ui.sheets[0].resolve({ type: "cancel" }));
+  // Back where the user was: nothing is connected, priced or added for it, and no page of ours loads.
+  assert.deepEqual(
+    [ui.text(), ui.labels(), new Map(ui.saved), ui.loads.length],
+    shown,
+  );
+  assert.equal(ui.alerts.length, asked);
+  // Without a sheet the button asks before it leaves thriftto, as before.
+  await ui.tick(1000);
+  await ui.press(OUTSIDE);
+  await act(async () => ui.sheets[1].reject(new Error("no window")));
+  assert.equal(ui.alerts.length, asked + 1);
   assert.equal(ui.alerts.at(-1).title, "Leave thriftto?");
   assert.equal(ui.alerts.at(-1).note, "Open www.swiggy.com in another app?");
   await ui.press("Close store list");
@@ -3640,7 +3661,7 @@ test("a refused Instamart sync keeps the store connected and says that it doesn�
   await ui.press(/^Connect your stores/);
   assert.doesNotMatch(ui.text(), /Instamart doesn’t open/);
   ui.label("Open Instamart’s page");
-  assert.ok(!ui.labels().includes("Open Instamart outside thriftto"));
+  assert.ok(!ui.labels().includes(OUTSIDE));
 });
 /** A refused sync, with the store list still open. */
 async function refusedInstamart(t, before) {

@@ -9211,7 +9211,7 @@ test("an Instamart refusal is named on the attention line while prices show", ()
   );
   assert.ok(
     renderer.root.findByProps({
-      accessibilityLabel: "Open Instamart outside thriftto",
+      accessibilityLabel: "Open Instamart in your browser",
     }),
   );
   press("Instamart needs attention");
