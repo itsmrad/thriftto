@@ -312,3 +312,36 @@ test("JioMart's line over a list speaks for the cards of that list only", () => 
   ] as const)
     assert.deepEqual(says(html), [[], false], name);
 });
+
+test("JioMart keeps a card with the counter our add reads; quick stays quick's alone", () => {
+  // The shape our add reads back after its press. Hand-written.
+  const counter =
+    '<div><button aria-label="Decrease quantity"></button><span>1</span><button aria-label="Increase quantity"></button></div>';
+  const read = (control: string, quick = true, words = "", outside = "") =>
+    readJiomart(
+      page(
+        `<div class="product-listing__searchResultGrid"><div data-product-slug="sample-milk-abc123-1"><div class="productCard__cardWrapper${quick ? " quickDelivery" : ""}"><h3 class="productCard__productTitle">Sample Milk</h3><span class="productCard__sizeSpan">500 ml</span><span class="PriceContainer__currentPrice">₹30</span>${words}${control}</div></div></div>${outside}`,
+        searchPage,
+      ).document,
+      searchPage,
+    ).candidates.map((c) => [
+      c.label,
+      c.pack,
+      c.priceInr,
+      c.available,
+      c.quickService,
+    ]);
+  const kept = read('<button aria-label="Add to cart">Add</button>');
+  assert.deepEqual(kept, [["Sample Milk", "500 ml", "30", true, true]]);
+  assert.deepEqual(read(counter), kept);
+  assert.deepEqual(read(counter, false), []);
+  for (const words of ["Sold out", "Notify me", "Currently unavailable"])
+    assert.notEqual(read(counter, true, words)[0]?.[3], true);
+  for (const other of [
+    counter.replace(/ aria-label="[^"]*"/g, ""),
+    counter + counter,
+    "<select><option>1</option></select>",
+  ])
+    assert.deepEqual(read(other), []);
+  assert.deepEqual(read("", true, "", counter), []);
+});
