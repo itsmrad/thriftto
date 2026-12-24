@@ -263,8 +263,9 @@ let jiomartEnded = Number.NEGATIVE_INFINITY;
  */
 function jiomartCartWait() {
   const wait = 33_000;
-  // Never longer than that, even if the phone's clock was set back.
-  return Math.min(wait, jiomartEnded + wait - Date.now());
+  const left = jiomartEnded + wait - Date.now();
+  // More than all of it is left only if the phone's clock was set back. Nobody knows the rest then, so nothing waits.
+  return left > wait ? 0 : left;
 }
 const EMPTY = "about:blank";
 /**
@@ -2532,7 +2533,8 @@ export function StorePage({
   useEffect(() => {
     if (starts) started();
   }, [starts, attempt]);
-  // JioMart's cart was seen to stay empty at its first opening and to be right when opened anew. Why isn't known.
+  // JioMart's cart was seen to stay empty at its first opening and to be right when opened anew: see
+  // `jiomartCartWait` for the likely reason. That isn't proven, so this way out stays.
   // Only the user can tell: at checkout thriftto reads nothing, so nothing is opened anew by itself.
   const again =
     paying &&
@@ -2541,7 +2543,8 @@ export function StorePage({
     !paid &&
     !checkoutLogin &&
     !notice.failed &&
-    !busy;
+    !busy &&
+    !waiting;
   const hint: Notice =
     page.mode === "session" || page.mode === "buy" || paid
       ? QUIET
@@ -2859,7 +2862,9 @@ export function StorePage({
         ) : locating || waiting ? (
           <View style={[s.grow, s.instructions]}>
             <Text accessibilityLiveRegion="polite" style={s.note}>
-              {waiting ? "Opening JioMart’s cart…" : "Checking…"}
+              {waiting
+                ? "JioMart’s cart opens by itself in up to half a minute."
+                : "Checking…"}
             </Text>
           </View>
         ) : (
