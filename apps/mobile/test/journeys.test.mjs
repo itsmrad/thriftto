@@ -6834,6 +6834,41 @@ test("Not ordered, not in cart frees a store's added line, so the PIN can change
   ui.label(/^Switch to 560001/);
 });
 
+test("a refused page shows no cart, so what Blinkit has can't be freed there and is never added twice", async (t) => {
+  const checked = "I checked my cart on Blinkit";
+  for (const statusCode of [403, 429, 500, 503]) {
+    const ui = await mixedCart(t);
+    await ui.press(/^View cart/);
+    const { says } = await adding(ui);
+    await says({ status: "added", added: 1, priceInr: "20" });
+    await ui.press("Check cart on Blinkit");
+    const [web] = ui.webs();
+    const event = { nativeEvent: { url: web.source.uri } };
+    await act(async () => web.onLoadStart(event));
+    await act(async () =>
+      web.onHttpError({ nativeEvent: { ...event.nativeEvent, statusCode } }),
+    );
+    await act(async () => web.onLoad(event));
+    let again;
+    if (!ui.label(checked).disabled) {
+      await ui.press(checked);
+      await notInCart(ui);
+      again = (await adding(ui)).asked;
+    }
+    assert.equal(again, undefined, `${statusCode}: added a second time`);
+    assert.equal(blinkitLine(ui).uncertain, true);
+    // The way out: closed and opened again, and this time the cart is there.
+    await ui.press("Close Blinkit");
+    await ui.press("Check cart on Blinkit");
+    assert.ok(ui.label(checked).disabled);
+    await ui.load(ui.webs()[0]);
+    await ui.press(checked);
+    await notInCart(ui);
+    assert.equal(blinkitLine(ui).uncertain, undefined);
+    t.mock.timers.reset();
+  }
+});
+
 /** Blinkit has the line and was perhaps paid. Its page is back, with an empty cart. */
 async function backFromBlinkit(t) {
   const ui = await mixedCart(t);

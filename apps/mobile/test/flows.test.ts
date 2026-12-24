@@ -12886,3 +12886,80 @@ test("a long place ends in dots after the words that say what to do, on one line
   assert.equal(props.ellipsizeMode ?? "tail", "tail");
   act(() => zepto.renderer.unmount());
 });
+
+test("at checkout a refused or broken page can't be answered with I checked my cart, and the bar doesn't say to pay there", () => {
+  const wrong: string[] = [];
+  for (const [provider, { url: uri }] of Object.entries(cart.CHECKOUT_PAGES))
+    for (const answer of [403, 429, 500, 503, "check"] as const) {
+      const { renderer, find } = renderScreen(
+        "Stores",
+        { page: { provider, mode: "checkout", uri }, reconcile: () => {} },
+        { "./capture.bundle": require("../capture.bundle.ts") },
+        "StorePage",
+        false,
+        { injectJavaScript: () => {} },
+      );
+      const web = () => find("web").props;
+      const url = answer === "check" ? `${new URL(uri).origin}/challenge` : uri;
+      act(() => web().onLoadStart({ nativeEvent: { url } }));
+      if (answer !== "check")
+        act(() =>
+          web().onHttpError({ nativeEvent: { url, statusCode: answer } }),
+        );
+      // The store's error page is a page too, so its end is reported.
+      act(() => web().onLoad({ nativeEvent: { url } }));
+      const { disabled } = renderer.root.find((node) =>
+        /^I checked my cart on/.test(node.props.accessibilityLabel ?? ""),
+      ).props;
+      if (!disabled) wrong.push(`${provider} ${answer}: button`);
+      if (/choose payment and pay/.test(JSON.stringify(renderer.toJSON())))
+        wrong.push(`${provider} ${answer}: words`);
+      act(() => renderer.unmount());
+    }
+  assert.deepEqual(wrong, []);
+});
+
+test("at checkout only a good page's own load makes I checked my cart work again, and a good cart stays as it was", () => {
+  const checked = "I checked my cart on Blinkit";
+  for (const ios of [true, false]) {
+    const ui = checkout(ios, { props: { reconcile() {} } });
+    const off = () =>
+      ui.renderer.root.findByProps({ accessibilityLabel: checked }).props
+        .disabled;
+    const fails = (url: string, statusCode: number) => {
+      const error = { nativeEvent: { url, statusCode } };
+      // Android tells the error before it says that the page begins.
+      if (ios) ui.starts(url);
+      act(() => ui.web().onHttpError(error));
+      if (!ios) ui.starts(url);
+      ui.loads(url);
+    };
+    ui.at(ui.uri);
+    assert.equal(off(), false);
+    assert.doesNotMatch(ui.text(), /problem|check you first/);
+    for (const statusCode of [401, 403, 405, 429, 500, 503]) {
+      fails(ui.uri, statusCode);
+      assert.equal(off(), true, `${statusCode}`);
+      assert.match(ui.text(), /This page has a problem\./);
+      // The page that failed moves on itself: that brings no cart.
+      if (!ios) ui.starts(`${ui.uri}#a`);
+      ui.loads(`${ui.uri}#a`);
+      assert.equal(off(), true, `${statusCode}, moved`);
+      ui.at(ui.uri);
+      assert.equal(off(), false, `${statusCode}, then the cart`);
+      assert.doesNotMatch(ui.text(), /problem/);
+    }
+    ui.at("https://blinkit.com/challenge");
+    assert.equal(off(), true);
+    assert.match(ui.text(), /Blinkit wants to check you first\./);
+    ui.at(ui.uri);
+    assert.equal(off(), false);
+    assert.doesNotMatch(ui.text(), /check you first/);
+    // A bank's own check is the payment's, and no trouble.
+    ui.at("https://acs.bank.example/challenge");
+    assert.doesNotMatch(ui.text(), /check you first/);
+    ui.at(ui.uri);
+    assert.equal(off(), false);
+    act(() => ui.renderer.unmount());
+  }
+});
