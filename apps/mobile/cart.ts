@@ -101,6 +101,26 @@ export function openCartDrawer(
   })();true;`;
 }
 
+/**
+ * JioMart's own cart stayed empty at its first opening, twice, and was right when it was opened anew (24 Dec 2026).
+ * The cause isn't proven. This only looks: it says "waits" while nothing is there, "empty" after 12 s, "there" at the end.
+ * `code` stands before every word.
+ */
+export function watchCart(code: string) {
+  return `(()=>{if(window!==top)return;const page=document;let looks=0,said;
+    const say=word=>{if(word!==said)window.ReactNativeWebView.postMessage(${JSON.stringify(code)}+(said=word))};
+    function look(){
+      if(document!==page)return;
+      const text=(page.body?.innerText||"").trim();
+      // An empty cart says so. Longer than a heading: words that we don't know, but a page.
+      if(location.pathname!=="/cart"||text.length>60||/₹|\\b(?:empty|log ?in|sign ?in|error|wrong|again|retry)\\b/i.test(text))return say("there");
+      say(looks++<24?"waits":"empty");
+      setTimeout(look,500);
+    }
+    look();
+  })();true;`;
+}
+
 export type CartItem = {
   storeId?: string;
   variant?: string;
