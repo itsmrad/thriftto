@@ -72,7 +72,7 @@ type Target = {
   /** The user says the place is set. */
   done?: boolean;
   askAccount?: boolean;
-  /** Amazon Now: the user said "Done" on its home before the app came to amazon.in. */
+  /** Amazon Now: a signed-in user may have chosen the place themselves, so amazon.in is only read. */
   own?: boolean;
   /** The set-up that follows the user's own choice of a place. */
   placed?: boolean;
@@ -2778,7 +2778,7 @@ export function sync() {
   let interrupted = false;
   // amazon.in after Now's home had no place control: nothing is touched before it says who is there.
   let unread = !!target.askAccount;
-  /** A signed-in user has set the place there themselves, so it is only read. */
+  /** A signed-in user may have set the place there themselves, so it is only read. */
   let theirs = false;
   const nowHome = amazonPlacePage(target.url) === "home";
   document.addEventListener(
@@ -2816,7 +2816,7 @@ export function sync() {
       document,
       target.provider,
       accountPage,
-      !!target.askAccount,
+      target.provider === "amazon-now" && !target.accountOnly,
     );
     // A page that changes its address while it loads may still draw what was there: two looks in a row must agree. That only shortens the risk.
     if (
@@ -2894,7 +2894,11 @@ export function sync() {
       const rule = whyNoShare();
       if (rule) trace(`no share, ${rule}`);
     }
-    if (theirs && /^(?:manual|unknown)$/.test(state)) state = "signed-in";
+    if (theirs && /^(?:manual|unknown)$/.test(state)) {
+      state = "signed-in";
+      // Now can show another place than amazon.in.
+      shown = undefined;
+    }
     if (__DEV__) trace(state);
     reportSession();
     const place = shown && state !== "synced" ? wholeHeader(shown) : "";

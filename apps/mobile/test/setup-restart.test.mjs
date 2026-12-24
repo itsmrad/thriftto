@@ -509,6 +509,22 @@ test("restart: a lost place is set again once, and then that store alone is sear
   assert.equal(times(ui, "blinkit"), 5);
 });
 
+test("restart: a lost place at Amazon Now may be the user's own choice, so its set-up says so", async (t) => {
+  const ui = await restarted(t, ["amazon-now"]);
+  await ui.search();
+  await ui.capture("amazon", [milk(1, "amazon-now")]);
+  await ui.tick(1000);
+  await say(ui, "amazon-now", "manual");
+  await ui.tick(1000);
+  const { uri: home } = pageOf(ui, "amazon-now").source;
+  await say(ui, "amazon-now", "no-control");
+  const page = pageOf(ui, "amazon-now");
+  assert.equal(page.source.uri, "https://www.amazon.in/");
+  await ui.load(page);
+  // The helper files a page's scripts under the address it opened with.
+  assert.match(await ui.load({ source: { uri: home } }), /"own":true/);
+});
+
 test("restart: a search page that asks for the place needs no look before the place is set", async (t) => {
   const ui = await restarted(t, ["blinkit"]);
   await ui.search();

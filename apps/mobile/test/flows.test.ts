@@ -3523,6 +3523,9 @@ for (const provider of PROVIDERS)
         );
         assert.equal(page.readsOnly, true, moved);
         assert.doesNotMatch(page.notice, /return to the store home page/);
+        // Elsewhere at Amazon only a guest's place is proven.
+        if (provider === "amazon-now")
+          page.answer("session:guest", page.address);
         // iOS may still name the page as it was loaded.
         page.answer("synced", page.address);
         page.priced();
@@ -5411,11 +5414,12 @@ test("Amazon guest verification starts directly on the public listing after PIN 
   const web = find("web").props;
   assert.equal(web.injectedJavaScript, undefined);
   act(() => web.onLoad({ nativeEvent: { url: root } }));
-  act(() =>
-    web.onMessage({
-      nativeEvent: { url: root, data: "thriftto-location:job:synced" },
-    }),
-  );
+  for (const state of ["session:guest", "synced"])
+    act(() =>
+      web.onMessage({
+        nativeEvent: { url: root, data: `thriftto-location:job:${state}` },
+      }),
+    );
   assert.equal(
     find("web").props.source.uri,
     require("../bridge.ts").nowListing("milk"),
@@ -10736,6 +10740,7 @@ test("Now's home without a place control sets the PIN on amazon.in and connects"
   assert.equal(now.searches.length, 0);
   now.load(amazonIn);
   assert.match(now.scripts.at(-1) ?? "", /"askAccount":true/);
+  now.say("session:guest");
   now.say("synced");
   assert.equal(now.guestNow(), true);
   now.price();
@@ -10775,6 +10780,7 @@ test("Amazon Now's place is set though Amazon adds a query, also after the PIN r
       now.scripts.filter((script) => script.includes('"check":false')).length,
       2,
     );
+    say(front, "session:guest");
     say(front, "synced");
     now.price();
     assert.equal(now.unverified.mock.callCount(), 0);
@@ -10890,8 +10896,114 @@ test("a signed-in user's place counts once Now's own page shows the PIN, too", (
     act(() => now.renderer.unmount());
   }
 });
-test("without our PIN on Now's own page a signed-in user is told what to do at Amazon, and amazon.in isn't opened again", () => {
-  for (const state of ["manual", "unknown", "no-control", "unclear"]) {
+test("a PIN the user sets on amazon.in themselves is read on Now's own page too, unless Amazon said guest", () => {
+  for (const [who, end] of [
+    ["session:signed-in", "manual"],
+    ["session:unclear", "unclear"],
+    // Nothing was said of the account.
+    ["", "unclear"],
+  ] as const) {
+    const now = nowSetup({ background: false });
+    now.load(nowHomePage);
+    // What Now's home says of the account is no word of amazon.in.
+    now.say("session:guest");
+    now.say("no-control");
+    now.load(amazonIn);
+    if (who) now.say(who);
+    now.say(end);
+    // The slow look after our steps sees the PIN, without a load and without "Done".
+    now.say("synced");
+    assert.equal(now.searches.length, 0, who);
+    assert.equal(now.web().source.uri, nowHomePage, who);
+    now.load(nowHomePage);
+    assert.match(now.scripts.at(-1) ?? "", /"check":true,"waits":true/);
+    now.say("synced");
+    now.price();
+    assert.equal(now.done.mock.calls[0]?.arguments[0], false, who);
+    act(() => now.renderer.unmount());
+  }
+  const guest = nowSetup({ background: false });
+  guest.load(nowHomePage);
+  guest.say("no-control");
+  guest.load(amazonIn);
+  guest.say("session:guest");
+  guest.say("manual");
+  guest.say("synced");
+  assert.equal(guest.web().source.uri, amazonIn);
+  assert.equal(guest.guestNow(), true);
+  guest.price();
+  assert.equal(guest.done.mock.calls[0]?.arguments[0], false);
+  act(() => guest.renderer.unmount());
+});
+test("Done on amazon.in after Now's own page didn't show the PIN leaves the place unconfirmed", () => {
+  const now = signedInHome({ background: false });
+  now.say("manual");
+  // By the page's own link.
+  now.event("onLoadStart", amazonIn);
+  now.load(amazonIn);
+  now.tap(/^Done with Amazon Now/);
+  act(() =>
+    now.web().onMessage({
+      nativeEvent: { url: amazonIn, data: "thriftto-location:job:synced" },
+    }),
+  );
+  now.price();
+  assert.equal(now.done.mock.calls[0]?.arguments[0], true);
+  act(() => now.renderer.unmount());
+});
+test("a PIN read on any other Amazon page loads Now's own page anew, also where the app never left its address", () => {
+  const now = nowSetup({ background: false });
+  now.load(nowHomePage);
+  now.say("manual");
+  const url = `${amazonIn}pn/sample`;
+  now.event("onLoadStart", url);
+  now.load(url);
+  now.tap(/^Done with Amazon Now/);
+  const before = now.find("web");
+  for (const state of ["session:signed-in", "synced"])
+    act(() =>
+      now.web().onMessage({
+        nativeEvent: { url, data: `thriftto-location:job:${state}` },
+      }),
+    );
+  assert.equal(now.searches.length, 0);
+  assert.notEqual(now.find("web"), before, "the page is opened anew");
+  now.load(nowHomePage);
+  assert.match(now.scripts.at(-1) ?? "", /"check":true,"waits":true/);
+  now.say("synced");
+  now.price();
+  assert.equal(now.done.mock.calls[0]?.arguments[0], false);
+  act(() => now.renderer.unmount());
+});
+test("the set-up of a lost place only reads a signed-in user's amazon.in, and leaves the place unconfirmed", () => {
+  for (const state of ["synced", "signed-in"]) {
+    const now = nowSetup({ keepsOwn: true });
+    now.load(nowHomePage);
+    now.say("no-control");
+    now.load(amazonIn);
+    assert.match(now.scripts.at(-1) ?? "", /"own":true/);
+    now.say("session:signed-in");
+    now.say(state);
+    assert.equal(now.web().source.uri, amazonIn);
+    now.price();
+    assert.equal(now.done.mock.calls[0]?.arguments[0], true, state);
+    act(() => now.renderer.unmount());
+  }
+});
+test("after a refusal a PIN seen on amazon.in loads nothing by itself", () => {
+  const now = nowSetup({ background: false });
+  now.load(nowHomePage);
+  now.say("no-control");
+  now.load(amazonIn);
+  now.say("session:signed-in");
+  now.say("manual");
+  now.refuse(503);
+  now.say("synced");
+  assert.equal(now.web().source.uri, amazonIn);
+  act(() => now.renderer.unmount());
+});
+test("without our PIN on Now's own page a signed-in user is told to choose an address there, and one Done ends it", () => {
+  for (const state of ["manual", "unknown", "no-control"]) {
     const now = signedInHome();
     now.say(state);
     assert.equal(now.unverified.mock.calls[0]?.arguments[0], "address", state);
@@ -10902,7 +11014,7 @@ test("without our PIN on Now's own page a signed-in user is told what to do at A
     assert.match(
       JSON.stringify(open.renderer.toJSON()),
       new RegExp(
-        `Set PIN ${offer.pin} as your delivery location on Amazon, then tap Done`,
+        `Amazon Now doesn’t show PIN ${offer.pin} yet. Choose an address with that PIN here, then tap Done`,
       ),
       state,
     );
@@ -10910,7 +11022,7 @@ test("without our PIN on Now's own page a signed-in user is told what to do at A
     assert.equal(open.web().source.uri, nowHomePage);
     // Their Done goes on, with the place unconfirmed.
     open.tap(/^Done with Amazon Now/);
-    open.say("unknown");
+    open.say(state === "manual" ? state : "unknown");
     open.price();
     assert.equal(open.done.mock.calls[0]?.arguments[0], true);
     act(() => open.renderer.unmount());
@@ -10991,6 +11103,12 @@ test("the open page of a signed-in user stays when they choose themselves, and t
   now.load(amazonIn);
   now.say("session:signed-in");
   now.say("manual");
+  assert.match(
+    JSON.stringify(now.renderer.toJSON()),
+    new RegExp(
+      `Set PIN ${offer.pin} as your delivery location on Amazon, then tap Done`,
+    ),
+  );
   if (now.searches.length) now.price();
   // Nothing has set or proven a place, and the user has not said Done.
   assert.equal(now.done.mock.callCount(), 0);
@@ -11192,6 +11310,7 @@ test("on the open page a stop keeps Amazon Now off amazon.in, until the user's o
   assert.equal(now.web().source.uri, nowHomePage);
   retry(/^(?:Retry|Done with) Amazon Now/);
   goOn();
+  now.say("session:guest");
   now.say("synced");
   assert.equal(now.guestNow(), true);
   act(() => now.renderer.unmount());

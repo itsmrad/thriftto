@@ -4586,6 +4586,8 @@ function onAmazon(
     own = false,
     onTap,
     provider = "amazon-now",
+    asks = true,
+    places,
     link = '<a id="GLUXMobilePostalCodeLink">Enter a pincode</a>',
   }: Partial<{
     url: string;
@@ -4599,6 +4601,10 @@ function onAmazon(
     /** What the page does when its control with this id is tapped. */
     onTap: (id: string, document: Document) => void;
     provider: Provider;
+    /** Off: the user went to amazon.in by a link of the page. */
+    asks: boolean;
+    /** Takes the headers it hands over. */
+    places: string[];
     link: string;
   }> = {},
 ) {
@@ -4632,7 +4638,7 @@ function onAmazon(
   };
   const window = {
     // The header it hands over is for the user's eyes, and has its own tests.
-    ReactNativeWebView: { postMessage: answers(posted) },
+    ReactNativeWebView: { postMessage: answers(posted, places) },
   };
   let waits = 0;
   runInNewContext(script, {
@@ -4649,7 +4655,7 @@ function onAmazon(
       waits: readAgain,
       ...(done && { done }),
       ...(own && { own }),
-      ...(new URL(url).pathname === "/" && { askAccount: true }),
+      ...(asks && new URL(url).pathname === "/" && { askAccount: true }),
     },
     Event: dom.Event,
     HTMLInputElement: dom.HTMLInputElement,
@@ -4808,10 +4814,24 @@ test("signed in on amazon.in only the PIN link, the PIN and Apply are used, and 
   // Told before anything is pressed, as a window may hide the account control later.
   assert.equal(said[0], "session:signed-in");
 });
+test("beside a name another sign-in on amazon.in makes nobody a guest, asked for or not", () => {
+  const page = `${account("Hello, Zorblax")}<a id="nav-button-avatar">Sign in</a>`;
+  for (const asks of [true, false])
+    assert.ok(
+      !onAmazon(page, { asks, check: true }).said.includes("session:guest"),
+      `${asks}`,
+    );
+});
 test("after a signed-in user's own choice nothing is pressed on amazon.in, and Done takes it", () => {
   for (const more of [{ check: true, done: true }, { own: true }]) {
-    const { tapped, last } = amazonWindow(account("Zorblax ›"), more);
+    const places: string[] = [];
+    const { tapped, last } = amazonWindow(account("Zorblax ›"), {
+      ...more,
+      places,
+    });
     assert.deepEqual([tapped, last], [[], "signed-in"]);
+    // amazon.in's header isn't Now's.
+    assert.deepEqual(places, []);
   }
   // A guest has no address of their own there.
   assert.equal(amazonWindow(signIn, { own: true }).last, "synced");
