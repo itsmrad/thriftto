@@ -147,15 +147,17 @@ export function record(item: Item, offer: Offer, now: number): boolean {
   const name = lineOf(offer);
   // `!(<=)` also drops a time that can't be read.
   if (!name || !(at <= now + CLOCK_SLACK_MS)) return false;
-  const line: Line = item.lines[name] ?? { points: [] };
   if (!priced(offer)) {
-    const end = line.points.at(-1)?.[1] ?? 0;
-    if (offer.inStock !== false || offer.pricePaise !== null || at <= end)
-      return false;
+    if (offer.inStock !== false || offer.pricePaise !== null) return false;
+    // With no price the reader gives no audience: it is about the line seen last.
+    const to = latest(item, now)?.name ?? "everyone";
+    const line = item.lines[to] ?? { points: [] };
+    if (at <= (line.points.at(-1)?.[1] ?? 0)) return false;
     line.soldOutAt = at;
-    item.lines[name] = line;
+    item.lines[to] = line;
     return true;
   }
+  const line: Line = item.lines[name] ?? { points: [] };
   const price = offer.pricePaise as number;
   line.points = sane(line.points, now);
   const last = line.points.at(-1);

@@ -464,6 +464,27 @@ test("the point cap counts both lines, and the oldest goes first", async () => {
   assert.equal(lines["signed-in"].points.length, KEPT_POINTS - 6);
 });
 
+test("sold out has no price and so no audience: the history stays", async () => {
+  const h = setup();
+  // What the reader gives for a sold-out page, signed in or not.
+  const gone = { pricePaise: null, inStock: false, ...signedIn };
+  await h.see(T0);
+  await h.see(T0 + DAY, gone);
+  let story = await h.story();
+  assert.equal(story.signedIn, false);
+  assert.equal(story.lowest?.pricePaise, 100_000);
+  assert.equal(story.soldOutAt, new Date(T0 + DAY).toISOString());
+  // A product never seen with a price is not a signed-in one.
+  await h.see(T0 + DAY, { ...gone, key: key("B") });
+  assert.equal((await h.story(key("B"))).signedIn, false);
+  // A signed-in history stays the signed-in one.
+  await h.see(T0 + 2 * DAY, { pricePaise: 90_000, ...signedIn });
+  await h.see(T0 + 3 * DAY, gone);
+  story = await h.story();
+  assert.equal(story.signedIn, true);
+  assert.equal(story.lowest?.pricePaise, 90_000);
+});
+
 test("no product is looked at again within 6 hours", async () => {
   const h = setup();
   await h.tracker.watch(h.at(T0));
