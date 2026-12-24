@@ -3,6 +3,7 @@
 import { mediaUrl, PROVIDERS, type Provider } from "./capture.ts";
 import type { Area } from "./location.ts";
 import type { StoreResult } from "./search.ts";
+import { type ProductPacks, relevance } from "./shopping.ts";
 
 export const SEEN_KEY = "thriftto.seenPrices";
 /** Quick-commerce prices and stock change within a day: an older one misleads more than it helps. */
@@ -13,13 +14,10 @@ export const MAX_SEEN_CHARS = 500_000;
 // Its own field names, so that it can't pass for a quote: never "Lowest", in a total or added.
 export type SeenPrice = {
   provider: Provider;
-  productId: string;
   label: string;
   variant: string;
   pack: string;
   lastPriceInr: string;
-  mrpInr?: string;
-  brand?: string;
   imageUrl?: string;
   seenAt: string;
   /** The area it was read for. */
@@ -42,6 +40,7 @@ type Storage = {
 
 const AMOUNT = /^\d{1,14}(\.\d{1,2})?$/;
 
+/** Also how products are told apart by name. */
 const searchWords = (query: string) =>
   query.trim().toLowerCase().replace(/\s+/g, " ");
 
@@ -53,9 +52,8 @@ function checked(
 ): Saved | undefined {
   if (!value || typeof value !== "object") return;
   const row = value as Record<string, unknown>;
-  const { productId, label, variant, pack, lastPriceInr, seenAt } = row;
+  const { label, variant, pack, lastPriceInr, seenAt } = row;
   if (
-    typeof productId !== "string" ||
     typeof label !== "string" ||
     typeof variant !== "string" ||
     typeof pack !== "string" ||
@@ -66,17 +64,13 @@ function checked(
     return;
   const age = now - Date.parse(seenAt);
   if (!(age >= 0 && age <= MAX_SEEN_AGE)) return;
-  const { mrpInr, brand } = row;
   const imageUrl = mediaUrl(provider, row.imageUrl as string);
   return {
-    productId,
     label,
     variant,
     pack,
     lastPriceInr,
     seenAt,
-    ...(typeof mrpInr === "string" && AMOUNT.test(mrpInr) && { mrpInr }),
-    ...(typeof brand === "string" && { brand }),
     ...(imageUrl && { imageUrl }),
   };
 }
@@ -214,4 +208,58 @@ export function seenPrices(storage: Storage, now = () => new Date()) {
     /** A new area, or the saved location was forgotten. */
     forgetAll: () => queued(() => storage.removeItem(SEEN_KEY)),
   };
+}
+
+export type SeenProduct = {
+  key: string;
+  last: SeenPrice;
+  /** Every store that had it has answered now, so its price is over. */
+  gone: boolean;
+};
+
+/** One tile per product, in the order and with the key that `productsByName` gives the current prices. */
+export function seenProducts(
+  prices: readonly SeenPrice[],
+  query: string,
+  answered: readonly Provider[],
+): SeenProduct[] {
+  const score = relevance(query);
+  const byName = new Map<string, SeenPrice[]>();
+  for (const price of [...prices].sort(
+    (a, b) =>
+      score(b) - score(a) || Number(a.lastPriceInr) - Number(b.lastPriceInr),
+  )) {
+    const key = JSON.stringify([price.label, price.variant].map(searchWords));
+    byName.set(key, [...(byName.get(key) ?? []), price]);
+  }
+  return [...byName].flatMap(([key, all]) => {
+    const waiting = all.find((price) => !answered.includes(price.provider));
+    const last = waiting ?? all[0];
+    return last ? [{ key, last, gone: !waiting }] : [];
+  });
+}
+
+/** A current price takes the place of the last one. What is on screen stays where it is, and new products follow. */
+export function inPlace(
+  cards: readonly ProductPacks[],
+  seen: readonly SeenProduct[],
+  shown: readonly string[],
+) {
+  const place = new Map(shown.map((key, index) => [key, index]));
+  const current = new Set(cards.map(({ key }) => key));
+  const at = ({ key }: { key: string }) => place.get(key) ?? shown.length;
+  return [
+    ...cards,
+    ...seen.filter(
+      ({ key, gone }) => !current.has(key) && (!gone || place.has(key)),
+    ),
+  ].sort((a, b) => at(a) - at(b));
+}
+
+export function seenAgo(seenAt: string, now: Date) {
+  const minutes = Math.floor((now.getTime() - Date.parse(seenAt)) / 60_000);
+  if (minutes < 1) return "Seen just now";
+  return minutes < 60
+    ? `Seen ${minutes} min ago`
+    : `Seen ${Math.floor(minutes / 60)} h ago`;
 }

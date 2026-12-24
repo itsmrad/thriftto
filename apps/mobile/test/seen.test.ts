@@ -6,13 +6,22 @@ import { lowest } from "../grid.ts";
 import type { Area } from "../location.ts";
 import type { StoreResult } from "../search.ts";
 import {
+  inPlace,
   MAX_SEEN_AGE,
   MAX_SEEN_CHARS,
   SEEN_KEY,
   type SeenPrice,
+  type SeenProduct,
+  seenAgo,
   seenPrices,
+  seenProducts,
 } from "../seen.ts";
-import { addError, addSelection } from "../shopping.ts";
+import {
+  addError,
+  addSelection,
+  type ProductPacks,
+  productsByName,
+} from "../shopping.ts";
 
 const start = Date.parse("2026-12-23T10:00:00.000Z");
 const home: Area = { pin: "560001", scope: "home", locality: "Indiranagar" };
@@ -32,7 +41,7 @@ function item(
     productId,
     storeId: "1",
     sku: productId,
-    label: "Toned Milk",
+    label: `Milk ${productId}`,
     variant: "",
     pack: "500 ml",
     priceInr: "30",
@@ -66,7 +75,7 @@ function phone() {
   const seen = seenPrices(storage, () => new Date(clock.at));
   const ids = async (words = "milk", area: Area | undefined = home) =>
     (await seen.read(words, area, stores))
-      .map((price) => `${price.provider}:${price.productId}`)
+      .map((price) => `${price.provider}:${price.label.replace("Milk ", "")}`)
       .sort();
   return { data, clock, fail, seen, ids };
 }
@@ -83,13 +92,10 @@ test("gives back a store's last prices with the time and the place they were rea
   assert.deepEqual(await seen.read("MILK", home, stores), [
     {
       provider: "blinkit",
-      productId: "1",
-      label: "Toned Milk",
+      label: "Milk 1",
       variant: "",
       pack: "500 ml",
       lastPriceInr: "30",
-      mrpInr: "32",
-      brand: "Amul",
       seenAt: "2026-12-23T10:00:00.000Z",
       place: "Indiranagar",
     },
@@ -185,7 +191,7 @@ test("the size has an upper limit, and the oldest go first", async () => {
   const many = (words: number) =>
     found(
       ...Array.from({ length: 40 }, (_, i) =>
-        item("blinkit", `${words}-${i}`, { label: "x".repeat(300) }),
+        item("blinkit", `${words}-${i}`, { variant: "x".repeat(300) }),
       ),
     );
   for (let words = 0; words < 60; words++)
@@ -214,17 +220,17 @@ test("damaged saved data gives nothing, and no crash", async () => {
   const [good] = entry.items;
   entry.items = [
     good,
-    { ...good, productId: "2", lastPriceInr: "free" },
-    { ...good, productId: "3", lastPriceInr: 30 },
-    { ...good, productId: "4", seenAt: "yesterday" },
-    { ...good, productId: "5", label: 7 },
-    { ...good, productId: "6", imageUrl: "https://evil.example/a.png" },
+    { ...good, label: "2", lastPriceInr: "free" },
+    { ...good, label: "3", lastPriceInr: 30 },
+    { ...good, label: "4", seenAt: "yesterday" },
+    { ...good, label: 7 },
+    { ...good, label: "6", imageUrl: "https://evil.example/a.png" },
   ];
   data.set(SEEN_KEY, JSON.stringify([entry, { ...entry, provider: "shop" }]));
   const prices = await seen.read("milk", home, stores);
   assert.deepEqual(
-    prices.map((price) => price.productId),
-    ["1", "6"],
+    prices.map((price) => price.label),
+    ["Milk 1", "6"],
   );
   assert.ok(!("imageUrl" in (prices[1] as SeenPrice)));
 });
@@ -318,6 +324,100 @@ test("search words and places are never logged", async (t) => {
   await seen.forgetStore("blinkit");
   await seen.forgetAll();
   for (const method of logged) assert.equal(method.mock.callCount(), 0);
+});
+
+const price = (
+  provider: Provider,
+  label: string,
+  lastPriceInr: string,
+  more: Partial<SeenPrice> = {},
+): SeenPrice => ({
+  provider,
+  label,
+  variant: "",
+  pack: "500 ml",
+  lastPriceInr,
+  seenAt: new Date(start).toISOString(),
+  place: "Indiranagar",
+  ...more,
+});
+
+test("one tile per product, under the key its current price will have", () => {
+  const prices = [
+    price("zepto", "Amul  Milk", "31"),
+    price("blinkit", "amul milk", "30.50"),
+    price("blinkit", "Oat Milk Barista", "210", { variant: "Vegan" }),
+  ];
+  const tiles = seenProducts(prices, "milk", []);
+  assert.deepEqual(
+    tiles.map(({ last, gone }) => [last.provider, last.lastPriceInr, gone]),
+    [
+      ["blinkit", "30.50", false],
+      ["blinkit", "210", false],
+    ],
+  );
+  const current = productsByName(
+    prices.map(({ provider, label, variant }, id) =>
+      item(provider, `${id}`, { label, variant }),
+    ),
+    stores,
+    [],
+    "milk",
+  );
+  assert.deepEqual(
+    tiles.map(({ key }) => key),
+    current.map(({ key }) => key),
+  );
+});
+
+test("a store that answered takes its last price away; the others' stay", () => {
+  const prices = [
+    price("blinkit", "Amul Milk", "30"),
+    price("zepto", "Amul Milk", "31"),
+  ];
+  const state = (answered: Provider[]) =>
+    seenProducts(prices, "milk", answered).map(({ last, gone }) =>
+      gone ? "gone" : last.provider,
+    );
+  assert.deepEqual(state([]), ["blinkit"]);
+  assert.deepEqual(state(["blinkit"]), ["zepto"]);
+  assert.deepEqual(state(["blinkit", "zepto"]), ["gone"]);
+});
+
+test("a current price takes the place of the last one, and nothing on screen moves", () => {
+  const seen = (key: string, gone = false): SeenProduct => ({
+    key,
+    last: price("blinkit", key, "30"),
+    gone,
+  });
+  const card = (key: string): ProductPacks => ({ key, packs: [] });
+  const keys = (rows: { key: string }[]) => rows.map(({ key }) => key);
+  const first = inPlace([], [seen("a"), seen("b"), seen("c")], []);
+  assert.deepEqual(keys(first), ["a", "b", "c"]);
+  // b answered first and brings a new product; a isn't sold any more.
+  const next = inPlace(
+    [card("new"), card("b")],
+    [seen("a", true), seen("b", true), seen("c")],
+    keys(first),
+  );
+  assert.deepEqual(keys(next), ["a", "b", "c", "new"]);
+  assert.ok(next[1] && "packs" in next[1]);
+  // A product that was never on screen doesn't appear only to say it is gone.
+  assert.deepEqual(keys(inPlace([card("b")], [seen("a", true)], [])), ["b"]);
+});
+
+test("the age is said in minutes, then in hours", () => {
+  const ago = (minutes: number) =>
+    seenAgo(new Date(start - minutes * 60_000).toISOString(), new Date(start));
+  assert.deepEqual([-1, 0, 1, 59, 60, 179, 1440].map(ago), [
+    "Seen just now",
+    "Seen just now",
+    "Seen 1 min ago",
+    "Seen 59 min ago",
+    "Seen 1 h ago",
+    "Seen 2 h ago",
+    "Seen 24 h ago",
+  ]);
 });
 
 // Checked by `tsc --noEmit`, never run. If a saved price could pass for a
