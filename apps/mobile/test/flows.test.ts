@@ -4250,13 +4250,16 @@ test("visible store failures discard the failing URL and disable reconciliation"
       name === "Shop" ? /Close and retry/ : /before you pay again/,
     );
     assert.doesNotMatch(rendered, /private-marker/);
-    if (name === "Stores")
-      assert.equal(
-        modal.renderer.root.findByProps({
-          accessibilityLabel: "I checked my cart on Blinkit",
-        }).props.disabled,
-        true,
-      );
+    if (name === "Stores") {
+      const { disabled, accessibilityHint } = modal.renderer.root.findByProps({
+        accessibilityLabel: "I checked my cart on Blinkit",
+      }).props;
+      assert.equal(disabled, true);
+      // A grey button says why.
+      assert.equal(accessibilityHint, "Blinkit isn’t loaded");
+      assert.match(rendered, /Blinkit isn’t loaded/);
+      assert.doesNotMatch(rendered, /children":\["I checked my cart on/);
+    }
     act(() => modal.renderer.unmount());
   }
   assert.doesNotMatch(
@@ -4837,6 +4840,8 @@ test("a page the system ended while the user paid says so, and is not asked for 
       act(() => ui.web()[event]());
       assert.match(ui.text(), /Your phone closed this page\./);
       assert.match(ui.text(), DOUBT);
+      // It had loaded, so the grey button doesn't say "not yet".
+      assert.doesNotMatch(ui.text(), /loaded yet/);
       assert.equal(ui.page(), old, "no new load by itself");
       assert.equal(ui.web().source.uri, ui.uri);
       ui.press("Back to Blinkit");
@@ -4858,7 +4863,7 @@ test("a page the system ended while the user paid says so, and is not asked for 
 test("every error a page at checkout answers with warns before a second payment, also once that page is drawn", () => {
   for (const ios of [true, false])
     for (const url of [`${cart.CHECKOUT_PAGES.blinkit.url}paid`, GATEWAY])
-      for (const statusCode of [400, 403, 404, 429, 500, 502, 504]) {
+      for (const statusCode of [400, 401, 403, 404, 405, 429, 500, 502, 504]) {
         const what = `${ios} ${url} ${statusCode}`;
         const ui = checkout(ios);
         ui.at(GATEWAY);
@@ -4871,12 +4876,28 @@ test("every error a page at checkout answers with warns before a second payment,
         assert.match(ui.text(), /This page has a problem\./, what);
         assert.match(ui.text(), DOUBT, what);
         assert.doesNotMatch(ui.text(), /retry|busy|try again/i, what);
-        const store = url !== GATEWAY && [403, 429].includes(statusCode);
-        assert.deepEqual(ui.calls, store ? ["blocked"] : [], what);
+        const store =
+          url !== GATEWAY && [401, 403, 405, 429].includes(statusCode);
+        const stop = statusCode === 405 ? "captcha" : "blocked";
+        assert.deepEqual(ui.calls, store ? [stop] : [], what);
         ui.at(BANK);
         assert.doesNotMatch(ui.text(), DOUBT, what);
         act(() => ui.renderer.unmount());
       }
+});
+
+test("a store's checkout that answers 401 or 405 still says when it wants a sign-in", () => {
+  for (const statusCode of [401, 405]) {
+    const ui = checkout(true);
+    ui.starts(ui.uri);
+    act(() =>
+      ui.web().onHttpError({ nativeEvent: { url: ui.uri, statusCode } }),
+    );
+    ui.loads(ui.uri);
+    ui.at("https://blinkit.com/login");
+    assert.match(ui.text(), /You'll sign in on Blinkit to check out/);
+    act(() => ui.renderer.unmount());
+  }
 });
 
 test("the invitation to pay goes for good once a payment page or a payment app was opened", () => {
@@ -5611,6 +5632,14 @@ test("a refusal while Minutes switches the address ends the search", () => {
       "blocked",
     ],
     [
+      (web) => web.onHttpError({ nativeEvent: { url: to, statusCode: 401 } }),
+      "blocked",
+    ],
+    [
+      (web) => web.onHttpError({ nativeEvent: { url: to, statusCode: 405 } }),
+      "captcha",
+    ],
+    [
       (web) =>
         web.onShouldStartLoadWithRequest({
           url: "https://www.flipkart.com/challenge",
@@ -5746,7 +5775,7 @@ test("the development log tells Instamart's refusal from our own remembered paus
   };
   for (const hidden of [false, true]) {
     globals.__DEV__ = true;
-    for (const status of [403, 429])
+    for (const status of [401, 403, 429])
       assert.deepEqual(look("instamart", hidden, status), [
         `[thriftto-location] instamart main page refused status=${status}`,
         "[thriftto-location] instamart pause remembered",
@@ -6162,7 +6191,7 @@ test("Android adds from the kept Instamart page at the address the store moved i
 });
 
 test("Instamart backs off after a main-frame refusal without loading the next listing", () => {
-  for (const statusCode of [403, 429]) {
+  for (const statusCode of [401, 403, 429]) {
     const url = "https://www.swiggy.com/instamart/search?query=milk";
     const job = { kind: "search", id: "i", provider: "instamart", url };
     const report = test.mock.fn();
@@ -7338,6 +7367,7 @@ test("two of a product at Amazon Now: the app says it can't add them, opens no p
   const two = now("B0ZORBLAX2", 2);
   const one = now("B0ZORBLAX1", 1);
   const asked: string[] = [];
+  let working: boolean | undefined;
   for (const items of [[two], [two, one]]) {
     const { renderer, find, press } = renderScreen(
       "Cart",
@@ -7346,11 +7376,15 @@ test("two of a product at Amazon Now: the app says it can't add them, opens no p
         connected: ["amazon-now"],
         offers: [],
         update: async () => assert.fail("Nothing is being added"),
+        working: (on: boolean) => {
+          working = on;
+        },
       },
       {
         "./cart": {
           ...cart,
           startCheckout: (next: Parameters<typeof cart.startCheckout>[0]) => {
+            assert.equal(working, true);
             asked.push(next.cart.map((item) => item.key).join());
             return next.cart.includes(two)
               ? cart.startCheckout(next)
@@ -7362,6 +7396,8 @@ test("two of a product at Amazon Now: the app says it can't add them, opens no p
     press("Checkout on Amazon Now");
     await act(async () => find("approval").props.onConfirm());
     if (items.length === 1) {
+      // Syncs wait for a cart at work, and this one has ended.
+      assert.equal(working, false);
       renderer.root.findByProps({
         children:
           "thriftto can add only 1 of each item at Amazon Now. Please add your 2 on its page.",
@@ -7373,6 +7409,86 @@ test("two of a product at Amazon Now: the app says it can't add them, opens no p
     act(() => renderer.unmount());
   }
   assert.deepEqual(asked, [two.key, one.key]);
+});
+
+test("Amazon opens no cart for a guest: the app asks for the sign-in before it adds anything", async () => {
+  const [line] = lines;
+  assert.ok(line);
+  const now = {
+    ...line,
+    provider: "amazon-now" as const,
+    productId: "B0ZORBLAX1",
+    key: "amazon-now:B0ZORBLAX1",
+    productUrl: "https://www.amazon.in/dp/B0ZORBLAX1",
+    quantity: 1,
+    added: 0,
+  };
+  type Button = { text: string; onPress?: () => void };
+  const notes: string[] = [];
+  const run = (item: typeof now, amazonGuest?: boolean) => {
+    const asked: { title: string; buttons: Button[] }[] = [];
+    const opened: unknown[] = [];
+    const screen = renderScreen(
+      "Cart",
+      {
+        cart: [item],
+        connected: ["amazon-now", "blinkit"],
+        offers: [],
+        update: async () => assert.fail("Nothing is being added"),
+        // The screen's objects come from another realm.
+        open: (next: object) => opened.push({ ...next }),
+        amazonGuest,
+      },
+      {
+        "./session": require("../session.ts"),
+        alert: (title: string, note: string, buttons: Button[]) => {
+          notes.push(note);
+          asked.push({ title, buttons });
+        },
+      },
+    );
+    const adds = () =>
+      screen.renderer.root.findAll((node) => String(node.type) === "approval")
+        .length > 0;
+    return { ...screen, asked, opened, adds };
+  };
+  const guest = run(now, true);
+  guest.press("Checkout on Amazon Now");
+  // A quick second tap brings no second question.
+  guest.press("Checkout on Amazon Now");
+  assert.equal(guest.asked.length, 1);
+  assert.match(
+    notes[0] ?? "",
+    /^Amazon opens your cart only after you sign in/,
+  );
+  assert.equal(guest.adds(), false);
+  assert.equal(guest.asked[0]?.title, "Sign in at Amazon first");
+  assert.deepEqual(
+    Array.from(guest.asked[0]?.buttons ?? [], ({ text }) => text),
+    ["Cancel", "Open Amazon"],
+  );
+  act(() => guest.asked[0]?.buttons[1]?.onPress?.());
+  assert.deepEqual(guest.opened, [
+    {
+      provider: "amazon-now",
+      uri: "https://www.amazon.in/",
+      mode: "session",
+    },
+  ]);
+  act(() => guest.renderer.unmount());
+  // Signed in or not known, and any other store: as before.
+  const other = { ...now, provider: "blinkit" as const, key: "blinkit:1" };
+  for (const [item, amazonGuest] of [
+    [now, false],
+    [now, undefined],
+    [other, true],
+  ] as const) {
+    const free = run(item as typeof now, amazonGuest);
+    free.press(`Checkout on ${item === other ? "Blinkit" : "Amazon Now"}`);
+    assert.equal(free.asked.length, 0);
+    assert.equal(free.adds(), true);
+    act(() => free.renderer.unmount());
+  }
 });
 
 test("a stale uncertain line never blocks a fresh sibling or gets replayed", async () => {
@@ -9903,7 +10019,7 @@ function cartApp() {
   const savedArea = { pin: "110001", locality: "Sample Area" };
   let options!: Parameters<typeof cart.startCheckout>[0];
   let answers: { text: string; onPress?: () => void }[] = [];
-  const { CartSheet, askOrdered } = loadScreen("Cart", {
+  const { CartSheet, askLocked } = loadScreen("Cart", {
     alert: (_: string, __: string, buttons: typeof answers) => {
       answers = buttons;
     },
@@ -9926,7 +10042,7 @@ function cartApp() {
     {},
     {
       "./Cart.tsx": {
-        askOrdered,
+        askLocked,
         useCart: () => {
           const [state, setState] = useState(lines);
           current = state;
@@ -9936,7 +10052,9 @@ function cartApp() {
             ready: true,
             savedArea,
             update: async (edit: (previous: typeof lines) => typeof lines) => {
-              setState(edit);
+              // At once, as the real cart does: a checkout asks right after whether its line was there.
+              current = edit(current);
+              setState(current);
               return true;
             },
           };
@@ -9986,13 +10104,16 @@ function cartApp() {
       .map((node) => String(node.props.children))
       .filter((words) => /choose the size|can’t tell them apart/.test(words));
   /** Goes to the store's cart, says there what became of the order, and comes back to our cart. */
-  const visit = async (answer: string, by = "Continue to Blinkit") => {
+  const visit = async (path: string[], by = "Continue to Blinkit") => {
     await act(async () => app.press(by));
     act(() => app.find("page").props.reconcile());
-    const button = answers.find(({ text }) => text === answer);
-    assert.ok(button, answer);
-    act(() => button.onPress?.());
-    if (button.onPress) return;
+    let last: (typeof answers)[number] | undefined;
+    for (const answer of path) {
+      last = answers.find(({ text }) => text === answer);
+      assert.ok(last, answer);
+      act(() => last?.onPress?.());
+    }
+    if (last?.onPress) return;
     act(() => app.find("page").props.done());
     openCart();
   };
@@ -10106,7 +10227,7 @@ test("a line that may have been ordered is never called not added, nor offered t
   paid.openCart();
   await paid.checkout(size);
   assert.deepEqual([paid.told().length, offered(paid)], [1, 1]);
-  await paid.visit("Keep locked");
+  await paid.visit(["Keep locked"]);
   assert.equal(paid.current()[0]?.opened, 1);
   assert.deepEqual([paid.told(), offered(paid)], [[], 0]);
   act(() => paid.app.renderer.unmount());
@@ -10124,7 +10245,7 @@ test("a line that may have been ordered is never called not added, nor offered t
   stopped.app.renderer.root.findByProps({
     children: "Quantity not confirmed.",
   });
-  await stopped.visit("No order, not in cart", "Check cart on Blinkit");
+  await stopped.visit(["Not ordered", "Not in cart"], "Check cart on Blinkit");
   assert.equal(stopped.current()[0]?.uncertain, undefined);
   assert.deepEqual([stopped.told(), offered(stopped)], [[], 0]);
   act(() => stopped.app.renderer.unmount());
@@ -10196,6 +10317,62 @@ test("a later check that asks for no sign-in ends Sign in required, and nothing 
     { blinkit: "guest", jiomart: "signed-in", bigbasket: "price-gate" },
   );
   act(() => renderer.unmount());
+});
+
+test("a guest at Amazon who opens its page and gives up stays one, until the page reads otherwise", () => {
+  const { renderer, find } = renderScreen(
+    "Stores",
+    { area: { scope: "a", pin: "400001" } },
+    {
+      "@react-native-async-storage/async-storage": {
+        multiGet: async () => [],
+        setItem: async () => {},
+      },
+    },
+    "useConnected",
+  );
+  const store = () => find("store-state").props;
+  const observe = (...what: unknown[]) =>
+    act(() => store().observe("amazon-now", ...what));
+  assert.equal(store().amazonGuest, false);
+  // Read and unclear, as Amazon's bare name with an arrow is, or signed in.
+  for (const [ends, read] of [
+    ["signed-in", undefined],
+    ["unclear", undefined],
+    ["recheck", true],
+  ] as const) {
+    observe("guest");
+    assert.equal(store().amazonGuest, true);
+    // Its page opens, a sign-in page comes, a price check asks for a sign-in or reads nothing.
+    for (const nothing of ["recheck", "price-gate", undefined]) {
+      observe(nothing);
+      assert.equal(store().amazonGuest, true, String(nothing));
+    }
+    act(() => store().observe("blinkit", "signed-in"));
+    assert.equal(store().amazonGuest, true, "another store");
+    observe(ends, read);
+    assert.equal(store().amazonGuest, false, ends);
+  }
+  observe("guest");
+  act(() => store().reset(true));
+  assert.equal(store().amazonGuest, false);
+  act(() => renderer.unmount());
+});
+
+test("Amazon's own page tells an account it can't tell from a page it only opens", () => {
+  const observe = test.mock.fn();
+  const page = { provider: "amazon-now", uri: amazonIn, mode: "session" };
+  const now = nowSetup({ page, background: false, observe }, undefined, {
+    "./session": require("../session.ts"),
+  });
+  now.event("onLoadStart", amazonIn);
+  now.load(amazonIn);
+  const said = () => observe.mock.calls.map((call) => [...call.arguments]);
+  assert.ok(said().length);
+  assert.ok(said().every(([, what, read]) => what === "recheck" && !read));
+  now.say("session:unclear");
+  assert.deepEqual(said().at(-1), ["amazon-now", "recheck", true]);
+  act(() => now.renderer.unmount());
 });
 
 test("the technical search line is never shown or spoken, even in development with debug on", () => {
@@ -11184,7 +11361,7 @@ test("after a check page or a refusal Amazon Now is not tried on amazon.in", () 
     assert.equal(checked.searches.length, 0);
     act(() => checked.renderer.unmount());
   }
-  for (const status of [403, 429, 503])
+  for (const status of [401, 403, 429, 503])
     for (const hop of [false, true]) {
       const now = nowSetup();
       now.load(nowHomePage);
@@ -11317,7 +11494,7 @@ test("on the open page a stop keeps Amazon Now off amazon.in, until the user's o
 });
 
 test("after a refusal or a 503 the open Amazon Now page gets no script, until the user's own tap", () => {
-  for (const status of [403, 429, 503]) {
+  for (const status of [401, 403, 429, 503]) {
     const now = nowSetup({ background: false });
     now.refuse(status);
     now.load(nowHomePage);
@@ -11918,7 +12095,7 @@ test("in every store and mode the page starts right under the bar, with one shor
             said.join("|"),
             ends === "loaded"
               ? /^I checked my cart on [^|]+$/
-              : /pay again\.\|Back to [^|]+\|I checked my cart on [^|]+$/,
+              : /pay again\.\|Back to [^|]+\|(I checked my cart on [^|]+|[^|]+ isn’t loaded)$/,
           );
         } else if (ends === "broken")
           assert.match(

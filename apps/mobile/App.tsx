@@ -30,7 +30,7 @@ import {
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { Assistant } from "./Assistant";
 import { useBack } from "./back";
-import { askOrdered, CartSheet, checkoutPage, useCart } from "./Cart.tsx";
+import { askLocked, CartSheet, checkoutPage, useCart } from "./Cart.tsx";
 import { PROVIDERS, type Provider, type ReviewItem, STORES } from "./capture";
 import {
   type CartItem,
@@ -679,6 +679,7 @@ function Compare({
     connected,
     states = {},
     sessions,
+    amazonGuest = false,
     observe,
     record,
     connect,
@@ -742,6 +743,8 @@ function Compare({
   const [cartOpen, setCartOpen] = useState(false);
   const [listSearching, setListSearching] = useState(false);
   const [cartWorking, setCartWorking] = useState(false);
+  /** A refresh in the open cart waits for the places of `waking`. */
+  const [cartWaits, setCartWaits] = useState(false);
   // Never a look on its own at a store that refused, wanted a check or asked for a sign-in.
   const rechecks = doubted.filter(
     (provider) =>
@@ -758,12 +761,18 @@ function Compare({
   /**
    * A sync waits for a search, the cart and a store's own page, so that no store has two pages at work.
    * The stores it was busy with start again after that.
-   * A place that is only read again, or lost and set again, also goes on behind the cart, where its prices count.
+   * A place that is only read again, or lost and set again, also goes on behind the cart, where its prices count,
+   * and so does one that the cart's refresh waits for.
    * After a trip to Shop it is also read beside a search, where that leaves a page free.
    */
   const wanted = [
     ...rechecks,
-    ...queue.filter((store) => !cartOpen || placing.includes(store)),
+    ...queue.filter(
+      (store) =>
+        !cartOpen ||
+        placing.includes(store) ||
+        (cartWaits && waking.includes(store)),
+    ),
   ].filter(
     // They wait for the late page, not for a place: JioMart's setup stays alone, also beside it.
     (store) =>
@@ -1831,7 +1840,7 @@ function Compare({
         setBasketOffers([]);
         setHandoff(undefined);
         setTestAdd(undefined);
-        return updateCart(() => []);
+        return updateCart(() => [], PROVIDERS);
       },
       query,
       offers: lastSearch.current.filter((item) => found.includes(item)),
@@ -2199,7 +2208,12 @@ function Compare({
                 states={states}
                 reduced={reduced}
                 connected={connected}
-                results={answers}
+                results={{
+                  // A store that stopped in its setup has no answer here, but a reason.
+                  ...stops,
+                  ...(refusal && { instamart: refusal }),
+                  ...answers,
+                }}
                 late={lateStore}
                 hasProducts={products.length > 0}
                 fix={(provider, uri, mode) => {
@@ -2314,6 +2328,7 @@ function Compare({
               rechecking={[...doubted, ...waking]}
               waking={waking}
               reading={reading}
+              stops={stops}
               wake={() => void wake()}
               reduced={reduced}
               searching={working}
@@ -2709,10 +2724,13 @@ function Compare({
           connected={counting}
           elsewhere={elsewhere}
           unconfirmed={unshown}
+          amazonGuest={amazonGuest}
           rechecking={[...doubted, ...waking]}
           waking={waking}
           reading={reading}
+          stops={stops}
           wake={() => void wake()}
+          waits={setCartWaits}
           working={setCartWorking}
           open={(next) => {
             setCartOpen(false);
@@ -2748,27 +2766,17 @@ function Compare({
                 entry.provider === page.provider && maybeOrdered(entry),
             )
               ? () => {
-                  const resolve = (decision: "empty" | "finished") => {
-                    updateCart((current) =>
-                      reconcileStore(current, page.provider, decision),
+                  askLocked(page.provider, (decision) => {
+                    updateCart(
+                      (current) =>
+                        reconcileStore(current, page.provider, decision),
+                      decision === "unsure" ? [] : [page.provider],
                     );
                     if (orders && decision === "finished")
                       setOrders(nextOrder(orders, cart));
                     setPage(undefined);
                     setCartOpen(true);
-                  };
-                  const { name } = STORES[page.provider];
-                  askOrdered(
-                    page.provider,
-                    `Your cart there is also empty after you pay. If you may have paid, first check your orders on ${name}, or your bank. If you're not sure, keep your items locked, so you don't pay twice.`,
-                    "Keep locked",
-                    () => resolve("finished"),
-                    // False for whoever paid: an empty cart alone would be true for them too.
-                    {
-                      text: "No order, not in cart",
-                      onPress: () => resolve("empty"),
-                    },
-                  );
+                  });
                 }
               : undefined
           }
@@ -2841,6 +2849,23 @@ function Compare({
         <SwitchPin
           pin={switchTo.pin}
           cart={cart}
+          unlock={(provider) =>
+            askLocked(provider, (decision) => {
+              let empty = false;
+              updateCart(
+                (current) => {
+                  const next = reconcileStore(current, provider, decision);
+                  empty = !next.length;
+                  return next;
+                },
+                decision === "unsure" ? [] : [provider],
+              );
+              // Nothing is left to ask about: as with an empty cart.
+              if (!empty) return;
+              setSwitchTo(undefined);
+              whenSaved(switchTo, () => applyArea(switchTo));
+            })
+          }
           close={() => {
             setPendingStore(undefined);
             setSwitchTo(undefined);

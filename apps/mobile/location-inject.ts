@@ -999,13 +999,17 @@ function stoodBefore(row: HTMLElement, whole: HTMLElement, stood: Set<string>) {
   }
   return false;
 }
-/** A row that begins with exactly our area, then our city, with nothing but a sector or a street between them. */
+/**
+ * A row that begins with exactly our area, then our city, with nothing but a sector or a street between them.
+ * JioMart also writes "Indiranagar 1st Stage" as "Stage 1", "Indiranagar", and nothing else before the city.
+ */
 function namedRow(row: HTMLElement) {
-  const place = blinkitParts(partsBare(row));
+  const parts = partsBare(row);
+  const place = blinkitParts(wholeStage(parts));
   return (
     place?.[0] === chosenPlace().area &&
     // A row named "Home" shows our area only further on.
-    words(label(row)).startsWith(place[0]) &&
+    words(label(row)).startsWith(parts[0] ?? "") &&
     provesChosen(row, place)
   );
 }
@@ -3950,11 +3954,17 @@ export function sync() {
           !/\b(?:edit|delete|remove|add new)\b/i.test(said)
         );
       });
+      // JioMart's row with our area's full name goes before one named by its stage.
+      if (byName) {
+        const full = choices.filter(
+          (row) => partsBare(row)[0] === chosenPlace().area,
+        );
+        if (full.length) choices = full.slice(0, 1);
+      }
       // Rows with exactly our area's name in our city are one place, whatever sector each shows: the first will do.
       // A row named by its stage has to be the only one.
       if (
         unmarked ||
-        byName ||
         (suggested &&
           choices.every((row) => shownPlace(row)[0] === chosenPlace().area))
       )

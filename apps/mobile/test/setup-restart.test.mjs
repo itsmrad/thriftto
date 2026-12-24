@@ -836,6 +836,119 @@ test("restart: a place that is still there lets the saved prices of the cart cou
   assert.equal(times(ui, "blinkit"), 2);
 });
 
+test("restart: a cart refreshed during a sync of all stores gets its store's place, and doesn't wait for ever", async (t) => {
+  const ui = await cartRestarted(t, "blinkit");
+  await openStores(ui);
+  await ui.press("Sync location to all stores");
+  await ui.press("Close store list");
+  await ui.press(/^View cart/);
+  await ui.tick(1000);
+  // The sync waits for the cart, until the cart itself waits for a store.
+  assert.equal(ui.webs().length, 0);
+  await refreshCart(ui);
+  await ui.tick(1000);
+  assert.match(ui.text(), /Checking your area…/);
+  assert.equal(setUps(ui).length, 1);
+  await finish(ui, "blinkit");
+  await ui.tick(1000);
+  assert.doesNotMatch(ui.text(), /Checking your area/);
+  // Then its price. The stores the cart doesn't wait for stay behind it.
+  assert.equal(setUps(ui).length, 0);
+  await ui.capture("blinkit", [milk(1, "blinkit")]);
+  await ui.tick(1000);
+  assert.ok(total(ui));
+  assert.equal(ui.webs().length, 0);
+});
+
+const waitingFor = (ui) => setUps(ui).map((web) => storeOf(web.source.uri));
+test("restart: a sync that the cart waits for goes on after a checkout in between", async (t) => {
+  const ui = await cartRestarted(t, "blinkit", ["blinkit", "zepto"]);
+  await ui.search();
+  await ui.capture("blinkit", [milk(1, "blinkit")]);
+  await ui.capture("zepto");
+  await ui.tick(1000);
+  await say(ui, "blinkit", "synced");
+  await openStores(ui);
+  await ui.press("Sync location to all stores");
+  await ui.press("Close store list");
+  await ui.press(/^View cart/);
+  await refreshCart(ui);
+  await ui.tick(1000);
+  assert.deepEqual(waitingFor(ui), ["zepto"]);
+  await ui.press("Checkout on Blinkit");
+  await ui.press(/^Review on/);
+  assert.equal(pageOf(ui, "zepto"), undefined);
+  const [job] = ui.webs();
+  await act(async () => job.onError({ nativeEvent: { url: job.source.uri } }));
+  await ui.press("Edit cart");
+  await ui.tick(1000);
+  assert.match(ui.text(), /Checking your area…/);
+  assert.deepEqual(waitingFor(ui), ["zepto"]);
+  await finish(ui, "zepto");
+  await ui.tick(1000);
+  assert.doesNotMatch(ui.text(), /Checking your area/);
+});
+
+test("restart: once the cart's refresh is stopped, the sync waits for the cart again", async (t) => {
+  const ui = await cartRestarted(t, "blinkit");
+  await openStores(ui);
+  await ui.press("Sync location to all stores");
+  await ui.press("Close store list");
+  await ui.press(/^View cart/);
+  await refreshCart(ui);
+  await ui.tick(1000);
+  assert.equal(setUps(ui).length, 1);
+  await ui.press("Stop refreshing prices");
+  await ui.tick(1000);
+  assert.equal(ui.webs().length, 0);
+});
+
+/** The status alone stops the page that is open at this store. */
+const refuse = (ui, store, statusCode) =>
+  act(async () => {
+    const web = pageOf(ui, store);
+    web.onHttpError({ nativeEvent: { url: web.source.uri, statusCode } });
+  });
+for (const [status, words] of [
+  [401, "Blinkit: The store blocked this search."],
+  [403, "Blinkit: The store blocked this search."],
+  [405, "Blinkit: The store wants you to complete a check."],
+])
+  for (const [what, ask] of [
+    [
+      "the cart",
+      async (ui) => {
+        await ui.press(/^View cart/);
+        await refreshCart(ui);
+      },
+    ],
+    [
+      "a pasted list",
+      async (ui) => {
+        await ui.press(/^Paste a list|or paste a list/i);
+        await ui.change("Shopping list", "milk 500 ml");
+        await ui.press("Preview list");
+        await ui.press(/^Search stores for/);
+      },
+    ],
+  ])
+    test(`restart: ${what} doesn't load a store whose place page answered ${status}, and says why`, async (t) => {
+      const ui = await cartRestarted(t, "blinkit", ["blinkit", "zepto"]);
+      await ask(ui);
+      await ui.tick(1000);
+      assert.match(ui.text(), /Checking your area…/);
+      await refuse(ui, "blinkit", status);
+      await say(ui, "zepto", "synced");
+      await ui.tick(1000);
+      await ui.capture("zepto");
+      await ui.tick(1000);
+      assert.deepEqual([times(ui, "blinkit"), times(ui, "zepto")], [1, 2]);
+      assert.doesNotMatch(ui.text(), /Checking your area/);
+      assert.ok(ui.text().includes(words), words);
+      await ui.tick(600_000);
+      assert.equal(times(ui, "blinkit"), 1);
+    });
+
 test("restart: stopping the cart while it waits loads no price", async (t) => {
   const ui = await cartRestarted(t, "blinkit");
   await ui.press(/^View cart/);
