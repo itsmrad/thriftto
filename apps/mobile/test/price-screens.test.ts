@@ -157,16 +157,17 @@ function phone() {
         ? props.accessibilityLabel === label
         : label.test(props.accessibilityLabel),
     );
-  async function show(what: ComponentType<never>, props: Props) {
-    await act(async () => {
-      tree = create(
-        createElement(
-          PriceTracker,
-          { value: tracker } as never,
-          createElement(what as ComponentType<Props>, props),
-        ),
-      );
+  async function show(what: ComponentType<never>, props: Props, same = false) {
+    const screen = createElement(
+      PriceTracker,
+      { value: tracker } as never,
+      createElement(what as ComponentType<Props>, props),
+    );
+    act(() => {
+      if (same) tree.update(screen);
+      else tree = create(screen);
     });
+    const atOnce = words();
     await settle();
     // The phone lays the chart out.
     const plot = all("View").find(({ props: p }) => p.onLayout);
@@ -174,6 +175,7 @@ function phone() {
       await act(async () =>
         plot.props.onLayout({ nativeEvent: { layout: { width: 318 } } }),
       );
+    return atOnce;
   }
   return {
     tracker,
@@ -197,10 +199,14 @@ function phone() {
       await act(async () => found.props.onPress());
       await settle();
     },
+    /** With an id: the page on the screen turns to that product. Gives the
+     *  words there before anything was read. */
     slot: (id?: string) =>
-      show(PriceHistorySlot as ComponentType<never>, {
-        offer: offer(clock.now, id ? { key: key(id) } : {}),
-      }),
+      show(
+        PriceHistorySlot as ComponentType<never>,
+        { offer: offer(clock.now, id ? { key: key(id) } : {}) },
+        !!id,
+      ),
     list: (props: Props = {}) =>
       show(WatchList as ComponentType<never>, {
         active: true,
@@ -236,6 +242,16 @@ test("no price, a first price, and a history that can't be read", async () => {
   await p.slot();
   assert.match(p.words(), /can’t be read right now/);
   assert.equal(p.button("Watch this price"), undefined);
+});
+
+test("one product's prices never stand under another, not for a moment", async () => {
+  const p = phone();
+  await p.see(T0);
+  await p.see(T0, { key: key("MUG"), pricePaise: 20_000 });
+  await p.slot();
+  assert.match(p.words(), /₹1,000/);
+  assert.doesNotMatch(await p.slot("MUG"), /₹/);
+  assert.match(p.words(), /₹200/);
 });
 
 test("the line breaks where nobody saw the price, until today too", async () => {
