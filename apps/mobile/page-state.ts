@@ -80,21 +80,6 @@ export function jiomartWindow() {
     : "other";
 }
 
-/** JioMart's page asked for a place before it had products, and its header has shown none since. */
-let asking = false;
-/** Words that stand in a header without a place, too. */
-const noPlace =
-  /\b(?:deliver(?:y|ing|s)?|in|to|\d+ ?(?:min(?:ute)?s?)?|min(?:ute)?s?|loading|fetching|detecting|your|location|address)\b/gi;
-const headerNames = () =>
-  shown(".DeliverySection__addressCntAndDropdown").some((el) => {
-    // biome-ignore lint/performance/useDomNodeTextContent: Ignore hidden words.
-    const text = el.innerText ?? el.textContent ?? "";
-    return (
-      !addressPrompt.test(text) &&
-      (/\b\d{6}\b/.test(text) || /\p{L}/u.test(text.replace(noPlace, "")))
-    );
-  });
-
 /**
  * JioMart's header can ask for a place, or show JioMart's default one, for a moment before it shows the user's.
  * Assumed, not timed: as long as a window over its results gets.
@@ -115,6 +100,35 @@ export function placeComes(page: Page, early = false) {
     return false;
   opened ??= Date.now();
   return Date.now() - opened < PLACE_MS;
+}
+
+/** The set-up's own rule: its header shows the user's area, or surely another place. location-inject.ts puts it here. */
+export const setUp = { knowsHeader: () => false };
+/** JioMart's page has asked for a place, and its header has shown none since. */
+let asking = false;
+const headerPrompt =
+  /\b(?:select|enter|detect|choose|set|add) (?:(?:a|an|the|your) )?(?:delivery )?(?:location|address|pin ?code)\b/i;
+/** Words that stand in a header without a place, too. */
+const noPlace =
+  /\b(?:deliver(?:y|ing|s)?|quick|in|to|by|at|\d+ ?(?:min(?:ute)?s?)?|min(?:ute)?s?|please|wait|loading|fetching|detecting|updating|a|the|your|location|address|pin ?code|not|no|set|selected|found|available|unavailable)\b/gi;
+/** Whether JioMart's page asks for a place, and its header names none. `prompted`: the page's own words ask. */
+function placeless(prompted: boolean) {
+  const text = (el: HTMLElement) =>
+    // biome-ignore lint/performance/useDomNodeTextContent: Ignore hidden words.
+    el.innerText ?? el.textContent ?? "";
+  const header = shown(".DeliverySection__addressCntAndDropdown")
+    .map(text)
+    .join(" ");
+  if (/\b\d{6}\b/.test(header) || setUp.knowsHeader()) asking = false;
+  else if (prompted || headerPrompt.test(header)) asking = true;
+  // A name that the rule doesn't know may be a place or not: it counts only once the wait is over.
+  else if (
+    opened !== undefined &&
+    Date.now() - opened >= PLACE_MS &&
+    /\p{L}/u.test(header.replace(noPlace, ""))
+  )
+    asking = false;
+  return asking;
 }
 
 /** `ended`: this is the last look. */
@@ -153,13 +167,9 @@ export function pageState(found: number, ended = false): Page {
     /\bre-?check your (?:delivery )?address\b[^.]{0,30}\bdeliver/.test(text)
   )
     return "location";
-  if (!found && addressPrompt.test(text)) {
-    asking = jiomart();
-    return "location";
-  }
+  const prompted = !found && addressPrompt.test(text);
+  // Products under a header that asks stand under no place that we know.
+  if ((jiomart() && placeless(prompted)) || prompted) return "location";
   if (found && jiomartAsks()) return "location";
-  // Products that came since stand under no place that we know.
-  asking &&= !headerNames();
-  if (asking) return "location";
   return "ok";
 }
