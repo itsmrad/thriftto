@@ -18,6 +18,7 @@ const now = new Date();
 const old = new Date(now.getTime() - 31 * 60_000).toISOString();
 const urls: Record<string, (id: string) => string> = {
   blinkit: (id) => `https://blinkit.com/prn/milk/prid/${id}`,
+  bigbasket: (id) => `https://www.bigbasket.com/pd/${id}/milk/`,
   zepto: (id) =>
     `https://www.zepto.com/pn/milk/pvid/0a1b2c3d-1111-2222-3333-${id.padStart(12, "0")}`,
   "flipkart-minutes": (id) =>
@@ -1062,4 +1063,41 @@ test("a later price has no part in what the user saves", () => {
     connected: ["blinkit", "zepto", "bigbasket"],
   });
   assert.ok(texts.includes("Save ₹5 vs the most expensive store"));
+});
+
+test("a card in the cart that comes later now takes no more of it, only less", () => {
+  const connected = ["blinkit", "bigbasket"];
+  const plus = /^Add one more Amul Taaza/;
+  const card = (items: ReviewItem[], line: ReviewItem) => {
+    const step = test.mock.fn();
+    const { renderer, label, texts } = render("ProductTile", {
+      product: product(items),
+      cart: cart.addToCart([], line),
+      connected,
+      now,
+      width: 120,
+      open: () => {},
+      details: () => {},
+      step,
+      refresh: () => {},
+    });
+    return { renderer, label, texts, step };
+  };
+  for (const beside of [[], [quote("blinkit", "30")]]) {
+    const late = card([slow("20"), ...beside], quote("bigbasket", "20"));
+    assert.equal(late.label(plus).props.disabled, true);
+    const minus = late.label(/^Remove one Amul Taaza/);
+    assert.ok(!minus.props.disabled);
+    act(() => minus.props.onPress());
+    assert.deepEqual(
+      late.step.mock.calls.map((call) => call.arguments[1]),
+      [0],
+    );
+    act(() => late.renderer.unmount());
+  }
+  // The line of the store that does deliver quickly goes on as before.
+  const quick = quote("blinkit", "30");
+  const fine = card([slow("20"), quick], quick);
+  assert.ok(!fine.label(plus).props.disabled);
+  act(() => fine.renderer.unmount());
 });

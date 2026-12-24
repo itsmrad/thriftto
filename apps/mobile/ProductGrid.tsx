@@ -276,6 +276,10 @@ export function ProductTile({
   // Only the shown pack's, so + and − never change another pack. They repeat the most recent choice.
   const lines = cartLines(cart, first, pack.pack);
   const last = lines.at(-1);
+  /** Its store brings it later now: no more of it at the old quick price. */
+  const lastSlow = pack.items.some(
+    (item) => item.later && `${item.provider}:${item.productId}` === last?.key,
+  );
   const count = lines.reduce((sum, line) => sum + line.quantity, 0);
   // With ADD, the card says so if another pack of it is in the cart.
   const otherLines = count ? [] : productLines(cart, product);
@@ -350,7 +354,9 @@ export function ProductTile({
             </Text>
             <Button
               accessibilityLabel={`Add one more ${last.label}, ${last.pack}, ${last.pinned ? STORES[last.provider].name : "auto-adjust"}`}
-              disabled={needsReview(last) || last.quantity >= MAX_QUANTITY}
+              disabled={
+                needsReview(last) || last.quantity >= MAX_QUANTITY || lastSlow
+              }
               hitSlop={{ top: space.s, bottom: space.s }}
               onPress={() => step(last, last.quantity + 1)}
               style={s.stepButton}
