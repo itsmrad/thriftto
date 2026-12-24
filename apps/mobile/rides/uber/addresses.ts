@@ -9,7 +9,5 @@ export const uberStart = (origin = madeUp) =>
   origin ? `${origin}/uber` : "https://m.uber.com/go/home";
 
 /** A build with a made-up server opens that server only, so never Uber. */
-export function uberOwn(url: string, origin = madeUp) {
-  const at = URL.parse(url)?.origin;
-  return !!at && (origin ? [origin] : OWN).includes(at);
-}
+export const uberOwn = (url: string, origin = madeUp) =>
+  (origin ? [origin] : OWN).some((own) => url.startsWith(`${own}/`));

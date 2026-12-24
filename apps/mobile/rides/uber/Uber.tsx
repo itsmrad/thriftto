@@ -5,7 +5,14 @@
  * The page is made only after the person's tap on the row and the warning. It is never made hidden,
  * by itself, or a second time.
  */
-import { type ReactNode, useEffect, useReducer, useRef, useState } from "react";
+import {
+  type ComponentRef,
+  type ReactNode,
+  useEffect,
+  useReducer,
+  useRef,
+  useState,
+} from "react";
 import {
   AppState,
   BackHandler,
@@ -26,6 +33,8 @@ import { UBER_ROW_ON } from "./switch.ts";
 
 export const WARNING =
   "A tap on Uber's page can call a real driver, and Uber may send a request by itself after a countdown or a payment step.";
+export const RULES =
+  "Uber's own price, fees and rules apply. To cancel, use its page.";
 export const KEEPS =
   "Closing this page doesn't cancel a ride. If you booked, follow and cancel it at Uber.";
 export const SHUT =
@@ -90,10 +99,9 @@ function UberPage({
     "none",
   );
   const [shut, setShut] = useState(false);
-  const field = useRef<TextInput>(null);
+  const field = useRef<ComponentRef<typeof TextInput>>(null);
   const { step } = state;
-  const open =
-    active && step === "open" && (page === "none" || page === "there");
+  const open = active && step === "open";
   if (open && page === "none") setPage("there");
 
   useEffect(() => {
@@ -130,9 +138,9 @@ function UberPage({
     field.current?.blur();
   }, [keys]);
 
-  /** On the warning, Back closes only the warning. Else it takes the page away. */
+  /** Back covers the page or closes the warning. Only from the covered page it takes it away. */
   const back = () =>
-    step === "asking" ? dispatch({ type: "cover" }) : leave();
+    step === "covered" ? leave() : dispatch({ type: "cover" });
   const latest = useRef(back);
   latest.current = back;
   useEffect(() => {
@@ -150,6 +158,17 @@ function UberPage({
     setPage(why);
   }
 
+  const addresses = (
+    <>
+      <Text selectable style={s.address}>
+        Pickup: {placeLine(trip.pickup)}
+      </Text>
+      <Text selectable style={s.address}>
+        Drop: {placeLine(trip.drop)}
+      </Text>
+    </>
+  );
+
   return (
     <View style={s.fill}>
       <View style={s.header}>
@@ -160,20 +179,17 @@ function UberPage({
           Uber
         </Text>
       </View>
-      <View style={s.bar}>
-        <Text selectable style={s.address}>
-          Pickup: {placeLine(trip.pickup)}
-        </Text>
-        <Text selectable style={s.address}>
-          Drop: {placeLine(trip.drop)}
-        </Text>
-        {open && <Text style={s.detail}>{KEEPS}</Text>}
-        {open && shut && (
-          <Text accessibilityLiveRegion="polite" style={s.warn}>
-            {SHUT}
-          </Text>
-        )}
-      </View>
+      {open && (
+        // At the largest text the page keeps most of the screen.
+        <ScrollView style={s.bar}>
+          {addresses}
+          {shut && (
+            <Text accessibilityLiveRegion="polite" style={s.warn}>
+              {SHUT}
+            </Text>
+          )}
+        </ScrollView>
+      )}
       {page === "there" && (
         <View
           style={open ? s.fill : s.unseen}
@@ -188,10 +204,16 @@ function UberPage({
               if (!own) setShut(true);
               return own;
             }}
-            // Android loads an address when the answer above is late, and never asks for a form's.
-            onNavigationStateChange={({ url }) =>
-              uberOwn(url) ? setShut(false) : gone("outside")
-            }
+            {...{
+              // Android loads an address when the answer above is late, and never asks for a
+              // form's. A refused one doesn't start, but it does "end" there.
+              onLoadStart: ({
+                nativeEvent,
+              }: {
+                nativeEvent: { url: string };
+              }) =>
+                uberOwn(nativeEvent.url) ? setShut(false) : gone("outside"),
+            }}
             // No onHttpError: Uber's own check page comes as an error and is the person's to pass.
             onError={() => gone("unreachable")}
             onRenderProcessGone={() => gone("stopped")}
@@ -208,34 +230,20 @@ function UberPage({
         />
       )}
       {!open && (
-        <ScrollView contentContainerStyle={s.card}>
+        <ScrollView style={s.fill} contentContainerStyle={s.words}>
           {step === "asking" ? (
             <>
               <Text accessibilityRole="header" style={s.title}>
                 Open Uber's page?
               </Text>
               <Text style={s.warn}>{WARNING}</Text>
+              <Text style={s.warn}>{RULES}</Text>
               <Text style={s.body}>
                 You sign in, see the price and book there yourself. thriftto
-                reads nothing on it. Your trip may not be filled in: you can
-                copy the two addresses above.
+                reads nothing on it. Your trip may not be filled in; these stay
+                above the page to copy:
               </Text>
-              <Button
-                accessibilityLabel="Yes, open Uber's page for my taps"
-                disabled={!armed}
-                onPress={() => dispatch({ type: "confirm", at: Date.now() })}
-                style={s.primary}
-              >
-                <Text style={s.primaryText}>Yes, open it for my taps</Text>
-              </Button>
-              <Button
-                accessibilityLabel="Not now"
-                disabled={!armed}
-                onPress={back}
-                style={s.secondary}
-              >
-                <Text style={s.secondaryText}>Not now</Text>
-              </Button>
+              {addresses}
             </>
           ) : step === "lifting" ? (
             <Text style={s.body}>Opening Uber's page…</Text>
@@ -243,18 +251,9 @@ function UberPage({
             <>
               <Text style={s.body}>
                 Covered: nothing you tap reaches Uber's page. It is still open,
-                and a countdown on it can still run.
+                and a countdown on it can still run. Back closes it.
               </Text>
               <Text style={s.body}>{KEEPS}</Text>
-              <Button
-                accessibilityLabel="Show Uber's page again"
-                onPress={() =>
-                  dispatch({ type: "ask", at: Date.now(), allowed: true })
-                }
-                style={s.primary}
-              >
-                <Text style={s.primaryText}>Show Uber's page again</Text>
-              </Button>
             </>
           ) : (
             page !== "none" && (
@@ -266,6 +265,40 @@ function UberPage({
           )}
         </ScrollView>
       )}
+      {/* Outside the scrolling words, so the largest text doesn't push them off the screen. */}
+      {step === "asking" && (
+        <View style={s.buttons}>
+          <Button
+            accessibilityLabel="Yes, open Uber's page for my taps"
+            disabled={!armed}
+            onPress={() => dispatch({ type: "confirm", at: Date.now() })}
+            style={s.primary}
+          >
+            <Text style={s.primaryText}>Yes, open it</Text>
+          </Button>
+          <Button
+            accessibilityLabel="Not now"
+            disabled={!armed}
+            onPress={back}
+            style={s.secondary}
+          >
+            <Text style={s.secondaryText}>Not now</Text>
+          </Button>
+        </View>
+      )}
+      {step === "covered" && page === "there" && (
+        <View style={s.buttons}>
+          <Button
+            accessibilityLabel="Show Uber's page again"
+            onPress={() =>
+              dispatch({ type: "ask", at: Date.now(), allowed: true })
+            }
+            style={s.primary}
+          >
+            <Text style={s.primaryText}>Show it again</Text>
+          </Button>
+        </View>
+      )}
     </View>
   );
 }
@@ -274,7 +307,7 @@ const s = StyleSheet.create({
   fill: { flex: 1 },
   // Android gives no key to a view that isn't displayed. An iPhone would close its page.
   unseen: design.ios
-    ? { ...StyleSheet.absoluteFillObject, opacity: 0 }
+    ? { position: "absolute", inset: 0, opacity: 0 }
     : { display: "none" },
   field: { position: "absolute", width: 1, height: 1, opacity: 0 },
   row: {
@@ -300,16 +333,17 @@ const s = StyleSheet.create({
   back: { borderRadius: radius.pill },
   title: { ...type.title, color: c.ivory },
   bar: {
-    gap: space.xs,
+    flexGrow: 0,
+    maxHeight: "30%",
     paddingHorizontal: space.l,
-    paddingBottom: space.s,
     backgroundColor: c.surface,
   },
   address: { ...type.label, color: c.ivory },
   detail: { ...type.meta, color: c.muted },
   body: { ...type.body, color: c.ivory },
   warn: { ...type.bodyStrong, color: c.warning },
-  card: { gap: space.m, padding: space.l },
+  words: { gap: space.m, padding: space.l },
+  buttons: { gap: space.s, padding: space.l, paddingTop: space.s },
   primary: {
     minHeight: 52,
     paddingHorizontal: space.l,
