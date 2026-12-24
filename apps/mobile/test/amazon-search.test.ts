@@ -588,7 +588,7 @@ test("Now's search isn't sent from a home page that keeps showing another place,
     assert.deepEqual(clicks, [], header(1_000));
     assert.equal(replies.length, 1, "one answer");
     assert.ok(raw?.startsWith(ELSEWHERE), header(1_000));
-    assert.doesNotMatch(raw, /Pune|Zorblax|Gurugram|\d{6}/);
+    assert.doesNotMatch(raw ?? "", /Pune|Zorblax|Gurugram|\d{6}/);
     assert.ok(ms < 7_000, `${ms}`);
   }
 });
