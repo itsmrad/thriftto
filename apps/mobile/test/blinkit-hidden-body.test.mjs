@@ -96,8 +96,11 @@ function blinkit({
     if (target.closest("[data-saved]")) pressed.push("saved address");
     if (!target.closest("[data-result]")) return;
     pressed.push(`result ${target.closest("[data-result]").dataset.result}`);
-    document.querySelector("[data-line]").textContent =
-      `DLF Phase 1, ${DETAIL}`;
+    document.querySelector("[data-line]").textContent = [
+      ...target.closest("[data-result]").querySelectorAll("[data-box]"),
+    ]
+      .map((el) => el.textContent)
+      .join(", ");
     slide(844);
     later(away, () => {
       document.querySelector(".ReactModalPortal").remove();
@@ -108,6 +111,12 @@ function blinkit({
     pressed,
     state: look(page, "blinkit", target),
     typed: document.querySelector("input")?.value,
+    listed: document.querySelectorAll("[data-result]").length,
+    /** The user taps a row and then "Done". */
+    pick: (i) => {
+      document.querySelector(`[data-result="${i}"]`).click();
+      return look(page, "blinkit", { ...target, check: true, done: true });
+    },
   };
 }
 
@@ -186,3 +195,33 @@ for (const [what, options] of [
     assert.equal(state, "manual");
     assert.deepEqual(pressed, ["bar"]);
   });
+
+// Only the user can choose here: thriftto leaves the results open, and their own pick is proven by the header.
+for (const [who, options] of [
+  ["a guest with only an icon", { ...guest, account: undefined }],
+  ["signed in, with two rows that fit", { results: read(streets) }],
+])
+  test(`Blinkit, ${who}: our area is typed, and the user's own pick is recognised after Done`, () => {
+    const { pressed, state, typed, listed, pick } = blinkit({
+      results: read(elsewhere),
+      ...options,
+    });
+    assert.equal(state, "manual");
+    assert.equal(typed, typedPlace);
+    assert.equal(listed, 4);
+    assert.deepEqual(pressed, ["bar"]);
+    assert.equal(pick(0), "synced");
+  });
+test("Blinkit: another area that the user picks is not taken for ours after Done", () => {
+  const { pick } = blinkit({
+    ...guest,
+    account: undefined,
+    results: result(
+      "Sector 43, Gurugram, Haryana, India",
+      0,
+      "",
+      "DLF Phase 5",
+    ),
+  });
+  assert.notEqual(pick(0), "synced");
+});
