@@ -1325,16 +1325,27 @@ test("map opens on first run, accepts a corrected PIN, and saves the settled poi
 });
 
 test("in large text, Use current location lies in the scrolling part, not over the map and the search box", async () => {
+  const phone = {
+    fontScale: 1,
+    "./locationPermission": { permit: async () => false },
+  };
+  const map = renderScreen(
+    "MapPicker",
+    { close() {}, select() {}, manual() {} },
+    phone,
+    "MapPicker",
+  );
+  const { type, props } = map.renderer.root;
+  // The text size changes while the map is open.
   for (const [fontScale, floats] of [
     [1, true],
+    [1.4, true],
+    [1.41, false],
     [3.5, false],
+    [1, true],
   ] as const) {
-    const map = renderScreen(
-      "MapPicker",
-      { close() {}, select() {}, manual() {} },
-      { fontScale, "./locationPermission": { permit: async () => false } },
-      "MapPicker",
-    );
+    phone.fontScale = fontScale;
+    act(() => map.renderer.update(createElement(type, { ...props })));
     const [button, second] = map.renderer.root.findAll(
       (node) =>
         String(node.type) === "button" &&
@@ -1346,7 +1357,7 @@ test("in large text, Use current location lies in the scrolling part, not over t
       {},
       ...[button.props.style].flat().filter(Boolean),
     );
-    assert.equal(style.position === "absolute", floats);
+    assert.equal(style.position === "absolute", floats, String(fontScale));
     let above = button.parent;
     while (above && String(above.type) !== "scroll") above = above.parent;
     assert.equal(!!above, !floats);
@@ -1357,8 +1368,8 @@ test("in large text, Use current location lies in the scrolling part, not over t
         children: "Location permission denied. Search or move the map instead.",
       }),
     );
-    act(() => map.renderer.unmount());
   }
+  act(() => map.renderer.unmount());
 });
 
 /** The store list of a saved area, with the real map point lookup behind fake map services. */
