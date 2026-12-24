@@ -1858,6 +1858,12 @@ test("the development log says in fixed words what the looks after a press at Bi
   for (const [html, word, page] of [
     [card(named), "counted", "ok"],
     [card(stepper(icon, "1", icon)), "controls_unnamed", "ok"],
+    [card(stepper("less", "1", "more")), "controls_other", "ok"],
+    [
+      `${card(named)}<div role="dialog">Get the bigbasket app<button>Continue with web</button></div>`,
+      "counted",
+      "advert",
+    ],
     [card("<div><i></i><span>1</span><i></i></div>"), "no_controls", "ok"],
     [
       card(named.replaceAll("<button", "<button disabled")),
@@ -1912,7 +1918,7 @@ test("the development log says in fixed words what the looks after a press at Bi
       [],
       diag,
     );
-    const added = word === "counted" && page === "ok";
+    const added = word === "counted" && /^(?:ok|advert)$/.test(page);
     assert.equal(result.status, added ? "added" : "failed", html);
     if (!added) assert.equal(result.reason, "not_confirmed", html);
     assert.equal(presses, 1, html);

@@ -52,9 +52,13 @@ const LOOKS = [
   "two_numbers",
   "no_controls",
   "controls_off",
+  // Our card, its "Add" gone, a lone 1 between two buttons: they have no name at all, or one we don't know.
   "controls_unnamed",
+  "controls_other",
   // The page
   "ok",
+  // BigBasket's advert for its app lies there, and we read behind it.
+  "advert",
   "covered",
   "overlaid",
   "loading",

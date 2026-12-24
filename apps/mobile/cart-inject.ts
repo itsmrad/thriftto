@@ -13,7 +13,7 @@ import {
 import { askingSheets, overlaid } from "./address-search";
 import { ELSEWHERE } from "./bridge";
 import { type Look, MAX_STEPS, safeNodes } from "./cart-diagnostic";
-import { pressable } from "./cover";
+import { dialogs, pressable } from "./cover";
 import type { ListingMap } from "./listing";
 import { lookAway, SURE_MS } from "./location-inject";
 import { pageState } from "./page-state";
@@ -128,8 +128,44 @@ function label(el: Element) {
     .trim();
 }
 
+/** After our press in BigBasket's list: its advert for its app, as the last look found it. */
+let advert: Element | undefined;
+/**
+ * Seen 16 Dec 2026: the advert marks the whole page behind it as hidden, where the store's own count still stands.
+ * Any other window on the page, also one behind the advert, may be about our press, so then nothing is read there.
+ */
+function appAdvert() {
+  if (!params?.label || hostProvider(url) !== "bigbasket") return;
+  const [first, second] = [...document.querySelectorAll(dialogs)].filter(
+    onScreen,
+  );
+  const text = first?.textContent ?? "";
+  return !second &&
+    /\bget the bigbasket app/i.test(text) &&
+    /continue with web/i.test(text)
+    ? first
+    : undefined;
+}
+
+/** Marked as not there for a screen reader, and not only because the advert lies over the page. */
+function unread(el: Element) {
+  if (el.closest("[inert]")) return true;
+  for (
+    let mark = el.closest("[aria-hidden=true]");
+    mark;
+    mark = mark.parentElement?.closest("[aria-hidden=true]") ?? null
+  )
+    if (
+      !advert ||
+      mark.contains(advert) ||
+      !mark.parentElement?.contains(advert)
+    )
+      return true;
+  return false;
+}
+
 function visible(el: Element) {
-  if (el.closest("[hidden],[aria-hidden=true],[inert]")) return false;
+  if (el.closest("[hidden]") || unread(el)) return false;
   const box = el.getBoundingClientRect();
   if (!box.width || !box.height) return false;
   const style = getComputedStyle(el);
@@ -140,8 +176,6 @@ function visible(el: Element) {
     el.getAttribute("aria-disabled") !== "true"
   );
 }
-
-const UNREAD = "[aria-hidden=true],[inert]";
 
 /** Drawn for the eye, also when screen readers are told to skip it, as they are for most spinners. */
 function onScreen(el: Element) {
@@ -637,7 +671,9 @@ function scopedListing(id: string, readback: boolean) {
                   (el) => stepperCount(el) !== undefined,
                 ).length > 1
               ? "two_numbers"
-              : "controls_unnamed",
+              : controls.some(label)
+                ? "controls_other"
+                : "controls_unnamed",
         );
       if (
         controls.length === 2 &&
@@ -1029,7 +1065,7 @@ function refused(control: HTMLElement, card: Element) {
 /** The links and buttons to the store's basket that are there for the user. */
 const baskets = () =>
   [cartControl(), ...document.querySelectorAll(BASKET)].filter(
-    (el): el is Element => !!el && onScreen(el) && !el.closest(UNREAD),
+    (el): el is Element => !!el && onScreen(el) && !unread(el),
   );
 
 /**
@@ -1098,6 +1134,7 @@ async function tap(
         paused += gap - LOOK_MS;
         seen = undefined;
       }
+      advert = appAdvert();
       const page = pageState(0);
       if (page === "blocked" || page === "captcha") return { page };
       // What a page confirms while it shows another place may be for that place's basket.
@@ -1157,7 +1194,7 @@ async function tap(
               : changed
                 ? "counted"
                 : "same",
-          hindered ?? "ok",
+          hindered ?? (advert ? "advert" : "ok"),
         );
       const evidence = hindered
         ? undefined
