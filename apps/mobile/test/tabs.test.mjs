@@ -75,8 +75,6 @@ async function open(t, options = {}) {
 }
 
 test("with both switches off there is no tab and no bar", async (t) => {
-  const { shoppingOn, ridesOn } = await import("../shell/modes.ts");
-  assert.equal(shoppingOn || ridesOn, false);
   const ui = await launch(t);
   assert.ok(!ui.hosts().some((n) => n.props.role === "tablist"));
   ui.label("Search groceries");

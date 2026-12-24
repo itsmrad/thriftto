@@ -9,13 +9,15 @@ import { Button, palette as c, Icon, Skeleton, useQuoteTime } from "../ui";
 import { Ad } from "./Ad";
 import { PriceHistorySlot } from "./PriceHistorySlot";
 import type { ShopRead } from "./run";
-import { deliveryText, priceText, problem, rupees } from "./words";
+import { deliveryText, priceText, problem, rupees, waitText } from "./words";
 
 /** `row` is what the search showed, there at once. `read` is the product page, when it has answered. */
 export function ShopProduct({
   row,
   read,
   name,
+  active,
+  waiting,
   again,
   open,
   close,
@@ -23,6 +25,10 @@ export function ShopProduct({
   row: Offer;
   read: ShopRead | undefined;
   name: string;
+  /** Android's Back is ours. */
+  active: boolean;
+  /** The groceries are being searched, so the product page is not read yet. */
+  waiting: boolean;
   again: () => void;
   open: () => void;
   close: () => void;
@@ -33,7 +39,11 @@ export function ShopProduct({
   const wrong = read && read.state !== "ok" ? problem(read, name) : undefined;
   const others = page?.variants
     ?.filter((v) => v.key?.storeProductId !== offer.key.storeProductId)
-    .map((v) => Object.values(v.options).join(", "));
+    .map(
+      (v) =>
+        Object.values(v.options).join(", ") +
+        (v.inStock === false ? " (sold out)" : ""),
+    );
   const facts = [
     ["Stock", stock(offer)],
     ["Delivery", deliveryText(offer)],
@@ -41,12 +51,14 @@ export function ShopProduct({
     ["This option", offer.variantText],
     ["Other options", others?.join("\n")],
   ].filter((fact): fact is [string, string] => !!fact[1]);
-  const leave = useEffectEvent(close);
+  const pressed = useEffectEvent(() => {
+    if (active) close();
+    return active;
+  });
   useEffect(() => {
-    const key = BackHandler.addEventListener("hardwareBackPress", () => {
-      leave();
-      return true;
-    });
+    const key = BackHandler.addEventListener("hardwareBackPress", () =>
+      pressed(),
+    );
     return () => key.remove();
   }, []);
   return (
@@ -83,7 +95,8 @@ export function ShopProduct({
           {quoteAge(offer.seen.at, now).label} at {name}
         </Text>
         <PriceHistorySlot offer={offer} />
-        {!read && (
+        {!read && waiting && <Text style={s.note}>{waitText(name)}</Text>}
+        {!read && !waiting && (
           <View
             accessible
             accessibilityLabel={`Reading ${name}’s product page`}

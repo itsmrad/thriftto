@@ -1,29 +1,36 @@
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { BackHandler, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import type { WebView } from "react-native-webview";
 import { visibleDecision } from "../bridge";
 import { mock } from "../mock-origin";
 import { space, type as t } from "../tokens";
 import { Button, palette as c, confirmExternal, Icon } from "../ui";
+import type { WebView } from "../WebView";
 import { limiter, onShop, type ShopSource } from "./run";
-import { toPage, Web } from "./web";
+import { fromPage, toPage, Web } from "./web";
 
 /** The shop's own page. thriftto reads, hides and presses nothing here. */
 export function ShopVisit({
   source,
   url,
+  active,
   close,
 }: {
   source: ShopSource;
   url: string;
+  active: boolean;
   close: () => void;
 }) {
   const web = useRef<WebView>(null);
   const [failed, setFailed] = useState(false);
   const [earlier, setEarlier] = useState(false);
+  /** Another site's host, when the page has moved there. */
+  const [elsewhere, setElsewhere] = useState<string>();
   const back = () => (earlier && !failed ? web.current?.goBack() : close());
-  const pressed = useEffectEvent(back);
+  const pressed = useEffectEvent(() => {
+    if (active) back();
+    return active;
+  });
   const stopped = useEffectEvent(close);
   useEffect(() => {
     const slot = limiter.acquire(source, "user", {
@@ -31,10 +38,9 @@ export function ShopVisit({
       stop: () => stopped(),
       refused() {},
     });
-    const key = BackHandler.addEventListener("hardwareBackPress", () => {
-      pressed();
-      return true;
-    });
+    const key = BackHandler.addEventListener("hardwareBackPress", () =>
+      pressed(),
+    );
     return () => {
       key.remove();
       slot.release();
@@ -47,11 +53,16 @@ export function ShopVisit({
           <Icon name="back" />
         </Button>
         <View style={s.names}>
-          <Text accessibilityRole="header" numberOfLines={1} style={s.name}>
-            {source.name}
+          <Text
+            accessibilityRole="header"
+            // Another site's address stays whole: its end says whose page it is.
+            numberOfLines={elsewhere ? undefined : 1}
+            style={s.name}
+          >
+            {elsewhere ?? source.name}
           </Text>
           <Text numberOfLines={1} style={s.note}>
-            Its own page
+            {elsewhere ? `Not ${source.name}’s own page` : "Its own page"}
           </Text>
         </View>
         <Button accessibilityLabel={`Close ${source.name}`} onPress={close}>
@@ -61,7 +72,10 @@ export function ShopVisit({
       {failed ? (
         <View style={s.failed}>
           <Text style={s.name}>{source.name}’s page didn’t load</Text>
-          <Text style={s.note}>Check your connection. Nothing was sent.</Text>
+          <Text style={s.note}>
+            Check your connection. If you were ordering, look at your orders
+            first.
+          </Text>
           <Button
             accessibilityLabel={`Load ${source.name} again`}
             onPress={() => setFailed(false)}
@@ -76,11 +90,15 @@ export function ShopVisit({
           source={{ uri: toPage(url) }}
           style={s.page}
           originWhitelist={["*"]}
-          sharedCookiesEnabled
           setSupportMultipleWindows={false}
           javaScriptCanOpenWindowsAutomatically={false}
           allowsBackForwardNavigationGestures
-          onNavigationStateChange={(page) => setEarlier(page.canGoBack)}
+          onNavigationStateChange={(page) => {
+            setEarlier(page.canGoBack);
+            const href = fromPage(page.url, url);
+            const host = URL.parse(href)?.host;
+            setElsewhere(host && !onShop(source, href) ? host : undefined);
+          }}
           onError={() => setFailed(true)}
           onShouldStartLoadWithRequest={(request) => {
             if (mock) return request.url === toPage(url);
