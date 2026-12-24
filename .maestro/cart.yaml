@@ -10,10 +10,11 @@ appId: host.exp.Exponent
 - takeScreenshot: product-photo
 - tapOn: "Close product"
 - tapOn: "Add Sample Milk, .*"
-- assertVisible: "Auto-adjust, recommended.*"
-- tapOn: "Add 1 Sample Milk, .*auto-adjust.*"
+- assertVisible: "Auto-adjust, from .*"
+# Zepto by name, so that the cart has two stores to order from: by item prices alone none is suggested.
+- tapOn: "Zepto, .*in stock.*"
+- tapOn: "Add 1 Sample Milk, .*Zepto.*"
 - tapOn: "View cart, 1 items"
-- tapOn: "Apply suggestion.*"
 - assertVisible: "Sample Milk, .*Zepto, quantity 1"
 - tapOn: "Close cart"
 - runFlow:
