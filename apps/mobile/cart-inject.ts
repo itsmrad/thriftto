@@ -1136,7 +1136,10 @@ async function tap(
       }
       advert = appAdvert();
       const page = pageState(0);
-      if (page === "blocked" || page === "captcha") return { page };
+      if (page === "blocked" || page === "captcha") {
+        if (__DEV__) note("unread", page);
+        return { page };
+      }
       // What a page confirms while it shows another place may be for that place's basket.
       const away = lookAway();
       if (__DEV__ && away !== undefined) note("unread", "away");
@@ -1160,6 +1163,7 @@ async function tap(
       }
       // A message in words we don't know may still be a rejection, so the quantity must outlast the full wait.
       messaged ||= fresh.some((el) => !card.contains(el));
+      if (__DEV__) lost = undefined;
       const next = target(id, readback);
       const changed =
         next && (next.count !== from || paise(next.priceInr) !== price);

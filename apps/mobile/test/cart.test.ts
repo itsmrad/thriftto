@@ -1945,6 +1945,7 @@ test("the development log names what ended the looks after a press, and takes no
   for (const [html, page] of [
     ['<div role="alert">Unable to add</div>', "message"],
     ['<div role="dialog">Private<input type="tel"></div>', "sheet"],
+    ["<h1>Access Denied</h1>", "blocked"],
   ] as const) {
     const store = storePages().find(([name]) => name === "bigbasket");
     assert.ok(store);
@@ -1966,6 +1967,32 @@ test("the development log names what ended the looks after a press, and takes no
     );
     assert.deepEqual(after.steps, [[0, "unread", page]]);
   }
+  // Why an earlier look read nothing is no reason for this one.
+  const now = storePages().find(([name]) => name === "amazon-now");
+  assert.ok(now);
+  const { document } = parseHTML(`<html><body>${now[1]}</body></html>`);
+  for (const tag of ["div", "p", "span", "img", "button"])
+    Object.getPrototypeOf(document.createElement(tag)).getBoundingClientRect =
+      () => ({ width: 40, height: 20 });
+  const add = document.querySelector("button");
+  add?.addEventListener("click", () => {
+    add.outerHTML =
+      '<div><button aria-label="Remove one Milk from cart"></button><span>1</span><button aria-label="Add one more Milk to cart"></button></div>';
+  });
+  const seen: string[] = [];
+  const nowDiag = cartDiagnostic("amazon-now", (line) => seen.push(line));
+  await runCart(document, now[2], now[3], [], nowDiag, () => {
+    if (!add?.isConnected)
+      document.querySelector("img")?.setAttribute("alt", "Curd");
+  });
+  nowDiag.finish("not_confirmed");
+  const { after: later } = JSON.parse(
+    (seen[0] ?? "").slice("[thriftto-cart] ".length),
+  );
+  assert.deepEqual(
+    later.steps.map(([, card]: [number, string]) => card),
+    ["counted", "unread", "unread"],
+  );
   const lines: string[] = [];
   const diag = cartDiagnostic("bigbasket", (line) => lines.push(line));
   diag.trace({
