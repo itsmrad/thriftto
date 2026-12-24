@@ -537,12 +537,13 @@ function matches(el: HTMLElement, saved = false, deliveryChip = false) {
   // Another PIN refuses wherever it stands. In the header ours is proof only where the user can see it.
   if (pins && !pins.every((pin) => pin === target.pin)) return false;
   if (deliveryChip && target.provider === "instamart") return provesChosen(el);
-  if (deliveryChip ? shownPins(el).length : pins) return true;
-  // Without a PIN a header must name the area and its city: "Sector 5" is in more than one.
+  // Blinkit's header has to name our area also beside our PIN: DLF Phase 1 and DLF Phase 3 share one.
   if (deliveryChip && target.provider === "blinkit") {
     const lines = visible('[class*="LocationBar__Subtitle"]', el);
     return lines.length < 2 && blinkitHeader(lines[0] ?? el);
   }
+  if (deliveryChip ? shownPins(el).length : pins) return true;
+  // Without a PIN a header must name the area and its city: "Sector 5" is in more than one.
   if (deliveryChip && target.provider === "flipkart-minutes")
     return provesChosen(el, minutesParts(el));
   if (deliveryChip && !saved)
@@ -677,8 +678,19 @@ function blinkitHeader(line: HTMLElement) {
     const may = ["india", ...Object.keys(statePrefixes).filter(fitsPin)];
     if (!cut || !may.some((name) => name.startsWith(cut))) return false;
   }
-  const place = blinkitParts(parts);
-  return !!place && provesChosen(line, place);
+  const bare = parts
+    .map((part) => part.replace(` ${target.pin}`, ""))
+    .filter((part) => part !== target.pin);
+  // Beside our PIN a flat or a street may stand before our area, but no other phase or block. Without it nothing may.
+  const at = Math.max(0, bare.indexOf(chosenPlace().area));
+  const before = bare.slice(0, at);
+  // Our area and our PIN need no city between them.
+  const place =
+    blinkitParts(bare.slice(at)) ??
+    (shownPins(line).length ? bare.slice(at) : undefined);
+  return (
+    !!place && !anotherUnit(before) && provesChosen(line, [...before, ...place])
+  );
 }
 
 /**
@@ -3265,7 +3277,12 @@ export function sync() {
       }
     }
     const chips = deliveryChips(header);
-    pinShown ||= chips.some((el) => /\b\d{6}\b/.test(label(el)));
+    pinShown ||= chips.some(
+      (el) =>
+        /\b\d{6}\b/.test(label(el)) &&
+        // Our PIN proves nothing at Blinkit, and doesn't speak against us either: the user is asked.
+        !(target.provider === "blinkit" && namesChosen(el)),
+    );
     const chip = onlyChip(chips);
     // Without the header nothing there says where the store delivers.
     if (
