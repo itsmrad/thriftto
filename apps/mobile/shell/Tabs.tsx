@@ -14,10 +14,18 @@ import { enableScreens } from "react-native-screens";
 import type { Provider } from "../capture";
 import { space, type, weights } from "../tokens";
 import { palette as c, Icon, scheme } from "../ui";
-import { groceryOf, Rides, ridesOn, Shopping, shoppingOn } from "./modes";
+import {
+  groceryOf,
+  Rides,
+  RidesSoon,
+  ridesOn,
+  ridesSoon,
+  Shopping,
+  shoppingOn,
+} from "./modes";
 
 /** One tab alone needs no bar, so then the app is Grocery and nothing else. */
-export const tabbed = shoppingOn || ridesOn;
+export const tabbed = shoppingOn || ridesOn || ridesSoon;
 
 /** What the Grocery tab hears from the tabs around it, and tells them. */
 export type GroceryTab = {
@@ -139,7 +147,10 @@ export function Tabs({ grocery }: { grocery: (tab: GroceryTab) => ReactNode }) {
             ),
             (inFront) => setVisit((last) => last && { ...last, inFront }),
           )}
-        {ridesOn && tab("Rides", "car", (active) => <Rides active={active} />)}
+        {(ridesOn || ridesSoon) &&
+          tab("Rides", "car", (active) =>
+            ridesOn ? <Rides active={active} /> : <RidesSoon />,
+          )}
       </Tab.Navigator>
     </NavigationContainer>
   );
