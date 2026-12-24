@@ -3579,14 +3579,10 @@ for (const provider of PROVIDERS)
       page.close();
     }
     if (provider === "flipkart-minutes") {
-      // Read, but no proof: the place stays unconfirmed. Nothing to go by: one clear sentence, and no new load.
+      // Read, but no proof: the user is asked about it, before any price is looked up. Nothing to go by: one clear sentence, and no new load.
       const unproven = doneAfterMove(provider, picked.href);
       unproven.answer("unknown", unproven.address);
-      unproven.priced();
-      assert.equal(
-        String(unproven.done.mock.calls[0]?.arguments),
-        "true,false,",
-      );
+      assert.equal(String(unproven.done.mock.calls[0]?.arguments), "true");
       unproven.close();
       const refused = doneAfterMove(provider, picked.href);
       refused.answer("manual", refused.address);
