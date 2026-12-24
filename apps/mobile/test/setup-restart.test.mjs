@@ -1003,3 +1003,38 @@ test("restart: a screen reader hears no count of prices while the places are bei
   await ui.capture("blinkit", [milk(1, "blinkit")]);
   assert.ok(!ui.announced.slice(before).some((text) => /^0 prices/.test(text)));
 });
+
+for (const [name, answer] of [
+  ["a refusal", { statusCode: 403 }],
+  ["too many requests", { statusCode: 429 }],
+])
+  test(`closed: Instamart's pause after ${name} outlasts the app, and nothing loads it within the minute`, async (t) => {
+    const first = await launch(t, false, ["instamart"]);
+    await next(first, "milk");
+    await act(async () => {
+      const web = pageOf(first, "instamart");
+      web.onHttpError({ nativeEvent: { url: web.source.uri, ...answer } });
+    });
+    // While the app stays open, not even the user's own search loads it.
+    first.loads.length = 0;
+    await first.tick(5_000);
+    await next(first, "bread");
+    await first.tick(1_000);
+    assert.equal(times(first, "instamart"), 0);
+    const ui = await reopen(t, first);
+    await next(ui, "bread");
+    await ui.tick(5_000);
+    assert.equal(times(ui, "instamart"), 0);
+    assert.match(ui.text(), /Instamart is busy\. Retry in a minute/);
+    await ui.tick(60_000);
+    await next(ui, "milk");
+    assert.ok(times(ui, "instamart"), "the pause ends");
+  });
+
+test("closed: a clock that was set back doesn't make Instamart's pause longer", async (t) => {
+  const first = await launch(t, false, ["instamart"]);
+  first.saved.set("thriftto.instamartPause", `${Date.now() + 3_600_000}`);
+  const ui = await reopen(t, first);
+  await next(ui, "milk");
+  assert.ok(times(ui, "instamart"));
+});

@@ -211,6 +211,7 @@ function loadScreen(
     "./map-page": require("../map-page.ts"),
     "./amazon-press": require("../amazon-press.ts"),
     "./bridge": require("../bridge.ts"),
+    "@react-native-async-storage/async-storage": { setItem: async () => {} },
     "expo-crypto": { randomUUID: () => "job" },
     "react-native-webview": { WebView: "web" },
     "./capture": require("../capture.ts"),

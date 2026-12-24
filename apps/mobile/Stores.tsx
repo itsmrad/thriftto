@@ -228,10 +228,16 @@ function LocalWeb({ ref, ...props }: WebProps) {
   });
 }
 let instamartBlockedUntil = 0;
+/** The end of that pause, so that closing the app doesn't end it. */
+const PAUSE_KEY = "thriftto.instamartPause";
+const PAUSE_MS = 60_000;
 /** Every Instamart refusal, by status or by page, starts the pause here. */
 function noteRefusal(provider: Provider, refused: boolean) {
   if (provider !== "instamart" || !refused) return false;
-  instamartBlockedUntil = Date.now() + 60_000;
+  instamartBlockedUntil = Date.now() + PAUSE_MS;
+  void AsyncStorage.setItem(PAUSE_KEY, `${instamartBlockedUntil}`).catch(
+    () => undefined,
+  );
   return true;
 }
 const EMPTY = "about:blank";
@@ -427,10 +433,15 @@ export function useConnected(ready: boolean, area: Area | undefined) {
         CONNECTED_KEY,
         "thriftto.verifiedStores",
         "thriftto.connectedStores",
+        PAUSE_KEY,
       ]);
     void read()
       .catch(read)
-      .then(([current, verified, legacy]) => {
+      .then(([current, verified, legacy, pause]) => {
+        const until = Number(pause?.[1]);
+        // A clock that was set back must not make it longer.
+        if (until > instamartBlockedUntil && until <= Date.now() + PAUSE_MS)
+          instamartBlockedUntil = until;
         if (!active) return;
         setList("read");
         setFirstRun(!current?.[1] && !verified?.[1] && !legacy?.[1]);
