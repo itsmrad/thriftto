@@ -3407,7 +3407,8 @@ export function sync() {
               (closed || !(target.hasPoint && shareButtons().length))) ||
             (closed && !pinShown && movedAfterShare())
           : closed &&
-            !pinShown &&
+            // "Done" may end at our own place without its proof. Another PIN stays the user's to put right.
+            (!pinShown || (target.done && ours)) &&
             !elsewhere &&
             !changed &&
             // Its question was open: there was no place.
