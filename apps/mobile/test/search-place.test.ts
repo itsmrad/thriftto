@@ -41,7 +41,7 @@ type Play = {
   /** The header's HTML at this moment, in ms since the script went in. Undefined: none. */
   header: (ms: number) => string | undefined;
   /** Without one the page is told no place. */
-  area?: typeof place | undefined;
+  area?: (typeof place & { yes?: string }) | undefined;
   /** The basket script instead of the reader. */
   add?: object;
   settle?: number;
@@ -194,6 +194,22 @@ for (const provider of PROVIDERS)
       false,
     );
   });
+
+test("a page whose header shows the other PIN the user said yes to gives its prices, and any third PIN raises the alarm", async (t) => {
+  for (const provider of PROVIDERS) {
+    const area = { ...place, yes: "500001" };
+    const same = await read(t, { provider, area, header: () => other });
+    assert.equal(same.away, false, provider);
+    assert.deepEqual(
+      same.report,
+      (await read(t, { provider, header: () => ours })).report,
+    );
+    const third = () => "Example Park 110005";
+    const wrong = await read(t, { provider, area, header: third });
+    assert.equal(wrong.away, true, provider);
+    assert.doesNotMatch(wrong.text, /Example|110005|500001/);
+  }
+});
 
 test("once a window has left JioMart's results, a header with another place still counts against them", async (t) => {
   const after = (header: Play["header"]) =>

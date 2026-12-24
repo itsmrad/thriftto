@@ -1125,8 +1125,7 @@ function Compare({
   const yesTo = useRef<Partial<Record<Provider, string>>>({});
   function keepYes(provider: Provider, header?: Header | null) {
     const place = placeOf(provider, header, area ?? { pin: "" });
-    if (header && place.says === "other")
-      yesTo.current[provider] = place.shown;
+    if (header && place.says === "other") yesTo.current[provider] = place.shown;
     else delete yesTo.current[provider];
   }
   /** Whether each store's last header was the one the user said yes to. */

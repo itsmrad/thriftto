@@ -1029,6 +1029,8 @@ export function StorePage({
   const ownChoice = useRef(false);
   /** Back from amazon.in, which showed the PIN: Now's own page is read once, too. */
   const homeAgain = useRef(false);
+  /** The user's "Done" on amazon.in goes for that look as well. */
+  const doneThere = useRef(false);
   /** The sign-in page not loaded on that way. Android reports its load as ended all the same. */
   const notLoaded = useRef<string>(undefined);
   /** False after a check or a refusal: only the user's own retry goes there again. */
@@ -1196,7 +1198,7 @@ export function StorePage({
   function reload() {
     halted.current = false;
     askAccount.current = guestHeader.current = false;
-    homeAgain.current = ownChoice.current = false;
+    homeAgain.current = ownChoice.current = doneThere.current = false;
     begun.current = {};
     settled.current = false;
     opened.current = false;
@@ -1556,10 +1558,13 @@ export function StorePage({
         pinNotShown = true;
       else {
         const again = restarted.current;
+        // A guest's PIN is thriftto's to set and to prove, as ever.
+        const said = saidDone.current && !guestSaid.current;
         // The web view may already stand under that address, where only a new one loads it.
         reload();
         restarted.current = again;
         homeAgain.current = opened.current = true;
+        doneThere.current = said;
         return;
       }
     }
@@ -1735,7 +1740,7 @@ export function StorePage({
     if (moved) setMoves((count) => count + 1);
     syncLocation(
       opened.current && samePlacePage(url, addressUrl),
-      false,
+      doneThere.current,
       moved,
     );
     opened.current = true;
@@ -2082,9 +2087,11 @@ export function StorePage({
                 !homeAgain.current
               ) {
                 const again = restarted.current;
+                const said = saidDone.current;
                 reload();
                 restarted.current = again;
                 homeAgain.current = opened.current = true;
+                doneThere.current = said;
                 return;
               }
               // The store's map named our place, and the header is what it said, or at Zepto a part of it.

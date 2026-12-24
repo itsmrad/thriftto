@@ -1,0 +1,539 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { runInNewContext } from "node:vm";
+import { locationScript } from "../capture.bundle.ts";
+import { STORES } from "../capture.ts";
+import { asksUser, BY_HAND } from "../confirm-area.ts";
+import { launch } from "./journey.mjs";
+import { layout } from "./layout.ts";
+import { openStores, turnOf, webOf } from "./store-pages.mjs";
+
+/**
+ * At Zepto, at Blinkit and as a signed-in user of Amazon Now the user sets the place on the store's page, once.
+ * The names of the elements are the stores', the words around the areas are ours.
+ */
+const area = { pin: "122002", locality: "DLF Phase 1" };
+const HERE = "DLF Phase 1, Sector 26, Gurugram, Haryana 122002, India";
+const NO_PIN = "DLF Phase 1, Sector 26, Gurugram, Haryana, India";
+const CUT = "DLF Phase 1, Sector 26, Gurugram, Hary...";
+const OWN_PIN = "Tower 7, Sample Greens, Gurugram, Haryana 122002, India";
+const CUT_PIN = "DLF Phase 1, Sector 26, Gurugram, Haryana 122002…";
+const TWO_NUMBERS = "Gate 101202, DLF Phase 1, Gurugram 122002";
+const OTHER_PIN = "DLF Phase 1, Sector 26, Gurugram, Haryana 122018, India";
+const OTHER_AREA = "Karol Bagh, New Delhi, Delhi 110005, India";
+const NOW = "https://www.amazon.in/tez/browse/home";
+const account = (text) =>
+  `<a id="nav-link-accountList" box="300 0 90 20">${text}</a>`;
+const heads = {
+  zepto: (place) =>
+    `<div class="x_location-eta" id="bar" box="0 0 400 56"><h2 data-testid="delivery-time" box="10 4 170 20">8 mins</h2><button type="button" box="10 28 300 20"><h3 data-testid="user-address">${place}</h3></button></div>`,
+  blinkit: (place) =>
+    `<div class="LocationBar__Container-sc-1" id="bar" box="0 0 400 56"><div class="LocationBar__Title-sc-2" box="10 4 170 20">Delivery in 8 minutes</div><div class="LocationBar__Subtitle-sc-3" box="10 28 300 20">${place}</div></div>`,
+  // Now's header has the city and the PIN and no more.
+  "amazon-now": (place) =>
+    `${account("Hello, Zorblax")}<div id="glow-ingress-block" box="0 24 400 32">Deliver to ${place.includes("Delhi") ? "New Delhi" : "Gurugram"} ${place.match(/\d{6}/g)?.at(-1) ?? ""}</div>`,
+  bigbasket: (place) =>
+    `<div data-testid="addressDropdown" id="bar" box="0 0 400 56"><span box="10 28 300 20">${place}</span></div>`,
+  jiomart: (place) =>
+    `<div class="DeliverySection__addressCntAndDropdown" id="bar" box="0 0 400 56"><span box="10 28 300 20">Delivery to: ${place}</span></div>`,
+};
+const HANDS = ["zepto", "blinkit", "amazon-now"];
+/** What a store asks with: a list of places that thriftto could type into and press. */
+const PICKER =
+  '<div role="dialog" id="picker" box="0 100 400 700" style="position:fixed;z-index:9;background-color:rgb(255, 255, 255)"><input placeholder="Search a new address" box="10 110 380 40"><button type="button" data-testid="address-suggestion" class="LocationSearchList__LocationListItem-sc-2" box="10 200 380 60">DLF Phase 1, Sector 26, Gurugram, Haryana 122002, India</button><button type="button" box="10 700 380 50">Confirm location</button></div>';
+const bar =
+  '<div id="promo" box="0 740 400 60" style="position:fixed;z-index:9;background-color:rgb(255, 255, 255)">Free delivery on your first order</div>';
+const dimmed =
+  '<div id="promo" box="0 0 400 800" style="position:fixed;z-index:9;background-color:rgba(0, 0, 0, 0.5)"><div box="0 400 400 400" style="background-color:rgb(255, 255, 255)">Offer of the day</div></div>';
+const signIn =
+  '<div role="dialog" id="promo" box="0 200 400 600" style="position:fixed;z-index:9;background-color:rgb(255, 255, 255)">Log in or sign up<input type="tel" placeholder="Enter mobile number" box="10 300 380 40"></div>';
+
+/** A store's page of this test. It takes a press like any other, so that one would be seen. */
+function page(provider, place, { over = "", head = heads[provider] } = {}) {
+  // Amazon's page names its user whatever else it shows.
+  const nobody = provider === "amazon-now" ? account("Hello, Zorblax") : "";
+  const draw = (at) => (at === null ? nobody : head(at));
+  const made = layout(
+    `<header>${draw(place)}</header><main box="0 60 400 640"><p box="10 300 300 20">Milk ₹30</p></main>${over}`,
+  );
+  const { document } = made;
+  const presses = [];
+  const typed = [];
+  let reads = 0;
+  document.addEventListener("click", ({ target }) =>
+    presses.push(target.id || target.textContent),
+  );
+  document.addEventListener("input", ({ target }) => typed.push(target.value));
+  return {
+    document,
+    presses,
+    typed,
+    /** How often the app's script has read it. */
+    reads: () => reads,
+    show: (now) => {
+      document.querySelector("header").innerHTML = draw(now);
+    },
+    /** Runs a script, all its waits at once, and gives back what the page said. */
+    run(script, href, more = {}) {
+      const said = [];
+      const window = {
+        ReactNativeWebView: { postMessage: (text) => said.push(text) },
+        dispatchEvent() {},
+      };
+      let looks = 0;
+      if (script) reads++;
+      const { onLook, ...globals } = more;
+      runInNewContext(script, {
+        ...made,
+        window,
+        top: window,
+        location: {
+          href,
+          origin: new URL(href).origin,
+          pathname: new URL(href).pathname,
+        },
+        Event: document.defaultView?.Event ?? Event,
+        HTMLInputElement: document.createElement("input").constructor,
+        setTimeout: (fn) => {
+          assert.ok(++looks < 400, "the look never ends");
+          onLook?.(looks);
+          fn();
+        },
+        ...globals,
+      });
+      return said;
+    },
+  };
+}
+/** One look by the page script alone, as the app starts it after the user's Done unless told. */
+function look(provider, made, target = {}, more) {
+  const url = provider === "amazon-now" ? NOW : STORES[provider].start;
+  const said = made
+    .run(
+      locationScript,
+      url,
+      Object.assign(
+        {
+          target: {
+            provider,
+            ...area,
+            url,
+            token: "t",
+            check: true,
+            done: true,
+            asks: true,
+            ...(BY_HAND.includes(provider) && { byUser: true }),
+            ...target,
+          },
+        },
+        more,
+      ),
+    )
+    .map((text) => text.replace("thriftto-location:t:", ""));
+  const place = said.findLast((text) => text.startsWith("place:"));
+  return { state: said.at(-1), place, said };
+}
+const spot = (place) => (place.includes("Delhi") ? "Delhi" : "Gurugram");
+
+for (const provider of HANDS) {
+  for (const [what, place] of [
+    ["our place with our PIN", HERE],
+    ["our PIN with words we don't know", OWN_PIN],
+    // These two left the user before a dead end, with our own PIN in sight and nothing over it.
+    ["our PIN at the end of a line that is cut", CUT_PIN],
+    ["our PIN beside another number of six digits", TWO_NUMBERS],
+    ["another PIN", OTHER_PIN],
+    ["another area", OTHER_AREA],
+    ...(provider === "amazon-now"
+      ? []
+      : [
+          ["our place without a PIN", NO_PIN],
+          ["our place cut short", CUT],
+          ["a saved address by its label", "Home"],
+        ]),
+  ])
+    for (const [over, name] of [
+      ["", "nothing"],
+      [bar, "a small bar"],
+      [dimmed, "a dimmed sheet"],
+      [PICKER, "its own list"],
+      [signIn, "a sign-in window"],
+    ])
+      test(`${provider}: after Done ${what} with ${name} over it leads to the question, and nothing is pressed`, () => {
+        const made = page(provider, place, { over });
+        const { state, place: shown } = look(provider, made);
+        assert.equal(state, "unknown");
+        assert.ok(shown.includes(place === "Home" ? "Home" : spot(place)));
+        assert.deepEqual([made.presses, made.typed], [[], []]);
+      });
+  test(`${provider}: after Done a page without a readable place says so, and what covers it is named`, () => {
+    for (const [over, state] of [
+      ["", "unread"],
+      [dimmed, "covered"],
+    ]) {
+      const made = page(provider, null, { over });
+      const { state: said, place } = look(provider, made);
+      if (provider === "amazon-now")
+        // Without its place control Now's page says no more than that.
+        assert.match(said, /^(?:unread|covered|no-control)$/);
+      else assert.equal(said, state);
+      assert.equal(place, undefined);
+      assert.deepEqual(made.presses, []);
+    }
+  });
+  test(`${provider}: in no state of its page does thriftto press or type`, () => {
+    for (const place of [HERE, OTHER_AREA, "Select Location", null])
+      for (const over of ["", PICKER, dimmed, bar, signIn])
+        for (const target of [
+          { check: false, done: false, asks: false },
+          { check: true, done: false, asks: false },
+          { check: true, waits: true, done: false, asks: false },
+          { check: true, waits: true, confirmed: true, done: false },
+          { check: false, waits: true },
+          {},
+        ]) {
+          const made = page(provider, place, { over });
+          const { state } = look(provider, made, target);
+          assert.deepEqual([made.presses, made.typed], [[], []]);
+          assert.notEqual(state, "synced", `${place} ${over}`);
+          assert.notEqual(state, "mapped");
+        }
+  });
+}
+
+test("a header that is never the same twice still ends with the question", () => {
+  const made = page("zepto", HERE);
+  const { state, place } = look(
+    "zepto",
+    made,
+    {},
+    {
+      onLook: (n) => made.show(`${HERE}, Gate ${n}`),
+    },
+  );
+  assert.equal(state, "unknown");
+  assert.match(place, /DLF Phase 1/);
+});
+test("a header drawn late is waited for", () => {
+  const made = page("blinkit", null);
+  const { state, place } = look(
+    "blinkit",
+    made,
+    {},
+    {
+      onLook: (n) => n === 5 && made.show(HERE),
+    },
+  );
+  assert.equal(state, "unknown");
+  assert.match(place, /DLF Phase 1/);
+});
+test("JioMart and BigBasket ask after Done too, and without it work by themselves as before", () => {
+  for (const provider of ["jiomart", "bigbasket"]) {
+    for (const over of ["", bar, dimmed]) {
+      const made = page(provider, OTHER_AREA, { over });
+      const { state, place } = look(provider, made);
+      assert.equal(state, "unknown", `${provider} ${over}`);
+      assert.match(place, /New Delhi/);
+      assert.deepEqual(made.presses, []);
+    }
+    // The header that names our place needs no question there.
+    const right = page(provider, HERE);
+    const { state } = look(provider, right, {
+      locality: "DLF Phase 1, Gurugram",
+    });
+    assert.equal(state, "synced", provider);
+    const own = page(provider, OTHER_AREA);
+    look(provider, own, { check: false, done: false, asks: false });
+    assert.ok(own.presses.length, `${provider} opens its list itself`);
+  }
+});
+test("Minutes and Instamart are told nothing of all this", () => {
+  assert.deepEqual(
+    Object.keys(STORES)
+      .filter((provider) => !asksUser(provider))
+      .sort(),
+    ["flipkart-minutes", "instamart"],
+  );
+  assert.deepEqual([...BY_HAND], ["zepto", "blinkit"]);
+});
+
+/** amazon.in's window for a signed-in user, with the list's marks as the store writes them. */
+const amazonList = `<div role="dialog" id="core" box="0 100 400 700" style="position:fixed;z-index:9;background-color:rgb(255, 255, 255)"><ul id="GLUXAddressList" box="0 120 400 400">
+  <li class="a-spacing-base" id="card" box="10 130 380 60"><span class="a-button-text" role="button" tabindex="0" id="own">Zorblax, 1 Quibble Street, DLF Phase 1, Gurugram 122002</span></li>
+  <li box="10 200 380 60"><span role="button" tabindex="0" id="second">Zorblax, 2 Quibble Street, New Delhi 110005</span></li>
+  <li box="10 270 380 40"><a id="GLUXManageAddressLink" href="/a/addresses">Manage address book</a></li></ul>
+  <p id="GLUXMobilePostalCodeLink" box="10 530 380 40"><a id="pin" href="javascript:void(0)">Enter an Indian pincode</a></p>
+  <div id="GLUXZipUpdate" box="10 580 380 40"><input type="text" id="GLUXZipUpdateInput" box="10 580 200 40"><input type="submit" id="apply" value="Apply" box="220 580 100 40"></div></div>`;
+test("amazon.in's own address list, its PIN link and its field are all left to a signed-in user", () => {
+  for (const url of ["https://www.amazon.in/", NOW])
+    for (const place of [HERE, OTHER_AREA])
+      for (const target of [
+        { check: false, done: false, asks: false, askAccount: true },
+        { check: false, done: false, asks: false },
+        { check: true, waits: true, done: false, asks: false },
+        { check: true, done: true, askAccount: true },
+      ]) {
+        const made = page("amazon-now", place, { over: amazonList });
+        const said = made
+          .run(locationScript, url, {
+            target: {
+              provider: "amazon-now",
+              ...area,
+              url,
+              token: "t",
+              ...target,
+            },
+          })
+          .at(-1);
+        assert.deepEqual(
+          [made.presses, made.typed],
+          [[], []],
+          `${url} ${said}`,
+        );
+        assert.doesNotMatch(said, /zorblax|quibble/i);
+      }
+});
+test("our city and PIN on Now's home never connect a signed-in user without Done and a yes", () => {
+  for (const target of [
+    { check: false, done: false, asks: false },
+    { check: true, waits: true, done: false, asks: false },
+    {},
+  ]) {
+    const { state, place } = look("amazon-now", page("amazon-now", HERE), {
+      ...target,
+      locality: "Gurugram",
+    });
+    assert.equal(state, "unknown");
+    assert.match(place, /Gurugram 122002/);
+  }
+});
+
+/* The whole app from here on: its own script on the made-up page, and what it then tells the user. */
+const ACCESS = "thriftto.storeAccess";
+const PLACE = "thriftto.confirmedPin";
+const saved = (ui) => JSON.parse(ui.saved.get(ACCESS));
+const nameOf = (provider) => STORES[provider].name;
+/** What the app put into the page that stands there now. The helper files it under the address the page opened with. */
+function given(ui, provider) {
+  const { uri } = webOf(ui, provider).source;
+  return [uri, NOW]
+    .map((from) => ui.script(from))
+    .find((script) =>
+      new RegExp(`"url":"${uri.replace(/[?.]/g, "\\$&")}["#]`).test(script),
+    );
+}
+/** Runs it on the made-up page, and the app hears what that says. */
+async function tell(ui, provider, made) {
+  const { uri } = webOf(ui, provider).source;
+  for (const text of made.run(given(ui, provider) ?? "", uri))
+    if (webOf(ui, provider)) await ui.send(webOf(ui, provider), text);
+  await ui.tick(0);
+}
+/** The page loads and answers, and so does each one the app goes on to by itself. */
+async function answer(ui, provider, made) {
+  let uri;
+  while (webOf(ui, provider) && webOf(ui, provider).source.uri !== uri) {
+    ({ uri } = webOf(ui, provider).source);
+    await ui.load(webOf(ui, provider));
+    await tell(ui, provider, made);
+  }
+}
+/** The user is done on the store's page: the app reads it, and hears what it says. */
+async function done(ui, provider, made) {
+  await ui.press(`Done with ${nameOf(provider)}`);
+  const { uri } = webOf(ui, provider).source;
+  await tell(ui, provider, made);
+  // From amazon.in the app goes back to Now's home by itself, and reads that.
+  if (webOf(ui, provider) && webOf(ui, provider).source.uri !== uri)
+    await answer(ui, provider, made);
+}
+/** The store's page is opened from the store list for the first time, and looks at itself. */
+async function open(t, provider, made, own = area) {
+  const ui = await launch(t, false, ["jiomart"], undefined, { area: own });
+  await openStores(ui);
+  if (BY_HAND.includes(provider))
+    assert.ok(ui.text().includes(`Set your area on ${nameOf(provider)} once`));
+  await ui.press(new RegExp(`^${nameOf(provider)}, Set location`));
+  await answer(ui, provider, made);
+  ui.label(`Done with ${nameOf(provider)}`);
+  return ui;
+}
+const has = (ui, label) => ui.labels().includes(label);
+const connected = (provider) => new RegExp(`^${nameOf(provider)}, Connected`);
+const isYes = (label) => /^Yes, .* is my area for /.test(label);
+const yesOf = (ui) => ui.labels().find(isYes);
+/** The same phone later, with the app closed in between. */
+async function restart(t, ui, own = area) {
+  await ui.quit();
+  const { scope } = saved(ui);
+  ui.saved.set(PLACE, JSON.stringify({ scope, ...own }));
+  return launch(t, false, undefined, undefined, { kept: ui.saved });
+}
+const price = (provider) => ({
+  productUrl:
+    provider === "zepto"
+      ? "https://www.zepto.com/pn/milk/pvid/00000000-0000-4000-8000-000000000001"
+      : "https://blinkit.com/prn/milk/prid/1",
+  productId:
+    provider === "zepto" ? "00000000-0000-4000-8000-000000000001" : "1",
+  storeId: "web",
+  label: "Amul Toned Milk",
+  variant: "Amul Toned Milk",
+  pack: "500 ml",
+  priceInr: "29",
+  available: true,
+});
+
+for (const provider of HANDS) {
+  for (const [what, place, compare] of [
+    ["our place", HERE, false],
+    ["another PIN", OTHER_PIN, true],
+    ["another area", OTHER_AREA, true],
+  ])
+    for (const over of ["", dimmed])
+      test(`${provider}: the user picks ${what}${over && " under a sheet"}, taps Done, is asked with the store's words, and the yes connects`, async (t) => {
+        const made = page(provider, null, { over });
+        const ui = await open(t, provider, made);
+        assert.ok(!yesOf(ui), "nothing is asked before Done");
+        made.show(place);
+        await done(ui, provider, made);
+        assert.ok(!webOf(ui, provider), "its page is closed");
+        assert.match(ui.text(), /Is this your area\?/);
+        const asked = yesOf(ui);
+        assert.ok(asked?.includes(spot(place)), asked);
+        if (compare) {
+          assert.match(ui.text(), /Compare both/);
+          assert.match(ui.text(), /Yours: DLF Phase 1, PIN 122002/);
+          const pin = provider === "amazon-now" ? /\d{6}/ : /122018|110005/;
+          assert.match(asked, pin);
+        }
+        // Until the yes nothing counts as our place.
+        assert.ok(saved(ui).unshown.includes(provider));
+        assert.equal(saved(ui).byYou?.[provider], undefined);
+        await ui.press(asked);
+        await ui.tick(0);
+        ui.label(connected(provider));
+        assert.equal(saved(ui).byYou[provider].held, false);
+        assert.ok(!(saved(ui).elsewhere ?? []).includes(provider));
+        if (what === "another PIN")
+          assert.match(ui.text(), /Set by you, PIN 122018/);
+        assert.deepEqual([made.presses, made.typed], [[], []]);
+      });
+
+  test(`${provider}: a page that shows no place keeps the user there with the way on, and Done works again`, async (t) => {
+    const made = page(provider, null);
+    const ui = await open(t, provider, made);
+    await done(ui, provider, made);
+    assert.ok(webOf(ui, provider), "its page stays open");
+    assert.ok(!yesOf(ui));
+    made.show(HERE);
+    await done(ui, provider, made);
+    assert.ok(yesOf(ui), ui.text());
+  });
+
+  test(`${provider}: hidden set-ups, a second try and a restart press nothing on its page`, async (t) => {
+    for (const place of [OTHER_AREA, HERE, null]) {
+      const made = page(provider, place, { over: place ? PICKER : "" });
+      const ui = await launch(t, false, ["jiomart", provider], undefined, {
+        area,
+      });
+      await openStores(ui);
+      await ui.press("Sync location to all stores");
+      for (let round = 0; round < 2; round++) {
+        await turnOf(ui, provider);
+        await answer(ui, provider, made);
+        // Each of the others runs out of time.
+        for (let i = 0; i < 20 && ui.webs().length; i++) await ui.tick(30_000);
+        const again = `Retry ${nameOf(provider)}`;
+        if (has(ui, again)) await ui.press(again);
+        else if (has(ui, "Sync location to all stores"))
+          await ui.press("Sync location to all stores");
+        else break;
+      }
+      const before = made.reads();
+      assert.ok(before, "the set-up has read its page");
+      const again = await restart(t, ui);
+      await again.search();
+      for (let i = 0; i < 6; i++) {
+        const web = webOf(again, provider);
+        if (web && !web.source.uri.includes("?"))
+          await answer(again, provider, made);
+        await again.tick(1000);
+      }
+      // Amazon Now's place is read again with its search only.
+      if (BY_HAND.includes(provider)) assert.ok(made.reads() > before);
+      assert.deepEqual([made.presses, made.typed], [[], []], `${place}`);
+      await again.quit();
+      t.mock.timers.reset();
+    }
+  });
+}
+
+/** Set by the user at this store, with a yes to this header. */
+async function set(t, provider, place, own) {
+  const made = page(provider, place);
+  const ui = await open(t, provider, made, own);
+  await done(ui, provider, made);
+  await ui.press(yesOf(ui));
+  await ui.tick(0);
+  return { ui, made };
+}
+/** After a restart and a search: the hidden look at the place. */
+async function readAgain(t, ui, provider, made, own) {
+  const again = await restart(t, ui, own);
+  await again.search();
+  await again.capture(provider, [price(provider)]);
+  await again.tick(1000);
+  await answer(again, provider, made);
+  await again.tick(1000);
+  return again;
+}
+for (const provider of ["zepto", "blinkit"]) {
+  for (const place of [HERE, OTHER_PIN, OTHER_AREA])
+    test(`${provider}: the yes to "${place}" stands after a restart, and its prices count`, async (t) => {
+      const { ui, made } = await set(t, provider, place);
+      const again = await readAgain(t, ui, provider, made);
+      assert.equal(saved(again).byYou[provider].held, false);
+      assert.equal(again.hasPriceTile(), true);
+      assert.deepEqual(made.presses, []);
+      await openStores(again);
+      assert.ok(!yesOf(again), "not asked twice");
+    });
+  test(`${provider}: the yes ends when the store's header names another place, and the user is asked again`, async (t) => {
+    const { ui, made } = await set(t, provider, OTHER_PIN);
+    made.show(OTHER_AREA);
+    const again = await readAgain(t, ui, provider, made);
+    assert.equal(saved(again).byYou, undefined);
+    assert.equal(again.hasPriceTile(), false);
+    await openStores(again);
+    assert.match(again.text(), /Compare both/);
+    assert.ok(yesOf(again).includes("New Delhi"));
+    assert.deepEqual(made.presses, []);
+  });
+  test(`${provider}: its price page is told the other PIN the user said yes to, and none without such a yes`, async (t) => {
+    for (const [place, told] of [
+      [OTHER_PIN, "122018"],
+      [HERE, undefined],
+    ]) {
+      const { ui } = await set(t, provider, place);
+      if (has(ui, "Close store list")) await ui.press("Close store list");
+      await ui.search();
+      const web = webOf(ui, provider);
+      assert.ok(web?.source.uri.includes("?"), "its search is open");
+      await ui.load(web);
+      const script = `${web.injectedJavaScript ?? ""}${ui.script(web.source.uri)}`;
+      assert.equal(/"yes":"(\d{6})"/.exec(script)?.[1], told);
+      await ui.quit();
+      t.mock.timers.reset();
+    }
+  });
+  test(`${provider}: the yes ends when the user changes the place in thriftto`, async (t) => {
+    const { ui } = await set(t, provider, HERE);
+    await ui.press(/^Edit default delivery location/);
+    await ui.press("Enter address manually");
+    await ui.change("Area or locality", "Sushant Lok");
+    await ui.press("Sync to stores");
+    await ui.tick(0);
+    assert.equal(saved(ui).byYou, undefined);
+  });
+}

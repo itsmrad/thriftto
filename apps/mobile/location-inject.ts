@@ -3210,13 +3210,23 @@ export function sync() {
   function step() {
     if (window !== top || !samePlacePage(location.href, target.url)) return;
     shown = undefined;
+    ticks++;
+    // The user said Done: a header that can be read is theirs to judge, whatever lies over the page.
+    if (
+      target.done &&
+      (target.byUser ||
+        (accountMayBeSet() &&
+          observeSession(document, target.provider, false, true) ===
+            "signed-in")) &&
+      readable()
+    )
+      return byUser();
     const stop = stopSign();
     if (stop && !(target.byUser && stop === "manual")) return finish(stop);
     // A page of signing in proves no place, whatever its header says.
     if (signInRoute.test(location.pathname)) return finish("login");
     // Nothing is pressed after Done, so the user's own touch disturbs nothing.
     if (interrupted && !target.asks && !target.byUser) return finish("manual");
-    ticks++;
     // Nobody but a sign-in asks for these, whatever address stands beside them.
     if (
       visible("input[type=password],input[autocomplete=one-time-code]").length
