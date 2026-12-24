@@ -1633,3 +1633,32 @@ test("JioMart's advert for its app over the results is closed by its own cross, 
   assert.deepEqual(read(() => harmless + cards).presses, []);
   assert.deepEqual(read(() => advert(), "zepto").presses, []);
 });
+
+test("JioMart's header that asks for a place on a page ready only after 24 seconds is answered before the limit", (t) => {
+  const cards = parseHTML(
+    readFileSync(
+      new URL(
+        "../../../packages/capture/test/fixtures/live-jiomart-search.html",
+        import.meta.url,
+      ),
+      "utf8",
+    ),
+  ).document.body.innerHTML;
+  const page = (header: string, rest = "") =>
+    `<header><div class="DeliverySection__addressCntAndDropdown">${header}</div></header>${rest}`;
+  const read = (html: (ms: number) => string) =>
+    play(t, { provider: "jiomart", ends: [24_000], page: html });
+  const asks = "Select your location";
+  for (const first of [page(asks), page(asks, cards)]) {
+    const { outcome, count, ms } = read((ms) =>
+      ms < 26_000 ? first : page("Delivery to: Gurugram 122002", cards),
+    );
+    assert.equal(outcome, "found");
+    assert.ok(count > 0);
+    assert.ok(ms < 30_000, `${ms}`);
+    const stays = read(() => first);
+    assert.equal(stays.count, 0);
+    assert.notEqual(stays.outcome, "timed_out");
+    assert.ok(stays.ms < 30_000, `${stays.ms}`);
+  }
+});

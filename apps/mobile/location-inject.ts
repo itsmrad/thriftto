@@ -26,7 +26,7 @@ import {
   minutesMapPage,
   windowWords,
 } from "./minutes-press";
-import { addressPrompt } from "./page-state";
+import { addressPrompt, setUp } from "./page-state";
 import {
   alsoCity,
   cityName,
@@ -1866,6 +1866,14 @@ function headerPlace() {
   const doubt = place.says === "other" && (!!city || /\d/.test(place.shown));
   return !doubt && shown.includes(area) && !anotherUnit(shown) ? "" : undefined;
 }
+setUp.knowsHeader = () => {
+  try {
+    return headerPlace() !== undefined;
+  } catch {
+    // As in lookAway(): an unreadable header proves nothing.
+    return false;
+  }
+};
 /** A store may draw its default place before the user's, so one look decides nothing. */
 export const SURE_MS = 2_000;
 let look = { place: "", since: 0, seen: 0 };
