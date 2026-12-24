@@ -404,6 +404,8 @@ const READ = {
 };
 const LINE = `5th Main Road, Indira Nagar 1st Stage, Indiranagar, Stage 1, ${SHOP}, Bengaluru, Karnataka, 560038`;
 const AWAY = "You are 1.2 km away from this location";
+/** The same on an Android phone: the number is an element of its own in the line. */
+const TWO = "<div><span>116 m</span> away from your current location</div>";
 const seenMap = ({
   field = SEARCH,
   title = "Binnamangala",
@@ -586,7 +588,7 @@ test("Minutes: an area without a stage is confirmed on the card with its distanc
     onMap(seenMap({ title, line, more }), where).pressed;
   const rest = "Bengaluru, Karnataka, 560038";
   for (const line of [`Indiranagar, ${rest}`, rest, `9th Main Road, ${rest}`])
-    for (const more of [READ.more, `<div>${AWAY}</div>`, ""])
+    for (const more of [READ.more, `<div>${AWAY}</div>`, TWO, ""])
       assert.deepEqual(pressed("Indiranagar", line, more), ["confirm"], line);
   const PHASE_1 = { locality: "DLF Phase 1, Gurugram", pin: "122002" };
   assert.deepEqual(
@@ -602,6 +604,13 @@ test("Minutes: an area without a stage is confirmed on the card with its distanc
     // The distance says so, and nothing else may.
     ["Indiranagar", rest, "<div>1.2 kms away from Domlur</div>"],
     ["Indiranagar", rest, "<div>12</div>"],
+    // Its second text only as it was seen, and only right behind the distance.
+    ["Indiranagar", rest, "<div>away from your current location</div>"],
+    ["Indiranagar", rest, TWO.replace("your current", "this")],
+    ["Indiranagar", rest, TWO.replace("your current location", "Domlur")],
+    ["Indiranagar", rest, TWO.replace("116 m", "116")],
+    ["Indiranagar", rest, TWO.replace("</span>", "</span><b>Domlur</b>")],
+    ["Domlur", rest, TWO],
     ["Indiranagar", rest, "<div>560071</div>"],
     ["Indiranagar", rest, "<div>Domlur</div>"],
     ["Domlur", rest],

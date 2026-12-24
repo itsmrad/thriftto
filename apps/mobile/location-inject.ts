@@ -1445,9 +1445,14 @@ function minutesConfirm() {
       shownPlace(card)
         .map((part) => part.replace(/^deliver(?:ing)? to /, ""))
         .filter(
-          (part) =>
+          (part, i, all) =>
             !mapCardWords.has(part) &&
-            !(distanceLine.test(part) && /\d k?ms?\b/.test(part)),
+            !(distanceLine.test(part) && /\d k?ms?\b/.test(part)) &&
+            // On Android the distance is two texts: "116 m" and these words.
+            !(
+              part === "away from your current location" &&
+              /^\d+(?: \d+)? k?ms?$/.test(all[i - 1] ?? "")
+            ),
         ),
     ),
   ];
