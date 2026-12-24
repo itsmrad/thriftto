@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createContext, runInContext } from "node:vm";
+import { createElement, useEffect } from "react";
 import { locationDebugScript, locationScript } from "../capture.bundle.ts";
 import { launch, platform } from "./journey.mjs";
 import { layout } from "./layout.ts";
@@ -292,6 +293,225 @@ test("Minutes: an address line with blanks for commas is read from its end, and 
     assert.deepEqual(pressed(nepal), [], "India Nepal");
     assert.deepEqual(pressed(nepal, ours), [], "India Nepal");
   }
+});
+
+/** A stage of an area, as the store's rows write it: the stage is the name, the area stands in the line below. */
+const STAGE = { locality: "Indiranagar 1st Stage, Bengaluru" };
+const END = "Bengaluru Karnataka India";
+const OTHERS = [
+  ["1st Stage", `Sample Stage 1 Indiranagar ${END}`],
+  ["Indiranagar", `9 Test Cross Road Sample Stage 1 Indiranagar ${END}`],
+  ["Made Up Road", `Sample 2nd Stage 1st Stage Indiranagar ${END}`],
+  ["HAL Made Up Road", `Sample I Stage 1st Stage Indiranagar ${END}`],
+];
+
+test("Minutes: a stage as the row's name counts only with exactly our area and city below it", () => {
+  const pressed = (...all) =>
+    inWindow(all.map(([name, line], i) => row(i, name, line)).join(""), {
+      ...STAGE,
+      own: "",
+    }).pressed;
+  const ours = ["Stage 1", `Indiranagar ${END}`];
+  assert.deepEqual(pressed(OTHERS[0], ours, ...OTHERS.slice(1)), ["row1"]);
+  assert.deepEqual(pressed(["1st Stage", ours[1]]), ["row0"]);
+  assert.deepEqual(
+    pressed(["Stage 1", "Indiranagar, Bangalore, Karnataka, India"]),
+    ["row0"],
+  );
+  assert.deepEqual(pressed(...OTHERS), []);
+  for (const other of [
+    ["2nd Stage", ours[1]],
+    ["Stage 2", ours[1]],
+    ["Stage 11", ours[1]],
+    ["Stage 1 Market", ours[1]],
+    ["HAL 1st Stage", ours[1]],
+    ["Indiranagar 2nd Stage", END],
+    ["1st Stage", `Koramangala ${END}`],
+    ["1st Stage", `New Indiranagar ${END}`],
+    ["1st Stage", `Indiranagar 2nd Stage ${END}`],
+    ["1st Stage", END],
+    ["1st Stage", "Indiranagar Mysuru Karnataka India"],
+    ["1st Stage", "Indiranagar Bengaluru Uttar Pradesh India"],
+    ["1st Stage", "Indiranagar Bengaluru Karnataka"],
+    ["1st Stage", `Indiranagar ${END} 560008`],
+    ["1st Stage", "Indiranagar, Koramangala, Bengaluru, Karnataka, India"],
+    ["Home", `Stage 1 Indiranagar ${END}`],
+  ])
+    assert.deepEqual(pressed(other), [], other.join());
+  // Two that fit are two places until the user says which.
+  assert.deepEqual(pressed(ours, ["1st Stage", ours[1]]), []);
+  assert.deepEqual(pressed(ours, ["Indiranagar 1st Stage", END]), []);
+  // One that stood there before we typed is the user's own.
+  const own = `<div ${at(420, 20)}>Saved addresses</div>${row(7, ...ours)}`;
+  assert.deepEqual(
+    inWindow(row(0, ...ours), { ...STAGE, body: searchWindow(own) }).pressed,
+    [],
+  );
+});
+
+test("Minutes: a stage on the map card or in the header proves nothing without our area and city", () => {
+  const lines = (...all) =>
+    all
+      .map((text, i) => `<div box="20 ${600 + i * 25} 200 20">${text}</div>`)
+      .join("");
+  const header = (place) =>
+    look(store(place), STORE, {
+      ...STAGE,
+      target: { confirmed: true, check: true, waits: true },
+    }).state;
+  const confirms = (...all) =>
+    onMap(mapPage(card(lines(...all))), STAGE).pressed;
+  assert.deepEqual(confirms("Stage 1", "Indiranagar, Bengaluru, 560038"), [
+    "confirm",
+  ]);
+  for (const place of [
+    "Indiranagar 1st Stage, Bengaluru",
+    "Stage 1, Indiranagar, Bengaluru",
+    "1st Stage, Indiranagar, Bangalore, Karnataka",
+  ])
+    assert.equal(header(place), "synced", place);
+  for (const place of [
+    "Stage 1, Bengaluru",
+    "Stage 1",
+    "Stage 2, Indiranagar, Bengaluru",
+    "Stage 1, Koramangala, Bengaluru",
+    "Stage 1, Indiranagar, Mysuru",
+    "Stage 1, Indiranagar",
+    "Stage 1, Indiranagar, Bengaluru 560008",
+    "Indiranagar, Bengaluru",
+  ]) {
+    assert.equal(header(place), "manual", place);
+    const [name, ...rest] = place.split(", ");
+    const below = [...rest, "560038"].join(", ");
+    assert.deepEqual(confirms(name, below), [], place);
+  }
+});
+
+/** The map page as it was seen on a phone: the store's own search field outside the map, a title that isn't our area, one long line. */
+const SEARCH =
+  '<input id="search" placeholder="Search by area, name, street." box="20 60 360 40">';
+const SHOP = "Bangalore Horticulture Fruits And Vegetables";
+const LINE = `5th Main Road, Indira Nagar 1st Stage, Indiranagar, Stage 1, ${SHOP}, Bengaluru, Karnataka, 560038`;
+const AWAY = "You are 1.2 km away from this location";
+const seenMap = ({
+  field = SEARCH,
+  title = "Binnamangala",
+  line = LINE,
+  more = "",
+} = {}) =>
+  mapPage(
+    card(
+      `<div box="20 595 200 20">${title}</div><div box="20 620 360 40">${line}</div>`,
+      more,
+    ),
+    `<div class="gm-style" box="0 110 400 440">Terms</div>${field}<div id="gps" box="20 520 300 30">Use my current location</div>`,
+  );
+
+test('Minutes: "Confirm" is pressed on the map page as it was seen, for our stage only', () => {
+  const pressed = (page, more) =>
+    onMap(seenMap(page), { ...STAGE, ...more }).pressed;
+  assert.deepEqual(pressed(), ["confirm"]);
+  assert.deepEqual(pressed({ more: `<div>${AWAY}</div>` }), ["confirm"]);
+  for (const line of [
+    "5th Main Road, Indiranagar 1st Stage, Bengaluru, Karnataka, 560038",
+    "Stage 1, Indira Nagar, Bangalore 560038, India",
+  ])
+    assert.deepEqual(pressed({ line }), ["confirm"], line);
+  const swap = (from, to) => ({ line: LINE.replace(from, to) });
+  for (const [name, page] of [
+    ["stage 2", { line: LINE.replace("1st", "2nd").replace("e 1", "e 2") }],
+    ["one of both is stage 2", swap("1st", "2nd")],
+    ["the other of both is stage 2", swap("Stage 1", "Stage 2")],
+    ["stage 11", swap("Stage 1", "Stage 11")],
+    ["a stage in Roman numbers", swap(SHOP, "II Stage")],
+    ["the stage of another area", swap("Indira Nagar 1st", "HAL 1st")],
+    [
+      "no stage",
+      swap("Indira Nagar 1st Stage, Indiranagar, Stage 1", "Indiranagar"),
+    ],
+    ["no area", swap("Indira Nagar 1st Stage, Indiranagar, ", "")],
+    [
+      "the stage away from our area",
+      swap(
+        "Indira Nagar 1st Stage, Indiranagar, Stage 1",
+        `Stage 1, ${SHOP}, Indiranagar`,
+      ),
+    ],
+    ["a sector", swap(SHOP, "Sector 5")],
+    ["a block", swap(SHOP, "Block B")],
+    ["a phase", swap(SHOP, "2nd Phase")],
+    [
+      "a street in another stage",
+      swap("5th Main Road", "Indiranagar 2nd Stage Main Road"),
+    ],
+    ["a second area", swap(SHOP, "Domlur")],
+    ["a longer second area", swap(SHOP, "Sir C V Raman Nagar")],
+    ["a second area in front", swap("5th Main Road", "Domlur")],
+    ["a flat", swap("5th Main Road", "Flat 3")],
+    ["a name cut off", swap(SHOP, `${SHOP}…`)],
+    ["another city", swap("Bengaluru", "Mysuru")],
+    ["no city", swap("Bengaluru, ", "")],
+    ["a second city", swap("Bengaluru", "Bengaluru, Mysuru")],
+    ["another state", swap("Karnataka", "Kerala")],
+    ["another PIN", swap("560038", "560008")],
+    ["no PIN", swap(", 560038", "")],
+    ["a second PIN", swap("5th Main Road", "560008")],
+    ["our PIN twice", { more: "<div>560038</div>" }],
+    ["a second address", { more: "<div>Domlur, Mysuru, Karnataka</div>" }],
+    ["a title in another stage", { title: "Indiranagar 2nd Stage" }],
+    ["a saved address", { title: "Home" }],
+    ["a label on the address", swap("5th", "Work, 5th")],
+    ["a price", { more: "<div>₹25</div>" }],
+    ["a sign-in", { more: "<div>Login</div>" }],
+  ])
+    assert.deepEqual(pressed(page), [], name);
+  // The user chose the same names in another state.
+  assert.deepEqual(pressed({}, { locality: `${STAGE.locality}, Kerala` }), []);
+});
+
+test("Minutes: beside the map only its own search field is let through, and only one", () => {
+  const input = (more) => `<input ${more} box="20 60 360 40">`;
+  const own = 'placeholder="Search by area, name, street."';
+  for (const [name, field] of [
+    ["a phone number", input('placeholder="Phone number"')],
+    ["a flat", input('placeholder="Flat, house no."')],
+    ["a PIN", input('placeholder="Search by pin code"')],
+    [
+      "the window's field",
+      input('placeholder="Search by area, street name, pin code"'),
+    ],
+    ["no hint", input("")],
+    ["a phone type", input(`type="tel" ${own}`)],
+    ["a role", input(`role="textbox" ${own}`)],
+    ["another tag", `<textarea ${own} box="20 60 360 40"></textarea>`],
+    ["a phone label", input(`aria-label="Phone" ${own}`)],
+    ["a form", `<form>${SEARCH}</form>`],
+    ["two of them", SEARCH + SEARCH],
+    ["an address form", SEARCH + input('placeholder="House number"')],
+    ["a tick box", `${SEARCH}<input type="checkbox">`],
+  ])
+    assert.deepEqual(onMap(seenMap({ field }), STAGE).pressed, [], name);
+  // The window's field still stands there for a moment.
+  const old = `<div id="old">${input('placeholder="Search by area, street name, pin code"')}</div>`;
+  const late = onMap(seenMap({ field: SEARCH + old }), {
+    ...STAGE,
+    wait: (n, { document }) => {
+      if (n === 4) document.querySelector("#old").remove();
+    },
+  });
+  assert.deepEqual(late.pressed, ["confirm"]);
+});
+
+test("Minutes: the long line of the map page in the store's header is not read as our place", () => {
+  for (const place of [LINE, LINE.replace(", 560038", "")])
+    for (const header of [store, plain]) {
+      const { state, pressed } = look(header(place), STORE, {
+        ...STAGE,
+        target: { confirmed: true, check: true, waits: true },
+      });
+      assert.equal(state, "manual", place);
+      assert.deepEqual(pressed, [], place);
+    }
 });
 
 test('Minutes: words beside a row stay its own, also when they end in "India"', () => {
@@ -747,6 +967,14 @@ test("Minutes: the bar is opened by where it stands, whatever place it names", (
     assert.deepEqual(tapped(plain(other)), [], other);
 });
 
+/** Hears of every web view the app opens. */
+const opens = { now() {} };
+function StoreWeb(props) {
+  const { uri } = props.source;
+  useEffect(() => opens.now(uri), [uri]);
+  return createElement("Web", props);
+}
+
 /**
  * The whole site behind the app: each page is opened by a load of its own or, with `loads: false`, by a move without
  * one, as the web views of both phones report it.
@@ -764,6 +992,11 @@ async function site(
     /** The window lies over the store's page, whose address stays. */
     overlay = false,
     stores = ["flipkart-minutes"],
+    /** Where the store goes after "Confirm". */
+    next = STORE,
+    /** What stands behind the store's address, once "Confirm" was pressed. */
+    home = STORE,
+    at: chosen = area,
   } = {},
 ) {
   t.after(() => {
@@ -775,6 +1008,12 @@ async function site(
   let place = before;
   let asked;
   const seen = { loads: [], pressed: [], position: [], prices: false };
+  opens.now = (uri) => {
+    // The app opened the store's page afresh: the old one is gone.
+    if (uri !== STORE || !page) return;
+    page.context.setTimeout = () => {};
+    page = undefined;
+  };
   const web = () => ui.webs().find(({ source }) => source.uri === STORE);
   const native = (href, loading) => ({ nativeEvent: { url: href, loading } });
   const later = (fn, ms = 50) => setTimeout(fn, ms);
@@ -803,7 +1042,7 @@ async function site(
         later(() => go(MAP));
       if (id === "confirm") {
         place = after;
-        later(() => go(STORE));
+        later(() => go(next));
       }
     });
     page.document.addEventListener("input", () =>
@@ -867,7 +1106,8 @@ async function site(
     web()?.onNavigationStateChange?.(native(href, false).nativeEvent);
   }
   ui = await launch(t, false, stores, undefined, undefined, {
-    area,
+    area: chosen,
+    WebView: StoreWeb,
     injected: (script, uri) => {
       if (uri === STORE && page) runInContext(script, page.context);
     },
@@ -882,7 +1122,13 @@ async function site(
       // The stores before it in the queue are of no interest.
       for (let i = 0; i < 400 && !page && !web(); i++) await ui.tick(1_000);
       for (let i = 0; i < ms / 50; i++) {
-        if (!page && web()) go(STORE);
+        if (!page && web())
+          if (seen.pressed.includes("confirm") && !home.startsWith?.("http")) {
+            seen.loads.push(home);
+            page = open("", STORE, { setTimeout, clearTimeout });
+            if (home === "error") web().onError({ nativeEvent: {} });
+            else web().onHttpError({ nativeEvent: { statusCode: home } });
+          } else go(seen.pressed.includes("confirm") ? home : STORE);
         await ui.tick(50);
         seen.prices ||= ui
           .webs()
@@ -890,6 +1136,13 @@ async function site(
       }
     },
     web,
+    /** The user's own finger. */
+    tap(id) {
+      const el = page.document.querySelector(`#${id}`);
+      const { Event } = page.document.defaultView;
+      el.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+      el.click();
+    },
   };
 }
 
@@ -960,6 +1213,160 @@ for (const [name, opts, pressed] of [
       assert.deepEqual(it.seen.pressed, pressed);
       assert.ok(!it.seen.prices);
     });
+
+const paths = (...hrefs) => hrefs.map((href) => new URL(href).pathname);
+const stageList = [OTHERS[0], ["Stage 1", `Indiranagar ${END}`], OTHERS[1]]
+  .map(([name, line], i) => row(i, name, line))
+  .join("");
+
+for (const os of ["ios", "android"])
+  for (const loads of [true, false])
+    for (const open of [false, true])
+      test(`Minutes: back in its window after Confirm, the store's page is opened once and read, on ${os}, ${loads ? "each page a load" : "without loads"}, ${open ? "open" : "hidden"}`, async (t) => {
+        const it = await site(t, {
+          os,
+          loads,
+          stores: open ? [] : undefined,
+          at: { ...area, ...STAGE },
+          list: stageList,
+          map: mapPage(
+            card(
+              "<div box='20 600 200 20'>Stage 1</div><div box='20 625 200 20'>Indiranagar, Bengaluru, 560038</div>",
+            ),
+          ),
+          after: "Stage 1, Indiranagar, Bengaluru",
+          next: WINDOW,
+        });
+        await it.ui.press(
+          open
+            ? "Flipkart Minutes, Set location"
+            : "Sync location to all stores",
+        );
+        await it.run();
+        assert.deepEqual(it.seen.pressed, ["bar", "row1", "confirm"]);
+        assert.ok(it.seen.prices);
+        assert.deepEqual(
+          it.seen.loads,
+          loads
+            ? paths(STORE, WINDOW, MAP, WINDOW, STORE)
+            : paths(STORE, STORE),
+        );
+      });
+
+for (const [name, opts] of [
+  ["its page still names another place", { after: "Domlur, Bengaluru" }],
+  ["its page names our area only", { after: "Indiranagar" }],
+  ["it returns to the window again", { home: WINDOW }],
+  ["it asks for a sign-in", { home: `${ORIGIN}/account/login` }],
+  ["it refuses", { home: 429 }],
+  ["it doesn't load", { home: "error" }],
+])
+  for (const open of [false, true])
+    test(`Minutes: opened once after Confirm, no prices and no second try if ${name}, ${open ? "open" : "hidden"}`, async (t) => {
+      const it = await site(t, {
+        next: WINDOW,
+        stores: open ? [] : undefined,
+        ...opts,
+      });
+      await it.ui.press(
+        open ? "Flipkart Minutes, Set location" : "Sync location to all stores",
+      );
+      // The hidden set-up would start a store that never answered a second time, after minutes.
+      await it.run(opts.home === "error" && !open ? 400_000 : 150_000);
+      assert.deepEqual(it.seen.pressed, ["bar", "row0", "confirm"]);
+      assert.ok(!it.seen.prices);
+      assert.equal(it.seen.loads.length, 5);
+    });
+
+for (const os of ["ios", "android"])
+  for (const loads of [true, false])
+    test(`Minutes: the window the user opens after our Confirm led to the store's page stays open, on ${os}, ${loads ? "each page a load" : "without loads"}`, async (t) => {
+      const it = await site(t, {
+        os,
+        loads,
+        stores: [],
+        after: "Domlur, Bengaluru",
+      });
+      await it.ui.press("Flipkart Minutes, Set location");
+      await it.run();
+      const opened = () =>
+        it.seen.loads.filter((path) => path === paths(STORE)[0]);
+      const before = opened();
+      it.tap("bar");
+      await it.run();
+      assert.deepEqual(opened(), before);
+      // Still the window.
+      it.tap("gps");
+      assert.deepEqual(it.seen.pressed, [
+        "bar",
+        "row0",
+        "confirm",
+        "bar",
+        "gps",
+      ]);
+      assert.ok(!it.seen.prices);
+    });
+
+test('Minutes: after the user\'s own "Confirm" and "Done" in the window the store\'s page is opened and read', async (t) => {
+  for (const [after, proven] of [
+    ["Indiranagar, Bengaluru", true],
+    ["Indiranagar 2nd Stage, Bengaluru", false],
+  ])
+    await t.test(after, async (t) => {
+      const it = await site(t, {
+        stores: [],
+        after,
+        next: WINDOW,
+        // Not ours to confirm: the card says something else, too.
+        map: mapPage(card(undefined, "<div>Delivery charges apply</div>")),
+      });
+      await it.ui.press("Flipkart Minutes, Set location");
+      await it.run();
+      assert.deepEqual(it.seen.pressed, ["bar", "row0"]);
+      it.tap("confirm");
+      await it.run();
+      // Nothing opens by itself: thriftto didn't confirm.
+      assert.equal(it.seen.loads.length, 4);
+      await it.ui.press("Done with Flipkart Minutes");
+      await it.run();
+      assert.deepEqual(it.seen.pressed, ["bar", "row0", "confirm"]);
+      assert.deepEqual(it.seen.loads.slice(4), paths(STORE));
+      assert.equal(it.seen.prices, proven);
+    });
+});
+
+test("Minutes: the trace tells the row, the page after Confirm and the header, and no word of them", () => {
+  const steps = (page) =>
+    page.notes
+      .filter((note) => note.startsWith("trace:"))
+      .map((note) => JSON.parse(note.slice(6)));
+  const list = inWindow(stageList, { ...STAGE, own: "", debug: true });
+  assert.equal(steps(list).find(({ step }) => step === "choose").chosen, 1);
+  const after = (body, href, goHome) =>
+    steps(
+      look(body, href, {
+        debug: true,
+        target: { confirmed: true, check: true, waits: true, goHome },
+      }),
+    );
+  const names = (lines) => lines.map(({ step }) => step);
+  const back = names(after(searchWindow(saved()), WINDOW, true));
+  assert.equal(back[0], "on window");
+  assert.equal(back.at(-1), "away");
+  assert.equal(names(after(searchWindow(saved()), WINDOW)).at(-1), "manual");
+  for (const [place, step, headerMatch, areaPart] of [
+    ["Indiranagar, Bengaluru", "synced", true, true],
+    ["Domlur, Bengaluru", "manual", false, false],
+  ]) {
+    const lines = after(plain(place), STORE, true);
+    assert.equal(lines[0].step, "on store");
+    const last = lines.at(-1);
+    assert.deepEqual(
+      [last.step, last.headerRead, last.headerMatch, last.areaPart],
+      [step, true, headerMatch, areaPart],
+    );
+  }
+});
 
 test("Minutes: the map page the user reached is left alone, also after our own steps ended", async (t) => {
   const it = await site(t, { stores: [] });

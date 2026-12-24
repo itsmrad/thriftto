@@ -893,6 +893,8 @@ export function StorePage({
   const leg = useRef<"start" | "row" | "map" | "over">("start");
   /** Minutes' "Confirm" was pressed. There is no second time on this page, whatever comes after it. */
   const confirmed = useRef(false);
+  /** Minutes came back to its window after "Confirm", and its own page was opened for that, once. */
+  const wentHome = useRef(false);
   /** The script for a page that was only about to come: that page gets it again when it is there. */
   const early = useRef<(() => void) | undefined>(undefined);
   const [moves, setMoves] = useState(0);
@@ -1089,7 +1091,8 @@ export function StorePage({
     settled.current = false;
     opened.current = false;
     restarted.current = false;
-    leg.current = "start";
+    // After "Confirm" the guard in `fallback` against a second round of presses stays.
+    leg.current = confirmed.current ? "map" : "start";
     // The old page's one-time codes go with it.
     channel.current = watching.current = "";
     ownAddress.current = activeUrl.current = page.uri;
@@ -1210,6 +1213,10 @@ export function StorePage({
           check: check || checkOnly || (confirmed.current && !map),
           ...((checkOnly || confirmed.current) && { waits: true }),
           ...(confirmed.current && { confirmed: true }),
+          // Not from a window the user opened after our steps were over.
+          ...(confirmed.current &&
+            !wentHome.current &&
+            leg.current !== "over" && { goHome: true }),
           ...(map &&
             leg.current !== "over" &&
             !confirmed.current && { picked: true }),
@@ -1650,8 +1657,9 @@ export function StorePage({
                 return stop(state);
               }
               if (accountOnly || !sync) return;
-              // The page Done read shows no header: the address page comes back.
+              // The page that was read shows no header: the address page comes back.
               if (state === "away") {
+                wentHome.current = true;
                 setSyncing(false);
                 return reload();
               }
@@ -2178,6 +2186,11 @@ export function StorePage({
                 settled.current = false;
                 if (!sync) return finish(!!pin);
                 const url = shown.current;
+                // Minutes' window has no header. Its own page is only read, as after our own "Confirm".
+                if (minutesLocationGate(url)) {
+                  confirmed.current = wentHome.current = true;
+                  return reload();
+                }
                 // Another site, or a sign-in, payment or cart page: the address page comes back.
                 if (
                   !isLocationPage(url) &&
