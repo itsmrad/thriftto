@@ -991,10 +991,6 @@ function Compare({
     setDraft(text);
   }
 
-  const confirmed = useRef<readonly Provider[]>([]);
-  useLayoutEffect(() => {
-    confirmed.current = connected.filter((store) => !unshown.includes(store));
-  }, [connected, unshown]);
   /** Stores whose mark stands: connected with a proven place, or left since by a failed or a sign-in check, which denies nothing. */
   const standing = useRef<readonly Provider[]>([]);
   // The mark goes with its proof, whoever ended that: the user, another header, a visit, closed hours.
@@ -1009,6 +1005,10 @@ function Compare({
       if (!now.includes(store)) setProven(store, false);
     standing.current = now;
   });
+  const confirmed = useRef<readonly Provider[]>([]);
+  useLayoutEffect(() => {
+    confirmed.current = connected.filter((store) => !unshown.includes(store));
+  }, [connected, unshown]);
   /** From here on the store's prices count nowhere, old or new, until its place is confirmed again. */
   function doubt(provider: Provider) {
     keepPlace(provider);
