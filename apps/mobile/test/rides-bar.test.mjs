@@ -24,7 +24,7 @@ const answer = (url) => {
   };
 };
 
-test("the real Rides in the real bar keeps its fares through a change of tabs", async (t) => {
+test("the real Rides in the real bar keeps its fares through a change of tabs, and drops old ones", async (t) => {
   const ui = await launch(t, false, ["blinkit"], undefined, undefined, {
     tabs: {},
     modes: "./rides-bar-modes.ts",
@@ -98,6 +98,14 @@ test("the real Rides in the real bar keeps its fares through a change of tabs", 
   await ui.tick(29 * 60_000);
   await go("Rides");
   assert.equal(rows().length, 3);
+  await go("Grocery");
+  await ui.tick(2 * 60_000);
+  await go("Rides");
+  assert.equal(rows().length, 0);
+  assert.doesNotMatch(ui.text(), /Lowest/);
+  // Both places stay, and only the user's own tap asks again.
+  assert.match(ui.text(), /Lime.*Fern/);
+  ui.label("Compare fares");
   assert.equal(loaded(), 3);
   assert.equal(windows().length, 0);
 });

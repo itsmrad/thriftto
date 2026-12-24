@@ -4,6 +4,7 @@
  */
 import { useEffect, useState } from "react";
 import {
+  AppState,
   BackHandler,
   KeyboardAvoidingView,
   Modal,
@@ -42,6 +43,8 @@ import { useWindow } from "./window.ts";
 
 /** All of one reading ends by then. Longer than the page script's own limit. */
 export const READ_LIMIT_MS = 25_000;
+/** Fares read longer ago would pass for today's. */
+export const OLD_MS = 30 * 60_000;
 
 type Search = { n: number; trip: RideTrip };
 type Statuses = Record<string, Status>;
@@ -54,6 +57,15 @@ const end = (state: "slow" | "stopped") => (before: Statuses) =>
       status.state === "loading" ? { state } : status,
     ]),
   );
+
+/** Nothing of a reading stays once its fares are old, so no "Lowest shown" either. */
+const unlessOld = (before: Statuses): Statuses =>
+  Object.values(before).some(
+    (status) =>
+      status.state === "fares" && Math.abs(Date.now() - status.at) > OLD_MS,
+  )
+    ? {}
+    : before;
 
 /** `active`: this tab is the one shown. Else no window of ours is open and nothing loads. */
 export function Rides({ active }: { active: boolean }) {
@@ -104,6 +116,8 @@ export function Rides({ active }: { active: boolean }) {
     !!search &&
     all.some((company) => statuses[company.id]?.state === "loading");
   const cheapest = loading ? undefined : lowest(rows);
+  /** Fares, or why there are none, are on the screen. */
+  const asked = !!search && Object.keys(statuses).length > 0;
   const reading = active && loading;
   const { there, onShow } = useWindow(reading);
   const stop = () => setStatuses(end("stopped"));
@@ -114,6 +128,16 @@ export function Rides({ active }: { active: boolean }) {
   }, [reading]);
   useEffect(() => {
     if (!active) setStatuses(end("stopped"));
+  }, [active]);
+  // Back to this tab, or to the app with it open. Nothing loads for it: the person asks again.
+  useEffect(() => {
+    if (!active) return;
+    const drop = () => setStatuses(unlessOld);
+    drop();
+    const back = AppState.addEventListener("change", (next) => {
+      if (next === "active") drop();
+    });
+    return () => back.remove();
   }, [active]);
   // Android's Back over an open page. While our window covers it, the window gets it.
   useEffect(() => {
@@ -192,17 +216,17 @@ export function Rides({ active }: { active: boolean }) {
             )}
             {pickup && drop && !same && (
               <Button
-                accessibilityLabel={search ? "Refresh fares" : button}
+                accessibilityLabel={asked ? "Refresh fares" : button}
                 disabled={loading}
                 onPress={ask}
-                style={search ? s.secondary : s.primary}
+                style={asked ? s.secondary : s.primary}
               >
-                <Text style={search ? s.secondaryText : s.primaryText}>
-                  {search ? "Refresh fares" : button}
+                <Text style={asked ? s.secondaryText : s.primaryText}>
+                  {asked ? "Refresh fares" : button}
                 </Text>
               </Button>
             )}
-            {search && (
+            {asked && (
               <View>
                 {runs(sortRows(rows)).map((run) => {
                   const company = byId(run[0].company);

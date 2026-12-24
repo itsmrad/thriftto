@@ -107,7 +107,9 @@ function phone(t: TestContext, code = madeUpBuild, ios = false) {
     AppState: {
       addEventListener(_: string, listener: (state: string) => void) {
         background.push(listener);
-        return { remove: () => background.splice(0) };
+        return {
+          remove: () => background.splice(background.indexOf(listener), 1),
+        };
       },
     },
     BackHandler: {
@@ -1079,4 +1081,66 @@ test("Android's Back leaves an open page for the fares, and is not ours on anoth
   await app.back();
   assert.equal(app.all("WebView").length, 0);
   assert.equal(rows(app).length, 3);
+});
+
+const MINUTE = 60_000;
+/** Away for a while: on another tab, or with the whole app in the background. */
+async function away(app: ReturnType<typeof phone>, way: string, ms: number) {
+  if (way === "the tab") await app.tab("Rides", idle);
+  else await app.background("background");
+  await app.wait(ms);
+  if (way === "the tab") await app.tab("Rides", shown);
+  else await app.background("active");
+  await app.wait();
+}
+
+test("fares read over half an hour ago are gone on coming back, and nothing loads for it", async (t) => {
+  for (const way of ["the tab", "the app"]) {
+    const app = phone(t);
+    await app.compare();
+    await app.say("alder", fares([ride("Bike", 62, 71)]));
+    await app.say("birch", fares([ride("Bike", 90, 99)]));
+    await app.say("cedar", { state: "empty" });
+    await away(app, way, 29 * MINUTE);
+    assert.equal(rows(app).length, 2, way);
+    assert.match(app.words(), /Lowest shown/);
+    // 31 minutes after the reading, two after the last visit.
+    await away(app, way, 2 * MINUTE);
+    assert.deepEqual(rows(app), [], way);
+    assert.doesNotMatch(app.words(), /₹|Lowest|No fares|pickup:/);
+    assert.match(app.words(), /Lime Street[\s\S]*Fern Park/);
+    assert.match(app.words(), /^Compare fares$/m);
+    await app.wait(MINUTE);
+    nothingOpen(app, way);
+    // By the person's own tap.
+    await app.ask();
+    assert.equal(app.all("WebView").length, 3);
+    t.mock.timers.reset();
+  }
+});
+
+/** How often the phone's own count says Rapido's page was loaded. */
+const counted = (app: ReturnType<typeof phone>): number =>
+  JSON.parse(app.kept.get("thriftto-ride-loads") ?? "{}").rapido?.times
+    .length ?? 0;
+
+test("a company's page stays as it is while the fares behind it go", async (t) => {
+  for (const way of ["the tab", "the app"]) {
+    const app = phone(t, normalBuild);
+    await app.compare();
+    await app.say("unup-home", fares([ride("Bike", 62, 71)]));
+    await app.press(/^Rapido, Bike/);
+    await app.covered();
+    assert.equal(counted(app), 2);
+    await away(app, way, 31 * MINUTE);
+    // A new window over the same page, after another tab.
+    if (way === "the tab") await app.covered();
+    assert.ok(!!app.page("unup-home"), way);
+    assert.equal(counted(app), 2, way);
+    await app.press(/^Back to fares/);
+    assert.deepEqual(rows(app), [], way);
+    assert.match(app.words(), /^See fares$/m);
+    nothingOpen(app, way);
+    t.mock.timers.reset();
+  }
 });
