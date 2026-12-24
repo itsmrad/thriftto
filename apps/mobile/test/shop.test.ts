@@ -385,6 +385,7 @@ test("a check page on its own address asks for the user", async (t) => {
   assert.ok(s.text().includes(`“Try again” works from ${time}.`));
   // It counts as a refusal: the shop is left alone for a while.
   await s.press("Try Amazon again");
+  await act(async () => t.mock.timers.tick(1));
   assert.equal(s.loads(), 1);
   assert.match(s.text(), /won’t ask again before/);
   await act(async () => t.mock.timers.tick(60_001));
@@ -431,6 +432,7 @@ test("a refused shop is not asked again before its pause is over", async (t) => 
     await s.fire("onHttpError", { statusCode });
     assert.match(s.text(), /refused this request/);
     await s.press("Try Amazon again");
+    await act(async () => t.mock.timers.tick(1));
     assert.equal(s.loads(), 1);
     assert.match(s.text(), /refused this request/);
     await act(async () => t.mock.timers.tick(60_001));
