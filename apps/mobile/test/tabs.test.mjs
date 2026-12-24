@@ -75,7 +75,7 @@ async function open(t, options = {}) {
 }
 
 // A switch that is on would break this build: it stubs the tab library.
-test("with both switches off there is no tab and no bar, and nothing of rides runs", async (t) => {
+test("with every tab switch off there is no tab and no bar, and nothing of rides runs", async (t) => {
   const ui = await launch(t);
   await ui.tick(60_000);
   assert.ok(!ui.hosts().some((n) => n.props.role === "tablist"));
@@ -243,6 +243,9 @@ const amazon = [
 ];
 const LEFT_OUT = /Not in these results, as its location may have changed/;
 const STILL_TO_COME =
+  "Amazon Now: Searching…. Location not confirmed. Check Amazon Now’s place";
+/** The same for a store that showed another place: its own page is where that is changed. */
+const STILL_AWAY =
   "Amazon Now: Searching…. Location not confirmed. Check in Amazon Now";
 
 /** Amazon was opened in Shop once, and its place read since. Then a search that Blinkit has answered. */
@@ -671,7 +674,7 @@ for (const [name, between] of Object.entries({
     assert.equal(ui.searching().length, 0);
     await ui.go("Grocery");
     assert.equal(ui.reading().length, 1);
-    assert.equal(ui.chip(), STILL_TO_COME);
+    assert.equal(ui.chip(), STILL_AWAY);
     ui.asked();
     await ui.proven();
     assert.equal(ui.searching().length, 1);
@@ -707,7 +710,7 @@ test("Amazon Now as the only store is searched once more when a trip to Shop bri
   await ui.elsewhere();
   await ui.go("Shop");
   await ui.go("Grocery");
-  assert.equal(ui.chip(), STILL_TO_COME);
+  assert.equal(ui.chip(), STILL_AWAY);
   await ui.proven();
   await ui.capture("amazon", amazon);
   assert.equal(ui.chip(), "Amazon Now: 1 found");

@@ -696,7 +696,9 @@ export function lateText(
     return `Couldn’t confirm quick delivery at ${STORES[provider].name}`;
 }
 
-export const INSTAMART_BUSY = "Instamart is busy. Retry in a minute";
+/** After a refusal. Why and for how long isn't known; elsewhere on the phone the store may open as usual. */
+export const INSTAMART_BUSY =
+  "Instamart doesn’t open inside thriftto right now";
 export const ATTENTION_TEXT: Record<Attention, string> = {
   login: "Sign in on the store",
   location: "Set your delivery location on the store",
@@ -745,6 +747,27 @@ export function instamartRefused(
     result.status === "attention" &&
     result.reason === "blocked"
   );
+}
+
+export type Stops = Partial<Record<Provider, StoreResult>>;
+
+/** Those of `stores` that stopped the app since `before`, and why, in the user's words. */
+export function stoppedSince(
+  before: Stops,
+  stops: Stops,
+  stores: readonly Provider[],
+) {
+  const left = PROVIDERS.filter(
+    (p) => stores.includes(p) && stops[p] && stops[p] !== before[p],
+  );
+  const why = left.flatMap((provider) => {
+    const result = stops[provider];
+    if (result?.status !== "attention") return [];
+    return instamartRefused(provider, result)
+      ? `${INSTAMART_BUSY}.`
+      : `${STORES[provider].name}: ${ATTENTION_TEXT[result.reason]}.`;
+  });
+  return { left, why: why.join(" ") };
 }
 
 const listings = new WeakMap<ReviewItem, string>();

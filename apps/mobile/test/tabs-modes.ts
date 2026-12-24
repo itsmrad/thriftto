@@ -9,7 +9,7 @@ import type * as modes from "../shell/modes.ts";
 
 export const shoppingOn = true;
 export const ridesOn = true;
-export { groceryOf } from "../shell/modes.ts";
+export { groceryOf, RidesSoon, ridesSoon } from "../shell/modes.ts";
 
 /** A made-up mode. A test finds its props by the testID, and can open a page in it that Back closes. */
 function Mode({ testID, ...props }: { testID: string; active: boolean }) {

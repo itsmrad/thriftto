@@ -1,6 +1,6 @@
 import { StyleSheet, Text } from "react-native";
-import type { Provider } from "./capture";
-import type { CartItem } from "./cart";
+import { PROVIDERS, type Provider, STORES } from "./capture";
+import { type CartItem, needsReview } from "./cart";
 import { canSwitchPin } from "./pin-state";
 import { Button, palette as c, design, Sheet } from "./ui";
 
@@ -37,10 +37,18 @@ type SwitchProps = {
   pin: string;
   close: () => void;
   confirm: () => void;
+  unlock: (provider: Provider) => void;
   reduced: boolean;
 };
 
-export function SwitchPin({ cart, pin, close, confirm, reduced }: SwitchProps) {
+export function SwitchPin({
+  cart,
+  pin,
+  close,
+  confirm,
+  unlock,
+  reduced,
+}: SwitchProps) {
   if (!canSwitchPin(cart))
     return (
       <Sheet
@@ -53,6 +61,19 @@ export function SwitchPin({ cart, pin, close, confirm, reduced }: SwitchProps) {
           Items may already be in a store cart. Review those adds before
           changing your PIN. Your current cart hasn’t changed.
         </Text>
+        {PROVIDERS.filter((provider) =>
+          cart.some((item) => item.provider === provider && needsReview(item)),
+        ).map((provider) => (
+          <Button
+            key={provider}
+            accessibilityLabel={`Unlock items from ${STORES[provider].name}`}
+            onPress={() => unlock(provider)}
+          >
+            <Text style={s.keep}>
+              Unlock items from {STORES[provider].name}
+            </Text>
+          </Button>
+        ))}
       </Sheet>
     );
   const old = cart[0]?.pin;
