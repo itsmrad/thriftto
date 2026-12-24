@@ -4,8 +4,8 @@ import {
   hostProvider,
   instamartSearchCards,
   nowAddLabel,
-  nowNutrition,
   nowSellingPrice,
+  nowSizeText,
   packText,
   parseInr,
   parseUrl,
@@ -598,16 +598,16 @@ function scopedListing(id: string, readback: boolean) {
       listing.pack !== params.pack)
   )
     return lose("listing_differs");
-  const nutrition =
-    provider === "amazon-now" ? nowNutrition(element, params.label) : undefined;
+  const sizeText =
+    provider === "amazon-now" ? nowSizeText(element, params.label) : text;
   const sizes = new Set(
     fields
-      .filter((el) => !el.childElementCount && !nutrition?.(el))
-      .map((el) => packText(text(el)))
+      .filter((el) => !el.childElementCount)
+      .map((el) => packText(sizeText(el)))
       .filter(Boolean),
   );
   // As the search does: a card that shows no size has it in its name, which can be the photo's text only.
-  if (nutrition && !sizes.size) {
+  if (provider === "amazon-now" && !sizes.size) {
     const named = packText(params.label);
     if (named) sizes.add(named);
   }

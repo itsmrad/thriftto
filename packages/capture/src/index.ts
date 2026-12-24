@@ -2,8 +2,8 @@ export { mediaUrl } from "../../comparison/dist/image.js";
 export { parseUrl } from "../../comparison/dist/product-id.js";
 export {
   nowAddLabel,
-  nowNutrition,
   nowSellingPrice,
+  nowSizeText,
   parseAmazonNow,
   readAmazonNow,
 } from "./parsers/amazon-now.js";
