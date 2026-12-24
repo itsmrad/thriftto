@@ -1,15 +1,8 @@
+import { belowMinimum, feeLines, minimumNote, rupees } from "./basket/fees.ts";
 import {
-  belowMinimum,
-  feeLines,
-  feeState,
-  freeAt,
-  minimumNote,
-  rupees,
-} from "./basket/fees.ts";
-import {
-  claim,
   FEE_CONFIG,
   feesFor,
+  isNamed,
   type LeftOut,
   latestQuotes,
   optimizeBasket,
@@ -268,6 +261,8 @@ export function nextOrder(session: OrderSession, cart: readonly CartItem[]) {
 
 export const UNCONFIRMED = "Location not confirmed";
 export const BY_YOU = "You confirmed this area";
+/** The same yes, to a place with another PIN than the user's. */
+export const byYouAt = (pin: string) => `Set by you, PIN ${pin}`;
 /** The same yes, given by the store's map: not the user's word. */
 export const byMapText = (provider: Provider) =>
   `${STORES[provider].name}’s map confirmed this area`;
@@ -363,23 +358,18 @@ export function cartSummary(
   const stores = sections(cart).map((store) => {
     const rule = rules[store.provider];
     const lines = feeLines(rule, store.subtotalPaise);
-    const state = feeState(rule, store.subtotalPaise);
-    // With an unknown fee this is the least to pay, so our estimates stay out of it.
-    const from = Object.values(lines).reduce<number>(
-      (sum, fee) =>
-        state === "unknown" && fee.state !== "read"
-          ? sum
-          : sum + (fee.paise ?? 0),
+    const fee = feesFor(rule, store.subtotalPaise);
+    // With an unknown fee this is the least to pay.
+    const from = Object.values(lines).reduce(
+      (sum, { paise }) => sum + (paise ?? 0),
       store.subtotalPaise,
     );
     return {
       ...store,
       lines,
       from,
-      floor: state === "estimated" ? store.subtotalPaise : from,
-      fee: feesFor(rule, store.subtotalPaise),
-      state,
-      threshold: freeAt(rule, store.subtotalPaise),
+      fee,
+      state: fee === null ? ("unknown" as const) : ("read" as const),
       /** The store takes no order this small, so there is no total yet. */
       short: belowMinimum(rule, store.subtotalPaise),
       minimumNote: minimumNote(
@@ -401,21 +391,13 @@ export function cartSummary(
     items,
     fees,
     short,
-    state:
-      fees === null
-        ? ("unknown" as const)
-        : stores.every((store) => store.state === "read")
-          ? ("read" as const)
-          : ("estimated" as const),
-    from:
-      fees === null
-        ? stores.reduce((sum, store) => sum + store.floor, 0)
-        : items + fees,
+    state: fees === null ? ("unknown" as const) : ("read" as const),
+    from: stores.reduce((sum, store) => sum + store.from, 0),
     total: fees === null || short ? null : items + fees,
   };
 }
 
-/** Stands under the cart's total. Estimates are called that, and a store with only some fees read counts as not known. */
+/** Stands under the cart's total. A store with only some fees read counts as not known. */
 export function feesKnown({
   stores,
   items,
@@ -424,13 +406,12 @@ export function feesKnown({
 }: ReturnType<typeof cartSummary>) {
   const start = `${rupees(items)} items`;
   if (fees !== null) return `${start} · ${rupees(fees)} delivery & fees`;
-  const said = (["read", "estimated", "unknown"] as const).flatMap((state) => {
+  const said = (["read", "unknown"] as const).flatMap((state) => {
     const some = stores.filter((store) => store.state === state);
     if (!some[0]) return [];
     const sum = some.reduce((sum, store) => sum + (store.fee ?? 0), 0);
     const what = {
       read: `${rupees(sum)} fees`,
-      estimated: `${sum ? "about " : ""}${rupees(sum)} estimated fees`,
       unknown: "fees not known",
     }[state];
     // One name at most per part, so it stays short on a small phone; the store cards show the rest.
@@ -467,126 +448,65 @@ export function basketAdvice(
     now,
     fees: rules,
   });
-  const { best, current, savingsPaise, actions, stale, nudges, exact } = result;
-  if (
-    !exact ||
-    !best ||
-    !current ||
-    savingsPaise === null ||
-    savingsPaise < 0 ||
-    (savingsPaise === 0 && best !== current) ||
-    current.assignments.some(
-      ({ item, offer }) => paise(item.priceInr) !== paise(offer.priceInr),
-    )
-  )
+  const { best, current, stale, lowest, left } = result;
+  // The cart shows another price than the store's newest: it has to be refreshed first.
+  const shown = cart.reduce(
+    (sum, i) => sum + paise(i.priceInr) * i.quantity,
+    0,
+  );
+  if (!best || current !== shown || !isNamed(cart, result))
     return { stale, suggestion: undefined, plan: undefined };
-  if (savingsPaise === 0)
+  const name = STORES[best.provider].name;
+  const from = new Set(cart.map((item) => item.provider)).size;
+  const plan = {
+    best,
+    current,
+    lowest,
+    left,
+    /** A pinned item stands at another store, so nothing is moved. */
+    pinned: cart.some((item) => item.pinned && item.provider !== best.provider),
+    sum: `All from ${name}: ${rupees(best.itemsPaise)} for the items.`,
+    now: `Your cart now: ${rupees(current)} for the items${from > 1 ? `, from ${from} stores` : ""}.`,
+  };
+  const next = lowest && moveOffers(cart, best.assignments);
+  const fits =
+    next &&
+    sections(next).reduce((sum, store) => sum + store.subtotalPaise, 0) ===
+      best.itemsPaise;
+  if (!fits)
     return {
       stale,
       suggestion: undefined,
-      plan: autoAdjust(
-        cart,
-        offers,
-        connected,
-        unconfirmed,
-        now,
-        rules,
-        result,
-      ),
+      // Another store is only named if the cart can go there or a pin is what holds it back.
+      plan:
+        plan.pinned || cart.every((item) => item.provider === best.provider)
+          ? plan
+          : undefined,
     };
-  const next = moveOffers(cart, best.assignments);
-  const suggestion =
-    next && cartSummary(next, rules).total === best.totalPaise
-      ? {
-          next,
-          savingsPaise,
-          difference: result.difference,
-          description: [...actions, ...nudges].join(" "),
-          moves: best.assignments
-            .filter(({ item, offer }) => item.provider !== offer.provider)
-            .map(({ item, offer }) => ({
-              key: item.key,
-              label: item.label,
-              pack: item.pack,
-              quantity: item.quantity,
-              from: item.provider,
-              to: offer.provider,
-            })),
-        }
-      : undefined;
+  const moves = best.assignments
+    .filter(({ item, offer }) => item.provider !== offer.provider)
+    .map(({ item, offer }) => ({
+      key: item.key,
+      label: item.label,
+      pack: item.pack,
+      quantity: item.quantity,
+      from: item.provider,
+      to: offer.provider,
+    }));
+  const text = moves
+    .map(
+      ({ label, pack, quantity, from }) =>
+        `Move ${label} ${pack} ×${quantity} from ${STORES[from].name} to ${name}`,
+    )
+    .join("; ");
   return {
     stale,
-    suggestion,
-    plan: suggestion
-      ? autoAdjust(cart, offers, connected, unconfirmed, now, rules, result)
-      : undefined,
-  };
-}
-
-/** Cheapest single store for the whole cart (pins ignored) vs the best split of up to three orders (pins kept). */
-export function autoAdjust(
-  cart: readonly CartItem[],
-  offers: readonly ReviewItem[],
-  connected: readonly Provider[],
-  unconfirmed: readonly Provider[],
-  now: Date,
-  rules: Rules = FEE_CONFIG.stores,
-  result = optimizeBasket({
-    cart,
-    offers,
-    connected,
-    unconfirmed,
-    now,
-    fees: rules,
-  }),
-) {
-  const unpinned = cart.map(({ pinned: _, ...item }) => item);
-  const single = optimizeBasket({
-    cart: unpinned,
-    offers,
-    connected,
-    unconfirmed,
-    now,
-    maxOrders: 1,
-    fees: rules,
-  }).best;
-  const { best, nudges, stale, exact } = result;
-  const singleOrder =
-    single?.totalPaise != null && single.orders[0]
-      ? {
-          provider: single.orders[0].provider,
-          totalPaise: single.totalPaise,
-          feeState: single.orders[0].feeState,
-        }
-      : undefined;
-  const split =
-    exact && !cart.some(needsReview) && best?.totalPaise != null
-      ? {
-          orders: best.orders,
-          totalPaise: best.totalPaise,
-          assignments: best.assignments,
-        }
-      : undefined;
-  const savesPaise =
-    singleOrder && split ? singleOrder.totalPaise - split.totalPaise : null;
-  const versus =
-    singleOrder && split
-      ? claim([singleOrder.feeState, ...split.orders.map((o) => o.feeState)])
-      : undefined;
-  return {
-    single: singleOrder,
-    split,
-    stale,
-    nudges,
-    savesPaise,
-    pinned:
-      singleOrder && savesPaise !== null && savesPaise < 0
-        ? versus?.difference(
-            `Pinned items cost ${rupees(-savesPaise)} more than all from ${STORES[singleOrder.provider].name}`,
-          )
-        : undefined,
-    lowest: result.lowest,
-    left: result.left,
+    suggestion: {
+      next,
+      moves,
+      description: `${text}. ${plan.sum} ${plan.now} ${lowest}`,
+    },
+    plan,
   };
 }
 

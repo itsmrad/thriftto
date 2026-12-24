@@ -1290,7 +1290,7 @@ async function site(
     else web().onLoadStart(native(href, false));
     web()?.onNavigationStateChange?.(native(href, false).nativeEvent);
   }
-  ui = await launch(t, false, stores, undefined, undefined, {
+  ui = await launch(t, false, stores, undefined, {
     area: chosen,
     WebView: StoreWeb,
     injected: (script, uri) => {
@@ -1604,7 +1604,12 @@ for (const os of ["ios", "android"])
         assert.ok(!it.seen.prices);
         await it.ui.press("Done with Flipkart Minutes");
         await it.run();
-        assert.doesNotMatch(it.ui.text(), /Checking|synced/);
+        // The page is closed, and the store list says what comes next.
+        assert.doesNotMatch(it.ui.text(), /Checking your area|then tap/);
+        assert.match(
+          it.ui.text(),
+          after ? /Is this your area\?/ : /We can’t read Flipkart Minutes’s/,
+        );
         // Nothing was opened, typed or pressed again.
         assert.deepEqual(it.seen.loads, ["/flipkart-minutes-store"]);
         assert.deepEqual(it.seen.pressed, ["bar", "row0", "confirm"]);

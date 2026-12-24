@@ -32,14 +32,14 @@ export async function phone(t, stores, { ios = false, cart } = {}) {
         "thriftto.confirmedPin": place,
         "thriftto.storeAccess": {
           scope: "s",
-          placeRule: 2,
+          placeRule: 3,
           unshown: [],
           ...Object.fromEntries(stores.map((store) => [store, "connected"])),
         },
         "thriftto.cart": cart,
       }).map(([key, value]) => [key, JSON.stringify(value)]),
     );
-  const ui = await launch(t, false, stores, undefined, undefined, {
+  const ui = await launch(t, false, stores, undefined, {
     kept,
     restarted: false,
     injected: (code) => {

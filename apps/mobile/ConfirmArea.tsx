@@ -8,9 +8,15 @@ import {
   View,
 } from "react-native";
 import { type Provider, STORES } from "./capture";
-import { type Header, placeOf } from "./confirm-area";
+import { asksUser, type Header, placeOf } from "./confirm-area";
 import type { Area } from "./location";
-import { anotherPlace, BY_YOU, byMapText, UNCONFIRMED } from "./shopping";
+import {
+  anotherPlace,
+  BY_YOU,
+  byMapText,
+  byYouAt,
+  UNCONFIRMED,
+} from "./shopping";
 import { Button, palette as c, design } from "./ui";
 
 /** Its text, what a screen reader says, and what it does. */
@@ -107,7 +113,13 @@ export function ConfirmArea({
   const row = ((): Row => {
     if (byYou)
       return {
-        lines: [byMap ? byMapText(provider) : BY_YOU],
+        lines: [
+          byMap
+            ? byMapText(provider)
+            : place.says === "other" && /^\d{6}$/.test(place.shown)
+              ? byYouAt(place.shown)
+              : BY_YOU,
+        ],
         ...(header && { shown: header.text }),
         actions: [
           [
@@ -148,6 +160,29 @@ export function ConfirmArea({
         ],
         actions: [check],
       };
+    // The user may know better than a PIN or a city's name: both stand there, and no answer is suggested.
+    if (place.says === "other" && header && area && asksUser(provider)) {
+      const pin = /^\d{6}$/.test(place.shown) ? place.shown : "";
+      const text = header.text.replace(/\s*\n\s*/g, ", ");
+      return {
+        lines: [
+          pin
+            ? `${name} shows another PIN. Compare both:`
+            : `Compare both places:`,
+          `Yours: ${area.locality}, PIN ${area.pin}`,
+          `${name}: ${text}${pin && !text.includes(pin) ? `, PIN ${pin}` : ""}`,
+          "Is this your area?",
+        ],
+        actions: [
+          [
+            "Yes, this is my area",
+            `Yes, ${text} is my area for ${name}`,
+            answer(confirm),
+          ],
+          change,
+        ],
+      };
+    }
     if (place.says === "other")
       return {
         lines: [`${name} shows ${place.shown}, your area is ${place.ours}`],
@@ -155,7 +190,14 @@ export function ConfirmArea({
       };
     if (place.says === "nothing")
       return {
-        lines: [`We can’t read ${name}’s place`],
+        lines: [
+          `We can’t read ${name}’s place`,
+          ...(asksUser(provider)
+            ? [
+                "Its prices don’t count. Open it and choose your area, or go on without it.",
+              ]
+            : []),
+        ],
         actions: [["Open", `Open ${name} to check its place`, open]],
       };
     return {

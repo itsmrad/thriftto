@@ -161,7 +161,15 @@ async function inject(page, script) {
 const takesItself = (provider) =>
   provider === "bigbasket" || provider === "instamart";
 
-async function locationReplay(page, provider, chip, url, card = false) {
+/** `guest`: Amazon's page says that nobody is signed in. Only then is anything pressed there. */
+async function locationReplay(
+  page,
+  provider,
+  chip,
+  url,
+  card = false,
+  guest = true,
+) {
   // Blinkit's rows and header show the area with its city, never a PIN. Zepto's rows do, too (seen on 23 Dec 2026).
   const named = provider === "blinkit" || provider === "zepto";
   // Blinkit was seen to take a row without a confirm step. Zepto asks in a window of its own.
@@ -190,7 +198,7 @@ async function locationReplay(page, provider, chip, url, card = false) {
       ${saved ? "" : '<input placeholder="Search locality">'}
       ${row}
       <button type="button" hidden>Confirm location</button>
-    </div>${provider === "instamart" ? '<button data-testid="user-account-icon">Account</button>' : ""}`,
+    </div>${provider === "instamart" ? '<button data-testid="user-account-icon">Account</button>' : ""}${provider === "amazon-now" && guest ? '<a id="nav-link-accountList" href="#">Hello, sign in</a>' : ""}`,
   );
   await page.evaluate(
     ({ saved, header, direct, mapStep, ownStep }) => {
@@ -261,8 +269,10 @@ async function locationReplay(page, provider, chip, url, card = false) {
   // Saved addresses are never pressed, so nothing is proven.
   assert.equal(
     message,
-    `thriftto-location:replay:${card ? "manual" : !saved ? "synced" : provider === "amazon-now" ? "manual" : "unknown"}`,
+    `thriftto-location:replay:${card ? "manual" : !saved ? "synced" : provider === "amazon-now" ? "no-control" : "unknown"}`,
   );
+  if (provider === "amazon-now" && !guest)
+    return assert.deepEqual(await page.evaluate(() => window.steps), []);
   assert.deepEqual(await page.evaluate(() => window.steps), [
     "open",
     ...(saved ? [] : [provider === "jiomart" ? pin : locality]),
@@ -427,6 +437,15 @@ async function replay(page, { store, fixture, href, count, expected, chip }) {
     // The place is never set on a results page, and there Amazon's controls are none of ours.
     store === "amazon-now" ? "https://www.amazon.in/tez/browse/home" : url,
   );
+  if (store === "amazon-now")
+    await locationReplay(
+      page,
+      store,
+      chip,
+      "https://www.amazon.in/tez/browse/home",
+      false,
+      false,
+    );
   if (["blinkit", "zepto", "bigbasket", "flipkart-minutes"].includes(store))
     await hiddenReplay(page, store, chip, url);
   if (store in fixtures) await replayListing(page, store, url);
@@ -1181,6 +1200,85 @@ for (const engine of [chromium, webkit]) {
     assert.deepEqual(
       await read('<div style="height:900px"></div><button>Sign in</button>'),
       ["location", false, []],
+    );
+  });
+  test(`${engine.name()}: on amazon.in only the PIN link, the PIN and Apply are used, and for a signed-in user nothing`, async (t) => {
+    const page = await (await open(t)).newPage();
+    await page.setViewportSize({ width: 390, height: 800 });
+    const url = "https://www.amazon.in/";
+    // Built from what a tester read there on a phone, with made-up addresses. `then`: what the page does on Apply.
+    const run = async (then, who = "Sign in ›") => {
+      await load(
+        page,
+        url,
+        `<style>[hidden]{display:none!important}#core{position:fixed;inset:auto 0 0;height:420px;background:#fff}</style>
+        <a id="nav-logobar-greeting" href="/gp/css/homepage.html">${who}</a>
+        <div id="glow-ingress-block" role="button">Deliver to Sample City 110001</div><main>Milk ₹21</main>
+        <div id="core" role="dialog" hidden><h4>Choose your location</h4>
+        <div id="GLUXAddressList"><div id="GLUXAddressBlock-0" data-address-id="a" role="button">Zorblax, 1 Quibble Street, Sample Area, Sample City 560038</div></div>
+        <div id="GLUXMobilePostalCodeLink"><a href="javascript:void(0)">Enter an Indian pincode</a></div>
+        <div id="gps"><a href="javascript:void(0)">Use my current location</a></div>
+        <div id="GLUXZipUpdate" hidden><input id="GLUXZipUpdateInput" type="text" value="110001"><input type="submit" value="Apply"></div></div>`,
+      );
+      await page.evaluate((then) => {
+        const at = (id) => document.getElementById(id);
+        window.pressed = [];
+        document.addEventListener("click", ({ target }) => {
+          const { id } = target.closest("[id]");
+          window.pressed.push(id);
+          if (id === "glow-ingress-block") at("core").hidden = false;
+          if (id === "GLUXMobilePostalCodeLink")
+            [at(id).hidden, at("GLUXZipUpdate").hidden] = [true, false];
+          if (id !== "GLUXZipUpdate") return;
+          const pin = at("GLUXZipUpdateInput").value;
+          if (then === "asks") {
+            at("GLUXZipUpdate").innerHTML =
+              "<p>Make this your default address?</p><button type=button>Use this location</button>";
+            return;
+          }
+          at("core").hidden = true;
+          if (then === "takes")
+            at("glow-ingress-block").textContent =
+              `Deliver to Sample City ${pin}`;
+        });
+      }, then);
+      const target = {
+        provider: "amazon-now",
+        pin: "560038",
+        locality: "Sample Area",
+        url,
+        token: "replay",
+        askAccount: true,
+        check: false,
+      };
+      const last = await inject(
+        page,
+        `(()=>{const target=${JSON.stringify(target)};${locationScript}})()`,
+      );
+      assert.doesNotMatch(
+        await page.evaluate(() => window.messages.join()),
+        /zorblax|quibble/i,
+      );
+      return [
+        last.split(":").at(-1),
+        await page.evaluate(() => window.pressed),
+      ];
+    };
+    const steps = [
+      "glow-ingress-block",
+      "GLUXMobilePostalCodeLink",
+      "GLUXZipUpdate",
+    ];
+    assert.deepEqual(await run("takes"), ["synced", steps]);
+    assert.deepEqual(await run("takes", "Zorblax ›"), ["manual", []]);
+    // A question after Apply is the user's.
+    assert.deepEqual(await run("asks"), ["manual", steps]);
+    // Amazon keeps the PIN it had.
+    const [last, pressed] = await run("keeps");
+    assert.equal(last, "manual");
+    assert.ok(
+      pressed.every((id) => steps.includes(id)),
+      pressed.join(),
     );
   });
   test(`${engine.name()}: a store never gets the phone's own position`, async (t) => {

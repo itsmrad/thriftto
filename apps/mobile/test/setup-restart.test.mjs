@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { act } from "react-test-renderer";
 import { PROVIDERS, STORES } from "../capture.ts";
-import { launch } from "./journey.mjs";
+import { launch, withAutomaticSteps } from "./journey.mjs";
 
 const SETUP = "thriftto.setup";
 const ACCESS = "thriftto.storeAccess";
@@ -40,7 +40,7 @@ async function reopen(t, ui, area = home) {
   // The phone keeps the area in a safe of its own, which is the same box here.
   const { scope } = JSON.parse(ui.saved.get(ACCESS));
   ui.saved.set(PIN, JSON.stringify({ scope, ...area }));
-  return launch(t, false, undefined, undefined, undefined, { kept: ui.saved });
+  return launch(t, false, undefined, undefined, { kept: ui.saved });
 }
 /** The user switches to another app for this long, and comes back. */
 async function leave(ui, ms = 60_000) {
@@ -291,7 +291,7 @@ test("closed: an old set-up for another place isn't continued, only the newest",
     PIN,
     JSON.stringify({ ...next, scope: JSON.parse(ui.saved.get(ACCESS)).scope }),
   );
-  const again = await launch(t, false, undefined, undefined, undefined, {
+  const again = await launch(t, false, undefined, undefined, {
     kept: ui.saved,
   });
   await again.tick(60_000);
@@ -344,7 +344,7 @@ test("closed: a set-up the user starts before the old one is read is not mixed w
   const get = first.saved.get.bind(first.saved);
   let held = true;
   first.saved.get = (key) => (key === SETUP && held ? late : get(key));
-  const ui = await launch(t, false, undefined, undefined, undefined, {
+  const ui = await launch(t, false, undefined, undefined, {
     kept: first.saved,
   });
   await openStores(ui);
@@ -360,9 +360,11 @@ test("closed: a set-up the user starts before the old one is read is not mixed w
 
 for (const [rule, unshown] of [
   [1, ["blinkit"]],
-  [2, []],
+  // There the PIN alone could prove Blinkit, which now takes the user's yes.
+  [2, ["blinkit"]],
+  [3, []],
 ])
-  test(`closed: under place rule ${rule} a saved place ${rule === 2 ? "still" : "no longer"} counts, and a disconnected store stays off`, async (t) => {
+  test(`closed: under place rule ${rule} a saved place ${rule === 3 ? "still" : "no longer"} counts, and a disconnected store stays off`, async (t) => {
     const first = await launch(t, false, ["blinkit", "zepto"]);
     await openStores(first);
     await first.press("Disconnect Zepto");
@@ -373,12 +375,16 @@ for (const [rule, unshown] of [
         .onPress(),
     );
     const record = JSON.parse(first.saved.get(ACCESS));
-    assert.equal(record.placeRule, 2);
+    assert.equal(record.placeRule, 3);
     assert.deepEqual(record.off, ["zepto"]);
     first.saved.set(ACCESS, JSON.stringify({ ...record, placeRule: rule }));
     const ui = await reopen(t, first);
     await openStores(ui);
-    ui.label(/^Blinkit, Connected$/);
+    ui.label(
+      rule < 3
+        ? /^Blinkit, Check your area.*Location not confirmed$/
+        : /^Blinkit, Connected$/,
+    );
     assert.deepEqual(JSON.parse(ui.saved.get(ACCESS)).unshown, unshown);
     await ui.press("Sync location to all stores");
     await runOut(ui);
@@ -431,7 +437,7 @@ const all = (ui) => [times(ui, "blinkit"), times(ui, "jiomart")];
 const jio = (ui) => times(ui, "jiomart");
 /** These stores were connected, and the app was closed and opened since. */
 const restarted = (t, stores) =>
-  launch(t, false, stores, undefined, undefined, {
+  launch(t, false, stores, undefined, {
     area: home,
     restarted: true,
   });
@@ -488,6 +494,7 @@ test("restart: a place that is still there is read once, and then the prices of 
 });
 
 test("restart: a lost place is set again once, and then that store alone is searched again", async (t) => {
+  withAutomaticSteps(t);
   const ui = await restarted(t, ["blinkit"]);
   await ui.search();
   await ui.capture("blinkit", [milk(1, "blinkit")]);
@@ -509,7 +516,24 @@ test("restart: a lost place is set again once, and then that store alone is sear
   assert.equal(times(ui, "blinkit"), 5);
 });
 
+test("restart: a lost place at Amazon Now may be the user's own choice, so its set-up says so", async (t) => {
+  const ui = await restarted(t, ["amazon-now"]);
+  await ui.search();
+  await ui.capture("amazon", [milk(1, "amazon-now")]);
+  await ui.tick(1000);
+  await say(ui, "amazon-now", "manual");
+  await ui.tick(1000);
+  const { uri: home } = pageOf(ui, "amazon-now").source;
+  await say(ui, "amazon-now", "no-control");
+  const page = pageOf(ui, "amazon-now");
+  assert.equal(page.source.uri, "https://www.amazon.in/");
+  await ui.load(page);
+  // The helper files a page's scripts under the address it opened with.
+  assert.match(await ui.load({ source: { uri: home } }), /"own":true/);
+});
+
 test("restart: a search page that asks for the place needs no look before the place is set", async (t) => {
+  withAutomaticSteps(t);
   const ui = await restarted(t, ["blinkit"]);
   await ui.search();
   await ui.capture("blinkit", [], "location");
@@ -529,6 +553,7 @@ for (const [what, fail] of [
 ])
   for (const store of ["blinkit", "jiomart"])
     test(`restart: ${what} at ${store}'s set-up ends in "Finish location", with no second try`, async (t) => {
+      withAutomaticSteps(t);
       const ui = await restarted(t, [store]);
       await ui.search();
       if (store === "blinkit") {
@@ -625,6 +650,7 @@ test("restart: JioMart's first page sets its place, and only then is it searched
 });
 
 test("restart: two lost places are set side by side, and neither costs the other a load", async (t) => {
+  withAutomaticSteps(t);
   const ui = await restarted(t, ["blinkit", "zepto"]);
   await ui.search();
   for (const store of ["blinkit", "zepto"])
@@ -689,8 +715,7 @@ async function shows(ui, store, parts, state = "unknown") {
 }
 const looks = async (ui, store) =>
   /"waits":true/.test(await ui.load(pageOf(ui, store)));
-const total = (ui) =>
-  /(?:Estimated total|Total) \| (.*?) \|/.exec(ui.text())?.[1];
+const total = (ui) => /Incomplete total \| From (.*?) \|/.exec(ui.text())?.[1];
 /** A cart with this store's milk, and the app opened anew. */
 async function cartRestarted(t, store, stores = [store]) {
   const first = await launch(t, false, stores);
@@ -708,6 +733,7 @@ async function refreshCart(ui) {
 
 for (const saved of [false, true])
   test(`restart: a default city without a PIN is a lost place, ${saved ? "also when the last version had marked it" : "and is set again once"}`, async (t) => {
+    withAutomaticSteps(t);
     const first = await launch(t, false, ["blinkit"]);
     if (saved) {
       const list = JSON.parse(first.saved.get(ACCESS));
@@ -745,6 +771,7 @@ for (const saved of [false, true])
   });
 
 test("restart: a header that still isn't ours after the one set-up is named, and nothing more is loaded", async (t) => {
+  withAutomaticSteps(t);
   const ui = await reopen(t, await launch(t, false, ["blinkit"]), {
     pin: "560001",
     locality: "MG Road, Bengaluru",
@@ -761,7 +788,7 @@ test("restart: a header that still isn't ours after the one set-up is named, and
   assert.ok(times(ui, "blinkit") <= 5);
   assert.equal(ui.hasPriceTile(), false);
   await openStores(ui);
-  assert.match(ui.text(), /Blinkit shows New Delhi/);
+  assert.match(ui.text(), /Compare both places: .*New Delhi/);
 });
 
 test("restart: the cart waits for JioMart's place, set behind it, and no price without it counts", async (t) => {
@@ -966,6 +993,7 @@ test("restart: a pasted list waits for JioMart's place too, and shows no price b
 });
 
 test("restart: the search of a repaired store ends no other store's, nor the next search", async (t) => {
+  withAutomaticSteps(t);
   const ui = await restarted(t, ["blinkit", "zepto", "instamart"]);
   await ui.search();
   await ui.capture("blinkit", [], "location");
@@ -1075,6 +1103,7 @@ for (const [what, parts, set] of [
   ["nothing that names a place", ["Select Location"], false],
 ])
   test(`restart: a store with the user's yes that shows ${what} ${set ? "is set again by itself, once" : "asks for the yes again"}`, async (t) => {
+    if (set) withAutomaticSteps(t);
     const first = await launch(t, false, ["blinkit"]);
     const list = JSON.parse(first.saved.get(ACCESS));
     first.saved.set(

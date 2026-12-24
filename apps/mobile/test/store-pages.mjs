@@ -193,7 +193,11 @@ export function storePage(provider, opts = {}) {
         window,
         top: window,
         document,
-        location: { href, pathname: new URL(href).pathname },
+        location: {
+          href,
+          origin: new URL(href).origin,
+          pathname: new URL(href).pathname,
+        },
         Event: dom.Event,
         HTMLInputElement: dom.HTMLInputElement,
         setTimeout: (fn) => {
@@ -252,7 +256,7 @@ export async function answer(ui, provider, page) {
 }
 /** "Sync to stores" against one made-up page. */
 export async function putBack(t, provider, opts) {
-  const ui = await launch(t, false, [...PROVIDERS], undefined, undefined, {
+  const ui = await launch(t, false, [...PROVIDERS], undefined, {
     area,
   });
   await openStores(ui);

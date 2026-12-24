@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { launch } from "./journey.mjs";
+import { launch, withAutomaticSteps } from "./journey.mjs";
 import {
   answer,
   area,
@@ -11,6 +11,9 @@ import {
   turnOf,
   webOf,
 } from "./store-pages.mjs";
+
+// The automatic steps are switched off, not gone: this is how they work with the switch on.
+withAutomaticSteps();
 
 const karolBagh = { place: "Karol Bagh, New Delhi, Delhi, India" };
 const noPlace = { place: "Select Location" };
@@ -25,7 +28,7 @@ const pick = (page, place) => {
 };
 /** Blinkit's place control answers to a finger only, so the setup ends at "Set location", which opens its page. */
 async function setLocation(t, shown) {
-  const ui = await launch(t, false, ["blinkit"], undefined, undefined, {
+  const ui = await launch(t, false, ["blinkit"], undefined, {
     area,
   });
   await openStores(ui);
@@ -93,8 +96,14 @@ for (const [from, shown] of [
       const { ui, page } = await setLocation(t, shown);
       pick(page, place);
       const presses = page.presses.length;
-      assert.equal(await done(ui, page), "unknown");
+      assert.equal(
+        await done(ui, page),
+        place === noPlace ? "unread" : "unknown",
+      );
       assert.equal(page.presses.length, presses);
+      // Without a place in the header there is nothing to ask about: the page stays open.
+      if (place === noPlace)
+        return assert.match(ui.text(), /We can’t read Blinkit’s area/);
       await milk(ui);
       assert.match(row(ui), /^Blinkit, Connected.*Location not confirmed/);
     });
