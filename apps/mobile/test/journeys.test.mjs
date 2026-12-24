@@ -159,7 +159,7 @@ test("Instamart's own page opens without Done, sync or search, and not during it
     again.onError({ nativeEvent: { url: again.source.uri } }),
   );
   await ui.press("Close Instamart");
-  assert.equal(count(ui), "Connect your stores. 1 of 7 connected");
+  ui.label("Disconnect Instamart");
   await ui.press("Open Instamart’s page");
   const refused = ui.webs()[0];
   await act(async () =>
@@ -4605,7 +4605,8 @@ test("stores saved in the old form start as not confirmed where the area's name 
   }
   const jiomart = ui.label(/^JioMart, Connected/).accessibilityLabel;
   assert.doesNotMatch(jiomart, /Location not confirmed/);
-  assert.equal(count(ui), "Connect your stores. 5 of 7 connected");
+  // Only JioMart had its place confirmed.
+  assert.equal(count(ui), "Connect your stores. 1 of 7 connected");
   // The doubt alone opens no page.
   await ui.tick(600_000);
   assert.deepEqual(ui.loads, []);

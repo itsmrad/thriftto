@@ -9742,7 +9742,7 @@ test("results hidden by typing don't come back without a store checked meanwhile
   app.search();
   app.answer();
   app.type("milky");
-  app.press("Connect your stores. 2 of 7 connected");
+  app.press("Connect your stores. 1 of 7 connected");
   act(() =>
     app.find("chooser").props.open({
       provider: "blinkit",
@@ -10301,7 +10301,7 @@ test("a line added while its store is being checked needs a refresh once the sto
     ["blinkit"],
     { "./list": require("../list.ts") },
   );
-  app.press("Connect your stores. 2 of 7 connected");
+  app.press("Connect your stores. 1 of 7 connected");
   act(() => app.find("chooser").props.syncAll());
   // The check holds on to what the app knew when it started.
   const { done } = app.renderer.root.find(

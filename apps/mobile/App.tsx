@@ -1142,6 +1142,12 @@ function Compare({
   );
   /** Their place still has to be set: more than not read yet since the start. */
   const unplaced = unshown.filter((store) => !notYetRead.includes(store));
+  /** Only for the number on show: a store that merely waits for its look since the start stays in it. */
+  const connectedCount = connected.filter(
+    (store) =>
+      !unshown.includes(store) ||
+      (waking.includes(store) && !inDoubt.includes(store)),
+  ).length;
   /** Whether each store's last header was the one the user said yes to. */
   const sameAsYes = useRef<Partial<Record<Provider, Promise<boolean>>>>({});
   /**
@@ -2195,7 +2201,7 @@ function Compare({
             </View>
           </Button>
           <Button
-            accessibilityLabel={`Connect your stores. ${connected.length} of ${openStoreCount(states)} connected`}
+            accessibilityLabel={`Connect your stores. ${connectedCount} of ${openStoreCount(states)} connected`}
             onPress={() => {
               Keyboard.dismiss();
               setStoresOpen(true);
@@ -2435,6 +2441,7 @@ function Compare({
                     width={Math.min(width, 680) - 2 * space.m}
                     states={states}
                     connected={connected}
+                    count={connectedCount}
                     unconfirmed={unshown}
                     recent={recentItems.items}
                     search={(name) => submit(name)}
@@ -2821,6 +2828,7 @@ function Compare({
           sessions={sessions}
           pending={queue}
           syncAll={() => syncStores()}
+          count={connectedCount}
           unshown={unshown}
           waking={notYetRead}
           byYou={byYou}

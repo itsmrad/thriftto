@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { locationScript } from "../capture.bundle.ts";
-import { STORES } from "../capture.ts";
+import { PROVIDERS, STORES } from "../capture.ts";
 import { launch } from "./journey.mjs";
 import {
   area,
@@ -314,6 +314,73 @@ test("a store with its area is only checked from “Couldn’t read results”",
   assert.ok(isSearch(webOf(ui, "zepto")));
   assert.match(ui.text(), /Finish the check, then tap Done/);
   assert.doesNotMatch(ui.text(), /Is this your area\?/);
+});
+/** The number of connected stores: in the open list, on the button and at home. */
+async function counts(ui) {
+  await ui.tick(0);
+  await openStores(ui);
+  const list = /\| (\d of 7) connected \|/.exec(ui.text())?.[1];
+  await ui.press("Close store list");
+  return {
+    list,
+    button: /\d of 7/.exec(
+      ui.label(/^Connect your stores\./).accessibilityLabel,
+    )[0],
+    home: /(\d of 7) connected/.exec(ui.text())[1],
+    more: ui.labels().includes("Connect more stores"),
+  };
+}
+test("right after the start a store counts as connected unless its area wasn't confirmed before either", async (t) => {
+  const ui = await launch(t, false, PROVIDERS);
+  const all = "7 of 7";
+  assert.deepEqual(await counts(ui), {
+    list: all,
+    button: all,
+    home: all,
+    more: false,
+  });
+  await ui.quit();
+  const saved = JSON.parse(ui.saved.get("thriftto.storeAccess"));
+  const { scope } = saved;
+  const unshown = ["bigbasket", "jiomart"];
+  ui.saved.set("thriftto.storeAccess", JSON.stringify({ ...saved, unshown }));
+  ui.saved.set("thriftto.confirmedPin", JSON.stringify({ ...area, scope }));
+  const again = await launch(t, false, undefined, undefined, {
+    kept: new Map(ui.saved),
+  });
+  const some = "5 of 7";
+  assert.deepEqual(await counts(again), {
+    list: some,
+    button: some,
+    home: some,
+    more: true,
+  });
+});
+test("a store is counted as connected from the user's yes on, not before, and still after a restart", async (t) => {
+  const ui = await choosing(t);
+  await tapDone(ui, storePage("zepto", { shown }));
+  await ui.press("Close store list");
+  const before = await counts(ui);
+  assert.deepEqual([before.button, before.home], ["0 of 7", "0 of 7"]);
+  await openStores(ui);
+  await ui.press("Check Zepto’s place");
+  await ui.press(yes);
+  await ui.tick(0);
+  await ui.press("Close store list");
+  const after = await counts(ui);
+  assert.deepEqual([after.button, after.home], ["1 of 7", "1 of 7"]);
+  await ui.quit();
+  const { scope } = JSON.parse(ui.saved.get("thriftto.storeAccess"));
+  ui.saved.set("thriftto.confirmedPin", JSON.stringify({ ...area, scope }));
+  const again = await launch(t, false, undefined, undefined, {
+    kept: new Map(ui.saved),
+  });
+  assert.deepEqual(await counts(again), {
+    button: "1 of 7",
+    home: "1 of 7",
+    list: "1 of 7",
+    more: true,
+  });
 });
 test("without a yes Zepto isn't connected and its price counts nowhere", async (t) => {
   const ui = await choosing(t);

@@ -3489,6 +3489,7 @@ export function ConnectStores({
   editLocation,
   after,
   connected,
+  count = connected.length,
   states,
   ends = {},
   results,
@@ -3523,6 +3524,8 @@ export function ConnectStores({
   editLocation: () => void;
   after?: Provider | undefined;
   connected: readonly Provider[];
+  /** How many of them have their place confirmed. */
+  count?: number;
   states: Connections;
   /** How a set-up ended without the store's place. */
   ends?: Partial<Record<Provider, StoreResult>>;
@@ -3652,7 +3655,7 @@ export function ConnectStores({
           ? `Syncing locations · ${PROVIDERS.length - pending.length} of ${PROVIDERS.length}`
           : area?.locality && !waking.length
             ? `Location synced on ${verified.length} of ${tried} ${unsynced.length || tried > connected.length ? "stores" : "connected stores"}${unsynced.length ? `. Not synced: ${unsynced.map((provider) => STORES[provider].name).join(", ")}` : ""}`
-            : `${connected.length} of ${openStoreCount(states)} connected`}
+            : `${count} of ${openStoreCount(states)} connected`}
       </Text>
       <Button
         style={s.row}
