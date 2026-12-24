@@ -38,7 +38,7 @@ function clean(raw: string) {
     .toLowerCase()
     .replace(/[\s\p{Cc}]+/gu, " ")
     .replace(/[‐‑−]/g, "-")
-    .replace(/[➕✙-✜∔⊕⧾]/gu, "+")
+    .replace(/➕/gu, "+")
     .replace(/×/g, "x")
     .replace(/\bw\//g, "with ")
     .replace(/\bgrey\b/g, "gray")
@@ -200,7 +200,7 @@ function memory(title: string, line: string) {
 }
 
 /** Numbers said more than once in one text, as "8GB + 8GB" is not "8GB", and
- *  signs that are no letters, such as a red dot. */
+ *  signs that are no letters, such as a red dot or the cross of "S24✚". */
 function oddities({ attributes, ...offer }: Offer) {
   const twice = [offer.title, offer.variantText].flatMap((text) => {
     const numbers = wordsOf(clean(text ?? ""))
@@ -213,7 +213,7 @@ function oddities({ attributes, ...offer }: Offer) {
     .concat(brand, model, modelNumber, colour, size)
     .join(" ")
     .slice(0, 2000)
-    .match(/[^\P{So}®©]/gu);
+    .match(/[^\P{So}®©]|[∔⊕⧾]/gu);
   return [...twice.sort(), ...new Set(signs?.sort())].join(" ");
 }
 
@@ -316,14 +316,17 @@ function packOf({ attributes: { pack }, packText }: Offer, title: string) {
     /** "2 pcs" of an earphone is two of them. */
     pieces: new Set([...counts, ...pieces, ...unclear([...inName, ...pieces])]),
     /** What the pack says besides one weight or volume and a count. */
-    unread: [...(weighed && more.length === 1 ? [] : more), ...wordsOf(rest)],
+    unread: [
+      ...(weighed && more.length === 1 ? [] : more),
+      ...new Set([...wordsOf(rest), ...(title.match(/\bpouch\b/g) ?? [])]),
+    ],
     counts,
     nameText: (inTitle && inTitle.unit === first?.unit
       ? title.replace(inTitle.raw, " ")
       : title
     )
       .replace(COUNT, " ")
-      .replace(/\bhomogeni[sz]ed\b/g, " "),
+      .replace(/\b(?:homogeni[sz]ed|pouch)\b/g, " "),
   };
 }
 
@@ -339,8 +342,8 @@ function codeOf(raw: string | null): Known {
     : undefined;
 }
 
-/** One part of "WH-1000XM5" mixes letters and digits the way a number does.
- *  "TWS-100", "ABC123", "3.5mm" and "12V-2A" are a name or a detail. */
+/** One part of "WH-1000XM5" or "SRS-XB13" mixes letters and digits the way a
+ *  number does. "TWS-100", "ABC123" and "12V-2A" are a name or a detail. */
 const provesModel = (word: string) =>
   word.length >= 5 &&
   !!codeOf(word) &&
@@ -350,11 +353,12 @@ const provesModel = (word: string) =>
     )
     .replace(NOISE, " ")
     .split(/[^a-z\d]+/)
+    .filter(Boolean)
     .some(
-      (part) =>
+      (part, _, all) =>
         /[a-z]/.test(part) &&
-        (/\d{4}/.test(part) ||
-          (/\d/.test(part) && !/^(?:[a-z]+\d+|\d+[a-z]+)$/.test(part))),
+        (/\d{4}|[a-z]\d+[a-z]|\d[a-z]+\d/.test(part) ||
+          (all.length > 1 && /^(?=.{4})[a-z]{1,3}\d+$/.test(part))),
     );
 
 function gtinOf(raw: string | null): Known {

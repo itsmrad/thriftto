@@ -257,9 +257,14 @@ function lacks(a: Side, b: Side, kind: string) {
 const detailsMissing: Rule = (a, b, kind) => {
   const names = new Set<AttributeName>();
   // Said by one side only counts for every kind of product.
-  for (const name of DETAILS) if (!a[name] !== !b[name]) names.add(name);
+  for (const name of DETAILS)
+    if (
+      !a[name] !== !b[name] ||
+      a.unsettled.includes(name) ||
+      b.unsettled.includes(name)
+    )
+      names.add(name);
   if (a.colour === "" || b.colour === "") names.add("colour");
-  for (const name of [...a.unsettled, ...b.unsettled]) names.add(name);
   for (const name of UNREAD)
     if (a.unread[name] !== b.unread[name]) names.add(name);
   const need = (name: (typeof DETAILS)[number]) => {
@@ -359,8 +364,9 @@ export function matchOffers(
 }
 
 /** Both prices, only for a pair the current rules call the same as the offers
- *  are now, and only at prices everyone gets for something in stock. The one way to compare prices across stores: an
- *  "unsure" or "similar" match does not fit the type, and gives null anyway. */
+ *  are now, and only at prices everyone gets for something in stock. The one
+ *  way to compare prices across stores: an "unsure" or "similar" match does not
+ *  fit the type, and gives null anyway. */
 export function pricesToCompare(
   match: SameMatch,
   a: Offer,

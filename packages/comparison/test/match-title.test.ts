@@ -647,6 +647,16 @@ const DOUBTS: [string, Offer, Offer][] = [
     ...grocery("Amul Taaza Toned Milk 1 L Pouch", "Amul Taaza Toned Milk 1 L"),
   ],
   [
+    "a pouch is no part of a short name",
+    ...grocery("Amul Toned 1 L Pouch", "Amul Toned 1 L Pouch"),
+  ],
+  ["nor is a cross", ...grocery("Amul ✙ Toned 1 L", "Amul ✙ Toned 1 L")],
+  [
+    "storage unclear on one side, RAM on the other",
+    amazon("Samsung Galaxy S24 5G (Black, 256GB)", { storageGb: 128 }),
+    phone("Samsung Galaxy S24 5G (Black, 8GB RAM)", "Black", { ramGb: 12 }),
+  ],
+  [
     "S24 FE in the number field",
     amazon(PHONE, { modelNumber: "S24 FE" }),
     phone(PHONE),
@@ -666,6 +676,9 @@ test("the same doubt on both sides is no difference", () => {
     twice(plain, "boAt", { modelNumber: "1000141001" }),
     twice(plain, "boAt", { modelNumber: "141" }),
     soap("1 L Pouch", "1 L Pouch"),
+    twice(sony("Speaker"), "Sony", { modelNumber: "SRS-XB13" }),
+    twice(sony("Speaker"), "Sony", { modelNumber: "SRS-XB100" }),
+    twice(sony("Speaker"), "Sony", { modelNumber: "GO3BLK" }),
     twice("Titan Edge Watch (Black)", "Titan", {
       modelNumber: "TT1802SM",
       size: "42 mm",
