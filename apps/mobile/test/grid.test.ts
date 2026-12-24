@@ -1098,9 +1098,22 @@ test("a card in the cart that comes later now takes no more of it, only less", (
   // Known from before, while this search has not heard from its store yet.
   const waiting = card([quote("blinkit", "30")], quote("bigbasket", "20"), {
     later: "later",
+    laterAt: now.toISOString(),
   });
   assert.equal(waiting.label(plus).props.disabled, true);
   act(() => waiting.renderer.unmount());
+  // Heard too long ago, or nobody knows when: that says nothing of now.
+  for (const laterAt of [
+    new Date(now.getTime() - 31 * 60_000).toISOString(),
+    undefined,
+  ]) {
+    const old = card([quote("blinkit", "30")], quote("bigbasket", "20"), {
+      later: "later",
+      laterAt,
+    });
+    assert.ok(!old.label(plus).props.disabled);
+    act(() => old.renderer.unmount());
+  }
   // The line of the store that does deliver quickly goes on as before.
   const quick = quote("blinkit", "30");
   const fine = card([slow("20"), quick], quick);

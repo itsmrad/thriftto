@@ -1425,7 +1425,10 @@ function Compare({
     void updateCart((current) =>
       inDoubt.reduce(
         (lines, provider) =>
-          lines.some((line) => line.provider === provider && line.observedAt)
+          lines.some(
+            (line) =>
+              line.provider === provider && (line.observedAt || line.later),
+          )
             ? unconfirmPrices(lines, { provider })
             : lines,
         current,
@@ -1985,7 +1988,9 @@ function Compare({
     readInDoubt.current.delete(provider);
     // The latest cart: a line may have been added while the store was being checked.
     void updateCart((current) =>
-      current.some((item) => item.provider === provider && item.observedAt)
+      current.some(
+        (item) => item.provider === provider && (item.observedAt || item.later),
+      )
         ? unconfirmPrices(current, { provider })
         : current,
     );

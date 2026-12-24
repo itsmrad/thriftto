@@ -126,6 +126,8 @@ export type CartItem = {
   pinned?: true;
   /** Its store's newest word: it comes later, in the store's own time. Such a line has no `observedAt`, as its price was the quick one. */
   later?: string;
+  /** When the store said so. Not `observedAt`, or the old quick price would count again. */
+  laterAt?: string;
 };
 
 const PRICE = /^(?:0|[1-9]\d{0,6})(?:\.\d{1,2})?$/;
@@ -237,6 +239,9 @@ function validItem(value: unknown): value is CartItem {
     (row.pinned === undefined || row.pinned === true) &&
     (row.later === undefined ||
       (typeof row.later === "string" && LATER.test(row.later))) &&
+    (row.laterAt === undefined ||
+      (typeof row.laterAt === "string" &&
+        Number.isFinite(Date.parse(row.laterAt)))) &&
     (row.imageUrl === undefined ||
       (text(row.imageUrl) && /^https:\/\//i.test(row.imageUrl as string)))
   );
@@ -310,7 +315,7 @@ export function addToCart(cart: readonly CartItem[], item: ReviewItem) {
       item.pin
         ? cart.map((entry) => {
             if (entry.key !== key) return entry;
-            const { later: _, ...line } = entry;
+            const { later: _, laterAt: __, ...line } = entry;
             return {
               ...line,
               storeId: item.storeId,
@@ -349,7 +354,13 @@ export function unconfirmPrices(
 ): CartItem[] {
   return cart.map((entry) => {
     if (change.provider && entry.provider !== change.provider) return entry;
-    const { observedAt: _, storeId: __, later: ___, ...line } = entry;
+    const {
+      observedAt: _,
+      storeId: __,
+      later: ___,
+      laterAt: ____,
+      ...line
+    } = entry;
     return change.pin ? { ...line, pin: change.pin } : line;
   });
 }
@@ -366,9 +377,16 @@ export function noteLater(
         item.pin === line.pin &&
         (!line.storeId || item.storeId === line.storeId),
     );
-    if (!offer || offer.later === line.later) return line;
-    const { observedAt: _, later: __, ...rest } = line;
-    return offer.later ? { ...rest, later: offer.later } : rest;
+    if (
+      !offer ||
+      (offer.later === line.later &&
+        (!offer.later || offer.observedAt <= (line.laterAt ?? "")))
+    )
+      return line;
+    const { observedAt: _, later: __, laterAt: ___, ...rest } = line;
+    return offer.later
+      ? { ...rest, later: offer.later, laterAt: offer.observedAt }
+      : rest;
   });
   return next.some((line, i) => line !== cart[i]) ? next : cart;
 }

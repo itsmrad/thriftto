@@ -28,6 +28,7 @@ import type { StoreResult } from "./search";
 import {
   availableQuantity,
   comes,
+  laterNow,
   NO_PRICE,
   noneConfirmed,
   notCompared,
@@ -278,7 +279,7 @@ export function ProductTile({
   const last = lines.at(-1);
   /** Its store brings it later now: no more of it at the old quick price. */
   const lastSlow =
-    !!last?.later ||
+    !!laterNow(last, now) ||
     pack.items.some(
       (item) =>
         item.later && `${item.provider}:${item.productId}` === last?.key,

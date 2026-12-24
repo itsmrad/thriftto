@@ -85,6 +85,7 @@ import {
   currentPrice,
   feesKnown,
   type Hear,
+  laterNow,
   leftOut,
   NO_PRICE,
   nextOrder,
@@ -570,7 +571,7 @@ export function CartSheet({
   }, [waiting, waits]);
   const here = cart.filter((item) => !elsewhere.includes(item.provider));
   // What comes later has no part in a total, but a refresh asks for it again.
-  const counted = here.filter((item) => !item.later);
+  const counted = here.filter((item) => !laterNow(item, now));
   // A store may turn out to be elsewhere while the question is open: nothing is loaded there, or for its lines.
   const refreshable =
     opened && "refresh" in opened
@@ -599,7 +600,7 @@ export function CartSheet({
   const { stores, state, from } = summary;
   const doubtful = unconfirmed.filter((store) => !waking.includes(store));
   const note = totalNote(counted, doubtful);
-  const without = notInTotal(cart, elsewhere);
+  const without = notInTotal(cart, elsewhere, now);
   const { suggestion, stale, plan } =
     busy ||
     orders ||
@@ -1472,7 +1473,7 @@ export function CartSheet({
           const pending = items.filter((item) => !needsReview(item));
           const locked = !pending.length;
           const ready = pending.some((item) => isCurrent(item));
-          const quick = items.filter((item) => !item.later);
+          const quick = items.filter((item) => !laterNow(item, now));
           const outdated = !quick.length || !quick.every((i) => isCurrent(i));
           const solo = (stores.length === 1 || !!orders) && !suggestion;
           return (
@@ -1514,7 +1515,7 @@ export function CartSheet({
                       {item.pack} ·{" "}
                       {out
                         ? NO_PRICE
-                        : (comes(item) ??
+                        : (comes({ later: laterNow(item, now) }) ??
                           (item.observedAt && !waking.includes(provider)
                             ? price(paise(item.priceInr))
                             : "Not confirmed"))}
@@ -1567,7 +1568,7 @@ export function CartSheet({
                       disabled={
                         busy ||
                         needsReview(item) ||
-                        !!item.later ||
+                        !!laterNow(item, now) ||
                         item.quantity >= 10
                       }
                       onPress={() =>

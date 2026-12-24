@@ -120,8 +120,14 @@ export function productsByName(
 }
 
 /** When a price that isn't quick comes, in the store's own time. */
-export const comes = (item: Pick<ReviewItem, "later">) =>
+export const comes = (item: { later?: string | undefined }) =>
   item.later && `Comes ${item.later}`;
+
+/** When a cart line comes, as long as that word is as new as a price has to be. After that the line needs a refresh. */
+export const laterNow = (
+  line: Pick<CartItem, "later" | "laterAt"> | undefined,
+  now: Date,
+) => (quoteAge(line?.laterAt, now).stale ? undefined : line?.later);
 
 export function availableQuantity(cart: readonly CartItem[], item: ReviewItem) {
   // The stores' carts are filled with quick goods only, and so no total holds a later price.
@@ -224,15 +230,17 @@ export function refreshPrices(
     if (
       !quote ||
       latest.get(quoteKey(quote)) !== quote ||
-      Date.parse(quote.observedAt) < Date.parse(item.observedAt ?? "")
+      Date.parse(quote.observedAt) <
+        Date.parse(item.observedAt ?? item.laterAt ?? "")
     )
       return item;
-    const { observedAt: _, later: __, ...line } = item;
+    const { observedAt: _, later: __, laterAt: ___, ...line } = item;
     if (!quote.available) {
       unavailable.push(item.label);
       return line;
     }
-    if (quote.later) return { ...line, later: quote.later };
+    if (quote.later)
+      return { ...line, later: quote.later, laterAt: quote.observedAt };
     if (!currentPrice(quote, item.pin, now)) return item;
     branches.set(quote.provider, quote.storeId);
     return {
@@ -296,6 +304,7 @@ export const NO_PRICE = "No price for your area";
 export function notInTotal(
   cart: readonly CartItem[],
   elsewhere: readonly Provider[],
+  now: Date,
 ) {
   const items = cart.filter((item) => elsewhere.includes(item.provider));
   const names = [...new Set(items.map((item) => STORES[item.provider].name))];
@@ -303,7 +312,9 @@ export function notInTotal(
     const count = lines.reduce((sum, item) => sum + item.quantity, 0);
     return `${count} ${count === 1 ? "item" : "items"} not counted`;
   };
-  const late = cart.filter((item) => item.later && !items.includes(item));
+  const late = cart.filter(
+    (item) => laterNow(item, now) && !items.includes(item),
+  );
   return (
     [
       names.length &&

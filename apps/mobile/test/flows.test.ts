@@ -8486,6 +8486,103 @@ test("Shop says of each good that comes later why it was not saved", () => {
   }
 });
 
+test("a saved cart opened much later says no old time, but asks for a refresh", () => {
+  const day = 24 * 60 * 60_000;
+  /** The line as a search left it that long ago, saved, and read by the app's next start. */
+  const opened = (age: number, saved: object = {}) =>
+    cart.parseCart(
+      JSON.stringify(
+        cart
+          .noteLater(cart.addToCart([], milkLine), [
+            {
+              ...milkLate,
+              observedAt: new Date(Date.now() - age).toISOString(),
+            },
+          ])
+          .map((line) => ({ ...line, ...saved })),
+      ),
+    );
+  for (const [name, start, fresh] of [
+    ["10 minutes", opened(10 * 60_000), true],
+    ["31 minutes", opened(31 * 60_000), false],
+    ["16 hours", opened(16 * 60 * 60_000), false],
+    // The phone's clock was set back since.
+    ["tomorrow", opened(-day), false],
+    ["saved without a time", opened(0, { laterAt: undefined }), false],
+  ] as const) {
+    assert.equal(start.length, 1, name);
+    assert.equal(start[0]?.observedAt, undefined, name);
+    const { renderer, press } = renderScreen(
+      "Cart",
+      { cart: start, offers: [], connected: ["bigbasket"] },
+      { "./products": { price: (p: number) => `₹${p / 100}` } },
+    );
+    const words = renderer.root
+      .findAll((node) => String(node.type) === "Text")
+      .map((node) => [node.props.children].flat(9).join(""));
+    const says = (text: string, on: boolean) =>
+      assert.equal(words.includes(text), on, `${name}: ${text}`);
+    says("500 ml · Comes in about 10 hours", fresh);
+    says("1 item not counted: no quick delivery now", fresh);
+    says("500 ml · Not confirmed", !fresh);
+    says("Some prices need refreshing", !fresh);
+    says("Refresh stale prices", !fresh);
+    // Never the old quick price again.
+    assert.doesNotMatch(words.join("\n"), /₹20/, name);
+    const button = (accessibilityLabel: string) =>
+      renderer.root.findByProps({ accessibilityLabel }).props;
+    assert.equal(button("Checkout on BigBasket").disabled, true, name);
+    assert.equal(
+      button("Add one Milk, 500 ml, BigBasket").disabled,
+      fresh,
+      name,
+    );
+    press("Refresh cart prices");
+    act(() => renderer.unmount());
+  }
+});
+
+test("a store in doubt, or with a new place, keeps no old time in the cart either", () => {
+  const late = cart.noteLater(cart.addToCart([], milkLine), [milkLate]);
+  const at = "https://www.bigbasket.com/";
+  assert.equal(late[0]?.later, "in about 10 hours");
+  const open = (state: object) =>
+    liveApp(late, [], {
+      "./Stores": {
+        useConnected: () => ({
+          connected: ["blinkit", "bigbasket"],
+          states: {},
+          record() {},
+          reset() {},
+          connect() {},
+          ...state,
+        }),
+        HiddenPages: "jobs",
+        ConnectStores: "chooser",
+        Results: "results",
+        StorePage: "page",
+      },
+    });
+  // The first search after a start.
+  const doubted = open({ waking: ["bigbasket"], inDoubt: ["bigbasket"] });
+  act(() => doubted.app.find("TextInput").props.onChangeText("milk"));
+  doubted.app.press("Compare prices");
+  assert.equal(doubted.cart()[0]?.later, undefined);
+  act(() => doubted.app.renderer.unmount());
+
+  // The store's place was confirmed only now.
+  const placed = open({ unshown: ["bigbasket"] });
+  placed.app.press("Connect your stores. 2 of 7 connected");
+  act(() =>
+    placed.app
+      .find("chooser")
+      .props.open({ provider: "bigbasket", uri: at, mode: "address" }),
+  );
+  act(() => placed.app.find("page").props.done());
+  assert.equal(placed.cart()[0]?.later, undefined, "placed");
+  act(() => placed.app.renderer.unmount());
+});
+
 test("a search that finds a cart line later tells the cart and its offers", () => {
   let search!: Parameters<typeof startSearch>[0];
   let current = cart.addToCart([], milkLine);

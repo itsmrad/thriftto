@@ -518,6 +518,9 @@ test("a cart line that comes later now says so, holds no price, and is quick aga
       [next[0]?.later, next[0]?.quantity],
       ["in about 10 hours", 2],
     );
+    // When it was read, but not as the time of a price.
+    assert.equal(next[0]?.laterAt, now.toISOString());
+    assert.equal(next[0]?.observedAt, undefined);
     assert.equal(currentPrice(next[0] ?? {}, pin, now), false);
     // It outlives a restart.
     assert.deepEqual(parseCart(JSON.stringify(next)), next);
@@ -527,6 +530,7 @@ test("a cart line that comes later now says so, holds no price, and is quick aga
       addSelection(next, fast, 1),
     ]) {
       assert.equal(again[0]?.later, undefined);
+      assert.equal(again[0]?.laterAt, undefined);
       assert.equal(again[0]?.priceInr, "22");
       assert.ok(currentPrice(again[0] ?? {}, pin, now));
     }
@@ -541,6 +545,14 @@ test("a cart line that comes later now says so, holds no price, and is quick aga
     parseCart(JSON.stringify([{ ...searched[0], later: 5 }])),
     [],
   );
+  // The same words read again are new; read before, they change nothing.
+  const at = new Date(now.getTime() + 60_000).toISOString();
+  const again = [slowItem({ observedAt: at })];
+  assert.equal(noteLater(searched, again)[0]?.laterAt, at);
+  assert.equal(refreshPrices(searched, [], again, now).next[0]?.laterAt, at);
+  // A quick price from before that reading doesn't end it.
+  const older = [wasQuick()];
+  assert.equal(refreshPrices(searched, [], older, now).next[0], searched[0]);
   for (const other of [
     slowItem({ pin: "400001" }),
     slowItem({ storeId: "other-branch" }),
@@ -555,20 +567,23 @@ test("the total says how many goods it leaves out because they come later", () =
   const line = addSelection([], wasQuick(), 1);
   const late = noteLater(line, [slowItem()]);
   const fast = addSelection([], quick("milk", "30"), 2);
-  assert.equal(notInTotal(line, []), undefined);
+  assert.equal(notInTotal(line, [], now), undefined);
   assert.equal(
-    notInTotal(late, []),
+    notInTotal(late, [], now),
     "1 item not counted: no quick delivery now",
   );
   assert.equal(
-    notInTotal([...fast, ...late], ["blinkit"]),
+    notInTotal([...fast, ...late], ["blinkit"], now),
     "Without Blinkit: 2 items not counted. 1 item not counted: no quick delivery now",
   );
   // Counted once, by the bigger reason.
   assert.equal(
-    notInTotal(late, ["bigbasket"]),
+    notInTotal(late, ["bigbasket"], now),
     "Without BigBasket: 1 item not counted",
   );
+  // Read too long ago, it is a price to refresh, as any other.
+  const next = new Date(now.getTime() + 31 * 60_000);
+  assert.equal(notInTotal(late, [], next), undefined);
 });
 
 test("a later price is never sent as a quick one", () => {
