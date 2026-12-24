@@ -1,0 +1,441 @@
+diff --git a/apps/mobile/Stores.tsx b/apps/mobile/Stores.tsx
+index 78ed45a..690bfe6 100644
+--- a/apps/mobile/Stores.tsx
++++ b/apps/mobile/Stores.tsx
+@@ -80,2 +80,3 @@ import {
+ } from "./location-trace";
++import { logShape, SHAPE } from "./look-shape";
+ import { closedMinutes } from "./minutes-hours";
+@@ -263,3 +264,4 @@ const shared = {
+   javaScriptCanOpenWindowsAutomatically: false,
+-  webviewDebuggingEnabled: typeof __DEV__ !== "undefined" && __DEV__,
++  // LOOK BUILD ONLY: the inspector in the Android test file, too.
++  webviewDebuggingEnabled: true,
+ };
+@@ -1918,2 +1920,5 @@ export function StorePage({
+               }
++              // LOOK BUILD ONLY
++              if (state.startsWith(SHAPE))
++                return logShape(state.slice(SHAPE.length));
+               if (state.startsWith("trace:")) {
+diff --git a/apps/mobile/bridge.ts b/apps/mobile/bridge.ts
+index 6dd5d96..17c6aa2 100644
+--- a/apps/mobile/bridge.ts
++++ b/apps/mobile/bridge.ts
+@@ -5,6 +5,7 @@ import {
+   type Provider,
+   STORES,
+ } from "./capture.ts";
++import { logShape, SHAPE } from "./look-shape.ts";
+ import { capturePath } from "./paths.ts";
+ import { controls } from "./session.ts";
+ 
+@@ -450,6 +451,11 @@ export function bridge(
+           typeof envelope.data !== "string"
+         )
+           return;
++        // LOOK BUILD ONLY
++        if (envelope.data.startsWith(SHAPE)) {
++          logShape(envelope.data.slice(SHAPE.length));
++          return;
++        }
+         if (
+           (typeof __DEV__ === "undefined" || __DEV__) &&
+           product &&
+diff --git a/apps/mobile/cart-inject.ts b/apps/mobile/cart-inject.ts
+index 8e4db6d..7aacd58 100644
+--- a/apps/mobile/cart-inject.ts
++++ b/apps/mobile/cart-inject.ts
+@@ -23,6 +23,7 @@ import {
+ } from "./cover";
+ import type { ListingMap } from "./listing";
+ import { lookAway, SURE_MS } from "./location-inject";
++import { cardShape, classes, saidOn, tellShape } from "./look-shape";
+ import { pageState, placeComes } from "./page-state";
+ import { sensitivePath } from "./paths";
+ import { refuses, saying } from "./press";
+@@ -718,6 +719,72 @@ function scopedListing(id: string, readback: boolean) {
+   }
+ }
+ 
++/** LOOK BUILD ONLY: Minutes' card before our press, and each time a look after it finds it built differently. */
++function tellCard(id: string, at: string) {
++  tellShape(
++    (data) => view.ReactNativeWebView?.postMessage(data),
++    at,
++    () =>
++      cardShape(
++        [...document.querySelectorAll("a[href]")].find(
++          (el) =>
++            productIdFromUrl(
++              "flipkart-minutes",
++              parseUrl(el.getAttribute("href") ?? "", url)?.href ?? "",
++            ) === id,
++        ),
++      ),
++  );
++}
++
++/** LOOK BUILD ONLY: BigBasket's advert (`windows`), each box over the page (`layers`) and the box hidden from screen readers (`mark`). */
++function advertShape(card: Element) {
++  const now = lookedAt?.isConnected ? lookedAt : card;
++  const said = saidOn();
++  /** Tag, role, class, position, an aria-label in it, aria-modal, left, top, width, height, dims the page, has words, boxes in it, other than div and span. */
++  const row = (el: Element) => {
++    const { left, top, width, height } = el.getBoundingClientRect();
++    const parts = all(el);
++    return [
++      el.localName,
++      el.getAttribute("role") ?? "",
++      classes(el, said),
++      getComputedStyle(el).position ?? "",
++      parts.some((part) => part.hasAttribute("aria-label")),
++      el.getAttribute("aria-modal") === "true",
++      ...[left, top, width, height].map(Math.round),
++      parts.some(fills),
++      /\p{L}/u.test(el.textContent ?? ""),
++      parts.length - 1,
++      parts.filter((part) => !part.matches("div,span")).length,
++    ];
++  };
++  const windows = [
++    ...document.querySelectorAll(`${dialogs},[role="alertdialog"]`),
++  ].filter(onScreen);
++  // An advert that isn't marked as a window: the smallest box with its words.
++  const plain = windows.length
++    ? undefined
++    : all(document.body).findLast(
++        (el) =>
++          /\bget the bigbasket app/i.test(el.textContent ?? "") &&
++          /continue with web/i.test(el.textContent ?? ""),
++      );
++  if (plain && plain !== document.body && onScreen(plain)) windows.push(plain);
++  const mark = now.closest('[aria-hidden="true"],[inert]');
++  const layers = pageLayers().filter((layer) => !layer.contains(now));
++  if (!windows.length && !mark && !layers.length) return;
++  const advert = appAdvert();
++  return {
++    view: [[innerWidth, innerHeight]],
++    advert: !!advert,
++    foreign: !!advert && foreignVeil(advert, now),
++    windows: windows.slice(0, 3).map(row),
++    layers: layers.slice(0, 4).map(row),
++    mark: mark ? [row(mark)] : [],
++  };
++}
++
+ /** A price to pay on a listing card: not struck out, and not what only Flipkart's "XtraSaver" offers it for. */
+ function payable(el: Element) {
+   if (
+@@ -1156,6 +1223,7 @@ async function tap(
+   const old = new Map(notices(card).map((el) => [el, el.textContent]));
+   const asking = askingSheets().length;
+   const windows = sizeWindows();
++  if (minutes) tellCard(id, "before");
+   control.click();
+   const start = Date.now();
+   if (__DEV__) {
+@@ -1180,6 +1248,13 @@ async function tap(
+       const advert = appAdvert();
+       // From here on the page behind it is judged as without it: what lies over it stops us there, too.
+       lookPast(advert);
++      if (minutes) tellCard(id, "after");
++      if (hostProvider(url) === "bigbasket")
++        tellShape(
++          (data) => view.ReactNativeWebView?.postMessage(data),
++          "advert",
++          () => advertShape(card),
++        );
+       const page = pageState(0);
+       if (page === "blocked" || page === "captcha") {
+         if (__DEV__) note("unread", page);
+diff --git a/apps/mobile/location-inject.ts b/apps/mobile/location-inject.ts
+index 65de211..6d37986 100644
+--- a/apps/mobile/location-inject.ts
++++ b/apps/mobile/location-inject.ts
+@@ -19,6 +19,7 @@ import {
+ } from "./cover";
+ import { indianPin } from "./location";
+ import { placeShape, type ShareRule, traceLine } from "./location-trace";
++import { tellShape } from "./look-shape";
+ import { minutesBanner } from "./minutes-hours";
+ import {
+   mapAsks,
+@@ -1433,6 +1434,84 @@ function minutesConfirm() {
+       }
+     : undefined;
+ }
++/** LOOK BUILD ONLY: what a part of an address is, never the part itself. */
++function partKind(part: string) {
++  const { area, city } = chosenPlace();
++  if (/\b\d{6}\b/.test(part)) return "pin";
++  if (part === "deliver to") return "heading";
++  if (besideCard.has(part) || mapCardWords.has(part)) return "known";
++  if (distanceLine.test(part)) return "distance";
++  if (part === area || area.startsWith(`${part} `)) return "area";
++  if (anyUnit.test(part)) return "stage";
++  if (city && cityName(part) === cityName(city)) return "city";
++  return stateName(part) ? "state" : "other";
++}
++function mapShape() {
++  const all = [...document.querySelectorAll<HTMLElement>("body, body *")];
++  const painted = (el: Element) => {
++    const { backgroundColor, backgroundImage } = getComputedStyle(el);
++    return (
++      !/^(?:|transparent|rgba\(.*,\s*0\))$/.test(backgroundColor ?? "") ||
++      /\(/.test(backgroundImage ?? "")
++    );
++  };
++  const heads = all
++    .filter(
++      (el) =>
++        /\bdeliver to\b/i.test(label(el)) && label(el).includes(target.pin),
++    )
++    .reverse();
++  const [card] = innermost(heads);
++  const [button, second] = innermost(
++    all.filter((el) => seenText(el) === "confirm"),
++  );
++  const parts = (el: Element | undefined) =>
++    el ? shownPlace(el).map((part) => [partKind(part), part.length]) : [];
++  const box = heads.find((el) => button && el.contains(button));
++  return {
++    headings: all.filter(
++      (el) => !el.childElementCount && /^deliver to$/i.test(label(el)),
++    ).length,
++    pins: all.filter(
++      (el) => !el.childElementCount && label(el).includes(target.pin),
++    ).length,
++    buttons: button ? (second ? 2 : 1) : 0,
++    fits: !!minutesConfirm(),
++    boxes: heads.slice(0, 9).map((el) => {
++      const { width, height } = el.getBoundingClientRect();
++      return [
++        el.localName,
++        Math.round(height),
++        Math.round(width),
++        painted(el),
++        getComputedStyle(el).position ?? "",
++        el.childElementCount,
++        !!button && el.contains(button),
++        !!el.querySelector(mapBox),
++        !!el.querySelector("input"),
++      ];
++    }),
++    parts: parts(card),
++    beside: box
++      ? without(shownPlace(box), [
++          ...(card ? shownPlace(card) : []),
++          ...[...box.querySelectorAll(mapBox)].flatMap(shownPlace),
++        ]).map((part) => [partKind(part), part.length])
++      : [],
++    // Tag, empty, the known field, height.
++    fields: all
++      .filter((el) => el.matches("input,textarea,select,form,iframe"))
++      .slice(0, 8)
++      .map((el) => [
++        el.localName,
++        !(el as HTMLInputElement).value,
++        words(el.getAttribute("placeholder") ?? "") ===
++          "search by area name street",
++        Math.round(el.getBoundingClientRect().height),
++      ]),
++  };
++}
++
+ /**
+  * The sheet around a card: marked as one, or the outermost box that is fixed over the page. Stores fix the page
+  * itself, too, while a sheet is open: its footer's "Terms" ask nothing.
+@@ -3059,11 +3138,13 @@ export function sync() {
+    * it has to stand for longer. Everything else there is the user's.
+    */
+   function onMap() {
++    tellShape(post, "map", mapShape);
+     const { button, card, says } =
+       (target.picked && !target.check && !confirmed && minutesConfirm()) || {};
+     agreed = button && button === stable ? agreed + 1 : 0;
+     if (button && agreed >= 5 && pressable(button, card)) {
+       confirmed = true;
++      tellShape(post, "pressed", () => ({ fits: true }));
+       if (__DEV__) trace("confirm");
+       const told = () => {
+         post(`card:${says}`);
+diff --git a/apps/mobile/look-shape.ts b/apps/mobile/look-shape.ts
+new file mode 100644
+index 0000000..3bebdb6
+--- /dev/null
++++ b/apps/mobile/look-shape.ts
+@@ -0,0 +1,173 @@
++/** LOOK BUILD ONLY, never merged. How a page of Flipkart Minutes or BigBasket is built: tags, classes, sizes and yes/no, no word of it. */
++export const SHAPE = "thriftto-shape:";
++type Row = (string | number | boolean)[];
++const NODES = 90;
++
++/** "1", "12", "+" or "-": nothing longer leaves the page. */
++const short = (text: string) => /^(?:\d{1,2}|[-+−–])$/.test(text);
++const attr = (el: Element, name: string) => el.getAttribute(name) ?? "";
++
++function kind(el: Element) {
++  if (el.localName === "svg") return "svg";
++  if (/^(?:img|picture|canvas|video)$/.test(el.localName)) return "picture";
++  if (el.matches("input,textarea,select")) return "field";
++  if (/url\(/.test(getComputedStyle(el).backgroundImage ?? ""))
++    return "picture";
++  const own = [...el.childNodes]
++    .map((node) => (node.nodeType === 3 ? (node.textContent ?? "") : ""))
++    .join("")
++    .trim();
++  if (!own) return el.childElementCount ? "box" : "empty";
++  if (short(own)) return "short";
++  return own.includes("₹")
++    ? "price"
++    : /^add$/i.test(own)
++      ? "add"
++      : /^\d+$/.test(own)
++        ? "number"
++        : "text";
++}
++
++/** A class that has a word of the page in it is left out. */
++export function classes(el: Element, said: ReadonlySet<string>) {
++  return attr(el, "class")
++    .split(/\s+/)
++    .filter((name) => /^[a-z_][\w-]{0,39}$/i.test(name))
++    .map((name) =>
++      (name.toLowerCase().match(/[a-z]{3,}/g) ?? []).some((part) =>
++        said.has(part),
++      ) || /\d{4}/.test(name)
++        ? "?"
++        : name,
++    )
++    .slice(0, 12)
++    .join(" ");
++}
++export const saidOn = () =>
++  new Set(
++    // biome-ignore lint/performance/useDomNodeTextContent: the words the user sees.
++    `${document.body.innerText ?? document.body.textContent ?? ""}`
++      .toLowerCase()
++      .match(/[a-z]{3,}/g) ?? [],
++  );
++
++/** [depth, tag, role, class, kind, "1" or "+", width, height, seen] for a box and all in it. */
++function tree(root: Element): Row[] {
++  const rows: Row[] = [];
++  const said = saidOn();
++  const walk = (el: Element, depth: number) => {
++    if (rows.length >= NODES) return;
++    const { width, height } = el.getBoundingClientRect();
++    const what = kind(el);
++    rows.push([
++      depth,
++      el.localName,
++      attr(el, "role"),
++      classes(el, said),
++      what,
++      what === "short" ? (el.textContent ?? "").trim() : "",
++      Math.round(width),
++      Math.round(height),
++      width > 0 && height > 0 && getComputedStyle(el).visibility !== "hidden",
++    ]);
++    if (what !== "svg") for (const child of el.children) walk(child, depth + 1);
++  };
++  walk(root, 0);
++  return rows;
++}
++
++const sent = new Map<string, { text: string; times: number }>();
++/** Says it only when it differs from the last time, five times at most. */
++export function tellShape(
++  post: (data: string) => void,
++  at: string,
++  read: () => object | undefined,
++) {
++  try {
++    const last = sent.get(at) ?? { text: "", times: 0 };
++    if (last.times >= 5) return;
++    const text = JSON.stringify(read() ?? { gone: true });
++    if (text === last.text) return;
++    sent.set(at, { text, times: last.times + 1 });
++    post(`${SHAPE}${JSON.stringify({ at, ...JSON.parse(text) })}`);
++  } catch {
++    // A shape that can't be read must not cost the page's answer.
++  }
++}
++
++/** The card of one product: the box right round its link, unless that holds another one's. */
++export function cardShape(link: Element | undefined) {
++  if (!link?.isConnected) return;
++  const box = link.parentElement;
++  const alone =
++    !!box &&
++    box !== document.body &&
++    [...box.querySelectorAll("a[href]")].every((el) => el === link);
++  return { alone, rows: tree(alone ? box : link) };
++}
++
++const TAG = /^[a-z][a-z0-9-]{0,15}$/;
++const WORDS =
++  /^(?:svg|picture|field|box|empty|short|price|add|number|text|static|relative|absolute|fixed|sticky|area|stage|city|state|pin|distance|heading|known|other|)$/;
++const NAMES =
++  /^(?:rows|boxes|fields|parts|beside|alone|gone|pins|headings|buttons|fits|view|advert|foreign|windows|layers|mark)$/;
++/** In the app, before anything is logged: only what has the shape of our own words, counts and yes/no comes through. */
++export function safeShape(raw: string) {
++  const cell = (value: unknown, at: number, name: string) => {
++    if (typeof value === "boolean") return value;
++    if (typeof value === "number")
++      return Number.isInteger(value) && Math.abs(value) < 10_000 ? value : -1;
++    const text = String(value ?? "");
++    if (WORDS.test(text) || short(text)) return text;
++    // A tag stands second in a tree and first elsewhere, a role third, the classes fourth.
++    if (name === "rows")
++      return (at === 1 && TAG.test(text)) ||
++        (at === 2 && /^[a-z]{1,20}$/.test(text)) ||
++        (at === 3 && /^[\w? -]{0,500}$/.test(text) && !/\d{4}/.test(text))
++        ? text
++        : "?";
++    if (/^(?:windows|layers|mark)$/.test(name))
++      return (at === 0 && TAG.test(text)) ||
++        (at === 1 && /^[a-z]{1,20}$/.test(text)) ||
++        (at === 2 && /^[\w? -]{0,500}$/.test(text) && !/\d{4}/.test(text))
++        ? text
++        : "?";
++    return at === 0 && TAG.test(text) ? text : "?";
++  };
++  const data: unknown = JSON.parse(raw);
++  if (!data || typeof data !== "object" || !("at" in data)) return;
++  const at = ["before", "after", "map", "pressed", "advert"].find(
++    (known) => known === data.at,
++  );
++  if (!at) return;
++  const out: Record<string, unknown> = { at };
++  for (const [name, value] of Object.entries(data)) {
++    if (!NAMES.test(name)) continue;
++    if (Array.isArray(value))
++      out[name] = value
++        .slice(0, NODES)
++        .map((row) =>
++          Array.isArray(row)
++            ? row.slice(0, 14).map((one, i) => cell(one, i, name))
++            : "?",
++        );
++    else if (typeof value === "boolean" || typeof value === "number")
++      out[name] = cell(value, 0, name);
++  }
++  return out;
++}
++/** One line for each 12 rows: a phone's log cuts long lines. */
++export function logShape(raw: string) {
++  try {
++    const shape = safeShape(raw);
++    if (!shape) return;
++    const { rows, ...rest } = shape;
++    const all = Array.isArray(rows) ? rows : [];
++    for (let from = 0; from === 0 || from < all.length; from += 12)
++      console.log(
++        `[thriftto-shape] ${shape.at === "advert" ? "bigbasket" : "flipkart-minutes"} ${JSON.stringify({ ...rest, ...(rows ? { from, of: all.length, rows: all.slice(from, from + 12) } : {}) })}`,
++      );
++  } catch {
++    console.log("[thriftto-shape] a line was held back");
++  }
++}
