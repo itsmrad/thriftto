@@ -1,6 +1,7 @@
 import type { PageRead } from "@thriftto/capture";
 import {
   interruption,
+  markedWindow,
   minutesListing,
   signInFacts,
   signInWall,
@@ -16,6 +17,7 @@ import {
   unpriced,
 } from "./bridge";
 import { type Provider, storeHost } from "./capture";
+import { bodyMarked, lookPastBody } from "./cover";
 import { applyListing, type ListingMap, listingOnly } from "./listing";
 import { closeAdvert, lookAway, SURE_MS } from "./location-inject";
 import { minutesBanner } from "./minutes-hours";
@@ -73,6 +75,8 @@ const nowUrls =
     : [];
 const nowStore = nowUrls.includes(href);
 const destinations = nowStore ? nowUrls : searchDestinations(href);
+const blinkit = /^(?:www\.)?blinkit\.com$/.test(location.hostname);
+if (blinkit) lookPastBody();
 const minutes =
   /^https:\/\/www\.flipkart\.com\/(?:search|hyperlocal\/pr)\/?\?/.test(href);
 let submit =
@@ -162,6 +166,7 @@ function facts(rule: string, gate: Page | undefined, more: string[]) {
     rule,
     sheet && "sheet",
     field && "field",
+    bodyMarked() && "marked",
     // Behind a sheet or field the page's own text stays unread.
     gate && "unread",
     ...more,
@@ -241,7 +246,8 @@ function poll() {
   if (!read) return;
   let report: PageRead | undefined;
   const elapsed = Date.now() - started;
-  const gate = interruption(elapsed >= full);
+  const gate =
+    interruption(elapsed >= full) ?? (blinkit ? markedWindow() : undefined);
   // An advert that hides nothing stays, and a check is read before anything is pressed.
   if (gate && gate !== "captcha" && gate !== "blocked") {
     const { became, again } = closeAdvert(press);
@@ -301,8 +307,6 @@ function poll() {
     page = "login";
     rule = "words";
   }
-  const blinkit =
-    url.hostname === "blinkit.com" || url.hostname === "www.blinkit.com";
   const provider = blinkit ? "blinkit" : storeHost(url.hostname);
   const empty = !!provider && !!emptyWords[provider]?.test(rendered());
   if (
@@ -357,7 +361,7 @@ function poll() {
   const seen = report?.cardsSeen ?? rows.length;
   // What lies over a slow page may be its own loading screen.
   const unfinished =
-    (!!report || (covered && slow)) && !seen && pending && open;
+    (!!report || (covered && (slow || blinkit))) && !seen && pending && open;
   // No products beside two offers to sign in can be a wall in words we don't know.
   const unproven =
     page === "ok" &&
