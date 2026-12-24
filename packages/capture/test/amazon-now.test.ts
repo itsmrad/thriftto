@@ -256,6 +256,24 @@ test("Now takes no price per amount for the pack size", () => {
     assert.equal(nowRow(name, lines)?.pack, expected, `${name}: ${lines}`);
 });
 
+test("Now cuts a line out without joining the numbers around it", () => {
+  assert.equal(
+    nowRow("Zorblax Curd", "<p>1<b>25 g PROTEIN</b>500 g</p>")?.pack,
+    "500 g",
+  );
+});
+
+test("Now's line for one piece does not hide the pack in the name", () => {
+  for (const [name, lines, expected] of [
+    ["Zorblax Milk 500 ml (Pack of 2)", "<p>500 ml</p>", "2 x 500 ml"],
+    ["Zorblax Milk 2 x 500 ml", "<p>₹9/100 ml</p><p>500 ml</p>", "2 x 500 ml"],
+    // Another size is not one piece of it.
+    ["Zorblax Milk 500 ml (Pack of 2)", "<p>1 l</p>", "1 l"],
+    ["Zorblax Milk 1500 ml", "<p>500 ml</p>", "500 ml"],
+  ] as const)
+    assert.equal(nowRow(name, lines)?.pack, expected, `${name}: ${lines}`);
+});
+
 test("Now's selling price is read as before beside a price per amount", () => {
   const line = "<p>₹<span>6.20</span>/100 ml</p>";
   for (const [lines, price, expected] of [

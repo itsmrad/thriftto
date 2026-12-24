@@ -1004,6 +1004,38 @@ test("Amazon Now adds no size from the name while the card names an amount we ca
     assert.equal(await nowPresses(label, lines, "450 ml"), presses, lines);
 });
 
+test("Amazon Now adds nothing beside a visible size while a line names several pieces", async () => {
+  const name = "Zorblax Milk 450 ml";
+  const shown = `<p>${name}</p>`;
+  for (const [lines, presses] of [
+    [`${shown}<p>25 g PROTEIN</p><p>Pack of 2</p>`, 0],
+    [`${shown}<p>Combo of 2</p>`, 0],
+    [`${shown}<p>Set of 2</p>`, 0],
+    [`${shown}<p>x 2</p>`, 0],
+    [`${shown}<p>× 2</p>`, 0],
+    [`${shown}<p>450 ml + 50 ml</p>`, 0],
+    ["<p>Combo of 2</p>", 0],
+    // One piece, none of something, and a wrapper's joined text refuse nothing.
+    [`${shown}<p>25 g PROTEIN</p><p>Pack of 1</p>`, 1],
+    [`${shown}<p>0 g Trans Fat</p><p>Max 2 per order</p>`, 1],
+    [`<div>${shown}<p>450 ml</p><p>2</p><p>Get it now</p></div>`, 1],
+  ] as const)
+    assert.equal(await nowPresses(name, lines, "450 ml"), presses, lines);
+});
+
+test("Amazon Now adds the pack its name tells beside a line for one piece", async () => {
+  const label = "Zorblax Milk 500 ml (Pack of 2)";
+  for (const lines of [
+    "<p>500 ml</p>",
+    `<p>${label}</p><p>500 ml</p>`,
+    `<p>${label}</p><p>Pack of 2</p>`,
+  ]) {
+    assert.equal(nowRead(label, lines)?.pack, "2 x 500 ml", lines);
+    assert.equal(await nowPresses(label, lines, "2 x 500 ml"), 1, lines);
+    assert.equal(await nowPresses(label, lines, "500 ml"), 0, lines);
+  }
+});
+
 test("Amazon Now takes no price per amount for the size at the add", async () => {
   const milk = "Zorblax Milk";
   for (const [label, lines, pack, other] of [
