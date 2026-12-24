@@ -547,7 +547,8 @@ export function useConnected(ready: boolean, area: Area | undefined) {
             ...previous,
             ...PROVIDERS.filter(
               (p) =>
-                saved[p] === "connected" &&
+                // Also a store that only waits for something, with a yes: without this mark the yes would be gone.
+                (saved[p] === "connected" || restored.byYou?.[p]) &&
                 (doubted.includes(p) || away.includes(p)) &&
                 !previous.includes(p),
             ),
