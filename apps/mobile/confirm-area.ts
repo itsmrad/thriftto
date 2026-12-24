@@ -45,6 +45,8 @@ export const CUT: Partial<Record<Provider, RegExp>> = {
   blinkit: /^delivery in \d{1,3} ?min(?:s|utes?)?$/i,
   zepto: /^(?:delivery in )?\d{1,3} ?min(?:s|utes?)?$/i,
   instamart: /^\d{1,3} ?min(?:s|utes?)?$/i,
+  // Seen as "Delivers in ⚡25 mins".
+  bigbasket: /^(?:delivers in ?)?⚡? ?\d{1,3} ?min(?:s|utes?)?$/iu,
   "flipkart-minutes": /^(?:in )?\d{1,3} ?min(?:s|utes?)?$/i,
 };
 const kept = (provider: Provider, { parts }: Header) =>
@@ -113,6 +115,10 @@ const cities = Object.entries(citiesByState)
   )
   // "Navi Mumbai" is found before "Mumbai".
   .sort((a, b) => b.name.length - a.name.length);
+
+/** The known city that this whole text is, by any of its names. */
+export const knownCity = (text: string) =>
+  cities.find(({ name }) => words(name) === text);
 
 const oldState: Record<string, string> = {
   telangana: "andhra pradesh",

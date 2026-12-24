@@ -1416,16 +1416,8 @@ test("Blinkit and BigBasket confirm a place without a PIN only by the area with 
     ["MG Road, Bengaluru", "MG Road, Bangalore, Karnataka, India", "560001"],
     ["Sector 5", "Sector 5, 122001"],
   ]);
-  // Our PIN is proof as before, whatever else stands there. Not at Blinkit: its header has to name our area.
-  const pinOnly = [chosen, "Tower 2, 122001"] as const;
-  assert.equal(
-    look("bigbasket", ...pinOnly).at(-1),
-    "thriftto-location:test:synced",
-  );
-  assert.equal(
-    look("blinkit", ...pinOnly).at(-1),
-    "thriftto-location:test:unknown",
-  );
+  // Beside our PIN a name that is neither ours nor known proves nothing, and refuses nothing either.
+  answers("unknown", [[chosen, "Tower 2, 122001"]]);
   answers("manual", [
     [chosen, "Sector 5, Gurugram 201301"],
     [chosen, "Sector 5, Gurugram 122001, 201301"],
@@ -8086,6 +8078,7 @@ test("a moved page's header with our PIN beside a label is our place, beside oth
   for (const provider of PROVIDERS_HERE.filter((p) => p !== "instamart")) {
     // Blinkit's header has to name our area too. Without it nothing is confirmed, and the user is asked.
     const blinkit = provider === "blinkit";
+    const asks = blinkit || provider === "bigbasket" || provider === "jiomart";
     for (const place of ["Pincode: 122009", "Deliver to 122009 Change"])
       assert.equal(
         moved(provider, place),
@@ -8100,7 +8093,7 @@ test("a moved page's header with our PIN beside a label is our place, beside oth
     ])
       assert.equal(
         moved(provider, place),
-        blinkit ? "unknown" : "manual",
+        asks ? "unknown" : "manual",
         `${provider} ${place}`,
       );
   }

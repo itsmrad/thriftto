@@ -6,7 +6,7 @@ import {
   samePlacePage,
 } from "./amazon-press";
 import type { Provider } from "./capture";
-import { hasCity, parseHeader, placeOf } from "./confirm-area";
+import { hasCity, knownCity, parseHeader, placeOf } from "./confirm-area";
 import {
   covers,
   measurable,
@@ -524,19 +524,42 @@ function headerFacts(el: HTMLElement) {
   };
 }
 
+/** These stores show the PIN, and DLF Phase 1 and DLF Phase 3 share one: beside ours the header may name another area. */
+const pinnedArea = () =>
+  target.provider === "bigbasket" ||
+  target.provider === "jiomart" ||
+  // The place of an account is always asked about, on Now's own page.
+  (target.provider === "amazon-now" &&
+    observeSession(document, target.provider, false, true) === "guest");
+/** Words of the header around its place: "Deliver to Selected Location", "Delivers in 25 mins", "Update location". */
+const headerWords =
+  / ?\b(?:update location|change|edit)$|^(?:deliver(?:s|y|ing)? (?:to|in)\b ?)?(?:(?:selected location|\d+ ?min(?:s|utes?)?)$)?/g;
 /**
- * These headers have to name our area also beside our PIN: DLF Phase 1 and DLF Phase 3 share one. A header that shows
- * only a city and our PIN proves nothing, so the user is asked.
+ * Beside our PIN nothing in the header speaks against us: it says no more than our city, or names our area. A name
+ * known neither as ours nor as another place's is asked about, too.
  */
-const namesArea: readonly Provider[] = [
-  "blinkit",
-  "bigbasket",
-  "jiomart",
-  "amazon-now",
-];
-/** BigBasket's words around its place, as seen on its page: "Deliver to Selected Location", "Delivers in 25 mins". */
-const basketWords =
-  /^(?:selected location|(?:delivers in ?)?(?:\d+ ?min(?:s|utes?)?)?)$/;
+function noOtherArea(el: HTMLElement) {
+  const { area, city } = chosenPlace();
+  const own = [area, ...target.locality.split(",").slice(1).map(words)];
+  const isOwn = (part: string) => {
+    if (own.some((name) => cityName(name) === cityName(part))) return true;
+    const state = stateName(part);
+    if (state && fitsPin(state)) return true;
+    const town = knownCity(part);
+    if (!town) return false;
+    const ours = own.map(knownCity).find(Boolean);
+    // Without a city of ours the PIN tells whether it can be this one.
+    return ours ? ours.city === town.city : !city && fitsPin(town.state);
+  };
+  const parts = wholeBlock(
+    wholeStage(
+      partsBare(el)
+        .map((part) => part.replace(headerWords, ""))
+        .filter((part) => part && !notPlace.test(part) && !region.test(part)),
+    ),
+  );
+  return parts.every(isOwn) || provesBeside(el, parts);
+}
 
 function matches(el: HTMLElement, saved = false, deliveryChip = false) {
   const text = words(
@@ -557,16 +580,13 @@ function matches(el: HTMLElement, saved = false, deliveryChip = false) {
   // Another PIN refuses wherever it stands. In the header ours is proof only where the user can see it.
   if (pins && !pins.every((pin) => pin === target.pin)) return false;
   if (deliveryChip && target.provider === "instamart") return provesChosen(el);
+  // Blinkit's header has to name our area also beside our PIN: DLF Phase 1 and DLF Phase 3 share one.
   if (deliveryChip && target.provider === "blinkit") {
     const lines = visible('[class*="LocationBar__Subtitle"]', el);
     return lines.length < 2 && blinkitHeader(lines[0] ?? el);
   }
-  if (deliveryChip && namesArea.includes(target.provider) && pins)
-    return provesBeside(
-      el,
-      shownPlace(el).filter((part) => !basketWords.test(part)),
-    );
-  if (deliveryChip ? shownPins(el).length : pins) return true;
+  if (deliveryChip ? shownPins(el).length : pins)
+    return !deliveryChip || !pinnedArea() || noOtherArea(el);
   // Without a PIN a header must name the area and its city: "Sector 5" is in more than one.
   if (deliveryChip && target.provider === "flipkart-minutes")
     return provesChosen(el, minutesParts(el));
@@ -3415,8 +3435,8 @@ export function sync() {
     pinShown ||= chips.some(
       (el) =>
         /\b\d{6}\b/.test(label(el)) &&
-        // There our PIN proves nothing, and doesn't speak against us either: the user is asked.
-        !(namesArea.includes(target.provider) && namesChosen(el)),
+        // Beside another area our PIN proves nothing, and doesn't speak against us either: the user is asked.
+        !((target.provider === "blinkit" || pinnedArea()) && namesChosen(el)),
     );
     const chip = onlyChip(chips);
     // Without the header nothing there says where the store delivers.
@@ -3428,7 +3448,13 @@ export function sync() {
       !(minutes && location.pathname === "/flipkart-minutes-store")
     )
       return ++headerWaits < 4 ? setTimeout(step, 300) : verdict("away");
-    if (chip) elsewhere = otherPlace(chip) && !target.done && !target.waits;
+    if (chip)
+      elsewhere =
+        otherPlace(chip) &&
+        !target.done &&
+        !target.waits &&
+        // Beside our PIN another state is asked about, too: BigBasket writes "New Delhi" for a place in Gurugram.
+        !(pinnedArea() && namesChosen(chip));
     const dialogs = visible(
       '[role=dialog],[aria-modal=true],dialog[open],[data-testid="address-bottom-sheet"],[data-testid="location-picker"]',
     );
