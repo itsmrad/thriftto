@@ -857,6 +857,29 @@ test("after a start, the look at Amazon Now that a trip to Shop began is not cut
   assert.ok(!ui.loads.some((uri) => uri.includes("amazon")), "loaded again");
 });
 
+test("after a start, coming back from Shop once the search has ended cuts no other store's look off", async (t) => {
+  const stores = ["blinkit", "zepto", "amazon-now"];
+  const ui = await open(t, { stores, restarted: true });
+  await ui.search();
+  await ui.go("Shop");
+  await act(async () => ui.mode("shop").onVisit("amazon"));
+  await ui.capture("blinkit", milk);
+  await ui.capture("zepto");
+  const looks = () =>
+    ui
+      .webs()
+      .filter((w) => w.injectedJavaScript?.includes("location-ready"))
+      .map((w) => new URL(w.source.uri).hostname);
+  const running = looks();
+  assert.equal(running.length, 2);
+  await ui.go("Grocery");
+  assert.deepEqual(looks(), running);
+  await ui.tick(600_000);
+  // One search and one look each.
+  for (const host of running)
+    assert.equal(ui.loads.filter((uri) => uri.includes(host)).length, 2, host);
+});
+
 test("a trip to Shop that puts nothing in doubt leaves the user's own look its second try", async (t) => {
   const ui = await afterAmazon(t);
   await ui.go("Shop");
