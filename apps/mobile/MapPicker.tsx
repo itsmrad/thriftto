@@ -15,6 +15,7 @@ import {
   StyleSheet,
   Text,
   TextInput,
+  useWindowDimensions,
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -88,6 +89,8 @@ export function MapPicker({
   const gps = useRef(0);
   const pending = useRef<Coordinates | undefined>(undefined);
   const searching = query.trim().length >= 3;
+  // On the small map that large text leaves, the button would grow up over the search box.
+  const large = useWindowDimensions().fontScale > 1.4;
 
   useEffect(
     () => () => {
@@ -242,6 +245,19 @@ export function MapPicker({
     setSubmitted(false);
     setMessage("");
   }
+  const locateButton = !searching && (
+    <Button
+      accessibilityLabel="Use current location"
+      disabled={locating}
+      onPress={locate}
+      style={[s.locate, !large && s.floating]}
+    >
+      <Icon name="pin" size={18} color={c.green} />
+      <Text style={[s.link, s.shrink]}>
+        {locating ? "Locating…" : "Use current location"}
+      </Text>
+    </Button>
+  );
   return (
     <Modal
       animationType={reduced ? "none" : "slide"}
@@ -353,25 +369,14 @@ export function MapPicker({
                   ))}
               </ScrollView>
             )}
-            {!searching && (
-              <Button
-                accessibilityLabel="Use current location"
-                disabled={locating}
-                onPress={locate}
-                style={s.locate}
-              >
-                <Icon name="pin" size={18} color={c.green} />
-                <Text style={s.link}>
-                  {locating ? "Locating…" : "Use current location"}
-                </Text>
-              </Button>
-            )}
+            {!large && locateButton}
           </View>
           <ScrollView
             style={s.card}
             contentContainerStyle={s.content}
             keyboardShouldPersistTaps="handled"
           >
+            {large && locateButton}
             {busy ? (
               <View accessibilityLabel="Looking up delivery area" accessible>
                 <Skeleton />
@@ -482,12 +487,11 @@ const s = StyleSheet.create({
     paddingVertical: space.s,
   },
   place: { ...type.bodyStrong, flexShrink: 1, color: c.ivory },
-  locate: {
+  locate: { flexDirection: "row", gap: space.s },
+  floating: {
     position: "absolute",
     alignSelf: "center",
     bottom: space.xl,
-    flexDirection: "row",
-    gap: space.s,
     paddingHorizontal: space.l,
     borderRadius: radius.pill,
     backgroundColor: c.surface,
@@ -515,5 +519,6 @@ const s = StyleSheet.create({
   warning: { ...type.meta, color: c.warning },
   confirm: { backgroundColor: c.green, borderRadius: design.action },
   confirmText: { ...design.buttonText, color: c.onGreen },
+  shrink: { flexShrink: 1 },
   link: { ...type.bodyStrong, color: c.green },
 });

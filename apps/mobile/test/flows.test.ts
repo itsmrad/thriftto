@@ -1324,6 +1324,54 @@ test("map opens on first run, accepts a corrected PIN, and saves the settled poi
   });
 });
 
+test("in large text, Use current location lies in the scrolling part, not over the map and the search box", async () => {
+  const phone = {
+    fontScale: 1,
+    "./locationPermission": { permit: async () => false },
+  };
+  const map = renderScreen(
+    "MapPicker",
+    { close() {}, select() {}, manual() {} },
+    phone,
+    "MapPicker",
+  );
+  const { type, props } = map.renderer.root;
+  // The text size changes while the map is open.
+  for (const [fontScale, floats] of [
+    [1, true],
+    [1.4, true],
+    [1.41, false],
+    [3.5, false],
+    [1, true],
+  ] as const) {
+    phone.fontScale = fontScale;
+    act(() => map.renderer.update(createElement(type, { ...props })));
+    const [button, second] = map.renderer.root.findAll(
+      (node) =>
+        String(node.type) === "button" &&
+        node.props.accessibilityLabel === "Use current location",
+    );
+    assert.ok(button);
+    assert.equal(second, undefined);
+    const style = Object.assign(
+      {},
+      ...[button.props.style].flat().filter(Boolean),
+    );
+    assert.equal(style.position === "absolute", floats, String(fontScale));
+    let above = button.parent;
+    while (above && String(above.type) !== "scroll") above = above.parent;
+    assert.equal(!!above, !floats);
+    // It still works there.
+    await act(async () => map.press("Use current location"));
+    assert.ok(
+      map.renderer.root.findByProps({
+        children: "Location permission denied. Search or move the map instead.",
+      }),
+    );
+  }
+  act(() => map.renderer.unmount());
+});
+
 /** The store list of a saved area, with the real map point lookup behind fake map services. */
 function setupWithLookup(
   saved: object,
@@ -2863,7 +2911,7 @@ test("connected stores with unconfirmed location keep prices but do not inflate 
   const chooser = renderScreen("Stores", props, {}, "ConnectStores");
   assert.ok(
     chooser.renderer.root.findByProps({
-      children: "Location synced on 1 of 2 connected stores",
+      children: "Location synced on 1 of 2 stores. Not synced: Zepto",
     }),
   );
   const zepto = chooser.renderer.root.findByProps({
@@ -2884,6 +2932,55 @@ test("connected stores with unconfirmed location keep prices but do not inflate 
     }),
   );
   act(() => results.renderer.unmount());
+});
+
+test("the synced count names a store that was set up without its place, not one that was disconnected or is closed", () => {
+  const six = PROVIDERS.filter((provider) => provider !== "jiomart");
+  const says = (connected: Provider[], states: object) => {
+    const { renderer } = renderScreen(
+      "Stores",
+      {
+        states: {
+          ...Object.fromEntries(connected.map((p) => [p, "connected"])),
+          ...states,
+        },
+        area: { locality: "Sample Area", pin: offer.pin },
+        results: {},
+        connected,
+        reduced: true,
+      },
+      {},
+      "ConnectStores",
+    );
+    const [line] = renderer.root.findAll(
+      (node) =>
+        String(node.type) === "Text" &&
+        String(node.props.children).startsWith("Location synced on "),
+    );
+    const text = line?.props.children;
+    act(() => renderer.unmount());
+    return text;
+  };
+  for (const state of ["address", "login", "retry"])
+    assert.equal(
+      says(six, { jiomart: state }),
+      "Location synced on 6 of 7 stores. Not synced: JioMart",
+    );
+  assert.equal(says(six, {}), "Location synced on 6 of 6 connected stores");
+  // A first set-up that was cut short: the others were never tried.
+  assert.equal(
+    says(["blinkit"], {}),
+    "Location synced on 1 of 1 connected stores",
+  );
+  assert.equal(
+    says([...PROVIDERS], {}),
+    "Location synced on 7 of 7 connected stores",
+  );
+  const open = PROVIDERS.filter((provider) => provider !== "flipkart-minutes");
+  assert.equal(
+    says(open, { "flipkart-minutes": { opens: "6 AM" } }),
+    "Location synced on 6 of 6 connected stores",
+  );
 });
 
 test("a store's shown place can be read in large text, and a tap keeps the screen reader there", () => {
@@ -9081,6 +9178,13 @@ test("every amount in the cart can drop below its label at large text, whole, an
       String(node.type) === "Text" && /^All from|^No single/.test(words(node)),
   );
   assert.equal(single.props.numberOfLines, undefined, "never cut with dots");
+  const minimums = renderer.root.findAll(
+    (node) =>
+      String(node.type) === "Text" && /a minimum order of/.test(words(node)),
+  );
+  assert.ok(minimums.length);
+  for (const note of minimums)
+    assert.equal(note.props.numberOfLines, undefined, "never cut with dots");
   act(() => renderer.unmount());
 });
 
@@ -9766,13 +9870,18 @@ test("no web view ever gets an address without a host", () => {
 
   // Nothing goes round that one place.
   const folder = new URL("../", import.meta.url);
-  const direct = readdirSync(folder).filter(
+  const files = ["", "shell/", "shop/"].flatMap((name) =>
+    readdirSync(new URL(name, folder)).map((file) => name + file),
+  );
+  const direct = files.filter(
     (file) =>
       /\.tsx?$/.test(file) &&
       readFileSync(new URL(file, folder), "utf8").includes(
         '"react-native-webview"',
       ),
   );
+  for (const file of ["shell/Tabs.tsx", "shop/web.ts"])
+    assert.ok(files.includes(file), file);
   assert.deepEqual(direct, ["WebView.tsx"]);
 });
 
