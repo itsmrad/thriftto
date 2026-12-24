@@ -1211,7 +1211,10 @@ export function StorePage({
           check: check || checkOnly || (confirmed.current && !map),
           ...((checkOnly || confirmed.current) && { waits: true }),
           ...(confirmed.current && { confirmed: true }),
-          ...(confirmed.current && !wentHome.current && { goHome: true }),
+          // Not from a window the user opened after our steps were over.
+          ...(confirmed.current &&
+            !wentHome.current &&
+            leg.current !== "over" && { goHome: true }),
           ...(map &&
             leg.current !== "over" &&
             !confirmed.current && { picked: true }),

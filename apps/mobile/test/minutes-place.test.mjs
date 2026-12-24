@@ -301,7 +301,7 @@ const END = "Bengaluru Karnataka India";
 const OTHERS = [
   ["1st Stage", `Sample Stage 1 Indiranagar ${END}`],
   ["Indiranagar", `9 Test Cross Road Sample Stage 1 Indiranagar ${END}`],
-  ["Made Up Road", `HAL 2nd Stage 1st Stage Indiranagar ${END}`],
+  ["Made Up Road", `Sample 2nd Stage 1st Stage Indiranagar ${END}`],
   ["HAL Made Up Road", `Sample I Stage 1st Stage Indiranagar ${END}`],
 ];
 
@@ -1144,10 +1144,40 @@ for (const [name, opts] of [
       await it.ui.press(
         open ? "Flipkart Minutes, Set location" : "Sync location to all stores",
       );
-      await it.run(150_000);
+      // The hidden set-up would start a store that never answered a second time, after minutes.
+      await it.run(opts.home === "error" && !open ? 400_000 : 150_000);
       assert.deepEqual(it.seen.pressed, ["bar", "row0", "confirm"]);
       assert.ok(!it.seen.prices);
       assert.equal(it.seen.loads.length, 5);
+    });
+
+for (const os of ["ios", "android"])
+  for (const loads of [true, false])
+    test(`Minutes: the window the user opens after our Confirm led to the store's page stays open, on ${os}, ${loads ? "each page a load" : "without loads"}`, async (t) => {
+      const it = await site(t, {
+        os,
+        loads,
+        stores: [],
+        after: "Domlur, Bengaluru",
+      });
+      await it.ui.press("Flipkart Minutes, Set location");
+      await it.run();
+      const opened = () =>
+        it.seen.loads.filter((path) => path === paths(STORE)[0]);
+      const before = opened();
+      it.tap("bar");
+      await it.run();
+      assert.deepEqual(opened(), before);
+      // Still the window.
+      it.tap("gps");
+      assert.deepEqual(it.seen.pressed, [
+        "bar",
+        "row0",
+        "confirm",
+        "bar",
+        "gps",
+      ]);
+      assert.ok(!it.seen.prices);
     });
 
 test('Minutes: after the user\'s own "Confirm" and "Done" in the window the store\'s page is opened and read', async (t) => {
