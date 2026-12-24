@@ -373,7 +373,25 @@ test("a page being read lies under a window of ours, never in it, where a key co
     // Home's scroll view takes a page away that lies outside it, and it never answers.
     const { left, top, opacity } = holder(page)?.style ?? {};
     assert.deepEqual([left, top, opacity], [0, 0, 0]);
+    // A screen reader reaches nothing on it: Android first, then iPhone.
+    assert.equal(
+      holder(page)?.importantForAccessibility,
+      "no-hide-descendants",
+    );
+    assert.equal(holder(page)?.accessibilityElementsHidden, true);
   }
+});
+
+test("two companies' fares have no lowest while a third still loads", async (t) => {
+  const app = phone(t);
+  await app.compare();
+  await app.say("alder", fares([ride("Bike", 62, 71)]));
+  await app.say("birch", fares([ride("Bike", 90, 99)]));
+  assert.equal(rows(app).length, 2);
+  assert.ok(!!app.page("cedar"), "still being read");
+  assert.doesNotMatch(app.words(), /lowest/i);
+  await app.say("cedar", { state: "empty" });
+  assert.match(app.words(), /Lowest shown/);
 });
 
 test("one company's fares alone have no lowest, and nothing is said to overlap", async (t) => {
@@ -1123,6 +1141,21 @@ test("fares read over half an hour ago are gone on coming back, and nothing load
 const counted = (app: ReturnType<typeof phone>): number =>
   JSON.parse(app.kept.get("thriftto-ride-loads") ?? "{}").rapido?.times
     .length ?? 0;
+
+test("an open page is counted as one load, however often its window comes back", async (t) => {
+  const app = phone(t, normalBuild);
+  await app.compare();
+  await app.say("unup-home", fares([ride("Bike", 62, 71)]));
+  assert.equal(counted(app), 1, "the reading");
+  await app.press(/^Rapido, Bike/);
+  await app.covered();
+  assert.equal(counted(app), 2);
+  await app.tab("Rides", idle);
+  await app.tab("Rides", shown);
+  await app.covered();
+  assert.ok(!!app.page("unup-home"));
+  assert.equal(counted(app), 2);
+});
 
 test("a company's page stays as it is while the fares behind it go", async (t) => {
   for (const way of ["the tab", "the app"]) {
