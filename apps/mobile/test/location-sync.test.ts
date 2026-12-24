@@ -2043,6 +2043,19 @@ test("Zepto's row with our area's whole name goes before one that splits it, whe
     assert.deepEqual(splitRun([...found], uHeader), [[row], "unknown"], row);
 });
 
+test("a split name with a phase or stage the user's own area doesn't have is not ours", () => {
+  const run = (between: string) =>
+    splitRun(
+      [["C Block", `C Block, Sushant Lok, ${between}Gurgaon, Haryana, India`]],
+      zeptoNamed("C Block", "C Block, Gurugram, Haryana"),
+      { locality: "Sushant Lok C Block, Gurgaon" },
+    );
+  for (const between of ["", "Sector 43, "])
+    assert.deepEqual(run(between), [["row0"], "unknown"], between);
+  for (const between of ["Phase 2, ", "Phase II, ", "Stage 2, ", "2nd Phase, "])
+    assert.deepEqual(run(between), [[], "manual"], between);
+});
+
 test("a split name is ours only with exactly our block, our phase and our city", () => {
   for (const [name, address] of [
     ["U Block", "U Block, DLF Phase 2, Sector 24, Gurgaon, Haryana, India"],

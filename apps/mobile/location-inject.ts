@@ -607,6 +607,17 @@ function namesOurs(address: HTMLElement, list: string) {
   if (drawn.length > drawnPlace(address).length) return false;
   if (place.indexOf("india") !== place.length - 1) return false;
   if (unsureArea() || anotherUnit(place)) return false;
+  // Zepto's header names no phase, so the user couldn't see that such a row was another one.
+  if (
+    place !== drawn &&
+    place.some(
+      (part) =>
+        part !== area &&
+        !within.includes(part) &&
+        /\b(?:phase|stage)\b/.test(part),
+    )
+  )
+    return false;
   if (numbered.test(area) && !within.every((part) => place.includes(part)))
     return false;
   const at = place.findIndex(
