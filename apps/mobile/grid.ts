@@ -6,6 +6,7 @@ import type { PackGroup } from "./search.ts";
 import {
   availableQuantity,
   type ProductPacks,
+  searchedSize,
   UNCONFIRMED,
 } from "./shopping.ts";
 
@@ -99,14 +100,38 @@ export function sortProducts(
     .map(({ product }) => product);
 }
 
-/** Cards already shown keep their place, so a store that answers late can't move another product under a finger. New ones follow. */
+/**
+ * Cards already shown keep their place and their pack, so a store that answers late can't put another product or pack
+ * under a finger. New ones follow. A pack gives way if no store has it in stock, or once to the size named in the search,
+ * but not while the product is in the cart: ADD or a pack's "+" would become another pack's "+".
+ */
 export function keepPlaces(
   products: readonly ProductPacks[],
-  shown: readonly string[],
+  shown: readonly ProductPacks[],
+  query: string,
+  cart: readonly CartItem[],
 ) {
-  const place = new Map(shown.map((key, index) => [key, index]));
+  const searched = searchedSize(query);
+  const inStock = (pack: PackGroup) =>
+    pack.items.some((item) => item.available);
+  const place = new Map(shown.map(({ key }, index) => [key, index]));
   const at = ({ key }: ProductPacks) => place.get(key) ?? shown.length;
-  return [...products].sort((a, b) => at(a) - at(b));
+  // Matching products across stores writes "500 ml" as "500ml".
+  const size = (pack?: PackGroup) => pack?.pack.replace(/\s+/g, "");
+  return products
+    .map((product) => {
+      const was = size(shown[at(product)]?.packs[0]);
+      const kept = product.packs.find((entry) => size(entry) === was);
+      if (!kept || !inStock(kept)) return product;
+      const pack =
+        (!searched?.(kept.pack) &&
+          !productLines(cart, product).length &&
+          product.packs.find((p) => searched?.(p.pack) && inStock(p))) ||
+        kept;
+      const others = product.packs.filter((entry) => entry !== pack);
+      return { ...product, packs: [pack, ...others] };
+    })
+    .sort((a, b) => at(a) - at(b));
 }
 
 /** Cart lines for this exact product and pack, oldest first. */
@@ -121,6 +146,18 @@ export function cartLines(
       text(entry.pack) === text(pack) &&
       (entry.variant === undefined ||
         text(entry.variant) === text(item.variant)),
+  );
+}
+
+/** Cart lines for this product in any pack, oldest first. */
+export function productLines(
+  cart: readonly CartItem[],
+  { packs }: ProductPacks,
+) {
+  return cart.filter((line) =>
+    packs.some(
+      ({ items: [item] }) => item && cartLines([line], item, line.pack).length,
+    ),
   );
 }
 

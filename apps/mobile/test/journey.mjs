@@ -452,8 +452,8 @@ export async function launch(
       }),
     );
   }
-  async function search() {
-    await change("Search groceries", "milk");
+  async function search(words = "milk") {
+    await change("Search groceries", words);
     await press("Compare prices");
   }
   return {

@@ -33,6 +33,7 @@ import { useBack } from "./back";
 import { CartSheet, checkoutPage, useCart } from "./Cart.tsx";
 import { PROVIDERS, type Provider, type ReviewItem, STORES } from "./capture";
 import {
+  type CartItem,
   type Drops,
   dropped,
   needsReview,
@@ -622,7 +623,9 @@ function Compare({
   /** A new object with each tap, so the chosen sort tapped again also sorts again. */
   const [sort, setSort] = useState<{ by: Sort }>({ by: "Relevance" });
   /** The cards on the screen in their order, and the sort they were put in. A search empties it with the results. */
-  const placed = useRef<{ sort?: typeof sort; keys: string[] }>({ keys: [] });
+  const placed = useRef<{ sort?: typeof sort; cards: ProductPacks[] }>({
+    cards: [],
+  });
   const [addFor, setAddFor] = useState<ProductPacks>();
   const [details, setDetails] = useState<ProductPacks>();
   const { width, fontScale } = useWindowDimensions();
@@ -862,15 +865,32 @@ function Compare({
   );
   const cards = keepPlaces(
     sortProducts(matches.products, sort.by, now, unshown),
-    placed.current.sort === sort ? placed.current.keys : [],
+    placed.current.sort === sort ? placed.current.cards : [],
+    query,
+    cart,
   );
   useLayoutEffect(() => {
-    placed.current = { sort, keys: cards.map(({ key }) => key) };
+    placed.current = { sort, cards };
   });
   const products = showing && searched ? cards : [];
   /** An open sheet shows the current offers, so a store that answers late counts. */
   const latest = (opened: ProductPacks) =>
-    matches.products.find((product) => product.key === opened.key) ?? opened;
+    cards.find((product) => product.key === opened.key) ?? opened;
+  /** For the product's page: once a store has answered, its offers from before are gone. */
+  const latestOffers = (opened: ProductPacks) => {
+    const product = latest(opened);
+    if (product !== opened) return product;
+    const packs = opened.packs
+      .map((pack) => ({
+        ...pack,
+        items: pack.items.filter(
+          (item) =>
+            counted.includes(item) || answers[item.provider] === "loading",
+        ),
+      }))
+      .filter((pack) => pack.items.length);
+    return { ...opened, packs };
+  };
   /** Also the stores whose dropped price a sheet still shows. */
   const unsureOn = (product: ProductPacks) => [
     ...unshown,
@@ -1620,8 +1640,15 @@ function Compare({
     const error = found.includes(item)
       ? addError(cart, item, area?.pin, new Date())
       : "That price has expired. Search again to add this item.";
-    if (error) return Alert.alert("Couldn’t add item", error);
+    if (error) {
+      Alert.alert("Couldn’t add item", error);
+      return false;
+    }
     void addItem(item, quantity, pinned);
+    return true;
+  }
+  function stepLine(line: CartItem, quantity: number) {
+    void updateCart((current) => setQuantity(current, line.key, quantity));
   }
   const [testAdd, setTestAdd] = useState<TestAdd>();
   const adding = useRef(false);
@@ -1945,11 +1972,7 @@ function Compare({
             }}
             details={() => setDetails(product)}
             refresh={() => submit(query)}
-            step={(line, quantity) =>
-              void updateCart((current) =>
-                setQuantity(current, line.key, quantity),
-              )
-            }
+            step={stepLine}
           />
         )}
         ref={scroll}
@@ -2237,6 +2260,10 @@ function Compare({
           product={latest(addFor)}
           unconfirmed={unsureOn(latest(addFor))}
           missing={missing}
+          results={answers}
+          counts={(item) =>
+            counted.includes(item) && answers[item.provider] !== "loading"
+          }
           cart={cart}
           connected={connected}
           elsewhere={elsewhere}
@@ -2257,12 +2284,12 @@ function Compare({
       )}
       {details && (
         <ProductSheet
-          product={latest(details)}
-          unconfirmed={unsureOn(latest(details))}
+          product={latestOffers(details)}
+          unconfirmed={unsureOn(latestOffers(details))}
+          results={answers}
           connected={connected}
           elsewhere={elsewhere}
           missing={missing}
-          initial={0}
           now={now}
           cart={cart}
           reduced={reduced}
@@ -2276,6 +2303,7 @@ function Compare({
             })
           }
           add={(item, quantity) => addFound(item, quantity, true)}
+          step={stepLine}
         />
       )}
       {area?.locality &&
