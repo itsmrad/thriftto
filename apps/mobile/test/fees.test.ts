@@ -360,7 +360,11 @@ test("a plan split over two stores, or held by a pin, is never called the lowest
 
 test("a plan is not called the lowest while the item's own store lists the same thing for less", () => {
   const amazonNow = at("amazon-now", "60");
-  const twin = { ...at("amazon-now", "20"), id: "amazon-now:9", productId: "9" };
+  const twin = {
+    ...at("amazon-now", "20"),
+    id: "amazon-now:9",
+    productId: "9",
+  };
   const offers = [amazonNow, twin, at("jiomart", "66")];
   const cart = [line(amazonNow)];
   assert.equal(verdict(offers, { cart })[0], undefined);
