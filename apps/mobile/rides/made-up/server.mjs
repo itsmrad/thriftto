@@ -234,7 +234,6 @@ function runs(since) {
   }, Math.max(0, ${FOUND_MS} - since));
 }
 cancel.addEventListener("click", () => {
-  if (step !== "ride") return;
   clearTimeout(finding);
   navigator.sendBeacon("/cancelled?c=${company}");
   step = "home";
