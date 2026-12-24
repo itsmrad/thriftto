@@ -957,7 +957,11 @@ export function CartSheet({
 
   function proceed(provider: Provider) {
     // Saved first: the phone may end the app while the user pays.
-    void update((current) => openStore(current, provider)).then(() => {
+    void update((current) => openStore(current, provider)).then((saved) => {
+      if (!saved)
+        return setMessage(
+          "Couldn’t save your cart, so checkout wasn’t opened. Try again.",
+        );
       setReview(undefined);
       open({
         ...checkoutPage(provider),
