@@ -872,7 +872,8 @@ function Compare({
   /**
    * A store that isn't read yet since the app was opened has no answer until its place is. One that was left out is
    * still to come while its place is read, but only for a search on screen: no search is left at Grocery's home. If
-   * its page shows another place, its row says so instead.
+   * its page shows another place, its row says so instead. One that waits for the user's sign-in keeps saying that,
+   * as its place isn't read before.
    */
   const answers = Object.fromEntries(
     Object.entries(storeResults).map(([provider, outcome]) => [
@@ -884,8 +885,9 @@ function Compare({
         searched &&
         (provider === reread || provider === backIn))
         ? "loading"
-        : leftOut(outcome) && elsewhere.includes(provider as Provider)
-          ? undefined
+        : leftOut(outcome)
+          ? (stops[provider as Provider] ??
+            (elsewhere.includes(provider as Provider) ? undefined : outcome))
           : outcome,
     ]),
   ) as typeof storeResults;
@@ -1128,24 +1130,25 @@ function Compare({
   });
   /**
    * The place may change in Shop, so a page loaded before that says nothing any more, and neither does what was
-   * read in doubt. The store is said to be missing until it is searched once more. One that waits for the user's
-   * sign-in keeps saying so, as its place isn't read before that.
+   * read in doubt or at another place. The store is said to be missing until it is searched once more. One that is
+   * no longer connected keeps its words, as nothing asks it again.
    */
   const visitInShop = useEffectEvent((provider: Provider) => {
     const answer = storeResults[provider];
-    if (
-      answer &&
-      (confirmed.current.includes(provider) || doubted.includes(provider)) &&
-      (answer === "loading" || readInDoubt.current.has(provider))
-    ) {
+    const gone =
+      elsewhere.includes(provider) ||
+      answer === "loading" ||
+      (answer && readInDoubt.current.has(provider));
+    const left = connected.includes(provider)
+      ? leftOutResult(provider)
+      : answer;
+    if (!visit(provider)) return;
+    // After the visit, which takes what was read in doubt off the results.
+    if (gone && left) {
       run.current?.end(provider);
       extraRun.current?.end(provider);
-      setStoreResults((all) => ({
-        ...all,
-        [provider]: stops[provider] ?? leftOutResult(provider),
-      }));
+      setStoreResults((all) => ({ ...all, [provider]: left }));
     }
-    if (!visit(provider)) return;
     setAfterShop(provider);
     // One look for each trip, also where the page stays silent. A set-up keeps its second try.
     if (!queue.includes(provider))

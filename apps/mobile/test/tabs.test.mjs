@@ -246,17 +246,24 @@ async function afterAmazon(t, stores = ["blinkit", "amazon-now"]) {
   const ui = await open(t, { stores });
   const reading = () =>
     ui.webs().filter((w) => w.injectedJavaScript?.includes("location-ready"));
-  const answer = async (result) => {
+  const answer = async (...results) => {
     const [page] = reading();
     assert.ok(page, "its place is not being read");
     const script = await ui.load(page);
     const { token } = JSON.parse(/const target=(.*?);/.exec(script)[1]);
-    await ui.send(page, `thriftto-location:${token}:${result}`);
+    for (const result of results)
+      await ui.send(page, `thriftto-location:${token}:${result}`);
   };
   const more = {
     reading,
     proven: () => answer("synced"),
     unproven: () => answer("unverified"),
+    elsewhere: async () => {
+      const text = "Delivering to New Delhi 110005";
+      const place = JSON.stringify({ text, label: "", parts: [text] });
+      await answer(`place:${place}`, "unknown");
+      await ui.tick(1000);
+    },
     visit: () => act(async () => ui.mode("shop").onVisit("amazon")),
     searching: () =>
       ui
@@ -273,7 +280,7 @@ async function afterAmazon(t, stores = ["blinkit", "amazon-now"]) {
   await ui.go("Grocery");
   await more.proven();
   await ui.search();
-  await ui.capture("blinkit", milk);
+  if (stores.includes("blinkit")) await ui.capture("blinkit", milk);
   for (const store of ["zepto", "bigbasket"])
     if (stores.includes(store)) await ui.capture(store, []);
   ui.loads.length = 0;
@@ -556,6 +563,174 @@ test("a trip to Shop keeps the sign-in Amazon Now asked for, while its next sear
   assert.equal(ui.searching().length, 1);
 });
 
+/** What Amazon Now's page may ask for instead of an answer, and the words that then stay on screen. */
+const STOPS = {
+  login: /Sign in on the store/,
+  captcha: /The store wants you to complete a check/,
+  blocked: /The store blocked this search/,
+  location: /Set your delivery address on Amazon Now/,
+};
+for (const [stop, words] of Object.entries(STOPS))
+  for (const others of [["blinkit"], []])
+    test(`two trips to Shop after two sign-in stops, then "${stop}", ${others.length ? "beside Blinkit" : "alone"}: the row keeps its words`, async (t) => {
+      const ui = await afterAmazon(t, [...others, "amazon-now"]);
+      const trip = async () => {
+        await ui.go("Shop");
+        await ui.go("Grocery");
+      };
+      const says = (expected) => {
+        assert.match(ui.text(), expected);
+        assert.doesNotMatch(ui.text(), LEFT_OUT);
+        // A store that is no longer connected has another label there.
+        assert.doesNotMatch(ui.chip() ?? "", /Connected|Searching/);
+      };
+      await ui.capture("amazon", [], "login");
+      await trip();
+      says(STOPS.login);
+      for (const [query, page] of [
+        ["bread", "login"],
+        ["eggs", stop],
+      ]) {
+        await ui.search(query);
+        for (const store of others) await ui.capture(store, []);
+        await ui.capture("amazon", [], page);
+        ui.asked();
+        const expected = page === stop ? words : STOPS.login;
+        says(expected);
+        for (let i = 0; i < 2; i++) {
+          await trip();
+          says(expected);
+        }
+        await ui.tick(60_000);
+        says(expected);
+        assert.equal(ui.asked(), 0);
+      }
+    });
+
+test("a second trip to Shop costs one reading and one search, whatever Amazon Now said in doubt", async (t) => {
+  const answers = {
+    found: (ui) => ui.capture("amazon", amazon),
+    nothing: (ui) => ui.capture("amazon", []),
+    unreadable: (ui) => ui.capture("amazon", [], "unreadable"),
+    "no answer yet": () => {},
+    "left out": undefined,
+  };
+  for (const [name, answer] of Object.entries(answers)) {
+    const ui = await afterAmazon(t);
+    await ui.capture("amazon", [], "login");
+    await ui.go("Shop");
+    await ui.go("Grocery");
+    await ui.search("milk");
+    await ui.capture("blinkit", milk);
+    if (answer) await answer(ui);
+    else {
+      await ui.go("Shop");
+      await ui.go("Grocery");
+    }
+    await ui.go("Shop");
+    await ui.go("Grocery");
+    assert.equal(ui.chip(), STILL_TO_COME, name);
+    assert.equal(ui.searching().length, 0, name);
+    ui.asked();
+    await ui.proven();
+    assert.equal(ui.searching().length, 1, name);
+    await ui.capture("amazon", amazon);
+    await ui.tick(60_000);
+    assert.equal(ui.chip(), "Amazon Now: 1 found", name);
+    assert.equal(ui.asked(), 1, name);
+    await ui.quit();
+    t.mock.timers.reset();
+  }
+});
+
+for (const [name, between] of Object.entries({
+  "its answer from before": () => {},
+  "an answer from there": async (ui) => {
+    await ui.search("milk");
+    await ui.capture("blinkit", milk);
+    await ui.capture("amazon", amazon);
+  },
+  "a search still running there": async (ui) => {
+    await ui.search("milk");
+    await ui.capture("blinkit", milk);
+  },
+}))
+  test(`Amazon Now is searched once more when a trip to Shop brings it back from another place, with ${name}`, async (t) => {
+    const ui = await afterAmazon(t);
+    await ui.capture("amazon", amazon);
+    await ui.go("Shop");
+    await ui.go("Grocery");
+    await ui.elsewhere();
+    assert.match(ui.chip(), /another place/);
+    await between(ui);
+    await ui.go("Shop");
+    assert.equal(ui.searching().length, 0);
+    await ui.go("Grocery");
+    assert.equal(ui.reading().length, 1);
+    assert.equal(ui.chip(), STILL_TO_COME);
+    ui.asked();
+    await ui.proven();
+    assert.equal(ui.searching().length, 1);
+    await ui.capture("amazon", amazon);
+    await ui.tick(60_000);
+    assert.equal(ui.chip(), "Amazon Now: 1 found");
+    assert.equal(ui.asked(), 1);
+    // Still another place: the row says that again, and nothing is searched.
+    await ui.go("Shop");
+    await ui.go("Grocery");
+    await ui.elsewhere();
+    await ui.go("Shop");
+    await ui.go("Grocery");
+    await ui.elsewhere();
+    assert.match(ui.chip(), /another place/);
+    assert.equal(ui.searching().length, 0);
+    // At Grocery's home there is nothing to search for.
+    assert.ok(await ui.back());
+    await ui.go("Shop");
+    await ui.go("Grocery");
+    assert.ok(!ui.labels().includes("Loading prices"));
+    await ui.proven();
+    await ui.tick(1000);
+    assert.ok(!ui.labels().includes("Loading prices"));
+    assert.equal(ui.searching().length, 0);
+  });
+
+test("Amazon Now as the only store is searched once more when a trip to Shop brings it back from another place", async (t) => {
+  const ui = await afterAmazon(t, ["amazon-now"]);
+  await ui.capture("amazon", amazon);
+  await ui.go("Shop");
+  await ui.go("Grocery");
+  await ui.elsewhere();
+  await ui.go("Shop");
+  await ui.go("Grocery");
+  assert.equal(ui.chip(), STILL_TO_COME);
+  await ui.proven();
+  await ui.capture("amazon", amazon);
+  assert.equal(ui.chip(), "Amazon Now: 1 found");
+});
+
+test("Amazon Now is searched once more when a pasted list got past its sign-in stop", async (t) => {
+  const ui = await afterAmazon(t);
+  await ui.capture("amazon", [], "login");
+  await ui.go("Shop");
+  await ui.go("Grocery");
+  await ui.search("bread");
+  await ui.capture("blinkit", []);
+  await ui.capture("amazon", [], "login");
+  await ui.go("Shop");
+  await ui.go("Grocery");
+  await ui.press("Ask thriftto or paste a list");
+  await ui.change("Shopping list", "500 ml milk");
+  await ui.press("Preview list");
+  await ui.press(/^Search stores for/);
+  await ui.capture("blinkit", []);
+  await ui.capture("amazon", []);
+  await ui.press("Close shopping list");
+  assert.equal(ui.chip(), STILL_TO_COME);
+  await ui.proven();
+  assert.equal(ui.searching().length, 1);
+});
+
 test("no way out of a search leaves Amazon Now loading or searched for it", async (t) => {
   const stores = async (ui, ...presses) => {
     await ui.press(/^Connect your stores/);
@@ -632,14 +807,7 @@ test("Amazon Now's row names another place that its page showed after a trip to 
   const ui = await afterAmazon(t);
   await ui.go("Shop");
   await ui.go("Grocery");
-  const [page] = ui.reading();
-  const script = await ui.load(page);
-  const { token } = JSON.parse(/const target=(.*?);/.exec(script)[1]);
-  const text = "Delivering to New Delhi 110005";
-  const place = JSON.stringify({ text, label: "", parts: [text] });
-  await ui.send(page, `thriftto-location:${token}:place:${place}`);
-  await ui.send(page, `thriftto-location:${token}:unknown`);
-  await ui.tick(1000);
+  await ui.elsewhere();
   assert.match(ui.chip(), /another place/);
   assert.equal(ui.searching().length, 0);
 });
