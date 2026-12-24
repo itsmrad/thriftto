@@ -43,6 +43,8 @@ for (const [name, extra] of Object.entries(covers))
   });
 for (const [name, place] of [
   ["our PIN in a line we don't recognise", withPin(area.pin)],
+  ["our PIN and no name", { place: `Home ${area.pin}` }],
+  ["our PIN alone", { place: area.pin }],
   ["our PIN cut off", withPin("1220…")],
   ["our PIN beside another phase", { place: "DLF Phase 1, Gurugram 122009" }],
   [
@@ -196,6 +198,78 @@ test("Done, the question, yes, prices, a restart under a sheet: Zepto stays conn
     await again.quit();
   }
 });
+for (const [name, later, stays] of [
+  ["the same header keeps the yes", withPin(area.pin), true],
+  [
+    "another header with the same PIN ends the yes",
+    { place: `Other Heights ${area.pin}` },
+    false,
+  ],
+])
+  test(`after a restart ${name}`, async (t) => {
+    const ui = await choosing(t);
+    await tapDone(ui, storePage("zepto", { shown: withPin(area.pin) }));
+    await ui.press(/^Yes, .* is my area for Zepto$/);
+    await ui.tick(0);
+    await ui.quit();
+    const { scope } = JSON.parse(ui.saved.get("thriftto.storeAccess"));
+    ui.saved.set("thriftto.confirmedPin", JSON.stringify({ ...area, scope }));
+    const again = await launch(t, false, undefined, undefined, undefined, {
+      kept: new Map(ui.saved),
+    });
+    await again.search();
+    await again.capture("zepto", [milk]);
+    await turnOf(again, "zepto");
+    const web = again.webs().find(({ source }) => source.uri === START);
+    const script = await again.load(web);
+    for (const text of storePage("zepto", { shown: later }).run(script, START))
+      await again.send(web, text).catch(() => {});
+    await again.tick(0);
+    await openStores(again);
+    const { byYou } = JSON.parse(again.saved.get("thriftto.storeAccess"));
+    assert.equal(!!byYou?.zepto, stays);
+    if (stays) again.label(/^Zepto, Connected.*You confirmed this area$/);
+    else {
+      again.label(/^Zepto, Check your area.*Location not confirmed$/);
+      again.label("Zepto shows a different place now. Please check again.");
+      await again.press("Check Zepto’s place");
+      again.label(`Yes, ${later.place} is my area for Zepto`);
+    }
+  });
+for (const [name, shown] of [
+  ["", { place: PLACE }],
+  [" with our PIN", withPin(area.pin)],
+])
+  test(`a question without an answer is still there after a restart${name}`, async (t) => {
+    const ui = await choosing(t);
+    await tapDone(ui, storePage("zepto", { shown }));
+    await ui.quit();
+    const { scope } = JSON.parse(ui.saved.get("thriftto.storeAccess"));
+    ui.saved.set("thriftto.confirmedPin", JSON.stringify({ ...area, scope }));
+    const again = await launch(t, false, undefined, undefined, undefined, {
+      kept: new Map(ui.saved),
+    });
+    const waits = () =>
+      again.label(/^Zepto, Check your area.*Location not confirmed$/);
+    await openStores(again);
+    waits();
+    await again.press("Close store list");
+    await again.search();
+    await again.capture("zepto", [milk]);
+    await turnOf(again, "zepto");
+    const web = again.webs().find(({ source }) => source.uri === START);
+    const script = await again.load(web);
+    for (const text of storePage("zepto", { shown }).run(script, START))
+      await again.send(web, text).catch(() => {});
+    await again.tick(0);
+    again.label(/₹29, on Zepto, Location not confirmed/);
+    await openStores(again);
+    waits();
+    await again.press("Check Zepto’s place");
+    await again.press(`Yes, ${shown.place} is my area for Zepto`);
+    await again.tick(0);
+    again.label(/^Zepto, Connected.*You confirmed this area$/);
+  });
 test("without a yes Zepto isn't connected and its price counts nowhere", async (t) => {
   const ui = await choosing(t);
   await tapDone(ui, storePage("zepto", { shown }));
