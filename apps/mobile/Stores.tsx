@@ -64,7 +64,7 @@ import {
   locationDebugScript,
   locationScript,
 } from "./capture.bundle";
-import { CHECKOUT_PAGES, openCartDrawer, settleAdd } from "./cart";
+import { CHECKOUT_PAGES, openCartDrawer, settleAdd, watchCart } from "./cart";
 import {
   comparedText,
   type Header,
@@ -735,6 +735,11 @@ const UNLOADED: Notice = {
   short: "Couldn’t load. Close and retry.",
   failed: true,
 };
+const NO_CART: Notice = {
+  text: "JioMart’s cart stayed empty. Close it and open it again later.",
+  short: "Cart stayed empty. Reopen it later",
+  failed: true,
+};
 const MINUTES_SIGN_IN = "https://www.flipkart.com/account/login";
 
 export function connectionLabel(provider: Provider, state: Connection) {
@@ -1351,6 +1356,32 @@ export function StorePage({
   const foreign = paying && !!shownHost && !ownHost(page.provider, shownHost);
   /** The user has touched the store's page that was asked for anew: where they go next is their own step. Unset until it is there. */
   const touched = useRef<boolean>(undefined);
+  /** The user has touched a page here, also before it was there. */
+  const handled = useRef(false);
+  /** JioMart's cart was opened anew because it stayed empty. There is no second time. */
+  const reopened = useRef(false);
+  /** Nothing is on JioMart's cart page. */
+  const bare = useRef(false);
+  /** What JioMart's cart page says of itself. */
+  function cartSays(word: string) {
+    bare.current = word !== "there";
+    setLoaded(!bare.current);
+    if (!bare.current) setNotice((said) => (said === NO_CART ? QUIET : said));
+    if (word !== "empty") return;
+    const anew =
+      !reopened.current &&
+      !handled.current &&
+      !paid &&
+      !settled.current &&
+      !notice.text &&
+      AppState.currentState === "active";
+    if (typeof __DEV__ !== "undefined" && __DEV__)
+      console.log(`[thriftto-checkout] jiomart empty anew=${anew}`);
+    if (anew) {
+      reopened.current = true;
+      reload();
+    } else setNotice((said) => (said.text ? said : NO_CART));
+  }
   /** At checkout the bar follows the page that is there: `sure` unless the system may still give this one up. */
   function shows(url: string, sure: boolean) {
     // Another address, such as about:blank or an app link, doesn't tell whose page it is.
@@ -1618,6 +1649,7 @@ export function StorePage({
         style={s.grow}
         {...(paying && {
           onTouchStart: () => {
+            handled.current = true;
             if (touched.current === false) touched.current = true;
           },
         })}
@@ -1647,6 +1679,14 @@ export function StorePage({
             onContentProcessDidTerminate: ended,
             onRenderProcessGone: ended,
           }),
+          ...(page.mode === "checkout" &&
+            page.provider === "jiomart" && {
+              onMessage: ({ nativeEvent }: NativeEvent<{ data: string }>) => {
+                const code = channel.current;
+                if (code && nativeEvent.data.startsWith(code))
+                  cartSays(nativeEvent.data.slice(code.length));
+              },
+            }),
           onLoadStart: function begin({ nativeEvent }, same?: boolean) {
             if (same) return sameStart(nativeEvent.url);
             freshLoad.current = true;
@@ -1698,6 +1738,7 @@ export function StorePage({
               restarted.current = true;
             }
             channel.current = "";
+            bare.current = false;
             setSyncing(false);
           },
           ...((sync || accountOnly) && {
@@ -2059,6 +2100,17 @@ export function StorePage({
             if (page.mode === "checkout")
               setCheckoutLogin(signInRedirect(page.uri, event.nativeEvent.url));
             if (page.mode !== "checkout" || opened.current) return;
+            if (
+              page.provider === "jiomart" &&
+              samePlacePage(event.nativeEvent.url, page.uri)
+            ) {
+              // iOS tells of a mere change of address here too.
+              if (bare.current) setLoaded(false);
+              if (channel.current) return;
+              channel.current = randomUUID();
+              storefront.current?.injectJavaScript(watchCart(channel.current));
+              return;
+            }
             const script = openCartDrawer(
               page.provider,
               event.nativeEvent.url,
