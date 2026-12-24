@@ -3332,3 +3332,30 @@ test("a product that already stands in Amazon Now's basket is told at once, and 
     assert.equal(answer.presses, 0, other);
   }
 });
+
+test("two or more of a product in Zepto's basket are told at once with their number, also when one is chosen", async () => {
+  const card = (count: string) =>
+    asIs(
+      `<html><body><a data-testid="product-card" href="${url(pvid)}"><div><img alt="Toned Milk"><div><button aria-label="Decrease quantity"></button><span>${count}</span><button aria-label="Increase quantity"></button></div><div><span>₹27</span></div><span>Toned Milk</span><span>500 ml</span></div></a></body></html>`,
+      "https://www.zepto.com/search?query=milk",
+      { ...target, label: "Toned Milk" },
+    );
+  for (const count of [1, 2, 12])
+    assert.deepEqual(await card(`${count}`), inBasket(count));
+  // A 0 is no product in the basket, and no Add either.
+  const none = await card("0");
+  assert.deepEqual([none.observed, none.presses], [undefined, 0]);
+  // After our own press only a 1 is ours, as before.
+  const jump = await zeptoAdd({
+    counter: () =>
+      '<button aria-label="Decrease quantity"></button><span>2</span><button aria-label="Increase quantity"></button>',
+  });
+  assert.partialDeepStrictEqual(jump, {
+    pressed: ["ADD"],
+    status: "failed",
+    reason: "not_confirmed",
+    added: 0,
+    observed: undefined,
+  });
+  assert.partialDeepStrictEqual(await zeptoAdd(), oneAdded);
+});

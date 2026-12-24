@@ -51,14 +51,39 @@ test("Blinkit: only the card's own counter is believed", () => {
   assert.deepEqual(read(`<div>${card("")}${SIGNS}</div>`), []);
 });
 
-test("another store's card with a counter reads as before", () => {
-  const zepto = readZepto(
+// The shape our add reads back after its press: a number between two buttons it can name.
+const NAMED =
+  '<div><button aria-label="Decrease quantity"></button><span>1</span><button aria-label="Increase quantity"></button></div>';
+const zepto = (control: string, words = "", outside = "") =>
+  readZepto(
     page(
-      `<a data-testid="product-card" href="/pn/sample-milk/pvid/0a1b2c3d-1111-2222-3333-000000000001"><img alt="Sample Milk"><span>₹30</span><span>500 ml</span>${SIGNS}</a>`,
+      `<div><a data-testid="product-card" href="/pn/sample-milk/pvid/0a1b2c3d-1111-2222-3333-000000000001"><img alt="Sample Milk"><span>₹30</span><span>500 ml</span><span>${words}</span>${control}</a>${outside}</div>`,
     ),
     new URL("https://www.zepto.com/search?query=milk"),
-  );
-  assert.equal(zepto.candidates.length, 0);
+  ).candidates.map((c) => [c.label, c.pack, c.priceInr, c.available]);
+
+test("Zepto: a card with the counter our add reads is in stock", () => {
+  const kept = zepto("<button>ADD</button>");
+  assert.deepEqual(kept, [["Sample Milk", "500 ml", "30", true]]);
+  for (const counter of [NAMED, SIGNS, NAMED.replace(">1<", ">3<")])
+    assert.deepEqual(zepto(counter), kept);
+  for (const words of ["Sold out", "Notify me", "Out of stock"])
+    assert.notEqual(zepto(NAMED, words)[0]?.[3], true);
+  for (const other of [
+    // Buttons without a name, a pager, a picker, one button, two counters, a hidden one.
+    PICTURES,
+    NAMED.replace("Decrease quantity", "Previous").replace(
+      "Increase quantity",
+      "Next",
+    ),
+    "<select><option>1</option></select>",
+    '<div><button aria-label="Increase quantity"></button><span>1</span></div>',
+    NAMED + NAMED,
+    `<div hidden>${NAMED}</div>`,
+  ])
+    assert.deepEqual(zepto(other), []);
+  // The page's cart bar is no part of the card.
+  assert.deepEqual(zepto("", "", NAMED), []);
 });
 
 const OPTIONS = '<div role="button" data-pf="">ADD<div>2 options</div></div>';
