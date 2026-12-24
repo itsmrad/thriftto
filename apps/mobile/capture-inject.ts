@@ -85,6 +85,8 @@ let submit =
     ? nowSearch(view.__thrifttoQuery)
     : undefined;
 
+/** When this page first had products. */
+let cardsAt: number | undefined;
 let steady: { cards: string; since: number; message: string } | undefined;
 let observer: MutationObserver | undefined;
 let dirty = true;
@@ -440,6 +442,7 @@ function poll() {
       rows = report.candidates;
     }
   }
+  if (rows.length) cardsAt ??= Date.now();
   const covered = page === "covered";
   if (provider === "jiomart" && gate === "location")
     over = { since: over?.since ?? Date.now(), what: jiomartWindow() };
@@ -459,7 +462,8 @@ function poll() {
     placeless ||
     // Its long wait is for a page without products: goods that only come later are told as soon as before.
     (url.hostname === "www.bigbasket.com" &&
-      elapsed < 8_000 &&
+      // Their minutes can follow the products, however late those came.
+      (elapsed < 8_000 || Date.now() - (cardsAt ?? 0) < 3_000) &&
       !rows.some((row) => row.quickService === true));
   if (waitingForCards) steady = undefined;
   // Cut short by the limit: neither "no matches" nor a prompt that may pass is proven.

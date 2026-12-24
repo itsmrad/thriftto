@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
-import { searchIdentity } from "@thriftto/capture";
+import { parseAmazonNow, searchIdentity } from "@thriftto/capture";
 import { DOMParser, parseHTML } from "linkedom";
 import { bridge, canInspect, nowListing } from "../bridge.ts";
 import {
@@ -926,6 +926,146 @@ test("listing adds bind one visible selling price, product, pack and stepper", a
       assert.equal(clicks, expected, html);
       assert.equal(result.status === "added", !!expected, html);
     }
+  }
+});
+
+const nowPage = (label: string, lines: string) =>
+  `<html><body><div data-csa-c-search-result-count="1"><div role="button"><img alt="${label}">${lines}<p>₹<span>27</span></p><button data-csa-c-content-id="AsinFaceout-AddToCart-B0ZORBLAX1" id="add">Add</button></div></div></body></html>`;
+
+/** What the search reads from the card. */
+const nowRead = (label: string, lines: string) =>
+  parseAmazonNow(
+    parseHTML(nowPage(label, lines)).document,
+    new URL(nowListing("milk")),
+  )[0];
+
+/** How often Add is pressed on that card for this size. */
+async function nowPresses(label: string, lines: string, pack: string) {
+  const { document } = parseHTML(nowPage(label, lines));
+  for (const el of document.querySelectorAll("*"))
+    Object.getPrototypeOf(el).getBoundingClientRect = () => ({
+      width: 40,
+      height: 20,
+    });
+  let clicks = 0;
+  const add = document.querySelector<HTMLElement>("#add");
+  assert.ok(add);
+  add.onclick = () => {
+    clicks++;
+    add.outerHTML =
+      '<div><button aria-label="Decrease quantity"></button><span>1</span><button aria-label="Increase quantity"></button></div>';
+  };
+  const result = await runCart(document, nowListing("milk"), {
+    ...target,
+    productId: "B0ZORBLAX1",
+    label,
+    pack,
+  });
+  assert.equal(result.status === "added", clicks === 1, lines);
+  return clicks;
+}
+
+test("Amazon Now adds the size its search read, whatever the card says of protein", async () => {
+  const milk = "Zorblax Buffalo Milk";
+  for (const [label, lines, pack] of [
+    [milk, "<p>25 g PROTEIN</p><p>450 ml</p>", "450 ml"],
+    [milk, "<p>450 ml</p><p>25 g PROTEIN</p>", "450 ml"],
+    [milk, "<p><b>25 g</b> <b>PROTEIN</b></p><p>450 ml</p>", "450 ml"],
+    [`${milk} 450 ml`, "<p>25 g PROTEIN</p>", "450 ml"],
+    [`${milk} 450 ml`, "", "450 ml"],
+    ["500 g Sugar", "<p>500 g Sugar</p>", "500 g"],
+    ["1 kg Fat Free Curd", "<p>1 kg Fat Free Curd</p>", "1 kg"],
+    [
+      "200 g Protein Bar",
+      "<p>20 g PROTEIN</p><p>200 g Protein Bar</p>",
+      "200 g",
+    ],
+    ["Protein Powder 1 kg", "<p>Protein Powder 1 kg</p>", "1 kg"],
+  ] as const) {
+    assert.equal(nowRead(label, lines)?.pack, pack, lines);
+    assert.equal(await nowPresses(label, lines, pack), 1, lines);
+    assert.equal(await nowPresses(label, lines, "25 g"), 0, lines);
+  }
+});
+
+test("Amazon Now adds no size from the name while the card names an amount we can't read", async () => {
+  const label = "Zorblax Milk 450 ml";
+  for (const [lines, presses] of [
+    ["<p>Pack of 2</p>", 0],
+    ["<p>25 g PROTEIN</p><p>Pack of 2</p>", 0],
+    ["<p>Pack of <b>2</b></p>", 0],
+    ["<p>450 ml + 50 ml</p>", 0],
+    ["<p>1 l <b>Bottle</b></p>", 0],
+    ["<p>2 x 450 ml</p>", 0],
+    ["<p>10 mins</p><p>₹1 OFF</p>", 1],
+    ["<p>450 ml <b>Bottle</b></p>", 1],
+    ["<p hidden>Pack of 2</p>", 1],
+  ] as const)
+    assert.equal(await nowPresses(label, lines, "450 ml"), presses, lines);
+});
+
+test("Amazon Now adds nothing beside a visible size while a line names several pieces", async () => {
+  const name = "Zorblax Milk 450 ml";
+  const shown = `<p>${name}</p>`;
+  for (const [lines, presses] of [
+    [`${shown}<p>25 g PROTEIN</p><p>Pack of 2</p>`, 0],
+    [`${shown}<p>Combo of 2</p>`, 0],
+    [`${shown}<p>Set of 2</p>`, 0],
+    [`${shown}<p>x 2</p>`, 0],
+    [`${shown}<p>× 2</p>`, 0],
+    ["<p>Combo of 2</p>", 0],
+    // One piece, none of something, and a wrapper's joined text refuse nothing.
+    [`${shown}<p>25 g PROTEIN</p><p>Pack of 1</p>`, 1],
+    [`${shown}<p>0 g Trans Fat</p><p>Max 2 per order</p>`, 1],
+    // Amounts we can't read are no several pieces: the size in sight counts.
+    ["<p>450 ml</p><p>25 g PROTEIN | 5 g FIBRE</p>", 1],
+    [`${shown}<p>450 ml + 50 ml</p>`, 1],
+    [`<div>${shown}<p>450 ml</p><p>2</p><p>Get it now</p></div>`, 1],
+  ] as const)
+    assert.equal(await nowPresses(name, lines, "450 ml"), presses, lines);
+});
+
+test("Amazon Now adds the pack its name tells beside a line for one piece", async () => {
+  const label = "Zorblax Milk 500 ml (Pack of 2)";
+  for (const lines of [
+    "<p>500 ml</p>",
+    `<p>${label}</p><p>500 ml</p>`,
+    `<p>${label}</p><p>Pack of 2</p>`,
+  ]) {
+    assert.equal(nowRead(label, lines)?.pack, "2 x 500 ml", lines);
+    assert.equal(await nowPresses(label, lines, "2 x 500 ml"), 1, lines);
+    assert.equal(await nowPresses(label, lines, "500 ml"), 0, lines);
+  }
+});
+
+test("Amazon Now takes no price per amount for the size at the add", async () => {
+  const milk = "Zorblax Milk";
+  for (const [label, lines, pack, other] of [
+    [
+      `${milk} 450 ml`,
+      "<p>25 g PROTEIN</p><p>₹9/100 ml</p>",
+      "450 ml",
+      "100 ml",
+    ],
+    [`${milk} 1 L`, "<p>₹6.20/100 ml</p>", "1 l", "100 ml"],
+    [milk, "<p>(₹40.00/100 g)</p><p>500 g</p>", "500 g", "100 g"],
+    [milk, "<p><b>₹8</b><b> / 100 g</b></p><p>500 g</p>", "500 g", "100 g"],
+    [milk, "<p>500 ml</p><p>₹62 per l</p>", "500 ml", "1 l"],
+  ] as const) {
+    const read = nowRead(label, lines);
+    assert.deepEqual([read?.pack, read?.priceInr], [pack, "27"], lines);
+    assert.equal(await nowPresses(label, lines, pack), 1, lines);
+    assert.equal(await nowPresses(label, lines, other), 0, lines);
+  }
+});
+
+test("Amazon Now adds 500 g of a product named like a nutrient", async () => {
+  for (const [label, lines] of [
+    ["Sugar", "<div><p>Sugar</p><p>500 g</p></div>"],
+    ["Zorblax Sugar", "<p>Sugar 500 g</p>"],
+  ] as const) {
+    assert.equal(nowRead(label, lines)?.pack, "500 g", lines);
+    assert.equal(await nowPresses(label, lines, "500 g"), 1, lines);
   }
 });
 
