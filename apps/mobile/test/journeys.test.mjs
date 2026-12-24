@@ -6962,6 +6962,98 @@ test("a place that Zepto's map window proved counts as synced", async (t) => {
   assert.equal(headline(ui), "Location synced on 7 of 7 connected stores");
 });
 
+/** A later search meets a check at this store: only a mark that was left over would call it synced now. */
+const checkedLater = async (ui, store = "Zepto") => {
+  if (has(ui, "Close store list")) await ui.press("Close store list");
+  await ui.change("Search groceries", "milk");
+  await ui.press("Compare prices");
+  await runSetup(ui, undefined, (ui, web) =>
+    hostOf(web).includes(store === "Zepto" ? "zepto" : "flipkart")
+      ? redirect("/challenge")(ui, web)
+      : milkPrice(ui, web),
+  );
+  await openStores(ui);
+  ui.label(new RegExp(`^${store}, ${check}`));
+};
+for (const [denied, deny] of [
+  [
+    "the user takes it back",
+    (ui) => ui.press("Not my area, take back for Zepto"),
+  ],
+  [
+    "a search asks for a sign-in",
+    async (ui) => {
+      await ui.press("Close store list");
+      await ui.change("Search groceries", "bread");
+      await ui.press("Compare prices");
+      await runSetup(ui, undefined, zeptoSays(priced("login")));
+      await openStores(ui);
+    },
+  ],
+])
+  test(`a place that Zepto's map window proved isn't synced after ${denied}, nor after a later check`, async (t) => {
+    t.mock.method(globalThis, "fetch", async () =>
+      Response.json(null, { status: 404 }),
+    );
+    const ui = await mappedZepto(t);
+    await runSetup(ui, placed, milkPrice);
+    const named = "Location synced on 6 of 7 stores. Not synced: Zepto";
+    await deny(ui);
+    assert.equal(headline(ui), named);
+    await checkedLater(ui);
+    assert.equal(headline(ui), named);
+    assert.equal(ui.text().match(/Location synced · /g).length, 6);
+  });
+test("a place that Zepto's map window proved stays synced when a later search meets a check", async (t) => {
+  t.mock.method(globalThis, "fetch", async () =>
+    Response.json(null, { status: 404 }),
+  );
+  const ui = await mappedZepto(t);
+  await runSetup(ui, placed, milkPrice);
+  await checkedLater(ui);
+  assert.equal(headline(ui), "Location synced on 7 of 7 stores");
+});
+test("a connected store stays synced when the next sync proves its place and its price check wants a sign-in", async (t) => {
+  const ui = await syncEvery(t, placed, milkPrice);
+  await ui.press("Sync location to all stores");
+  await runSetup(ui, placed, zeptoSays(priced("login")));
+  ui.label(/^Zepto, Sign in/);
+  assert.equal(headline(ui), "Location synced on 7 of 7 stores");
+});
+test("Minutes that changed its address on the open page before Done isn't synced after a re-read without proof and a later check", async (t) => {
+  const ui = await launch(t, false, ["blinkit", "flipkart-minutes"]);
+  await openStores(ui);
+  await ui.press(/^Flipkart Minutes, Connected/);
+  await answerSync(ui, () => pageOf(ui, "flipkart"), "synced");
+  await moveMinutes(ui, "flipkart.com/search");
+  await ui.capture("flipkart.com/search", [minutesMilk]);
+  await reread(ui, "flipkart", "manual");
+  await runSetup(ui, placed, milkPrice);
+  const named =
+    "Location synced on 1 of 2 stores. Not synced: Flipkart Minutes";
+  await checkedLater(ui, "Flipkart Minutes");
+  assert.equal(headline(ui), named);
+});
+test("Minutes' place from before its closed hours isn't synced when its page doesn't load after them", async (t) => {
+  const ui = await syncEvery(t, placed, milkPrice);
+  await ui.press("Close store list");
+  await ui.change("Search groceries", "milk");
+  await ui.press("Compare prices");
+  await runSetup(ui, undefined, (ui, web) =>
+    hostOf(web).includes("flipkart")
+      ? ui.capture("flipkart", "closed:3:00 PM")
+      : milkPrice(ui, web),
+  );
+  await ui.tick(31 * 60_000);
+  await openStores(ui);
+  await runSetup(ui, failed);
+  ui.label(/^Flipkart Minutes, Retry/);
+  assert.equal(
+    headline(ui),
+    "Location synced on 6 of 7 stores. Not synced: Flipkart Minutes",
+  );
+});
+
 for (const [end, fails] of [
   ["stays at the old place", (ui, web) => placed(ui, web, "address")],
   ["asks for a hand", (ui, web) => placed(ui, web, "manual")],

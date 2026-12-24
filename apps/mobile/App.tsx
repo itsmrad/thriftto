@@ -995,6 +995,20 @@ function Compare({
   useLayoutEffect(() => {
     confirmed.current = connected.filter((store) => !unshown.includes(store));
   }, [connected, unshown]);
+  /** Stores whose mark stands: connected with a proven place, or left since by a failed or a sign-in check, which denies nothing. */
+  const standing = useRef<readonly Provider[]>([]);
+  // The mark goes with its proof, whoever ended that: the user, another header, a visit, closed hours.
+  useLayoutEffect(() => {
+    const now = PROVIDERS.filter((store) =>
+      connected.includes(store)
+        ? !unshown.includes(store) &&
+          (!byYou.includes(store) || byMap.includes(store))
+        : states[store] === "retry" || states[store] === "login",
+    );
+    for (const store of standing.current)
+      if (!now.includes(store)) setProven(store, false);
+    standing.current = now;
+  });
   /** From here on the store's prices count nowhere, old or new, until its place is confirmed again. */
   function doubt(provider: Provider) {
     keepPlace(provider);
@@ -1865,7 +1879,10 @@ function Compare({
       if (page.provider === "instamart") setRefusal(undefined);
       connectStore(page.provider, pinNotShown);
       noteLate(page.provider, late);
-      if (moved) setDoubted((stores) => [...stores, page.provider]);
+      if (moved) {
+        setProven(page.provider, false);
+        setDoubted((stores) => [...stores, page.provider]);
+      }
       compareAgain(page.provider);
     }
     setPage(undefined);
