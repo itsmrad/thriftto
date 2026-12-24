@@ -10,10 +10,11 @@ appId: host.exp.Exponent
 - takeScreenshot: product-photo
 - tapOn: "Close product"
 - tapOn: "Add Sample Milk, .*"
-- assertVisible: "Auto-adjust, recommended.*"
-- tapOn: "Add 1 Sample Milk, .*auto-adjust.*"
+- assertVisible: "Auto-adjust, from .*"
+# Zepto by name, so that the cart has two stores to order from: by item prices alone none is suggested.
+- tapOn: "Zepto, .*in stock.*"
+- tapOn: "Add 1 Sample Milk, .*Zepto.*"
 - tapOn: "View cart, 1 items"
-- tapOn: "Apply suggestion.*"
 - assertVisible: "Sample Milk, .*Zepto, quantity 1"
 - tapOn: "Close cart"
 - runFlow:
@@ -28,6 +29,12 @@ appId: host.exp.Exponent
 - tapOn: "Blinkit, .*in stock.*"
 - tapOn: "Add 1 Sample Fresh Milk, .*Blinkit.*"
 - tapOn: "View cart, 2 items"
+# The open cart, for reading its sums: milk ₹32 at Zepto and ₹31 at Blinkit are ₹63 in items. Only warns.
+- waitForAnimationToEnd
+- takeScreenshot: cart-open
+- assertVisible:
+    text: ".*₹63.*"
+    optional: true
 - tapOn: "Review 2 orders one at a time"
 - assertVisible: "Return to all stores"
 - assertVisible: "Sample Fresh Milk, .*pinned to Blinkit.*"

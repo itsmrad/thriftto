@@ -1,0 +1,29 @@
+appId: host.exp.Exponent
+---
+# In the store list: the person opens the store, its page shows the place, Done, and yes. thriftto presses
+# nothing on the store's page, and the store is not "Connected" before the yes. The question is part of its row.
+- scrollUntilVisible:
+    element: "${STORE}, .*"
+    direction: DOWN
+    centerElement: true
+- assertNotVisible: "${STORE}, Connected.*"
+- tapOn: "${STORE}, Set location.*"
+- extendedWaitUntil:
+    visible: "Done with ${STORE}"
+    timeout: 30000
+- waitForAnimationToEnd
+- tapOn: "Done with ${STORE}"
+# The list opens again by itself, with this store first. Its row waits for the yes and says so.
+- extendedWaitUntil:
+    visible: "${STORE}, Check your area.*"
+    timeout: 30000
+- scrollUntilVisible:
+    element: "Yes, .* is my area for ${STORE}"
+    direction: DOWN
+    timeout: 30000
+- takeScreenshot: "by-hand ${STORE}"
+- assertNotVisible: "${STORE}, Connected.*"
+- tapOn: "Yes, .* is my area for ${STORE}"
+- extendedWaitUntil:
+    visible: "${STORE}, Connected.*"
+    timeout: 30000

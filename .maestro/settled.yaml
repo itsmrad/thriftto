@@ -1,8 +1,20 @@
 appId: host.exp.Exponent
 ---
+# The store chips can be one sideways row with JioMart's last, and iOS doesn't list what is off the
+# screen: swipe along the row (28% down an iPhone 17) until the chip shows its number.
+- repeat:
+    times: 12
+    while:
+      notVisible: "JioMart: 4 found"
+    commands:
+      - swipe:
+          start: "90%, 28%"
+          end: "10%, 28%"
+      - waitForAnimationToEnd:
+          timeout: 5000
 - extendedWaitUntil:
     visible: "JioMart: 4 found"
-    timeout: 60000
+    timeout: 30000
 - extendedWaitUntil:
     notVisible: "Searching your stores"
     timeout: 30000
