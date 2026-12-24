@@ -3171,6 +3171,7 @@ export function ConnectStores({
   looking = [],
   places = {},
   look,
+  ask,
   confirmArea,
   takeBack,
   synced = [],
@@ -3202,6 +3203,8 @@ export function ConnectStores({
   looking?: readonly Provider[];
   places?: Partial<Record<Provider, Header | null>>;
   look: (provider: Provider) => void;
+  /** The list was opened for this store: it comes first, with the question about its place. */
+  ask?: Provider | undefined;
   confirmArea: (provider: Provider) => void;
   takeBack: (provider: Provider) => void;
   /** Their place was confirmed since the last sync, and nothing spoke against it. */
@@ -3246,6 +3249,9 @@ export function ConnectStores({
   // Not read yet since the start: no claim about the place, and no warning either.
   const unshown = uncounted.filter((provider) => !waking.includes(provider));
   const [asking, setAsking] = useState<Provider>();
+  // Once, as the list opens: a row that comes back later loads nothing by itself.
+  const [toAsk, setToAsk] = useState(ask);
+  useEffect(() => setToAsk(undefined), []);
   const next =
     remaining.find(
       (provider) =>
@@ -3379,7 +3385,7 @@ export function ConnectStores({
             : "Start comparing"}
         </Text>
       </Button>
-      {PROVIDERS.map((provider) => {
+      {[...new Set([...(ask ? [ask] : []), ...PROVIDERS])].map((provider) => {
         const on = connected.includes(provider);
         const result = results[provider];
         const attention =
@@ -3493,6 +3499,7 @@ export function ConnectStores({
                 elsewhere={elsewhere.includes(provider)}
                 looking={looking.includes(provider)}
                 asking={asking === provider}
+                asks={toAsk === provider}
                 ask={() => {
                   setAsking(provider);
                   if (places[provider] === undefined) look(provider);
@@ -3557,6 +3564,7 @@ export function Results({
   results,
   late,
   fix,
+  ask,
   hasProducts,
   reduced,
 }: {
@@ -3571,6 +3579,8 @@ export function Results({
   states: Connections;
   results: Partial<Record<Provider, StoreResult | "loading">>;
   fix: (provider: Provider, url: string, mode: "address" | "fix") => void;
+  /** Opens the store list with the question about this store's place. */
+  ask: (provider: Provider) => void;
   hasProducts: boolean;
 }) {
   const providers = [
@@ -3776,7 +3786,9 @@ export function Results({
                 (access === "retry" && !retrySetup
                   ? `Retry ${name}${issue && stopped(result) ? `. ${issue.hint}` : ""}`
                   : state));
-          const check = `${moved ? "Change it" : "Check"} in ${name}`;
+          const check = away.includes(provider)
+            ? `${moved ? "Change it" : "Check"} in ${name}`
+            : `Check ${name}’s place`;
           const content = (
             <>
               <StoreMark small provider={provider} />
@@ -3834,11 +3846,13 @@ export function Results({
               accessibilityLabel={`${moved ? state : `${name}: ${state}. ${UNCONFIRMED}`}. ${check}`}
               style={[s.chip, s.wrap]}
               onPress={() =>
-                fix(
-                  provider,
-                  ADDRESS_PAGES[provider] ?? STORES[provider].start,
-                  "address",
-                )
+                away.includes(provider)
+                  ? fix(
+                      provider,
+                      ADDRESS_PAGES[provider] ?? STORES[provider].start,
+                      "address",
+                    )
+                  : ask(provider)
               }
             >
               {content}

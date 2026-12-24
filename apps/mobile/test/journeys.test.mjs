@@ -1651,7 +1651,7 @@ test("a store that connects after a search counts as not compared until the next
   await ui.search();
   await ui.capture("blinkit", [milk("blinkit", 0, 25)]);
   await ui.capture("zepto", [milk("zepto", 0, 30)]);
-  ui.label("Blinkit: 1 found. Location not confirmed. Check in Blinkit");
+  ui.label("Blinkit: 1 found. Location not confirmed. Check Blinkit’s place");
   await syncOne(ui, "blinkit");
   // Its price from before went, so nothing may say that it was checked.
   assert.ok(!has(ui, "Blinkit: 1 found"));
@@ -1890,7 +1890,7 @@ test("a search whose only answer goes when its store connects runs again", async
 });
 
 const lowestOf2 = "Lowest of 2";
-const asks = "Blinkit: 3 found. Location not confirmed. Check in Blinkit";
+const asks = "Blinkit: 3 found. Location not confirmed. Check Blinkit’s place";
 /** Ways to be on Blinkit's own page, where its address can be changed. */
 const visits = {
   "a product's page": async (ui) => {
@@ -1945,6 +1945,7 @@ for (const [name, visit] of Object.entries(visits)) {
     assert.ok(!ui.text().includes(lowestOf2));
     // The store's own check is still there, and sets the place.
     await ui.press(/^Blinkit: 1 found. Location not confirmed/);
+    await ui.press("Open Blinkit to check its place");
     ui.label("Done with Blinkit");
   });
 }
@@ -2742,6 +2743,64 @@ test("a user's yes to the shown place lets the store count, and says whose word 
   const out = JSON.stringify([log.mock.calls, ui.requests]);
   const { digest, salt } = list.byYou.zepto;
   assert.ok(!out.includes(digest) && !out.includes(salt));
+});
+
+/** The stores' own rows, from the top. */
+const listed = (ui) =>
+  ui.labels().flatMap((label) => {
+    const at = PROVIDERS.findIndex((store) =>
+      label.startsWith(`${STORES[store].name}, `),
+    );
+    return at < 0 ? [] : [PROVIDERS[at]];
+  });
+test("a store that calls the user's place by another name is confirmed from the results, with no page opened", async (t) => {
+  const ui = await launch(t, false, undefined, undefined, undefined, {
+    area: { pin: "560038", locality: "Indiranagar, Bengaluru" },
+  });
+  await visitZepto(ui);
+  const place = "Hoysala Nagar - Hoysala Nagar, Bangalore, Karnataka";
+  await shows(ui, "zepto", [place]);
+  await ui.press("Close store list");
+  await ui.search();
+  await cheapZepto(ui);
+  const loads = ui.loads.length;
+  await ui.press("Zepto: 1 found. Location not confirmed. Check Zepto’s place");
+  assert.deepEqual(uris(ui), []);
+  assert.deepEqual(listed(ui), [
+    "zepto",
+    ...PROVIDERS.filter((store) => store !== "zepto"),
+  ]);
+  ui.label(
+    `Zepto shows this place:. ${place}. Your area: Indiranagar, Bengaluru, 560038. Is this your area?`,
+  );
+  assert.equal(ui.loads.length, loads, "its place was read already");
+  await ui.tick(1000);
+  await ui.press(`Yes, ${place} is my area for Zepto`);
+  await ui.tick(0);
+  ui.label(byYou);
+  await ui.press("Close store list");
+  // What was read before the yes doesn't count.
+  assert.ok(!ui.labels().some((label) => /₹20/.test(label)));
+  await cheapZepto(ui);
+  ui.label(zeptoLowest);
+  // The next time the list is the plain one.
+  await openStores(ui);
+  assert.deepEqual(listed(ui), PROVIDERS);
+});
+
+test("a store that may show another place is only changed from the results, never confirmed there", async (t) => {
+  const ui = await unsureZepto(t, [...zeptoPlace, "560002"], "manual");
+  await ui.press("Close store list");
+  await ui.search();
+  for (const words of ["Searching…", "1 found"]) {
+    if (words === "1 found") await cheapZepto(ui);
+    await ui.press(
+      `Zepto: ${words}. Location not confirmed. Check Zepto’s place`,
+    );
+    ui.label("Change it in Zepto");
+    assert.ok(!ui.labels().some((label) => /is my area for/.test(label)));
+    await ui.press("Close store list");
+  }
 });
 
 test("a user's yes stands after a restart, without the place it was given for", async (t) => {
@@ -5515,7 +5574,7 @@ test("a list saved under the older place rule doubts Blinkit and BigBasket once,
     assert.doesNotMatch(ui.text(), /You confirmed this area/);
     await ui.press("Close store list");
     await search("unclear");
-    ui.label("Blinkit: 1 found. Location not confirmed. Check in Blinkit");
+    ui.label("Blinkit: 1 found. Location not confirmed. Check Blinkit’s place");
     ui.label(/^Amul Toned Milk, 500 ml, ₹30, on Zepto/);
     assert.ok(!ui.labels().some((label) => /lowest of/i.test(label)));
   }
@@ -5730,7 +5789,7 @@ test("an unproven place that nothing speaks against stays as it was, in cart, pl
   await ui.search();
   await ui.capture("blinkit", [milk("blinkit", 0, 20), milk("blinkit", 2, 5)]);
   await ui.capture("zepto", [milk("zepto", 0, 30)]);
-  ui.label("Blinkit: 2 found. Location not confirmed. Check in Blinkit");
+  ui.label("Blinkit: 2 found. Location not confirmed. Check Blinkit’s place");
   ui.label(/^Amul Toned Milk, 500 ml, ₹30, on Zepto/);
   ui.label(
     /^Mother Dairy Milk, 500 ml, ₹5, on Blinkit, Location not confirmed/,

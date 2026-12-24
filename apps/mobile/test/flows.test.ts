@@ -2934,7 +2934,7 @@ test("connected stores with unconfirmed location keep prices but do not inflate 
   assert.ok(
     results.renderer.root.findByProps({
       accessibilityLabel:
-        "Zepto: 1 found. Location not confirmed. Check in Zepto",
+        "Zepto: 1 found. Location not confirmed. Check Zepto’s place",
     }),
   );
   act(() => results.renderer.unmount());
@@ -8899,6 +8899,7 @@ test("a cart total says when it includes a price from an unconfirmed store", () 
 
 test("with no confirmed store the results say so once, and each store offers a check", () => {
   const fix = test.mock.fn();
+  const ask = test.mock.fn();
   const { renderer, press } = renderScreen(
     "Stores",
     {
@@ -8909,6 +8910,7 @@ test("with no confirmed store the results say so once, and each store offers a c
       reduced: true,
       hasProducts: true,
       fix,
+      ask,
     },
     {},
     "Results",
@@ -8921,12 +8923,73 @@ test("with no confirmed store the results say so once, and each store offers a c
     ).length,
     1,
   );
-  press("Blinkit: Connected. Location not confirmed. Check in Blinkit");
-  assert.deepEqual(
-    [...(fix.mock.calls[0]?.arguments ?? [])],
-    ["blinkit", "https://blinkit.com/", "address"],
-  );
+  press("Blinkit: Connected. Location not confirmed. Check Blinkit’s place");
+  assert.deepEqual([...(ask.mock.calls[0]?.arguments ?? [])], ["blinkit"]);
+  assert.equal(fix.mock.callCount(), 0);
   act(() => renderer.unmount());
+});
+
+test("a store that showed another place is changed on its own page from the results, also while it is searched", () => {
+  const fix = test.mock.fn();
+  const ask = test.mock.fn();
+  const { renderer, press } = renderScreen(
+    "Stores",
+    {
+      states: {},
+      results: { zepto: "loading" },
+      connected: ["blinkit", "zepto"],
+      unshown: ["zepto"],
+      elsewhere: ["zepto"],
+      reduced: true,
+      fix,
+      ask,
+    },
+    {},
+    "Results",
+  );
+  press("Zepto: Searching…. Location not confirmed. Check in Zepto");
+  assert.equal(fix.mock.calls[0]?.arguments[0], "zepto");
+  assert.equal(fix.mock.calls[0]?.arguments[2], "address");
+  assert.equal(ask.mock.callCount(), 0);
+  act(() => renderer.unmount());
+});
+
+test("the store list opened for one store reads its place only where its own Check could, and once", () => {
+  const refused = {
+    status: "attention",
+    reason: "blocked",
+    url: "https://www.zepto.com/",
+  };
+  for (const [says, more, looks] of [
+    ["not read yet", {}, 1],
+    ["read, but not clear", { places: { zepto: null } }, 0],
+    ["refused", { results: { zepto: refused } }, 0],
+    ["being set up", { pending: ["zepto"] }, 0],
+    ["read again anyway", { waking: ["zepto"] }, 0],
+    ["another store", { ask: undefined }, 0],
+  ] as const) {
+    const look = test.mock.fn();
+    const props = {
+      ask: "zepto",
+      look,
+      states: {},
+      results: {},
+      sessions: {},
+      connected: ["blinkit", "zepto"],
+      unshown: ["zepto"],
+      area: { pin: "560001", locality: "Test City" },
+      reduced: true,
+      ...more,
+    };
+    const { renderer } = renderScreen(
+      "Stores",
+      props,
+      { "./ConfirmArea": loadScreen("ConfirmArea", {}) },
+      "ConnectStores",
+    );
+    assert.equal(look.mock.callCount(), looks, says);
+    act(() => renderer.unmount());
+  }
 });
 
 test("prices read before a store's area was confirmed are dropped once it is checked", () => {
