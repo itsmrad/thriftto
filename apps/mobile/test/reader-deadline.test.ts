@@ -18,6 +18,7 @@ import {
   settleMs,
   startSearch,
   storeTimeout,
+  takeLatePlace,
 } from "../search.ts";
 
 const require = createRequire(import.meta.url);
@@ -393,7 +394,8 @@ test("a job with a longer limit keeps its whole wait", (t) => {
 test("prompts that may pass are not blamed when the wait was cut short", (t) => {
   for (const [provider, ends, html] of [
     ["instamart", 18_000, "Log in to continue<button>Log in</button>"],
-    ["blinkit", 13_000, "<p>Select your delivery location</p>"],
+    // 2 s before its limit of 30 s.
+    ["blinkit", 28_000, "<p>Select your delivery location</p>"],
   ] as const) {
     const run = play(t, { provider, ends: [ends], page: () => html });
     assert.equal(run.outcome, "unreadable", provider);
@@ -1728,6 +1730,53 @@ for (const [what, cards] of Object.entries(blinkitLists))
     }
   });
 
+test("Blinkit's products count on a page as slow as the real one was", (t) => {
+  // "Eggs", 24 Dec: given up after 25.8 s, which is 8 s after its document's end.
+  const eggs = play(t, {
+    provider: "blinkit",
+    late: true,
+    begins: 1_000,
+    ends: [17_800],
+    page: (ms) => (ms < 27_000 ? "<p>₹50</p>" : blinkitLists.eggs),
+  });
+  assert.equal(eggs.count, 3, `${eggs.outcome} at ${eggs.ms}`);
+  assert.ok(eggs.ms <= 29_000, `${eggs.ms}`);
+});
+
+test("Blinkit's page that ends after 15 s counts, though another store's has the one place for late ones", (t) => {
+  const release = takeLatePlace(() => {});
+  assert.ok(release);
+  const milk = play(t, {
+    provider: "blinkit",
+    late: true,
+    begins: 1_000,
+    ends: [17_000],
+    page: () => blinkitLists.milk,
+  });
+  release();
+  assert.equal(milk.count, 3, `${milk.outcome} at ${milk.ms}`);
+});
+
+test("Blinkit's longer limit delays no check, refusal, sign-in field or question about the address", (t) => {
+  for (const [html, outcome] of [
+    ["<p>Are you a robot?</p>", "captcha"],
+    ["<p>Access denied</p>", "blocked"],
+    ['<input type="password">', "login"],
+    ["<p>Select your delivery location</p>", "location"],
+    ['<div role="dialog">Select your delivery location</div>', "location"],
+  ] as const) {
+    const run = play(t, {
+      provider: "blinkit",
+      late: true,
+      begins: 500,
+      ends: [1_000],
+      page: () => html,
+    });
+    assert.equal(run.outcome, outcome, html);
+    assert.ok(run.ms <= 3_000, `${html} at ${run.ms}`);
+  }
+});
+
 test("behind any other window under Blinkit's mark no price counts, and what it asks for is told", (t) => {
   // Before the cards are read, or while they are.
   for (const [inside, outcome] of [
@@ -1761,7 +1810,9 @@ test("behind any other window under Blinkit's mark no price counts, and what it 
         const name = `${inside}, from ${from}, ${beside && "beside the advert"}`;
         assert.equal(run.outcome, outcome, name);
         assert.equal(run.count, 0, name);
-        assert.ok(run.ms <= 9_500, `${name} at ${run.ms}`);
+        // A window in words we don't know may still go: it gets the whole wait. The others are told as soon as before.
+        const latest = outcome === "unverified" ? 24_500 : 9_500;
+        assert.ok(run.ms <= latest, `${name} at ${run.ms}`);
       }
   const none = play(t, {
     provider: "blinkit",

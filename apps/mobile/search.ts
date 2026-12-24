@@ -153,6 +153,8 @@ const SLOW_STORES: Partial<Record<Provider, number>> = {
   jiomart: 30_000,
   // Their first products have come later than 20 s after the search.
   bigbasket: 30_000,
+  // Its page has ended 17.8 s after the opening, and its products come after that.
+  blinkit: 30_000,
 };
 export const storeTimeout = (provider: Provider) =>
   SLOW_STORES[provider] ?? STORE_TIMEOUT_MS;
