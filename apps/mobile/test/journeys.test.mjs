@@ -7050,6 +7050,32 @@ test("the store's checkout loads only once its mark is saved", async (t) => {
   assert.ok(has(ui, "Close Blinkit"));
 });
 
+test("a checkout whose mark can't be saved opens on no tap, says so, and opens once it is saved", async (t) => {
+  const ui = await mixedCart(t);
+  await ui.press(/^View cart/);
+  const { says } = await adding(ui);
+  await says(nowCosts("22"));
+  const { setItem } = ui.storage;
+  ui.storage.setItem = async () => {
+    throw Error("full");
+  };
+  // After the first tap the line has its mark on screen, but still not on the phone.
+  for (const tap of [1, 2]) {
+    await ui.press("Continue to Blinkit");
+    assert.deepEqual(uris(ui), [], `tap ${tap}`);
+    assert.ok(!has(ui, "Close Blinkit"), `tap ${tap}`);
+    assert.match(
+      ui.text(),
+      /Couldn’t save your cart, so checkout wasn’t opened\. Try again\./,
+    );
+  }
+  assert.equal(blinkitLine(ui).opened, undefined);
+  ui.storage.setItem = setItem;
+  await ui.press("Continue to Blinkit");
+  assert.equal(blinkitLine(ui).opened, 1);
+  assert.deepEqual(uris(ui), ["https://blinkit.com/"]);
+});
+
 test("an item that never got into the store's cart can be added again after Not ordered, not in cart", async (t) => {
   const ui = await byHandAtCheckout(t);
   await ui.load(ui.webs()[0]);

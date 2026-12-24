@@ -4618,17 +4618,19 @@ test("every way off a payment page asks once before the page is lost, and Stay t
     }
 });
 
-test("no question before leaving a page that didn't load, or the store's own after a payment", () => {
+test("no question before leaving a page that didn't load on Android, or the store's own after a payment", () => {
   for (const ios of [true, false]) {
     const ui = checkout(ios);
     ui.at(ui.uri);
-    ui.at(GATEWAY);
-    act(() => ui.web().onError({ nativeEvent: { url: BANK } }));
-    ui.back();
-    assert.equal(ui.asked.length, 0);
-    assert.match(ui.text(), DOUBT);
+    if (!ios) {
+      ui.at(GATEWAY);
+      act(() => ui.web().onError({ nativeEvent: { url: BANK } }));
+      ui.back();
+      assert.equal(ui.asked.length, 0);
+      assert.match(ui.text(), DOUBT);
+      ui.at(ui.uri);
+    }
     // A payment page after it is asked about again.
-    ui.at(ui.uri);
     ui.at(GATEWAY);
     ui.back();
     assert.equal(ui.asked.length, 1);
@@ -4641,20 +4643,38 @@ test("no question before leaving a page that didn't load, or the store's own aft
   }
 });
 
-test("on iPhone a new load of a page that didn't load brings the question back, a mere end doesn't", () => {
-  for (const [then, asks] of [
-    ["starts", 1],
-    ["loads", 0],
-  ] as const) {
+test("on iPhone a payment page stays when its next page doesn't load, so leaving it still asks", () => {
+  for (const off of ["back", "Back to Blinkit", "Close Blinkit"]) {
     const ui = checkout(true);
+    const leaves = () => (off === "back" ? ui.back() : ui.press(off));
+    // iOS names the page before, which is still there.
+    const fails = (from: string, to: string) => {
+      ui.starts(to);
+      act(() => ui.web().onError({ nativeEvent: { url: from } }));
+    };
     ui.at(ui.uri);
     ui.at(GATEWAY);
-    act(() => ui.web().onError({ nativeEvent: { url: GATEWAY } }));
-    ui[then](GATEWAY);
-    ui.back();
-    assert.equal(ui.asked.length, asks, then);
+    const old = ui.page();
+    fails(GATEWAY, BANK);
+    assert.equal(ui.title(), "gateway.example");
+    assert.match(ui.text(), /The next page didn’t load\./);
+    assert.match(ui.text(), DOUBT);
+    leaves();
+    assert.equal(ui.asked.at(-1)?.[0], "Leave this payment?", off);
+    ui.answers("Stay");
+    assert.equal(ui.page(), old, off);
+    assert.deepEqual(ui.calls, [], off);
     act(() => ui.renderer.unmount());
   }
+  // The store's own page is the one that stayed: nothing is lost with it.
+  const ui = checkout(true);
+  ui.at(ui.uri);
+  ui.starts(GATEWAY);
+  act(() => ui.web().onError({ nativeEvent: { url: ui.uri } }));
+  ui.press("Close Blinkit");
+  assert.equal(ui.asked.length, 0);
+  assert.deepEqual(ui.calls, ["close"]);
+  act(() => ui.renderer.unmount());
 });
 
 test("on Android the late start of a page that didn't load brings no question back, and every real load does", () => {
@@ -5137,7 +5157,9 @@ test("a page that doesn't load at checkout is never put down to the store, nor i
         }
         assert.match(
           shows(),
-          /"This page didn’t load\. If you were paying, check your Blinkit orders or your bank before you pay again\."/,
+          ios
+            ? /"The next page didn’t load\. If you were paying, check your Blinkit orders or your bank before you pay again\."/
+            : /"This page didn’t load\. If you were paying, check your Blinkit orders or your bank before you pay again\."/,
           words,
         );
         assert.doesNotMatch(shows(), /the store\.|try again|retry/i, words);
