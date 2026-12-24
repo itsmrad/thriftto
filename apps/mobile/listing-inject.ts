@@ -12,8 +12,6 @@ const page = location.href;
 const origin = location.origin;
 let rows: ListingMap = new Map();
 let network = false;
-/** For the development log only: how often the page asked for its list, and got an answer. */
-const calls = { asked: 0, came: 0 };
 
 function matches(raw: unknown, verb: unknown) {
   if (location.href !== page) return false;
@@ -33,7 +31,6 @@ function matches(raw: unknown, verb: unknown) {
 }
 
 function record(data: unknown, embedded = false) {
-  if (!embedded) calls.came++;
   if (location.href !== page || (embedded && network)) return;
   const items = listingRows(store, data);
   if (!items.size) return;
@@ -59,7 +56,6 @@ function install() {
   Object.defineProperty(window, "__thrifttoListing", {
     get: () => (location.href === page ? rows : undefined),
   });
-  Object.defineProperty(window, "__thrifttoCalls", { value: calls });
   document.addEventListener(
     "DOMContentLoaded",
     () => {
@@ -94,7 +90,6 @@ function install() {
               init?.method ?? request?.method ?? "GET",
             )
           ) {
-            calls.asked++;
             promise
               .then((response) => {
                 if (
@@ -132,10 +127,8 @@ function install() {
       const result = Reflect.apply(original, xhr, args);
       try {
         xhr.removeEventListener("load", loaded);
-        if (matches(args[1], args[0])) {
-          calls.asked++;
+        if (matches(args[1], args[0]))
           xhr.addEventListener("load", loaded, { once: true });
-        }
       } catch {}
       return result;
     },

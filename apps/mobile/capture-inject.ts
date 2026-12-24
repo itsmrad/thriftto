@@ -1,7 +1,6 @@
 import type { PageRead } from "@thriftto/capture";
 import {
   interruption,
-  markedWindow,
   minutesListing,
   signInFacts,
   signInWall,
@@ -17,7 +16,6 @@ import {
   unpriced,
 } from "./bridge";
 import { type Provider, storeHost } from "./capture";
-import { bodyMarked, lookPastBody, measurable } from "./cover";
 import { applyListing, type ListingMap, listingOnly } from "./listing";
 import { closeAdvert, lookAway, SURE_MS } from "./location-inject";
 import { minutesBanner } from "./minutes-hours";
@@ -75,8 +73,6 @@ const nowUrls =
     : [];
 const nowStore = nowUrls.includes(href);
 const destinations = nowStore ? nowUrls : searchDestinations(href);
-const blinkit = /^(?:www\.)?blinkit\.com$/.test(new URL(href).hostname);
-if (blinkit) lookPastBody();
 const minutes =
   /^https:\/\/www\.flipkart\.com\/(?:search|hyperlocal\/pr)\/?\?/.test(href);
 let submit =
@@ -88,22 +84,11 @@ let steady: { cards: string; since: number; message: string } | undefined;
 let observer: MutationObserver | undefined;
 let dirty = true;
 let wasAway = false;
-/** The header has shown another place: the store's own answer may be from there, and it isn't drawn anew. */
-let everAway = false;
 let previousListing: ListingMap | undefined;
 /** What became of JioMart's advert over the products, for the development log. */
 let advert: string | undefined;
 /** JioMart's window: when it was first seen, and what it was. */
 let over: { since: number; what: ReturnType<typeof jiomartWindow> } | undefined;
-/** Whether the page draws at all while nobody sees it. */
-let drawn = false;
-if (blinkit && typeof requestAnimationFrame === "function")
-  requestAnimationFrame(() => {
-    drawn = true;
-  });
-/** ms from the start of the load to this script, which runs at the document's end. */
-const ready =
-  typeof performance === "object" ? Math.round(performance.now()) : 0;
 /** The app knows that nothing came so far. It decides how long this page stays open. */
 let told = false;
 /** Cards that never hold steady are sent then. */
@@ -168,43 +153,6 @@ function hold(cards: typeof steady & object) {
   later(250);
 }
 
-/** Why Blinkit's page may show no cards: numbers and fixed words only, nothing that stands on it. */
-function blinkitFacts() {
-  const cards = [
-    ...document.querySelectorAll('[role="button"][data-pf][id]'),
-  ].filter((el) => /^\d+$/.test(el.id));
-  const { __thrifttoCalls: calls, __thrifttoListing: rows } = globalThis as {
-    __thrifttoCalls?: { asked: number; came: number };
-    __thrifttoListing?: ListingMap;
-  };
-  const rupees = [...document.querySelectorAll("body *")].filter(
-    (el) =>
-      !el.matches("script,style") &&
-      [...el.childNodes].some(
-        (node) => node.nodeType === 3 && node.textContent?.includes("₹"),
-      ),
-  );
-  const basket = rupees.filter((el) =>
-    el.closest('[class*="cart" i],[id*="cart" i],a[href*="cart"]'),
-  );
-  return [
-    `ready-${ready}`,
-    document.readyState === "complete" ? "complete" : "loading",
-    document.visibilityState === "visible" ? "visible" : "hidden",
-    drawn ? "drawn" : "undrawn",
-    measurable()
-      ? `${Math.round(innerWidth)}x${Math.round(innerHeight)}`
-      : "0x0",
-    `cards-${cards.length}`,
-    `skipped-${cards.filter((el) => el.closest('[hidden],[aria-hidden="true"]')).length}`,
-    `asked-${calls?.asked ?? "none"}`,
-    `came-${calls?.came ?? "none"}`,
-    `rows-${rows?.size ?? "none"}`,
-    `basket-${basket.length}`,
-    `other-${rupees.length - basket.length}`,
-  ].join(" ");
-}
-
 /** Which sign-in rule spoke, and what stood on the page. The app writes it to the development log only. */
 function facts(rule: string, gate: Page | undefined, more: string[]) {
   const { secret, sheet, field } = signInFacts();
@@ -214,7 +162,6 @@ function facts(rule: string, gate: Page | undefined, more: string[]) {
     rule,
     sheet && "sheet",
     field && "field",
-    bodyMarked() && "marked",
     // Behind a sheet or field the page's own text stays unread.
     gate && "unread",
     ...more,
@@ -224,7 +171,6 @@ function facts(rule: string, gate: Page | undefined, more: string[]) {
     // One that leads off the search ends it as "navigation".
     advert?.startsWith("advert-closed") &&
       `page-${location.href === href ? "same" : "changed"}`,
-    blinkit && blinkitFacts(),
   ]
     .filter(Boolean)
     .join(" ");
@@ -234,7 +180,6 @@ function poll() {
   if (!current()) return observer?.disconnect();
   // What was read under another place is read again.
   const away = lookAway() !== undefined;
-  everAway ||= away;
   if (away !== wasAway) {
     wasAway = away;
     steady = undefined;
@@ -296,8 +241,7 @@ function poll() {
   if (!read) return;
   let report: PageRead | undefined;
   const elapsed = Date.now() - started;
-  const gate =
-    interruption(elapsed >= full) ?? (blinkit ? markedWindow() : undefined);
+  const gate = interruption(elapsed >= full);
   // An advert that hides nothing stays, and a check is read before anything is pressed.
   if (gate && gate !== "captcha" && gate !== "blocked") {
     const { became, again } = closeAdvert(press);
@@ -357,23 +301,19 @@ function poll() {
     page = "login";
     rule = "words";
   }
+  const blinkit =
+    url.hostname === "blinkit.com" || url.hostname === "www.blinkit.com";
   const provider = blinkit ? "blinkit" : storeHost(url.hostname);
   const empty = !!provider && !!emptyWords[provider]?.test(rendered());
   if (
     page === "ok" &&
-    !everAway &&
     listing?.size &&
     report &&
     !report.cardsSeen &&
     !rows.length &&
     elapsed >= full &&
     report.flags.every((flag) => flag.code === "notProduct") &&
-    !/no results|nothing found|out of stock/i.test(rendered()) &&
-    // A ₹ may be a price that we failed to read, and that differs. Blinkit's basket and offers have one too: there it's
-    // enough that the page shows none of the products.
-    (blinkit
-      ? ![...listing.values()].some(({ label }) => rendered().includes(label))
-      : !rendered().includes("₹"))
+    !/₹|no results|nothing found|out of stock/i.test(rendered())
   ) {
     report.candidates = listingOnly(listing, url);
     if (report.candidates.length) {
@@ -417,7 +357,7 @@ function poll() {
   const seen = report?.cardsSeen ?? rows.length;
   // What lies over a slow page may be its own loading screen.
   const unfinished =
-    (!!report || (covered && (slow || blinkit))) && !seen && pending && open;
+    (!!report || (covered && slow)) && !seen && pending && open;
   // No products beside two offers to sign in can be a wall in words we don't know.
   const unproven =
     page === "ok" &&
@@ -463,11 +403,7 @@ function poll() {
               !seen &&
               rendered().includes("₹") && { unread: true }),
             ...(page === "ok" && !seen && saysNone && { empty: true }),
-            ...((page !== "ok" ||
-              !seen ||
-              over ||
-              advert ||
-              (blinkit && bodyMarked())) && {
+            ...((page !== "ok" || !seen || over || advert) && {
               facts: facts(
                 rule,
                 gate,

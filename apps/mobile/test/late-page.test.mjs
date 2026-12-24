@@ -341,8 +341,7 @@ for (const [what, end, row, times] of [
       await ui.capture("swiggy", nothingYet);
       await ui.tick(120_000);
     },
-    // Its area is proven, so it stays. Only its prices are missing.
-    /^Instamart, Didn’t load\. Open to check/,
+    /^Instamart, Retry/,
     2,
   ],
 ])

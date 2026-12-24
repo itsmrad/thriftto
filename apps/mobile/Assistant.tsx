@@ -158,7 +158,8 @@ export function Assistant({
     connected,
     unconfirmed.filter((provider) => !waking.includes(provider)),
   );
-  const unsure = (provider: Provider) => unconfirmed.includes(provider);
+  const unsure = (provider: Provider) =>
+    !none && unconfirmed.includes(provider);
   const current = latestLines(lines);
   // compareList() lists the complete stores first.
   const partial = stores.findIndex((store) => store.missing.length);
