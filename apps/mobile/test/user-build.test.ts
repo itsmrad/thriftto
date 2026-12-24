@@ -5,7 +5,7 @@ import { test } from "node:test";
 
 const app = join(import.meta.dirname, "..");
 const files = globSync(
-  ["*.{ts,tsx,json}", "{basket,engine,plugins,shop}/**/*.{ts,tsx}"],
+  ["*.{ts,tsx,json}", "{basket,engine,plugins,shell,shop}/**/*.{ts,tsx}"],
   {
     cwd: app,
   },

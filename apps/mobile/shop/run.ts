@@ -22,13 +22,18 @@ export type ShopSource = Adapter & {
   shows: (asked: string, href: string) => boolean;
 };
 export type ShopRead =
-  | Exclude<AmazonRead, { state: "blocked" }>
+  | Exclude<AmazonRead, { state: "blocked" | "needs-user" }>
   | { state: "blocked"; retryAt: string }
-  | { state: "unreached"; why: "offline" | "timeout" };
+  | { state: "needs-user"; why: "sign-in" }
+  | { state: "needs-user"; why: "check"; retryAt: string }
+  | { state: "unreached"; why: "offline" | "timeout" | "groceries" };
 /** Ended for a grocery search. It loads again after it. */
 type GaveWay = { state: "gave-way" };
 type Answer =
-  Exclude<ShopRead, { state: "blocked" }> | { state: "blocked" } | GaveWay;
+  | Exclude<ShopRead, { retryAt: string }>
+  | { state: "blocked" }
+  | { state: "needs-user"; why: "check" }
+  | GaveWay;
 type PageKind = "search" | "product";
 export type Load = {
   id: string;
@@ -42,6 +47,8 @@ export const shops = (sources as readonly Adapter[]).filter(
   (source): source is ShopSource => source.mode === "shopping",
 );
 export const LOAD_MS = 30_000;
+/** Loads for one tap: the first, and two more after grocery searches. */
+const MAX_LOADS = 3;
 const MAX_MESSAGE = 1_000_000;
 
 // Only this screen's pages count here: Amazon Now loads its own pages on the same site.
@@ -77,9 +84,11 @@ export function giveWay(next: boolean) {
 export async function readPage(
   ...asked: Parameters<typeof loadPage>
 ): Promise<ShopRead> {
-  let read = await loadPage(...asked);
-  while (read.state === "gave-way") read = await loadPage(...asked);
-  return read;
+  for (let load = 0; load < MAX_LOADS; load++) {
+    const read = await loadPage(...asked);
+    if (read.state !== "gave-way") return read;
+  }
+  return { state: "unreached", why: "groceries" };
 }
 
 function loadPage(
@@ -91,6 +100,7 @@ function loadPage(
   return new Promise<ShopRead | GaveWay>((resolve) => {
     let timer: ReturnType<typeof setTimeout> | undefined;
     let done = false;
+    let slot: { release: () => void } | undefined;
     const finish = (read: () => ShopRead | GaveWay) => {
       if (done) return;
       done = true;
@@ -114,9 +124,9 @@ function loadPage(
               state: "blocked",
               retryAt: time(limiter.pause(source.site)),
             };
-          // A check is a refusal too, until the user has finished it.
+          // A check is a refusal too. Finishing it doesn't end the pause, so the time is said.
           if (answer.state === "needs-user" && answer.why === "check")
-            limiter.pause(source.site);
+            return { ...answer, retryAt: time(limiter.pause(source.site)) };
           if (answer.state === "ok" || answer.state === "empty")
             limiter.good(source.site);
           return answer;
@@ -124,7 +134,6 @@ function loadPage(
     };
     if (signal?.aborted) return quit();
     signal?.addEventListener("abort", quit);
-    let slot: { release: () => void } | undefined;
     slot = limiter.acquire(source, "read", {
       start() {
         timer = setTimeout(quit, LOAD_MS);

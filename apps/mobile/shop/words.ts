@@ -35,6 +35,12 @@ export function deliveryText({ delivery }: Offer) {
 export const waitText = (name: string) =>
   `${name} is read when your grocery search is done.`;
 
+/** The next whole minute: in the one it ends in, the pause still holds. */
+function clock(retryAt: string) {
+  const at = new Date(Math.ceil(Date.parse(retryAt) / 60_000) * 60_000);
+  return `${at.getHours()}:${String(at.getMinutes()).padStart(2, "0")}`;
+}
+
 /** Said when a shop gave no result. `open`: the user has something to do on its page. */
 export function problem(
   read: Exclude<ShopRead, { state: "ok" }>,
@@ -50,7 +56,7 @@ export function problem(
       return read.why === "check"
         ? {
             title: `${name} wants a quick check from you`,
-            text: "Open its page, finish the check, then try again.",
+            text: `Open its page and finish the check. “Try again” works from ${clock(read.retryAt)}.`,
             open: true,
           }
         : {
@@ -58,18 +64,12 @@ export function problem(
             text: "Open its page and sign in there, then try again.",
             open: true,
           };
-    case "blocked": {
-      // The next whole minute: in the one it ends in, the pause still holds.
-      const at = new Date(
-        Math.ceil(Date.parse(read.retryAt) / 60_000) * 60_000,
-      );
-      const time = `${at.getHours()}:${String(at.getMinutes()).padStart(2, "0")}`;
+    case "blocked":
       return {
         title: `${name} refused this request`,
-        text: `thriftto won’t ask again before ${time}.`,
+        text: `thriftto won’t ask again before ${clock(read.retryAt)}.`,
         open: true,
       };
-    }
     case "changed":
       return {
         title: `We can’t read ${name}’s page`,
@@ -77,6 +77,11 @@ export function problem(
         open: true,
       };
     case "unreached":
+      if (read.why === "groceries")
+        return {
+          title: `${name} was not read`,
+          text: "Your grocery searches came first each time. Try again when they are done.",
+        };
       return read.why === "offline"
         ? {
             title: "You’re offline",

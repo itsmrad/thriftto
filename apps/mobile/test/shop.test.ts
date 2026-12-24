@@ -379,6 +379,10 @@ test("a check page on its own address asks for the user", async (t) => {
     name: "blocked",
   });
   assert.match(s.text(), /wants a quick check from you/);
+  // The pause runs from here, also when the user finishes the check sooner.
+  const at = new Date(NOW + 60_000);
+  const time = `${at.getHours()}:${String(at.getMinutes()).padStart(2, "0")}`;
+  assert.ok(s.text().includes(`“Try again” works from ${time}.`));
   // It counts as a refusal: the shop is left alone for a while.
   await s.press("Try Amazon again");
   assert.equal(s.loads(), 1);
@@ -1189,6 +1193,35 @@ test("nothing starts during a grocery search, and the open shop page stays", asy
   assert.deepEqual(s.run.limiter.pages(), []);
 });
 
+test("one tap costs three loads at most, however often the groceries search", async (t) => {
+  const s = await screen(t, undefined, []);
+  await s.search();
+  for (let i = 0; i < 12; i++) {
+    await s.tell({ groceriesBusy: true });
+    await s.tell({ groceriesBusy: false });
+  }
+  assert.equal(s.loads(), 3);
+  assert.match(s.text(), /Amazon was not read/);
+  assert.doesNotMatch(s.text(), /refused|in time|₹/);
+  assert.deepEqual(s.run.limiter.pages(), []);
+  // The shop refused nothing, so there is no pause.
+  await s.press("Try Amazon again");
+  assert.equal(s.loads(), 4);
+  await s.answer({ url: SEARCH, name: "search" });
+  assert.match(s.text(), /4 results at Amazon/);
+});
+
+test("a read that was ended before it began answers and loads nothing", async (t) => {
+  const s = await screen(t);
+  const key = { store: "amazon", storeProductId: "B0G2B1S4YL" };
+  assert.deepEqual(await s.run.readProduct(key as never, AbortSignal.abort()), {
+    state: "unreached",
+    why: "timeout",
+  });
+  assert.equal(s.loads(), 0);
+  assert.deepEqual(s.run.limiter.pages(), []);
+});
+
 test("behind another tab everything goes on, and Back is let through", async (t) => {
   const s = await screen(t, undefined, []);
   const back = async () => {
@@ -1224,12 +1257,13 @@ test("behind another tab everything goes on, and Back is let through", async (t)
 
 test("the rest of the app takes nothing from shop/ but its index", () => {
   const app = new URL("../", import.meta.url);
-  const files = globSync("{*,basket/**/*,engine/**/*}.{ts,tsx}", {
+  const files = globSync("{*,basket/**/*,engine/**/*,shell/**/*}.{ts,tsx}", {
     cwd: app,
     // Made by a script; it holds each shop's addresses for shop/ itself.
     exclude: ["capture.bundle.ts"],
   });
-  assert.ok(files.includes("App.tsx") && files.includes("engine/limiter.ts"));
+  for (const name of ["App.tsx", "engine/limiter.ts", "shell/modes.ts"])
+    assert.ok(files.includes(name), name);
   for (const name of files)
     assert.doesNotMatch(
       readFileSync(new URL(name, app), "utf8"),

@@ -9766,10 +9766,9 @@ test("no web view ever gets an address without a host", () => {
 
   // Nothing goes round that one place.
   const folder = new URL("../", import.meta.url);
-  const files = [
-    ...readdirSync(folder),
-    ...readdirSync(new URL("shop/", folder)).map((file) => `shop/${file}`),
-  ];
+  const files = ["", "shell/", "shop/"].flatMap((name) =>
+    readdirSync(new URL(name, folder)).map((file) => name + file),
+  );
   const direct = files.filter(
     (file) =>
       /\.tsx?$/.test(file) &&
@@ -9777,7 +9776,8 @@ test("no web view ever gets an address without a host", () => {
         '"react-native-webview"',
       ),
   );
-  assert.ok(files.includes("shop/web.ts"));
+  for (const file of ["shell/Tabs.tsx", "shop/web.ts"])
+    assert.ok(files.includes(file), file);
   assert.deepEqual(direct, ["WebView.tsx"]);
 });
 
