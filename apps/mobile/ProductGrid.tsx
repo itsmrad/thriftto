@@ -50,8 +50,21 @@ export function gridColumns(width: number, fontScale: number) {
   };
 }
 
+/** The room of a tile's lines at this text size. A tile that is `tight` has lines more for its names. */
+function tileLines(width: number, fontScale: number) {
+  const k = Math.min(fontScale || 1, GRID_TEXT_SCALE);
+  return {
+    tight: width / k < NARROWEST,
+    room: (style: { lineHeight: number }, count = 1) => ({
+      height: Math.ceil(style.lineHeight * count * k),
+    }),
+  };
+}
+
 /** A finger needs 44 pt; these are drawn about 30 high. */
 const REACH = { top: 7, bottom: 7 };
+/** Plus and minus are 37 wide on a 360 pt phone. */
+const SIGN_REACH = { ...REACH, left: space.xs, right: space.xs };
 
 export function FilterBar({
   missing,
@@ -230,6 +243,8 @@ export function GridSkeleton({
   width: number;
   count: number;
 }) {
+  const { fontScale } = useWindowDimensions();
+  const { tight, room } = tileLines(width, fontScale);
   return (
     <View
       accessible
@@ -240,10 +255,21 @@ export function GridSkeleton({
       {Array.from({ length: count }, (_, index) => `tile-${index}`).map(
         (id) => (
           <View key={id} style={{ width }}>
-            <View style={s.boneTile} />
-            <View style={[s.bone, s.bonePrice]} />
-            <View style={[s.bone, s.boneName]} />
-            <View style={[s.bone, s.boneStore]} />
+            <View style={s.card}>
+              <View style={s.boneTile} />
+            </View>
+            <View style={[s.boneLine, s.priceRow, room(t.price)]}>
+              <View style={[s.bone, s.bonePrice]} />
+            </View>
+            <View style={[s.boneLine, room(t.meta, tight ? 3 : 2)]}>
+              <View style={[s.bone, s.boneName]} />
+            </View>
+            <View style={[s.boneLine, room(t.caption)]}>
+              <View style={[s.bone, s.bonePack]} />
+            </View>
+            <View style={[s.boneLine, room(t.caption, tight ? 2 : 1)]}>
+              <View style={[s.bone, s.boneStore]} />
+            </View>
           </View>
         ),
       )}
@@ -279,7 +305,8 @@ export function ProductTile({
   refresh: () => void;
 }) {
   const { fontScale } = useWindowDimensions();
-  const k = Math.min(fontScale || 1, GRID_TEXT_SCALE);
+  // Every line keeps its room, so the grid stays put while stores answer.
+  const { tight, room } = tileLines(width, fontScale);
   const pack = product.packs[0];
   const first = pack?.items[0];
   if (!pack || !first) return null;
@@ -314,11 +341,6 @@ export function ProductTile({
     : stale
       ? "price outdated"
       : "out of stock";
-  // Every line keeps its room, so the grid stays put while stores answer.
-  const room = (style: { lineHeight: number }, count = 1) => ({
-    height: Math.ceil(style.lineHeight * count * k),
-  });
-  const tight = width / k < NARROWEST;
   return (
     <View style={{ width }}>
       <View>
@@ -354,7 +376,7 @@ export function ProductTile({
             <Button
               accessibilityLabel={`Remove one ${last.label}, ${last.pack}`}
               disabled={needsReview(last)}
-              hitSlop={REACH}
+              hitSlop={SIGN_REACH}
               onPress={() => step(last, last.quantity - 1)}
               style={s.stepButton}
             >
@@ -371,7 +393,7 @@ export function ProductTile({
             <Button
               accessibilityLabel={`Add one more ${last.label}, ${last.pack}, ${last.pinned ? STORES[last.provider].name : "auto-adjust"}`}
               disabled={needsReview(last) || last.quantity >= MAX_QUANTITY}
-              hitSlop={REACH}
+              hitSlop={SIGN_REACH}
               onPress={() => step(last, last.quantity + 1)}
               style={s.stepButton}
             >
@@ -771,16 +793,14 @@ const s = StyleSheet.create({
     gap: space.m,
     marginTop: space.s,
   },
-  bone: { backgroundColor: c.press, borderRadius: space.xs },
-  boneTile: {
-    width: "100%",
-    aspectRatio: 1.2,
-    borderRadius: radius.m,
-    backgroundColor: c.tile,
-  },
-  bonePrice: { width: "45%", height: 18, marginTop: space.s },
-  boneName: { width: "90%", height: 32, marginTop: space.s },
-  boneStore: { width: "60%", height: 24, marginTop: space.s },
+  bone: { flex: 1, backgroundColor: c.press, borderRadius: space.xs },
+  // As high as a tile's picture.
+  boneTile: { width: "100%", aspectRatio: 1.2 },
+  boneLine: { paddingTop: space.xs },
+  bonePrice: { width: "45%" },
+  boneName: { width: "90%" },
+  bonePack: { width: "40%" },
+  boneStore: { width: "60%" },
   left: { ...t.caption, color: c.muted, marginBottom: space.s },
   card: {
     minWidth: 0,
