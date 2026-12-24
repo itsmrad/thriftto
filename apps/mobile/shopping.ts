@@ -52,9 +52,19 @@ const words = (text: string): string[] =>
       .match(/[\p{L}\p{M}\d]+/gu) ?? []
   ).map((word) => word.replace(/^([a-z]{2,}[^s])s$/, "$1"));
 
+/** Whether a pack is the size named in the search; undefined if the search names none. */
+export function searchedSize(query: string) {
+  const wanted = packSize(QUERY_SIZE.exec(query)?.[0] ?? "");
+  if (!wanted) return undefined;
+  return (pack: string) => {
+    const size = packSize(pack);
+    return size?.basis === wanted.basis && size.quantity === wanted.quantity;
+  };
+}
+
 export function relevance(query: string) {
   const size = QUERY_SIZE.exec(query)?.[0];
-  const wanted = size && packSize(size);
+  const wanted = searchedSize(query);
   const terms = words(size ? query.replace(size, " ") : query);
   const core = terms.filter(
     (term) =>
@@ -76,11 +86,7 @@ export function relevance(query: string) {
     )
       tokens.add("milk");
     if (required.some((term) => !tokens.has(term))) return 0;
-    const exact =
-      pack &&
-      wanted &&
-      pack.basis === wanted.basis &&
-      pack.quantity === wanted.quantity;
+    const exact = wanted?.(item.pack);
     if (!terms.length && wanted && !exact) return 0;
     return (
       1 +
@@ -261,6 +267,10 @@ export function nextOrder(session: OrderSession, cart: readonly CartItem[]) {
 }
 
 export const UNCONFIRMED = "Location not confirmed";
+export const BY_YOU = "You confirmed this area";
+/** The same yes, given by the store's map: not the user's word. */
+export const byMapText = (provider: Provider) =>
+  `${STORES[provider].name}’s map confirmed this area`;
 export const NONE_CONFIRMED = `${UNCONFIRMED} on any store. Prices may be for another area.`;
 
 /** No connected store has a confirmed area, so say it once instead of on every price. */
@@ -269,6 +279,24 @@ export function noneConfirmed(
   unconfirmed: readonly Provider[],
 ) {
   return !!connected.length && connected.every((p) => unconfirmed.includes(p));
+}
+
+/** For a store whose page showed another place, wherever its own text isn't shown. Past tense: only the last reading is known. */
+export const anotherPlace = (provider: Provider) =>
+  `${STORES[provider].name} showed another place, not your area`;
+export const NO_PRICE = "No price for your area";
+
+/** Stands under a total that leaves these stores out. */
+export function notInTotal(
+  cart: readonly CartItem[],
+  elsewhere: readonly Provider[],
+) {
+  const items = cart.filter((item) => elsewhere.includes(item.provider));
+  const names = [...new Set(items.map((item) => STORES[item.provider].name))];
+  const count = items.reduce((sum, item) => sum + item.quantity, 0);
+  return names.length
+    ? `Without ${names.join(", ").replace(/, (?=[^,]*$)/, " and ")}: ${count} ${count === 1 ? "item" : "items"} not counted`
+    : undefined;
 }
 
 /** Never leaves a store out silently: a sheet names them all, a tile names at most two and counts more. */
@@ -356,7 +384,7 @@ export function cartSummary(
       short: belowMinimum(rule, store.subtotalPaise),
       minimumNote: minimumNote(
         STORES[store.provider].name,
-        rule.bill?.minimum,
+        rule,
         store.subtotalPaise,
       ),
     };
@@ -385,6 +413,33 @@ export function cartSummary(
         : items + fees,
     total: fees === null || short ? null : items + fees,
   };
+}
+
+/** Stands under the cart's total. Estimates are called that, and a store with only some fees read counts as not known. */
+export function feesKnown({
+  stores,
+  items,
+  fees,
+  short,
+}: ReturnType<typeof cartSummary>) {
+  const start = `${rupees(items)} items`;
+  if (fees !== null) return `${start} · ${rupees(fees)} delivery & fees`;
+  const said = (["read", "estimated", "unknown"] as const).flatMap((state) => {
+    const some = stores.filter((store) => store.state === state);
+    if (!some[0]) return [];
+    const sum = some.reduce((sum, store) => sum + (store.fee ?? 0), 0);
+    const what = {
+      read: `${rupees(sum)} fees`,
+      estimated: `${sum ? "about " : ""}${rupees(sum)} estimated fees`,
+      unknown: "fees not known",
+    }[state];
+    // One name at most per part, so it stays short on a small phone; the store cards show the rest.
+    return `${what} at ${some.length > 1 ? `${some.length} stores` : STORES[some[0].provider].name}`;
+  });
+  return [
+    start,
+    ...(short || said.length < 2 ? ["fees not known"] : said),
+  ].join(" · ");
 }
 
 export function basketAdvice(

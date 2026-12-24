@@ -104,29 +104,61 @@ const REASONS = [
   "priceAmbiguous",
   "availabilityUnknown",
   "quickServiceUnknown",
+  "laterOnly",
+  "notHere",
   "packUnknown",
 ] as const;
+/** BigBasket's cards say how many hours they take, from the shortest to the longest. */
+export type HoursOnly = `hoursOnly:${number}-${number}`;
+export function isHoursOnly(value: unknown): value is HoursOnly {
+  return (
+    typeof value === "string" && /^hoursOnly:[1-9]\d?-[1-9]\d?$/.test(value)
+  );
+}
 type ParserDiagnostic = {
   cards: number;
-  reason: (typeof REASONS)[number];
+  reason: (typeof REASONS)[number] | HoursOnly;
   /** No card was read, though the page shows prices. */
   unread?: true;
+  /** The store itself says that it has nothing. */
+  empty?: true;
+  /** The sign-in rule that spoke and what stood on the page, in fixed words. */
+  facts?: string;
 };
 
 function parserDiagnostic(value: unknown): ParserDiagnostic | undefined {
   if (!value || typeof value !== "object") return;
   const record = value as Record<string, unknown>;
-  const reason = REASONS.find((key) => key === record.reason);
+  const reason = isHoursOnly(record.reason)
+    ? record.reason
+    : REASONS.find((key) => key === record.reason);
   const cards = record.cards;
+  const facts =
+    typeof record.facts === "string" &&
+    /^(?:none|path|field|sheet|words|offers|covered)(?: sheet)?(?: field)?(?: unread| rupee)?(?: address)?(?: blank)?(?: broken)?(?: window-(?:question|place|advert|other))?(?: advert-(?:closed(?: line-(?:text|link|button))? page-(?:same|changed)|left(?: button\d)?(?: link\d)?(?: box\d)?(?: field\d)?))?$/.test(
+      record.facts,
+    )
+      ? record.facts
+      : undefined;
   if (
     reason &&
     typeof cards === "number" &&
     Number.isInteger(cards) &&
     cards >= 0 &&
     cards <= 400 &&
-    Object.keys(record).length === (record.unread === true ? 3 : 2)
+    Object.keys(record).length ===
+      2 +
+        Number(record.unread === true) +
+        Number(record.empty === true) +
+        Number(!!facts)
   )
-    return { cards, reason, ...(record.unread === true && { unread: true }) };
+    return {
+      cards,
+      reason,
+      ...(record.unread === true && { unread: true }),
+      ...(record.empty === true && { empty: true }),
+      ...(facts && { facts }),
+    };
 }
 const PRICE = /^(0|[1-9]\d{0,13})(\.\d{1,2})?$/;
 const PIN = /^[1-9][0-9]{5}$/;
@@ -525,6 +557,7 @@ export function acceptCapture(raw: unknown, expected: Provider, now: Date) {
         key !== "candidates" &&
         key !== "page" &&
         !(key === "session" && session) &&
+        !(key === "sheet" && message.sheet === true) &&
         !(key === "diagnostic" && diagnostic),
     ) ||
     ("page" in message &&

@@ -10,7 +10,8 @@ One short record for each big decision: the problem, the choice, what we turned 
 | [0004 Compare exact packs only](0004-exact-pack-matching.md)                             | In use                                  |
 | [0005 Test page readers against saved pages](0005-readers-tested-on-saved-pages.md)      | In use                                  |
 | [0006 Pay only on the store's own page](0006-pay-on-the-stores-page.md)                  | In use                                  |
-| [0007 Rides stay inside our app](0007-rides-inside-the-app.md)                           | Decided, not built                      |
+| [0007 Rides stay inside our app](0007-rides-inside-the-app.md)                           | First screen built, switched off        |
 | [0008 Neon Postgres in Singapore, no Redis](0008-neon-postgres-without-redis.md)         | Tested, not in production               |
 | [0009 Anonymous usage data with an off switch](0009-anonymous-usage-data.md)             | Decided, not built                      |
 | [0010 React Native and Next.js share packages](0010-shared-packages.md)                  | In use                                  |
+| [0011 Tabs from React Navigation, as plain views](0011-tabs-as-plain-views.md)           | Built, switched off                     |

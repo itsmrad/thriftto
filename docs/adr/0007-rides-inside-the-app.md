@@ -1,6 +1,6 @@
 # 0007 Rides stay inside our app
 
-**State:** decided, not built. There is no ride screen in the app. The [page limiter](../../apps/mobile/engine/limiter.ts) and a [made-up ride company for tests](../../scripts/mocks/ride.mjs) exist.
+**State:** the first screen is built and [switched off](../../apps/mobile/rides/switch.ts): [Rapido's fares for one trip](../../apps/mobile/rides/Rides.tsx), without booking. The rest is decided, not built. The [page limiter](../../apps/mobile/engine/limiter.ts) and a [made-up ride company for tests](../../scripts/mocks/ride.mjs) exist.
 
 **Problem.** Fares for one trip differ between Rapido, Ola and Uber, and change by the minute. Copying the trip into three apps takes longer than the ride is worth.
 

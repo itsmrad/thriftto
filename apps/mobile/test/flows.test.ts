@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import "./known-fees.ts";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
@@ -13,11 +13,17 @@ import {
 } from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import * as basket from "../basket/index.ts";
-import type { ReviewItem } from "../capture.ts";
+import {
+  PROVIDERS,
+  type Provider,
+  type ReviewItem,
+  STORES,
+} from "../capture.ts";
 import * as cart from "../cart.ts";
 import { lowest } from "../grid.ts";
 import type { Area } from "../location.ts";
-import type { startSearch } from "../search.ts";
+import * as placeWatch from "../place-watch.ts";
+import { ADDRESS_PAGES, type startSearch } from "../search.ts";
 import * as shopping from "../shopping.ts";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
@@ -109,17 +115,19 @@ const stores = ["blinkit", "zepto"];
 type ScreenName =
   | "App"
   | "Cart"
+  | "ConfirmArea"
   | "Home"
   | "Stores"
   | "Shop"
   | "ProductImage"
   | "MapPicker"
-  | "SwitchPin";
+  | "SwitchPin"
+  | "WebView";
 
 function loadScreen(
   name: ScreenName,
   overrides: Record<string, unknown>,
-  dev: boolean,
+  dev = false,
 ) {
   const source = readFileSync(
     new URL(`../${name}.tsx`, import.meta.url),
@@ -134,6 +142,7 @@ function loadScreen(
   const realButton = overrides.realButton ? loadUiButton(iosNative) : undefined;
   const deps: Record<string, unknown> = {
     "react-native": {
+      AppState: { ...iosNative.AppState, currentState: "active" },
       Linking: overrides.Linking,
       StyleSheet: { create: (styles: unknown) => styles },
       View: "View",
@@ -155,7 +164,10 @@ function loadScreen(
         fontScale: overrides.fontScale ?? 1,
       }),
       Keyboard: { dismiss() {} },
-      AccessibilityInfo: { announceForAccessibility() {} },
+      AccessibilityInfo: {
+        announceForAccessibility() {},
+        sendAccessibilityEvent: overrides.sendAccessibilityEvent,
+      },
       Alert: { alert: overrides.alert ?? (() => {}) },
       FlatList: ({
         ListHeaderComponent,
@@ -192,10 +204,12 @@ function loadScreen(
     "./MapPicker": { MapPicker: "map-picker" },
     "./map-geo": require("../map-geo.ts"),
     "./map-page": require("../map-page.ts"),
+    "./amazon-press": require("../amazon-press.ts"),
     "./bridge": require("../bridge.ts"),
     "expo-crypto": { randomUUID: () => "job" },
     "react-native-webview": { WebView: "web" },
     "./capture": require("../capture.ts"),
+    "./place-watch": placeWatch,
     "./shopping": shopping,
     "./quotes": require("../quotes.ts"),
     "./products": {
@@ -208,7 +222,7 @@ function loadScreen(
     "./ui": {
       palette: {},
       scheme: "light",
-      design: { target: 44 },
+      design: { target: 44, ios: overrides.ios },
       Button: realButton ?? "button",
       Bar: "bar",
       Icon: "icon",
@@ -220,6 +234,9 @@ function loadScreen(
       useReducedMotion: () => true,
     },
     "./Assistant": { Assistant: "assistant" },
+    "./back": { useBack() {} },
+    "./confirm-area": require("../confirm-area.ts"),
+    "./ConfirmArea": { ConfirmArea: "confirm-area" },
     "./Home": { Home: "home" },
     "./prices": { pricesEndpoint: () => undefined },
     "./useAssistant": {
@@ -239,7 +256,17 @@ function loadScreen(
       instamartBusy: () => false,
     },
     "./SwitchPin": { PinConfirmation: "approval" },
+    // No lookup, so no screen test can reach a map service.
+    "./store-point": {
+      pointStores: [],
+      storePoint: async () => {},
+      ownPosition: require("../store-point.ts").ownPosition,
+    },
     "./location-trace": require("../location-trace.ts"),
+    // Nothing of an earlier set-up is saved. test/setup-restart.test.mjs has the real one.
+    "./saved-setup": {
+      useSavedSetup: () => ({ cut: [], setCut() {}, gone: () => false }),
+    },
     "./search": require("../search.ts"),
     "./pin-state": require("../pin-state.ts"),
     "./grid": require("../grid.ts"),
@@ -262,6 +289,7 @@ function loadScreen(
     Date,
     setTimeout,
     clearTimeout,
+    requestAnimationFrame: (run: () => void) => setTimeout(run),
     URL,
     console,
     module,
@@ -269,7 +297,9 @@ function loadScreen(
     require: (id: string) =>
       id.startsWith("react/") || id === "react"
         ? require(id)
-        : (deps[id] ?? {}),
+        : id === "./WebView"
+          ? loadScreen("WebView", overrides)
+          : (deps[id] ?? {}),
   });
   return module.exports;
 }
@@ -312,7 +342,12 @@ function renderScreen(
   let renderer!: ReactTestRenderer;
   act(() => {
     renderer = create(createElement(Component, props), {
-      createNodeMock: (node) => (node.type === "web" ? web : null),
+      createNodeMock: (node) =>
+        node.type === "web" || name === "ConfirmArea"
+          ? (web ?? null)
+          : node.type === "TextInput"
+            ? (overrides.textInput ?? null)
+            : null,
     });
   });
   const find = (type: string) =>
@@ -542,7 +577,7 @@ const storeList = JSON.stringify({
   zepto: "connected",
   scope: homeScope,
   unshown: ["zepto"],
-  placeRule: 1,
+  placeRule: 2,
 });
 const lockedLines = lines.map((line, i) =>
   i ? line : { ...line, uncertain: true as const },
@@ -732,6 +767,16 @@ async function startApp(
   };
 }
 
+/** The stores that were in doubt before the start, too. The others that don't count were only not read yet since. */
+const doubtful = (list: {
+  unshown?: readonly string[];
+  waking?: readonly string[];
+  inDoubt?: readonly string[];
+}) =>
+  (list.unshown ?? []).filter(
+    (store) => !list.waking?.includes(store) || list.inDoubt?.includes(store),
+  );
+
 test("saved data: a list from before the place rule that can't be read is neither written nor doubted yet", async () => {
   const { placeRule: _, ...old } = JSON.parse(storeList);
   const list = JSON.stringify({
@@ -744,20 +789,21 @@ test("saved data: a list from before the place rule that can't be read is neithe
   await app.retry();
   assert.equal(app.unread(), true);
   assert.equal(app.disk.get("thriftto.storeAccess"), list);
-  assert.deepEqual([...app.access().unshown], []);
+  assert.deepEqual(doubtful(app.access()), []);
   await app.retry();
   assert.equal(app.unread(), false);
   // Read at last: what was unconfirmed stays so, and the two are doubted now.
   const doubted = ["blinkit", "zepto", "flipkart-minutes"];
-  assert.deepEqual([...app.access().unshown], doubted);
+  assert.deepEqual(doubtful(app.access()), doubted);
   assert.deepEqual([...app.access().connected], doubted);
-  assert.equal(app.list().placeRule, 1);
+  assert.equal(app.list().placeRule, 2);
   act(() => app.access().connect("zepto"));
   const later = JSON.stringify(app.list());
   app.end();
   // Only once, also when the next start needs a second read.
   const next = await startApp({ list: 1 }, { ...saved, list: later });
-  assert.deepEqual([...next.access().unshown], ["blinkit", "flipkart-minutes"]);
+  assert.deepEqual([...next.access().waking], doubted);
+  assert.deepEqual(doubtful(next.access()), ["blinkit", "flipkart-minutes"]);
   next.end();
 });
 
@@ -767,7 +813,7 @@ const allThree = {
   "flipkart-minutes": "connected",
   scope: homeScope,
   unshown: [],
-  placeRule: 1,
+  placeRule: 2,
 };
 
 test("saved data: a list that was read but is cut off stays on the phone until a store or area is set, and works after that", async () => {
@@ -797,13 +843,13 @@ test("saved data: a list that was read but is cut off stays on the phone until a
     await act(async () => app.access().connect("zepto"));
     const next = await restart(app);
     assert.deepEqual([...next.access().connected], ["zepto"], list);
-    assert.deepEqual([...next.access().unshown], [], list);
+    assert.deepEqual(doubtful(next.access()), [], list);
     next.end();
   }
   // A new area is the other way out.
   const app = await startApp({}, { area, list: "{" });
   await app.choose(elsewhere);
-  assert.equal(app.list().placeRule, 1);
+  assert.equal(app.list().placeRule, 2);
   const next = await restart(app);
   assert.equal(next.unread(), false);
   await act(async () => next.access().connect("zepto"));
@@ -812,25 +858,62 @@ test("saved data: a list that was read but is cut off stays on the phone until a
   last.end();
 });
 
-test("saved data: only the place rule with a list of unconfirmed stores confirms Zepto or Minutes", async () => {
-  const two = ["zepto", "flipkart-minutes"];
+const five = { ...allThree, bigbasket: "connected", jiomart: "connected" };
+
+test("saved data: only the place rule with a list of unconfirmed stores confirms a store that its area's name was once enough for", async () => {
+  const newer = ["blinkit", "bigbasket"];
+  const four = ["blinkit", "zepto", "bigbasket", "flipkart-minutes"];
   // With the list broken or gone, no store's warning is known: all of them are unconfirmed.
-  const all = ["blinkit", ...two];
+  const all = ["blinkit", "zepto", "bigbasket", "flipkart-minutes", "jiomart"];
   for (const [damage, doubted] of [
-    [{ placeRule: "invalid" }, two],
-    [{ placeRule: 2 }, two],
+    [{}, []],
+    // Rule 1 had already confirmed Zepto and Minutes by their city.
+    [{ placeRule: 1 }, newer],
+    [{ placeRule: 1, unshown: ["jiomart"] }, [...newer, "jiomart"]],
+    [{ placeRule: "invalid" }, four],
+    [{ placeRule: 3 }, four],
     // The old form, which never had to have a list.
-    [{ placeRule: undefined, unshown: undefined }, two],
+    [{ placeRule: undefined }, four],
+    [{ placeRule: undefined, unshown: undefined }, four],
     [{ unshown: "zepto" }, all],
     [{ unshown: undefined }, all],
+    [{ placeRule: 1, unshown: "zepto" }, all],
+    [{ placeRule: 1, unshown: undefined }, all],
     [{ placeRule: undefined, unshown: "zepto" }, all],
   ] as const) {
-    const list = JSON.stringify({ ...allThree, ...damage });
+    const list = JSON.stringify({ ...five, ...damage });
     const app = await startApp({}, { area: JSON.stringify(home), list });
-    assert.deepEqual([...app.access().unshown], doubted, list);
+    assert.deepEqual(doubtful(app.access()), doubted, list);
     assert.deepEqual(app.list().unshown, doubted, list);
-    assert.equal(app.list().placeRule, 1);
+    assert.deepEqual([...app.access().connected], all, "no store is lost");
+    assert.equal(app.list().placeRule, 2);
     app.end();
+  }
+});
+
+test("saved data: a store is doubted for the place rule once, until its own place is confirmed again", async () => {
+  const area = JSON.stringify(home);
+  const blinkit = { blinkit: "connected", scope: homeScope };
+  for (const [saved, doubted] of [
+    [blinkit, ["blinkit"]],
+    [{ ...blinkit, unshown: [], placeRule: 1 }, ["blinkit"]],
+    [{ ...five, placeRule: 1 }, ["blinkit", "bigbasket"]],
+  ] as const) {
+    const left: string[] = [...doubted];
+    let list = JSON.stringify(saved);
+    // A restart alone confirms nothing, and one store's place nothing of the other.
+    for (const next of [undefined, ...doubted, undefined]) {
+      const app = await startApp({}, { area, list });
+      assert.deepEqual(doubtful(app.access()), left, list);
+      assert.ok(app.access().connected.includes("blinkit"));
+      if (next) {
+        act(() => app.access().connect(next));
+        left.shift();
+      }
+      list = JSON.stringify(app.list());
+      app.end();
+    }
+    assert.deepEqual(left, []);
   }
 });
 
@@ -840,7 +923,8 @@ for (const what of ["cart", "area", "list"] as const) {
     assert.equal(app.list().blinkit, "connected");
     assert.equal(app.changed(), 0);
     assert.deepEqual([...app.access().connected], ["blinkit", "zepto"]);
-    assert.deepEqual([...app.access().unshown], ["zepto"]);
+    assert.deepEqual(doubtful(app.access()), ["zepto"]);
+    assert.deepEqual([...app.access().waking], ["blinkit", "zepto"]);
     assert.equal(app.cart().cart[0]?.uncertain, true);
     assert.equal(app.cart().savedArea?.locality, home.locality);
     assert.equal(app.unread(), false);
@@ -1097,7 +1181,7 @@ test("saved data: a first start with nothing saved works as before", async () =>
   const app = await startApp({}, {});
   assert.equal(app.unread(), false);
   assert.equal(app.access().firstRun, true);
-  assert.deepEqual(app.list(), { unshown: [], placeRule: 1 });
+  assert.deepEqual(app.list(), { unshown: [], placeRule: 2 });
   await app.choose(elsewhere);
   assert.equal(
     JSON.parse(app.keychain.get(cart.PIN_KEY) ?? "").pin,
@@ -1240,6 +1324,238 @@ test("map opens on first run, accepts a corrected PIN, and saves the settled poi
   });
 });
 
+test("in large text, Use current location lies in the scrolling part, not over the map and the search box", async () => {
+  const phone = {
+    fontScale: 1,
+    "./locationPermission": { permit: async () => false },
+  };
+  const map = renderScreen(
+    "MapPicker",
+    { close() {}, select() {}, manual() {} },
+    phone,
+    "MapPicker",
+  );
+  const { type, props } = map.renderer.root;
+  // The text size changes while the map is open.
+  for (const [fontScale, floats] of [
+    [1, true],
+    [1.4, true],
+    [1.41, false],
+    [3.5, false],
+    [1, true],
+  ] as const) {
+    phone.fontScale = fontScale;
+    act(() => map.renderer.update(createElement(type, { ...props })));
+    const [button, second] = map.renderer.root.findAll(
+      (node) =>
+        String(node.type) === "button" &&
+        node.props.accessibilityLabel === "Use current location",
+    );
+    assert.ok(button);
+    assert.equal(second, undefined);
+    const style = Object.assign(
+      {},
+      ...[button.props.style].flat().filter(Boolean),
+    );
+    assert.equal(style.position === "absolute", floats, String(fontScale));
+    let above = button.parent;
+    while (above && String(above.type) !== "scroll") above = above.parent;
+    assert.equal(!!above, !floats);
+    // It still works there.
+    await act(async () => map.press("Use current location"));
+    assert.ok(
+      map.renderer.root.findByProps({
+        children: "Location permission denied. Search or move the map instead.",
+      }),
+    );
+  }
+  act(() => map.renderer.unmount());
+});
+
+/** The store list of a saved area, with the real map point lookup behind fake map services. */
+function setupWithLookup(
+  saved: object,
+  found: () => object[],
+  connected: string[] = [],
+) {
+  const asked: string[] = [];
+  const storePoint = require("../store-point.ts");
+  const device = {
+    geocodeAsync: async (key: string) => {
+      asked.push(key);
+      return found();
+    },
+    reverseGeocodeAsync: async () => [
+      { postalCode: "400001", isoCountryCode: "IN" },
+    ],
+  };
+  const app = renderScreen(
+    "App",
+    {},
+    {
+      "expo-location": device,
+      "./store-point": storePoint,
+      "./Cart.tsx": {
+        useCart: () => ({
+          cart: [],
+          ready: true,
+          savedArea: saved,
+          update() {},
+          savePin() {},
+        }),
+      },
+      "./Stores": {
+        useConnected: () => ({
+          connected,
+          states: {},
+          firstRun: true,
+          record() {},
+          connect() {},
+          reset() {},
+        }),
+        HiddenPages: "jobs",
+        ConnectStores: "chooser",
+        StorePage: "page",
+      },
+    },
+  );
+  const settle = () => act(async () => {});
+  const pages = () =>
+    app.renderer.root.findAll((node) => String(node.type) === "page");
+  return { ...app, asked, device, storePoint, settle, pages };
+}
+
+test("a setup starts one lookup of a typed area's point, before a store that needs it", async () => {
+  const saved = { pin: "400001", locality: "Setup Area" };
+  const app = setupWithLookup(saved, () => [{ latitude: 19, longitude: 73 }]);
+  await app.settle();
+  assert.equal(app.asked.length, 0);
+  act(() => app.find("chooser").props.syncAll());
+  const first = app.pages().map((node) => node.props.page.provider);
+  assert.ok(first.length);
+  assert.ok(!first.some((store) => app.storePoint.pointStores.includes(store)));
+  await app.settle();
+  assert.deepEqual(app.asked, ["Setup Area, 400001, India"]);
+  for (const _store of app.storePoint.pointStores)
+    await app.storePoint.storePoint(saved, app.device);
+  assert.equal(app.asked.length, 1);
+  act(() => app.renderer.unmount());
+});
+
+test("only the set-up that follows the user's own choice of a place may answer a location question", async () => {
+  const point = { latitude: 19, longitude: 73 };
+  const app = setupWithLookup(
+    { pin: "400001", locality: "Mapped Area", point },
+    () => assert.fail("the point is known"),
+  );
+  const placed = () => app.pages().map((node) => !!node.props.page.placed);
+  await app.settle();
+  act(() => app.find("chooser").props.syncAll());
+  await app.settle();
+  assert.ok(placed().length && !placed().includes(true));
+  app.press("Delivery PIN 400001. Change PIN");
+  act(() =>
+    app
+      .find("map-picker")
+      .props.select({ pin: "400002", locality: "New Area", point }),
+  );
+  await app.settle();
+  assert.ok(placed().length && !placed().includes(false));
+  act(() => app.find("chooser").props.syncAll());
+  await app.settle();
+  assert.ok(placed().length && !placed().includes(true));
+  act(() => app.renderer.unmount());
+});
+
+test("a setup of an area set on the map or by GPS looks nothing up", async () => {
+  const app = setupWithLookup(
+    {
+      pin: "400001",
+      locality: "Mapped Area",
+      point: { latitude: 19, longitude: 73 },
+    },
+    () => assert.fail("the point is known"),
+  );
+  await app.settle();
+  act(() => app.find("chooser").props.syncAll());
+  await app.settle();
+  assert.ok(app.pages().length);
+  assert.equal(app.asked.length, 0);
+  act(() => app.renderer.unmount());
+});
+
+test("after an empty lookup only a second try asks once more", async (t) => {
+  t.mock.method(globalThis, "fetch", async () =>
+    Response.json({ features: [] }),
+  );
+  const app = setupWithLookup(
+    { pin: "400001", locality: "Unfound Area" },
+    () => [],
+    ["instamart"],
+  );
+  await app.settle();
+  act(() => app.find("chooser").props.syncAll());
+  await app.settle();
+  const failed: string[] = [];
+  const counts: [string, number][] = [];
+  while (app.pages().length) {
+    const [page] = app.pages();
+    assert.ok(page);
+    const store: string = page.props.page.provider;
+    const again = failed.includes(store);
+    // Instamart is past its location page here, so it never asks for the point again.
+    if (store === "instamart" && !again) act(() => page.props.accepted(false));
+    await act(async () => {
+      if (again || !app.storePoint.pointStores.includes(store))
+        page.props.done();
+      else {
+        failed.push(store);
+        page.props.unverified("retry", {
+          status: "timed_out",
+          url: page.props.page.uri,
+        });
+      }
+    });
+    if (!again && app.storePoint.pointStores.includes(store))
+      counts.push([store, app.asked.length]);
+  }
+  assert.deepEqual(counts, [
+    ["bigbasket", 2],
+    ["jiomart", 2],
+    ["instamart", 2],
+  ]);
+  act(() => app.renderer.unmount());
+});
+
+test("a store's own setup page asks once more after an empty lookup, never twice", async (t) => {
+  t.mock.method(globalThis, "fetch", async () =>
+    Response.json({ features: [] }),
+  );
+  const app = setupWithLookup(
+    { pin: "400001", locality: "Visited Area" },
+    () => [],
+  );
+  await app.settle();
+  act(() => app.find("chooser").props.syncAll());
+  await app.settle();
+  const open = async (provider: string, mode: string) => {
+    await act(async () => {
+      app.find("chooser").props.open({
+        provider,
+        uri: "https://example.org/",
+        mode,
+      });
+    });
+    await act(async () => app.find("page").props.close());
+    return app.asked.length;
+  };
+  assert.equal(await open("blinkit", "address"), 1);
+  assert.equal(await open("jiomart", "session"), 1);
+  assert.equal(await open("jiomart", "address"), 2);
+  assert.equal(await open("bigbasket", "address"), 2);
+  act(() => app.renderer.unmount());
+});
+
 test("default location saves area, display fields and PIN before store sync", () => {
   const select = test.mock.fn();
   const { renderer, press } = renderScreen(
@@ -1266,6 +1582,209 @@ test("default location saves area, display fields and PIN before store sync", ()
     { locality: "Sample Area", pin: "400001", label: "Home", unit: "Test" },
   );
   act(() => renderer.unmount());
+});
+
+/** The address form on a made-up phone. Both look-ups end at `answer`. */
+function addressForm(answer: () => unknown) {
+  const select = test.mock.fn();
+  const point = { latitude: 28, longitude: 77 };
+  const { renderer, press } = renderScreen(
+    "App",
+    { select, reduced: true },
+    {
+      "./locationPermission": { permit: async () => true },
+      "expo-location": {
+        Accuracy: {},
+        hasServicesEnabledAsync: async () => true,
+        getCurrentPositionAsync: async () => ({ coords: point }),
+        geocodeAsync: async () => [point],
+        reverseGeocodeAsync: async () => answer(),
+      },
+    },
+    "Locations",
+  );
+  const box = (accessibilityLabel: string) =>
+    renderer.root.findByProps({ accessibilityLabel }).props;
+  const settle = () =>
+    act(async () => {
+      await new Promise((resolve) => setTimeout(resolve));
+    });
+  return {
+    settle,
+    press,
+    type: (label: string, text: string) =>
+      act(() => box(label).onChangeText(text)),
+    async lookUp(button: string) {
+      press(button);
+      await settle();
+    },
+    area: () => box("Area or locality").value,
+    pin: () => box("Six-digit Indian PIN").value,
+    says: (text: string) =>
+      renderer.root.findAll(
+        (node) => String(node.type) === "Text" && node.props.children === text,
+      ).length > 0,
+    saved() {
+      press("Sync to stores");
+      const { locality, pin } = select.mock.calls.at(-1)?.arguments[0] ?? {};
+      return `${locality} / ${pin}`;
+    },
+    end: () => act(() => renderer.unmount()),
+  };
+}
+const lookUps = ["Search area for PIN", "Use current location"];
+const cityHint = "Add the city, for example: DLF Phase 5, Gurugram";
+const inCity = (city: string | null) => [
+  { isoCountryCode: "IN", postalCode: "122002", city },
+];
+
+test("both look-ups add the missing city to the typed area, in sight before it is saved", async () => {
+  for (const button of lookUps) {
+    const form = addressForm(() => inCity("Gurugram"));
+    assert.ok(!form.says(cityHint), "nothing typed yet");
+    form.type("Area or locality", "DLF Phase 5");
+    assert.ok(form.says(cityHint));
+    await form.lookUp(button);
+    assert.equal(form.area(), "DLF Phase 5, Gurugram");
+    assert.equal(form.pin(), "122002");
+    assert.ok(
+      form.says(
+        "Suggested PIN: 122002, city: Gurugram. Check both before syncing.",
+      ),
+    );
+    assert.ok(!form.says(cityHint));
+    assert.equal(form.saved(), "DLF Phase 5, Gurugram / 122002");
+    form.end();
+  }
+});
+
+test("an area with its city stays as typed after a look-up, also under the city's other name", async () => {
+  for (const button of lookUps)
+    for (const [typed, city] of [
+      ["DLF Phase 5, Gurugram", "Gurugram"],
+      ["DLF Phase 5, Gurgaon", "Gurugram"],
+      ["DLF Phase 5, gurugram", "Gurgaon"],
+      ["Main Market, Smalltown", "Smalltown"],
+    ] as const) {
+      const form = addressForm(() => inCity(city));
+      form.type("Area or locality", typed);
+      await form.lookUp(button);
+      assert.equal(form.area(), typed);
+      assert.equal(form.pin(), "122002");
+      assert.ok(!form.says(cityHint), typed);
+      form.end();
+    }
+});
+
+test("a look-up without a city, or one that fails, changes no text and blocks nothing", async () => {
+  for (const button of lookUps)
+    for (const answer of [
+      () => inCity(null),
+      () => [...inCity("Gurugram"), ...inCity("Delhi")],
+      () => [],
+      () => {
+        throw Error();
+      },
+    ]) {
+      const form = addressForm(answer);
+      form.type("Area or locality", "DLF Phase 5");
+      form.type("Six-digit Indian PIN", "122009");
+      await form.lookUp(button);
+      assert.equal(form.area(), "DLF Phase 5");
+      assert.ok(form.says(cityHint));
+      const pin = form.pin();
+      assert.equal(
+        pin,
+        form.says("Suggested PIN: 122002. Check it before syncing.")
+          ? "122002"
+          : "122009",
+      );
+      assert.equal(form.saved(), `DLF Phase 5 / ${pin}`);
+      form.end();
+    }
+});
+
+test("a late look-up answer changes nothing the user typed meanwhile", async () => {
+  for (const button of lookUps)
+    for (const [label, text, area, pin] of [
+      ["Area or locality", "Sector 43", "Sector 43", ""],
+      ["Six-digit Indian PIN", "122009", "DLF Phase 5", "122009"],
+    ] as const) {
+      const late = Promise.withResolvers<unknown>();
+      const form = addressForm(() => late.promise);
+      form.type("Area or locality", "DLF Phase 5");
+      await form.lookUp(button);
+      assert.ok(!form.says(cityHint), "no hint while it looks");
+      form.type(label, text);
+      late.resolve(inCity("Gurugram"));
+      await form.settle();
+      assert.equal(form.area(), area);
+      assert.equal(form.pin(), pin);
+      form.end();
+    }
+});
+
+test("for an area typed for elsewhere, the current location's PIN is named with its own city", async () => {
+  for (const [typed, after] of [
+    ["Andheri West", "Andheri West, Gurugram"],
+    ["Andheri West, Mumbai", "Andheri West, Mumbai"],
+  ] as const) {
+    const form = addressForm(() => inCity("Gurugram"));
+    form.type("Area or locality", typed);
+    await form.lookUp("Use current location");
+    assert.equal(form.area(), after);
+    assert.equal(form.pin(), "122002");
+    assert.ok(
+      form.says(
+        "Suggested PIN: 122002, city: Gurugram. Check both before syncing.",
+      ),
+    );
+    form.end();
+  }
+});
+
+test("a looked-up city does not outlive the PIN it came with", async () => {
+  let at = ["560001", "Bengaluru"];
+  const form = addressForm(() => [
+    { isoCountryCode: "IN", postalCode: at[0], city: at[1] },
+  ]);
+  form.type("Area or locality", "DLF Phase 5");
+  await form.lookUp("Use current location");
+  form.type("Six-digit Indian PIN", "122009");
+  assert.equal(form.saved(), "DLF Phase 5 / 122009");
+  await form.lookUp("Use current location");
+  at = ["122002", "Gurugram"];
+  await form.lookUp("Use current location");
+  assert.equal(form.saved(), "DLF Phase 5, Gurugram / 122002");
+  form.end();
+});
+
+test("a typed second part gets no city behind it", async () => {
+  const form = addressForm(() => inCity("New Delhi"));
+  form.type("Area or locality", "Sector 5, Dwarka");
+  await form.lookUp("Use current location");
+  assert.equal(form.area(), "Sector 5, Dwarka");
+  form.end();
+});
+
+test("a city typed by hand stays when the PIN is changed, also the one a look-up had added", async () => {
+  const form = addressForm(() => inCity("Gurugram"));
+  form.type("Area or locality", "DLF Phase 5");
+  await form.lookUp("Use current location");
+  form.type("Area or locality", "DLF Phase 5, ");
+  form.type("Area or locality", "DLF Phase 5, Gurugram");
+  form.type("Six-digit Indian PIN", "122009");
+  assert.equal(form.saved(), "DLF Phase 5, Gurugram / 122009");
+  form.end();
+});
+
+test("a city the user takes out again stays out", async () => {
+  const form = addressForm(() => inCity("Gurugram"));
+  form.type("Area or locality", "DLF Phase 5");
+  await form.lookUp("Search area for PIN");
+  form.type("Area or locality", "DLF Phase 5");
+  assert.equal(form.saved(), "DLF Phase 5 / 122002");
+  form.end();
 });
 
 test("a verified visible location starts one PIN-bound price check and never sends display fields", () => {
@@ -1921,36 +2440,119 @@ test("Android mock pages answer as the store they stand in for", () => {
   }
 });
 
-test("the visible Minutes sheet supplies the chosen point only when Add New opens", () => {
-  const storePoint = require("../store-point.ts");
-  const map = "https://www.flipkart.com/address-map/changeShippingAddress/add";
+test("no page thriftto opens for a store can ask the phone for its position", () => {
+  const { setupPage, searchTarget } = require("../search.ts");
   const point = { latitude: 19, longitude: 73 };
-  const injectJavaScript = test.mock.fn((_script: string) => {});
+  const area = { pin: offer.pin, locality: "Sample Area", point };
+  const guarded = (
+    name: "Stores" | "Shop",
+    props: Record<string, unknown>,
+    component: string,
+    given: boolean,
+    what: string,
+  ) => {
+    const { renderer } = renderScreen(
+      name,
+      props,
+      { "./session": require("../session.ts") },
+      component,
+      false,
+      {
+        injectJavaScript() {},
+      },
+    );
+    const webs = renderer.root.findAll((node) => String(node.type) === "web");
+    assert.equal(webs.length, 1, what);
+    for (const { props: web } of webs) {
+      const script = web.injectedJavaScriptBeforeContentLoaded ?? "";
+      assert.match(script, /getPrototypeOf\(navigator\.geolocation\)/, what);
+      assert.equal(script.includes('"latitude":19'), given, what);
+      // iOS runs it in the store's frames too.
+      assert.equal(
+        web.injectedJavaScriptBeforeContentLoadedForMainFrameOnly,
+        false,
+        what,
+      );
+      assert.equal(web.geolocationEnabled, false, what);
+    }
+    act(() => renderer.unmount());
+  };
+  for (const provider of PROVIDERS) {
+    const told = [
+      "bigbasket",
+      "jiomart",
+      "instamart",
+      "flipkart-minutes",
+    ].includes(provider);
+    const { start } = STORES[provider];
+    for (const mode of ["session", "connect", "fix", "buy", "checkout"])
+      guarded(
+        "Stores",
+        { page: { provider, mode, uri: start }, displayArea: area },
+        "StorePage",
+        told,
+        `${provider} ${mode}`,
+      );
+    // Without an area name there is no set-up, but the page is still the store's.
+    guarded(
+      "Stores",
+      { page: setupPage(provider, "address"), displayArea: area },
+      "StorePage",
+      told,
+      `${provider} address`,
+    );
+    guarded(
+      "Stores",
+      {
+        jobs: [
+          {
+            kind: "search",
+            id: "a",
+            provider,
+            ...searchTarget(provider, "milk"),
+          },
+        ],
+        report() {},
+      },
+      "HiddenPages",
+      false,
+      `${provider} hidden`,
+    );
+  }
+  guarded("Shop", { initialPin: "" }, "default", false, "shop");
+  // Minutes' page in between, which switches the address before the search.
+  const search = searchTarget("flipkart-minutes", "milk");
   const { renderer, find } = renderScreen(
     "Stores",
     {
-      page: {
-        provider: "flipkart-minutes",
-        mode: "connect",
-        uri: "https://www.flipkart.com/my-account",
-      },
-      displayArea: { pin: offer.pin, point },
+      jobs: [
+        { kind: "search", id: "a", provider: "flipkart-minutes", ...search },
+      ],
+      report() {},
     },
-    { "./store-point": storePoint },
-    "StorePage",
-    false,
-    { injectJavaScript },
+    {},
+    "HiddenPages",
   );
-  const web = find("web");
-  assert.equal(web.props.injectedJavaScriptBeforeContentLoaded, undefined);
-  web.props.onNavigationStateChange({ url: web.props.source.uri });
-  web.props.onNavigationStateChange({ url: `${map}/edit` });
-  assert.equal(injectJavaScript.mock.callCount(), 0);
-  web.props.onNavigationStateChange({ url: `${map}?source=account` });
-  assert.equal(injectJavaScript.mock.callCount(), 1);
+  const { pathname, search: query } = new URL(search.url);
+  const between = new URL("https://www.flipkart.com/flipkart-minutes-store");
+  between.searchParams.set("marketplace", "HYPERLOCAL");
+  between.searchParams.set("autoSwitchAddress", "true");
+  between.searchParams.set("originalUrl", pathname + query);
+  act(() => {
+    find("web").props.onShouldStartLoadWithRequest({
+      url: between.href,
+      isTopFrame: true,
+    });
+  });
+  const { props } = find("web");
+  assert.equal(props.source.uri, between.href);
+  assert.match(
+    props.injectedJavaScriptBeforeContentLoaded,
+    /getPrototypeOf\(navigator\.geolocation\)/,
+  );
   assert.equal(
-    injectJavaScript.mock.calls[0]?.arguments[0],
-    storePoint.storePositionScript(map, point),
+    props.injectedJavaScriptBeforeContentLoadedForMainFrameOnly,
+    false,
   );
   act(() => renderer.unmount());
 });
@@ -2046,11 +2648,20 @@ test("an unshown PIN keeps priced results, marked as unconfirmed", () => {
     );
     const web = find("web");
     act(() => web.props.onLoad({ nativeEvent: { url: page.uri } }));
-    act(() =>
-      web.props.onMessage({
-        nativeEvent: { url: page.uri, data: "thriftto-location:job:unknown" },
-      }),
-    );
+    const place = JSON.stringify({
+      text: "Sample Heights",
+      label: "",
+      parts: ["Sample Heights"],
+    });
+    for (const said of [`place:${place}`, "unknown"])
+      act(() =>
+        web.props.onMessage({
+          nativeEvent: {
+            url: page.uri,
+            data: `thriftto-location:job:${said}`,
+          },
+        }),
+      );
     assert.equal(done.mock.callCount(), 0);
     if (!background) {
       // The open page first lets the user set the place; "Done" says that it is set.
@@ -2071,9 +2682,10 @@ test("an unshown PIN keeps priced results, marked as unconfirmed", () => {
 });
 
 /** Zepto's page in the setup or opened by the user, with every look the app takes at it. */
-function zeptoPage(props: Record<string, unknown> = {}) {
+function zeptoPage(props: Record<string, unknown> = {}, dev = false) {
   const uri = "https://www.zepto.com/";
   const looks: boolean[] = [];
+  const scripts: string[] = [];
   const searches: Parameters<typeof startSearch>[0][] = [];
   const done = test.mock.fn();
   const screen = renderScreen(
@@ -2112,16 +2724,21 @@ function zeptoPage(props: Record<string, unknown> = {}) {
       "./capture.bundle": require("../capture.bundle.ts"),
     },
     "StorePage",
-    false,
+    dev,
     {
-      injectJavaScript: (script: string) =>
-        looks.push(/"check":true/.test(script)),
+      injectJavaScript: (script: string) => {
+        scripts.push(script);
+        // The slow look after a pick is not a read of the place step.
+        if (!script.includes('"watch":true'))
+          looks.push(/"check":true/.test(script));
+      },
     },
   );
   const web = () => screen.find("web").props;
   return {
     ...screen,
     looks,
+    scripts,
     searches,
     done,
     web,
@@ -2144,7 +2761,8 @@ test("Zepto's open page stays when no place could be chosen, and a milk price ne
     zepto.answer(state);
     assert.ok(
       zepto.renderer.root.findByProps({
-        children: "Finish location on Zepto. Choose Sample Area and tap Done.",
+        accessibilityLabel:
+          "Finish location on Zepto. Choose Sample Area and tap Done.",
       }),
     );
     assert.equal(zepto.searches.length, 0);
@@ -2230,6 +2848,9 @@ test("a store that leaves the setup says why in one development line, without it
       [
         (z) => {
           z.load();
+          z.answer(
+            'place:{"text":"Sample Heights","label":"","parts":["Sample Heights"]}',
+          );
           z.answer("unknown");
           act(() => {
             z.searches[0]?.update("zepto", {
@@ -2290,7 +2911,7 @@ test("connected stores with unconfirmed location keep prices but do not inflate 
   const chooser = renderScreen("Stores", props, {}, "ConnectStores");
   assert.ok(
     chooser.renderer.root.findByProps({
-      children: "Location synced on 1 of 2 connected stores",
+      children: "Location synced on 1 of 2 stores. Not synced: Zepto",
     }),
   );
   const zepto = chooser.renderer.root.findByProps({
@@ -2311,6 +2932,126 @@ test("connected stores with unconfirmed location keep prices but do not inflate 
     }),
   );
   act(() => results.renderer.unmount());
+});
+
+test("the synced count names a store that was set up without its place, not one that was disconnected or is closed", () => {
+  const six = PROVIDERS.filter((provider) => provider !== "jiomart");
+  const says = (connected: Provider[], states: object) => {
+    const { renderer } = renderScreen(
+      "Stores",
+      {
+        states: {
+          ...Object.fromEntries(connected.map((p) => [p, "connected"])),
+          ...states,
+        },
+        area: { locality: "Sample Area", pin: offer.pin },
+        results: {},
+        connected,
+        reduced: true,
+      },
+      {},
+      "ConnectStores",
+    );
+    const [line] = renderer.root.findAll(
+      (node) =>
+        String(node.type) === "Text" &&
+        String(node.props.children).startsWith("Location synced on "),
+    );
+    const text = line?.props.children;
+    act(() => renderer.unmount());
+    return text;
+  };
+  for (const state of ["address", "login", "retry"])
+    assert.equal(
+      says(six, { jiomart: state }),
+      "Location synced on 6 of 7 stores. Not synced: JioMart",
+    );
+  assert.equal(says(six, {}), "Location synced on 6 of 6 connected stores");
+  // A first set-up that was cut short: the others were never tried.
+  assert.equal(
+    says(["blinkit"], {}),
+    "Location synced on 1 of 1 connected stores",
+  );
+  assert.equal(
+    says([...PROVIDERS], {}),
+    "Location synced on 7 of 7 connected stores",
+  );
+  const open = PROVIDERS.filter((provider) => provider !== "flipkart-minutes");
+  assert.equal(
+    says(open, { "flipkart-minutes": { opens: "6 AM" } }),
+    "Location synced on 6 of 6 connected stores",
+  );
+});
+
+test("a store's shown place can be read in large text, and a tap keeps the screen reader there", () => {
+  const sendAccessibilityEvent = test.mock.fn();
+  const line = {};
+  const base = {
+    provider: "zepto",
+    area: { locality: "Sample Area", pin: "400001" },
+    header: { text: "Sample Heights", label: "", parts: ["Sample Heights"] },
+    asking: false,
+    byYou: false,
+    ask() {},
+    confirm() {},
+    takeBack() {},
+    editLocation() {},
+  };
+  const { renderer, press } = renderScreen(
+    "ConfirmArea",
+    base,
+    { sendAccessibilityEvent, fontScale: 1.5 },
+    "ConfirmArea",
+    false,
+    line,
+  );
+  const change = (props: object) =>
+    act(() =>
+      renderer.update(
+        createElement(
+          renderer.root.type as ComponentType<Record<string, unknown>>,
+          { ...renderer.root.props, ...props },
+        ),
+      ),
+    );
+  const focused = () => sendAccessibilityEvent.mock.callCount();
+  // Another store's question closes this one: no tap in this row, so the reader stays away.
+  change({ asking: true });
+  change({ asking: false });
+  assert.equal(focused(), 0);
+  // Check: the reader hears that the store is looked at, and then the question.
+  press("Check Zepto’s place");
+  change({ asking: true, looking: true });
+  assert.equal(focused(), 1);
+  change({ looking: false });
+  assert.equal(focused(), 2);
+  change({ looking: true });
+  change({ looking: false });
+  assert.equal(focused(), 2);
+  const [, actions] = renderer.root
+    .findAll((node) => String(node.type) === "View")
+    .slice(1);
+  assert.equal(
+    Object.assign({}, ...[actions?.props.style].flat(2).filter(Boolean))
+      .flexDirection,
+    "column",
+  );
+  // The place is never cut short.
+  for (const text of renderer.root.findAll((n) => String(n.type) === "Text"))
+    assert.equal(text.props.numberOfLines, undefined);
+  press("Yes, Sample Heights is my area for Zepto");
+  // The question closes first, and the tap is still good for the answer.
+  change({ asking: false });
+  assert.equal(focused(), 2);
+  change({ byYou: true });
+  assert.equal(focused(), 3);
+  assert.equal(sendAccessibilityEvent.mock.calls[0]?.arguments[0], line);
+  // What changes by itself must not pull the reader away.
+  change({ byYou: false });
+  assert.equal(focused(), 3);
+  change({ area: { pin: "400001" } });
+  press("Set your delivery place");
+  act(() => renderer.unmount());
 });
 
 test("guest onboarding walks through unconnected stores and offers login only where needed", () => {
@@ -2334,10 +3075,10 @@ test("guest onboarding walks through unconnected stores and offers login only wh
   );
   press("Connect next: Instamart");
   press("BigBasket, Set location");
-  press("Amazon Now, Sign in");
+  press("Amazon Now, Set location");
   assert.deepEqual(
     open.mock.calls.map((call) => call.arguments[0].mode),
-    ["address", "address", "connect"],
+    ["address", "address", "address"],
   );
   act(() => renderer.unmount());
 });
@@ -2358,7 +3099,7 @@ test("away from iPhone, Disconnect points to the store's page without the iPhone
   act(() => renderer.unmount());
 });
 
-test("Minutes offers a login shortcut beside its location setup", () => {
+test("Minutes location setup has no sign-in offer in the store list", () => {
   const open = test.mock.fn();
   const { renderer, press } = renderScreen(
     "Stores",
@@ -2372,17 +3113,432 @@ test("Minutes offers a login shortcut beside its location setup", () => {
     {},
     "ConnectStores",
   );
-  press("Sign in to Flipkart for Minutes prices");
   assert.equal(
-    open.mock.calls[0]?.arguments[0].uri,
-    "https://www.flipkart.com/account/login",
+    renderer.root.findAllByProps({
+      accessibilityLabel: "Sign in to Flipkart for Minutes prices",
+    }).length,
+    0,
   );
   press("Flipkart Minutes, Set location");
-  assert.equal(open.mock.calls[1]?.arguments[0].mode, "address");
+  assert.equal(open.mock.calls[0]?.arguments[0].mode, "address");
   act(() => renderer.unmount());
 });
 
-test("first-run sync leaves Instamart for a visible visit", () => {
+const minutesLogin = {
+  provider: "flipkart-minutes",
+  uri: "https://www.flipkart.com/account/login",
+  mode: "connect",
+  optional: true,
+};
+
+test("after Minutes asked for a sign-in, a tap opens the page that asked", () => {
+  const search =
+    "https://www.flipkart.com/search?q=milk&marketplace=HYPERLOCAL";
+  // Asked in the set-up, no answer is kept: the address page can't sign in, so Flipkart's sign-in opens.
+  // Asked by a search, its page is known.
+  const signInPage = "https://www.flipkart.com/account/login";
+  for (const [results, uri] of [
+    [{}, signInPage],
+    [
+      {
+        "flipkart-minutes": {
+          status: "attention",
+          reason: "login",
+          url: search,
+        },
+      },
+      search,
+    ],
+  ] as const) {
+    const open = test.mock.fn();
+    const { renderer, press } = renderScreen(
+      "Stores",
+      {
+        open,
+        states: { "flipkart-minutes": "login" },
+        results,
+        connected: [],
+        reduced: true,
+      },
+      {},
+      "ConnectStores",
+    );
+    press("Flipkart Minutes, Sign in");
+    assert.deepEqual(
+      { ...open.mock.calls[0]?.arguments[0] },
+      { provider: "flipkart-minutes", uri, mode: "connect" },
+    );
+    act(() => renderer.unmount());
+  }
+
+  const fix = test.mock.fn();
+  const chips = renderScreen(
+    "Stores",
+    {
+      connected: [],
+      states: { "flipkart-minutes": "login" },
+      results: {},
+      hasProducts: false,
+      reduced: true,
+      pending: [],
+      unshown: [],
+      fix,
+    },
+    {},
+    "Results",
+  );
+  chips.press("Sign in to Flipkart for Minutes prices");
+  assert.deepEqual(
+    [...(fix.mock.calls[0]?.arguments ?? [])],
+    ["flipkart-minutes", signInPage, "fix"],
+  );
+  act(() => chips.renderer.unmount());
+});
+
+test("Minutes offers saved-address sign-in only on its open location page", () => {
+  const page = require("../search.ts").setupPage("flipkart-minutes", "address");
+  const label = "Sign in to Flipkart for your saved addresses, optional";
+  for (const [session, count] of [
+    ["guest", 1],
+    ["signed-in", 0],
+  ] as const) {
+    const openPage = test.mock.fn();
+    const { renderer, press } = renderScreen(
+      "Stores",
+      { page, session, openPage },
+      {},
+      "StorePage",
+    );
+    assert.equal(
+      renderer.root.findAllByProps({ accessibilityLabel: label }).length,
+      count,
+    );
+    if (count) {
+      press(label);
+      assert.deepEqual(
+        { ...openPage.mock.calls[0]?.arguments[0] },
+        minutesLogin,
+      );
+    }
+    act(() => renderer.unmount());
+  }
+});
+
+test("the optional Minutes sign-in claims no need, and leads back to the address page", () => {
+  const login = renderScreen(
+    "Stores",
+    { page: minutesLogin, locality: "Sample Area" },
+    {},
+    "StorePage",
+  );
+  const shown = JSON.stringify(login.renderer.toJSON());
+  assert.match(
+    shown,
+    /Signing in is optional. Tap Done to choose your delivery location./,
+  );
+  assert.doesNotMatch(shown, /to see prices/);
+  act(() => login.renderer.unmount());
+
+  const { app } = liveApp(lines);
+  app.press("Connect your stores. 2 of 7 connected");
+  act(() =>
+    app
+      .find("chooser")
+      .props.open(
+        require("../search.ts").setupPage("flipkart-minutes", "address"),
+      ),
+  );
+  act(() => app.find("page").props.openPage(minutesLogin));
+  assert.equal(app.find("page").props.page.uri, minutesLogin.uri);
+  act(() => app.find("page").props.done());
+  assert.deepEqual(
+    { ...app.find("page").props.page },
+    {
+      provider: "flipkart-minutes",
+      uri: "https://www.flipkart.com/flipkart-minutes-store?marketplace=HYPERLOCAL",
+      mode: "address",
+    },
+  );
+  act(() => app.renderer.unmount());
+});
+
+test("a place the user set on Minutes' open page is read once, then prices are asked once", () => {
+  const page = require("../search.ts").setupPage("flipkart-minutes", "address");
+  const injectJavaScript = test.mock.fn((_script: string) => {});
+  const searches: Parameters<typeof startSearch>[0][] = [];
+  const done = test.mock.fn();
+  const { renderer, find, press } = renderScreen(
+    "Stores",
+    { page, done, unverified() {}, pin: offer.pin, locality: "Sample Area" },
+    {
+      "./search": {
+        ...require("../search.ts"),
+        startSearch: (options: (typeof searches)[0]) => {
+          searches.push(options);
+          return { cancel() {} };
+        },
+      },
+      "./capture.bundle": require("../capture.bundle.ts"),
+      "./minutes-hours": require("../minutes-hours.ts"),
+    },
+    "StorePage",
+    false,
+    { injectJavaScript },
+  );
+  const answer = (state: string) =>
+    act(() =>
+      find("web").props.onMessage({
+        nativeEvent: {
+          url: page.uri,
+          data: `thriftto-location:job:${state}`,
+        },
+      }),
+    );
+  act(() => find("web").props.onLoad({ nativeEvent: { url: page.uri } }));
+  // Nothing is typed for a guest yet, so the page stays for the user.
+  answer("manual");
+  assert.equal(searches.length, 0);
+  press("Done with Flipkart Minutes");
+  // Two reads of the place step; the slow look after a pick is beside them.
+  assert.equal(
+    injectJavaScript.mock.calls.filter(
+      (call) => !call.arguments[0].includes('"watch":true'),
+    ).length,
+    2,
+  );
+  answer("synced");
+  answer("synced");
+  assert.equal(searches.length, 1);
+  act(() =>
+    searches[0]?.done([{ ...offer, provider: "flipkart-minutes" as const }]),
+  );
+  assert.equal(done.mock.callCount(), 1);
+  assert.equal(searches.length, 1);
+  act(() => renderer.unmount());
+});
+
+/** A store's open address page that moved on, then "Done". */
+function doneAfterMove(provider: Provider, moved: string, loads = false) {
+  const { setupPage } = require("../search.ts");
+  const page = setupPage(provider, "address");
+  const scripts: string[] = [];
+  const done = test.mock.fn();
+  let search: Parameters<typeof startSearch>[0] | undefined;
+  const { renderer, find, press } = renderScreen(
+    "Stores",
+    { page, done, unverified() {}, pin: offer.pin, locality: "Sample Area" },
+    {
+      "./search": {
+        ...require("../search.ts"),
+        startSearch: (options: Parameters<typeof startSearch>[0]) => {
+          search = options;
+          return { cancel() {} };
+        },
+      },
+      "./capture.bundle": require("../capture.bundle.ts"),
+      "./minutes-hours": require("../minutes-hours.ts"),
+      // iOS names the page that answers; Android only its site.
+      "./ui": {
+        design: { ios: true, target: 44 },
+        palette: {},
+        Button: "button",
+        Bar: "bar",
+        Icon: "icon",
+      },
+    },
+    "StorePage",
+    false,
+    { injectJavaScript: (script: string) => scripts.push(script) },
+  );
+  const web = () => find("web").props;
+  const load = (url: string) =>
+    act(() => web().onLoad({ nativeEvent: { url } }));
+  const answer = (state: string, url: string) =>
+    act(() =>
+      web().onMessage({
+        nativeEvent: { url, data: `thriftto-location:job:${state}` },
+      }),
+    );
+  const label = `Done with ${STORES[provider].name}`;
+  load(page.uri);
+  answer("manual", page.uri);
+  if (loads) act(() => web().onLoadStart({ nativeEvent: { url: moved } }));
+  // Without a load, iOS still reports the new address as loaded.
+  load(moved);
+  const notice = JSON.stringify(renderer.toJSON());
+  const before = scripts.length;
+  press(label);
+  const sent = scripts.slice(before).join("");
+  return {
+    notice,
+    done,
+    answer,
+    /** The price check that follows a proven place. */
+    priced: () =>
+      act(() => {
+        const items = [{ ...offer, provider }];
+        search?.update(provider, { status: "found", items });
+        search?.done(items);
+      }),
+    address: page.uri as string,
+    source: () => web().source.uri as string,
+    disabled: () =>
+      renderer.root.findByProps({ accessibilityLabel: label }).props.disabled,
+    read:
+      sent.includes(`location.href!==${JSON.stringify(moved)}`) ||
+      sent.includes(
+        `location.href.split(/[?#]/)[0]!==${JSON.stringify(moved.split("?")[0])}`,
+      ),
+    moved: sent.includes('"moved":true'),
+    readsOnly: sent.includes('"check":true') && !sent.includes('"waits"'),
+    sent: scripts.length - before,
+    close: () => act(() => renderer.unmount()),
+  };
+}
+
+for (const provider of PROVIDERS)
+  test(`Done reads ${STORES[provider].name} where it moved on by itself, and never a sign-in or cart page`, () => {
+    const { setupPage } = require("../search.ts");
+    const address = new URL(setupPage(provider, "address").uri);
+    const picked = new URL(address);
+    picked.searchParams.set("picked", "1");
+    const own = (path: string) => {
+      const url = new URL(path, address.origin);
+      // Minutes' own pages carry its marketplace.
+      if (provider === "flipkart-minutes")
+        url.searchParams.set("marketplace", "HYPERLOCAL");
+      return url.href;
+    };
+    const elsewhere =
+      provider === "instamart"
+        ? own("/instamart/item/1")
+        : own("/pn/sample/pvid/1");
+    for (const moved of [picked.href, elsewhere])
+      for (const loads of [false, true]) {
+        const page = doneAfterMove(provider, moved, loads);
+        assert.equal(page.read, true, `${moved} ${loads}`);
+        // Amazon Now's address page stays the same one with a query.
+        assert.equal(
+          page.moved,
+          provider !== "amazon-now" || moved !== picked.href,
+          moved,
+        );
+        assert.equal(page.readsOnly, true, moved);
+        assert.doesNotMatch(page.notice, /return to the store home page/);
+        // iOS may still name the page as it was loaded.
+        page.answer("synced", page.address);
+        page.priced();
+        assert.equal(page.done.mock.callCount(), 1, moved);
+        // The place was shown to be the user's, not only priced, and nothing was late.
+        assert.equal(
+          String(page.done.mock.calls[0]?.arguments),
+          "false,false,",
+        );
+        page.close();
+      }
+    for (const moved of [
+      "https://example.com/?marketplace=HYPERLOCAL",
+      own("/login"),
+      own("/account/login"),
+      own("/checkout"),
+      own("/viewcart"),
+      own("/payments"),
+    ]) {
+      const page = doneAfterMove(provider, moved);
+      assert.equal(page.sent, 0, moved);
+      assert.equal(page.source(), page.address, moved);
+      assert.equal(page.disabled(), true, moved);
+      page.close();
+    }
+    // A page without the store's header: its address page comes back at once.
+    const blank = doneAfterMove(provider, elsewhere);
+    blank.answer("away", elsewhere);
+    assert.equal(blank.source(), blank.address);
+    assert.equal(blank.disabled(), true);
+    blank.close();
+  });
+
+for (const provider of PROVIDERS)
+  test(`after a pick on ${STORES[provider].name}'s page, thriftto takes over without Done`, () => {
+    const { setupPage } = require("../search.ts");
+    const page = setupPage(provider, "address");
+    for (const background of [false, true]) {
+      const scripts: string[] = [];
+      const done = test.mock.fn();
+      let jobs = 0;
+      let search: Parameters<typeof startSearch>[0] | undefined;
+      const { renderer, find } = renderScreen(
+        "Stores",
+        {
+          page,
+          done,
+          background,
+          unverified() {},
+          pin: offer.pin,
+          locality: "Sample Area",
+        },
+        {
+          "./search": {
+            ...require("../search.ts"),
+            startSearch: (options: Parameters<typeof startSearch>[0]) => {
+              search = options;
+              return { cancel() {} };
+            },
+          },
+          "./capture.bundle": require("../capture.bundle.ts"),
+          "./minutes-hours": require("../minutes-hours.ts"),
+          "./ui": {
+            design: { ios: true, target: 44 },
+            palette: {},
+            Button: "button",
+            Bar: "bar",
+            Icon: "icon",
+          },
+          "expo-crypto": { randomUUID: () => `job${++jobs}` },
+        },
+        "StorePage",
+        false,
+        { injectJavaScript: (script: string) => scripts.push(script) },
+      );
+      const web = () => find("web").props;
+      const answer = (token: string, state: string) =>
+        act(() =>
+          web().onMessage({
+            nativeEvent: {
+              url: page.uri,
+              data: `thriftto-location:${token}:${state}`,
+            },
+          }),
+        );
+      const watches = () =>
+        scripts.filter((script) => script.includes('"watch":true'));
+      act(() => web().onLoad({ nativeEvent: { url: page.uri } }));
+      // Not while thriftto is still choosing the place itself.
+      assert.equal(watches().length, 0);
+      answer("job1", "manual");
+      // Only on a page the user sees.
+      assert.equal(watches().length, background ? 0 : 1, provider);
+      if (!background) {
+        const token = /"token":"(job\d+)"/.exec(watches()[0] ?? "")?.[1];
+        assert.ok(token);
+        answer(token, "synced");
+        act(() => {
+          const items = [{ ...offer, provider }];
+          search?.update(provider, { status: "found", items });
+          search?.done(items);
+        });
+        assert.equal(done.mock.callCount(), 1);
+        // The place was shown to be the user's, not only priced.
+        assert.equal(
+          String(done.mock.calls[0]?.arguments.slice(0, 2)),
+          "false,false",
+        );
+      }
+      act(() => renderer.unmount());
+    }
+  });
+
+test("the first sync takes all seven stores, Instamart last", () => {
   const savedArea = { pin: "400001", locality: "Sample Area" };
   const { renderer, find } = renderScreen(
     "App",
@@ -2400,9 +3556,418 @@ test("first-run sync leaves Instamart for a visible visit", () => {
     },
   );
   act(() => find("chooser").props.syncAll());
-  assert.equal(find("chooser").props.pending.length, 6);
-  assert.ok(!find("chooser").props.pending.includes("instamart"));
+  const { pending } = find("chooser").props;
+  assert.equal(new Set(pending).size, 7);
+  assert.equal(pending.at(-1), "instamart");
   act(() => renderer.unmount());
+});
+
+test("the clear button gives the search box the focus only after it is empty", async () => {
+  const focused: string[] = [];
+  const app = renderScreen(
+    "App",
+    {},
+    {
+      textInput: {
+        focus: () => focused.push(app.find("TextInput").props.value),
+      },
+    },
+  );
+  act(() => app.find("TextInput").props.onChangeText("milk"));
+  app.press("Clear search");
+  assert.equal(focused.length, 0);
+  await act(async () => {
+    for (let tries = 0; tries < 50 && !focused.length; tries++)
+      await new Promise((resolve) => setTimeout(resolve, 5));
+  });
+  assert.equal(focused.length, 1);
+  assert.equal(focused[0], "");
+  act(() => app.renderer.unmount());
+});
+
+test("on Android, focusing the search box selects its word, and typing never selects again", () => {
+  const app = renderScreen("App", {});
+  const box = () => app.find("TextInput").props;
+  assert.equal(box().selectTextOnFocus, true);
+  act(() => box().onFocus());
+  assert.equal(box().selectTextOnFocus, false);
+  act(() => box().onChangeText("m"));
+  assert.equal(box().selectTextOnFocus, false);
+  act(() => box().onBlur());
+  assert.equal(box().value, "m");
+  assert.equal(box().selectTextOnFocus, true);
+  act(() => app.renderer.unmount());
+
+  const phone = renderScreen("App", {}, { ios: true });
+  act(() => phone.find("TextInput").props.onFocus());
+  assert.equal(phone.find("TextInput").props.selectTextOnFocus, true);
+  act(() => phone.renderer.unmount());
+});
+
+/** The app on Android. `back` gives Back to the top layer first, as Android gives it to an open Modal. */
+function android(storesState: Record<string, unknown> = {}) {
+  const listeners: (() => boolean)[] = [];
+  const alert = test.mock.fn(
+    (
+      _title: string,
+      _text: string,
+      _buttons: { text: string; onPress?: () => void }[],
+      _options: { cancelable?: boolean },
+    ) => {},
+  );
+  const exitApp = test.mock.fn();
+  const { code } = transformSync(
+    readFileSync(new URL("../back.ts", import.meta.url), "utf8"),
+    { loader: "ts", format: "cjs" },
+  );
+  const back = { exports: {} };
+  runInNewContext(code, {
+    Date,
+    module: back,
+    require: (id: string) =>
+      id === "react"
+        ? require(id)
+        : {
+            Alert: { alert },
+            BackHandler: {
+              exitApp,
+              addEventListener: (_event: string, listener: () => boolean) => {
+                listeners.push(listener);
+                return {
+                  remove: () =>
+                    listeners.splice(listeners.indexOf(listener), 1),
+                };
+              },
+            },
+          },
+  });
+  let search!: Parameters<typeof startSearch>[0];
+  const cancel = test.mock.fn();
+  const updateCart = test.mock.fn();
+  // The same object on every render, as in the app: another one would set the area again each time.
+  const savedArea = { pin: "110001", locality: "Sample Area" };
+  const app = renderScreen(
+    "App",
+    {},
+    {
+      "./back": back.exports,
+      "./search": {
+        ...require("../search.ts"),
+        startSearch: (options: typeof search) => {
+          search = options;
+          return { cancel };
+        },
+      },
+      "./Cart.tsx": {
+        useCart: () => ({
+          cart: lines,
+          ready: true,
+          savedArea,
+          update: updateCart,
+        }),
+        CartSheet: "Cart",
+      },
+      "./Stores": {
+        useConnected: () => ({
+          connected: stores,
+          states: {},
+          record() {},
+          connect() {},
+          ...storesState,
+        }),
+        HiddenPages: "jobs",
+        ConnectStores: "chooser",
+        StorePage: "page",
+        Results: "results",
+      },
+    },
+  );
+  const shows = (type: string) =>
+    app.renderer.root.findAll((node) => String(node.type) === type).length > 0;
+  const layers = ["map-picker", "chooser", "Cart", "add-sheet", "page"];
+  const layer = () =>
+    app.renderer.root.findAll(
+      (node) =>
+        layers.includes(String(node.type)) &&
+        node.props.close &&
+        !node.props.background,
+    )[0];
+  return {
+    ...app,
+    top: () => layer()?.type,
+    listeners,
+    alert,
+    exitApp,
+    cancel,
+    updateCart,
+    shows,
+    answer: (...args: Parameters<typeof search.update>) =>
+      act(() => search.update(...args)),
+    back: () => {
+      const top = layer();
+      let handled = true;
+      act(() => {
+        if (top) top.props.close();
+        else handled = listeners.some((listener) => listener());
+      });
+      return handled;
+    },
+    search: (text: string) => {
+      act(() => app.find("TextInput").props.onChangeText(text));
+      app.press("Compare prices");
+    },
+  };
+}
+const foundMilk = { status: "found" as const, items: [offer] };
+
+test("Back goes from the results to home, and only home leaves the app", () => {
+  const app = android();
+  assert.equal(app.back(), false);
+  app.search("milk");
+  app.answer("blinkit", foundMilk);
+  assert.equal(app.find("list").props.count, 1);
+  assert.equal(app.shows("home"), false);
+  const cancelled = app.cancel.mock.callCount();
+  assert.equal(app.back(), true);
+  assert.ok(app.shows("home"));
+  assert.equal(app.shows("results"), false);
+  assert.equal(app.find("list").props.count, 0);
+  assert.equal(app.find("TextInput").props.value, "");
+  assert.equal(app.cancel.mock.callCount(), cancelled + 1);
+  assert.equal(app.updateCart.mock.callCount(), 0);
+  assert.equal(app.back(), false);
+  assert.equal(app.alert.mock.callCount(), 0);
+  act(() => app.renderer.unmount());
+});
+
+test("a shown card keeps its place while stores still answer; a new search or sort orders all of them", () => {
+  let search!: Parameters<typeof startSearch>[0];
+  const connected = ["blinkit", "zepto", "jiomart"];
+  const savedArea = { pin: "110001", locality: "Sample Area" };
+  const app = renderScreen(
+    "App",
+    {},
+    {
+      "./search": {
+        ...require("../search.ts"),
+        startSearch: (options: typeof search) => {
+          search = options;
+          return { cancel() {} };
+        },
+      },
+      "./Cart.tsx": {
+        useCart: () => ({ cart: [], ready: true, savedArea, update() {} }),
+        CartSheet: "Cart",
+      },
+      "./Stores": {
+        useConnected: () => ({ connected, states: {}, record() {} }),
+        HiddenPages: "jobs",
+        Results: "results",
+      },
+      "./useAssistant": {
+        useAssistant: () => ({}),
+        useProducts: (
+          items: ReviewItem[],
+          connected: Provider[],
+          unconfirmed: Provider[],
+          _ask: unknown,
+          query: string,
+        ) => ({
+          products: shopping.productsByName(
+            items,
+            connected,
+            unconfirmed,
+            query,
+          ),
+        }),
+      },
+    },
+  );
+  const cards = () => {
+    const { count, tile } = app.find("list").props;
+    return Array.from({ length: count }, (_, index) => {
+      const [pack] = tile(index).props.product.packs;
+      return `${pack.items[0].label} ${pack.items[0].priceInr}`;
+    });
+  };
+  const answer = (provider: Provider, ...goods: [string, string][]) =>
+    act(() =>
+      search.update(provider, {
+        status: "found",
+        items: goods.map(([label, priceInr]) => ({
+          ...offer,
+          id: `${provider}:${label}`,
+          provider,
+          label,
+          priceInr,
+        })),
+      }),
+    );
+  const answers = () => {
+    answer("blinkit", ["Farm Milk Rich Cream", "40"], ["Dairy Milk Two", "30"]);
+    const first = cards();
+    answer("zepto", ["Milk", "20"], ["Farm Milk Rich Cream", "10"]);
+    const second = cards();
+    answer("jiomart", ["Milk A", "5"]);
+    return [first, second, cards()];
+  };
+  act(() => app.find("TextInput").props.onChangeText("milk"));
+  app.press("Compare prices");
+  assert.deepEqual(answers(), [
+    ["Dairy Milk Two 30", "Farm Milk Rich Cream 40"],
+    ["Dairy Milk Two 30", "Farm Milk Rich Cream 10", "Milk 20"],
+    ["Dairy Milk Two 30", "Farm Milk Rich Cream 10", "Milk 20", "Milk A 5"],
+  ]);
+  const sort = (by: string) => act(() => app.find("filters").props.setSort(by));
+  const byPrice = [
+    "Milk A 5",
+    "Farm Milk Rich Cream 10",
+    "Milk 20",
+    "Dairy Milk Two 30",
+  ];
+  sort("Relevance");
+  assert.deepEqual(cards(), [
+    "Milk 20",
+    "Milk A 5",
+    "Dairy Milk Two 30",
+    "Farm Milk Rich Cream 10",
+  ]);
+  sort("Price");
+  assert.deepEqual(cards(), byPrice);
+  // The same words again are a new search, with the sort still on.
+  app.press("Compare prices");
+  assert.deepEqual(cards(), []);
+  assert.deepEqual(answers(), [
+    ["Dairy Milk Two 30", "Farm Milk Rich Cream 40"],
+    ["Dairy Milk Two 30", "Farm Milk Rich Cream 10", "Milk 20"],
+    ["Dairy Milk Two 30", "Farm Milk Rich Cream 10", "Milk 20", "Milk A 5"],
+  ]);
+  // Another tap on the chosen sort puts the late ones in order.
+  sort("Price");
+  assert.deepEqual(cards(), byPrice);
+  // A brand taken out and put back moves nothing.
+  answer("zepto", ["Dairy Milk Cheap", "1"]);
+  act(() => app.find("filters").props.openBrands());
+  act(() => app.find("brands").props.choose("Dairy"));
+  assert.deepEqual(cards(), ["Dairy Milk Two 30", "Dairy Milk Cheap 1"]);
+  act(() => app.find("brands").props.choose(undefined));
+  assert.deepEqual(cards(), [...byPrice, "Dairy Milk Cheap 1"]);
+  act(() => app.renderer.unmount());
+});
+
+test("a store that answers after Back doesn’t bring the results back", () => {
+  const app = android();
+  app.search("milk");
+  app.back();
+  app.answer("blinkit", foundMilk);
+  assert.ok(app.shows("home"));
+  assert.equal(app.shows("results"), false);
+  assert.equal(app.find("list").props.count, 0);
+  act(() => app.renderer.unmount());
+});
+
+test("after Back, a store that connects again starts no empty search", () => {
+  const app = android();
+  app.press("Connect your stores. 2 of 7 connected");
+  act(() => app.find("chooser").props.syncAll());
+  app.back();
+  app.search("milk");
+  app.answer("blinkit", foundMilk);
+  app.back();
+  const setUp = app.renderer.root.findAll(
+    (node) => String(node.type) === "page",
+  );
+  const blinkit = setUp.find(
+    (node) => node.props.page.provider === "blinkit",
+  )?.props;
+  assert.ok(blinkit);
+  act(() => blinkit.done());
+  assert.ok(app.shows("home"));
+  assert.doesNotMatch(
+    JSON.stringify(app.renderer.toJSON()),
+    /Enter a grocery to compare/,
+  );
+  act(() => app.renderer.unmount());
+});
+
+test("Back closes what lies on top first, one layer at a time", () => {
+  const app = android();
+  app.search("milk");
+  app.answer("blinkit", foundMilk);
+  app.press("Connect your stores. 2 of 7 connected");
+  act(() =>
+    app.find("chooser").props.open({
+      provider: "blinkit",
+      uri: "https://blinkit.com/",
+      mode: "session",
+    }),
+  );
+  assert.equal(app.top(), "page");
+  app.back();
+  assert.equal(app.top(), "chooser");
+  app.back();
+  assert.equal(app.top(), undefined);
+  assert.ok(app.shows("results"));
+  app.back();
+  assert.ok(app.shows("home"));
+  assert.equal(app.back(), false);
+  act(() => app.renderer.unmount());
+});
+
+test("Back on home asks before it leaves a running set-up, once, and never stops it", () => {
+  const app = android();
+  app.press("Connect your stores. 2 of 7 connected");
+  act(() => app.find("chooser").props.syncAll());
+  const waiting = () => {
+    app.press("Connect your stores. 2 of 7 connected");
+    const { pending } = app.find("chooser").props;
+    app.back();
+    return pending.length;
+  };
+  app.back();
+  assert.equal(waiting(), 7);
+  assert.equal(app.back(), true);
+  assert.equal(app.back(), true);
+  assert.equal(app.alert.mock.callCount(), 1);
+  const [title, , buttons, options] =
+    app.alert.mock.calls[0]?.arguments ?? assert.fail();
+  assert.equal(title, "Stores are still being set up");
+  assert.equal(options.cancelable, true);
+  assert.equal(buttons.map((button) => button.text).join(), "Stay,Leave");
+  buttons[0]?.onPress?.();
+  assert.equal(app.exitApp.mock.callCount(), 0);
+  buttons[1]?.onPress?.();
+  assert.equal(app.exitApp.mock.callCount(), 1);
+  assert.equal(waiting(), 7);
+
+  // Stores that finished, failed or wait for a sign-in no longer count.
+  for (let left = 7; left > 0; left--) {
+    const page = app.renderer.root.findAll(
+      (node) => String(node.type) === "page",
+    )[0]?.props;
+    act(() =>
+      left % 2
+        ? page?.done()
+        : page?.unverified("login", {
+            status: "attention",
+            reason: "login",
+            url: "https://example.org/",
+          }),
+    );
+  }
+  assert.equal(waiting(), 0);
+  assert.equal(app.back(), false);
+  assert.equal(app.alert.mock.callCount(), 1);
+  act(() => app.renderer.unmount());
+});
+
+test("the app stops listening for Back when it goes away", () => {
+  const app = android();
+  assert.equal(app.listeners.length, 1);
+  app.search("milk");
+  assert.equal(app.listeners.length, 1);
+  act(() => app.renderer.unmount());
+  assert.equal(app.listeners.length, 0);
 });
 
 test("locality or PIN changes queue all stores; display-only edits do not", () => {
@@ -2477,11 +4042,11 @@ test("locality or PIN changes queue all stores; display-only edits do not", () =
   assert.equal(connect.mock.callCount(), 0);
   for (const provider of [
     "zepto",
-    "instamart",
     "bigbasket",
     "amazon-now",
     "flipkart-minutes",
     "jiomart",
+    "instamart",
   ]) {
     const job = jobs()[0];
     assert.equal(job?.props.page.provider, provider);
@@ -2493,13 +4058,17 @@ test("locality or PIN changes queue all stores; display-only edits do not", () =
   assert.equal(connect.mock.callCount(), 6);
   assert.equal(find("chooser").props.area.pin, "560001");
   act(() => find("chooser").props.syncAll());
-  const timeout = () =>
-    act(() => jobs()[0]?.props.unverified("retry", { status: "timed_out" }));
-  timeout();
+  const fail = (outcome: object = { status: "timed_out" }) =>
+    act(() => jobs()[0]?.props.unverified("retry", outcome));
+  // Only a store that didn't answer is tried once more.
+  fail();
   assert.equal(jobs()[0]?.props.page.provider, "zepto");
-  for (let i = 0; i < 6; i++) act(() => jobs()[0]?.props.close());
+  fail();
+  for (let i = 0; i < 5; i++) act(() => jobs()[0]?.props.close());
   assert.equal(jobs()[0]?.props.page.provider, "blinkit");
-  timeout();
+  fail({ status: "attention", reason: "unreadable" });
+  assert.equal(jobs()[0]?.props.page.provider, "zepto");
+  fail();
   assert.equal(jobs().length, 0);
   act(() => renderer.unmount());
 });
@@ -2571,6 +4140,53 @@ test("visible store failures discard the failing URL and disable reconciliation"
   );
 });
 
+test("at checkout the bar names the real host of a page that isn’t the store’s", () => {
+  const { find, renderer } = renderScreen(
+    "Stores",
+    {
+      page: {
+        provider: "zepto",
+        mode: "checkout",
+        uri: cart.CHECKOUT_PAGES.zepto.url,
+      },
+    },
+    {},
+    "StorePage",
+  );
+  const bar = (url: string) => {
+    act(() => find("web").props.onNavigationStateChange({ url }));
+    const title = renderer.root.findByProps({ accessibilityRole: "header" });
+    // Nothing of a long host is cut off.
+    assert.equal(title.props.numberOfLines, undefined);
+    return title.props.children;
+  };
+  const pay = "Pay on Zepto";
+  for (const url of [
+    "https://www.zepto.com/?cart=open",
+    "https://zepto.com/",
+    "https://accounts.zepto.com/login",
+    "https://api.razorpay.com/v1/checkout",
+  ])
+    assert.equal(bar(url), pay, url);
+  for (const [url, host] of [
+    ["https://www.zepto.com.example.org/pay", "www.zepto.com.example.org"],
+    ["https://notzepto.com/", "notzepto.com"],
+    ["https://example.org/www.zepto.com", "example.org"],
+    ["https://example.org/a@www.zepto.com/", "example.org"],
+    ["https://www.zepto.com@example.org/", "example.org"],
+    ["https://pages.razorpay.com/anybody", "pages.razorpay.com"],
+    ["https://www.blinkit.com/", "www.blinkit.com"],
+  ] as const) {
+    assert.equal(bar(url), host);
+    assert.doesNotMatch(JSON.stringify(renderer.toJSON()), /pay on Zepto/i);
+  }
+  const links = ["about:blank", "upi://pay?am=1", "intent://pay#Intent;end"];
+  for (const url of links) assert.equal(bar(url), "www.blinkit.com");
+  assert.equal(bar("https://www.zepto.com/"), pay);
+  for (const url of links) assert.equal(bar(url), pay);
+  act(() => renderer.unmount());
+});
+
 test("BigBasket shows its guest login step and offers only the original basket externally", () => {
   const uri = cart.CHECKOUT_PAGES.bigbasket.url;
   const confirmExternal = test.mock.fn();
@@ -2606,6 +4222,24 @@ test("BigBasket shows its guest login step and offers only the original basket e
     [...(confirmExternal.mock.calls[0]?.arguments ?? [])],
     [uri],
   );
+  act(() => renderer.unmount());
+});
+
+test("JioMart's cart says one clear line about signing in, whatever way JioMart asks", () => {
+  const uri = "https://www.jiomart.com/cart";
+  const { renderer, find } = renderScreen(
+    "Stores",
+    { page: { provider: "jiomart", mode: "checkout", uri } },
+    {},
+    "StorePage",
+  );
+  const shows = (url: string, line: RegExp) => {
+    act(() => find("web").props.onLoad({ nativeEvent: { url } }));
+    assert.match(JSON.stringify(renderer.toJSON()), line);
+  };
+  // A sign-in sheet inside the cart page changes no address.
+  shows(uri, /If JioMart asks you to sign in, do that first\./);
+  shows("https://www.jiomart.com/login", /You'll sign in on JioMart/);
   act(() => renderer.unmount());
 });
 
@@ -2910,6 +4544,66 @@ test("Instamart refuses sync without starting a second listing request", () => {
   assert.equal(unverified.mock.callCount(), 2);
   assert.equal(unverified.mock.calls[1]?.arguments[1].reason, "blocked");
   act(() => renderer.unmount());
+});
+
+test("the development log tells Instamart's refusal from our own remembered pause", (t) => {
+  const globals = globalThis as { __DEV__?: boolean };
+  const lines: string[] = [];
+  t.mock.method(console, "log", (line: string) => lines.push(line));
+  t.after(() => {
+    delete globals.__DEV__;
+  });
+  const search = require("../search.ts");
+  const next = (
+    view: ReturnType<typeof renderScreen>["renderer"],
+    key: string,
+  ) =>
+    act(() =>
+      view.update(
+        createElement(
+          view.root.type as ComponentType<Record<string, unknown>>,
+          { ...view.root.props, key },
+        ),
+      ),
+    );
+  const look = (provider: string, hidden: boolean, statusCode: number) => {
+    lines.length = 0;
+    const page = search.setupPage(provider, "address");
+    const { url } = search.searchTarget(provider, "milk");
+    const { renderer, find } = renderScreen(
+      "Stores",
+      hidden
+        ? { jobs: [{ kind: "search", id: "a", provider, url }], report() {} }
+        : { page, locality: "Sample Area", pin: "400001", unverified() {} },
+      hidden
+        ? {
+            "./ui": { design: { ios: true }, palette: {} },
+            "./capture.bundle": require("../capture.bundle.ts"),
+          }
+        : {},
+      hidden ? "HiddenPages" : "StorePage",
+    );
+    act(() =>
+      find("web").props.onHttpError({
+        nativeEvent: { url: hidden ? url : page.uri, statusCode },
+      }),
+    );
+    next(renderer, "opened again");
+    act(() => renderer.unmount());
+    return [...lines];
+  };
+  for (const hidden of [false, true]) {
+    globals.__DEV__ = true;
+    for (const status of [403, 429])
+      assert.deepEqual(look("instamart", hidden, status), [
+        `[thriftto-location] instamart main page refused status=${status}`,
+        "[thriftto-location] instamart pause remembered",
+      ]);
+    assert.deepEqual(look("instamart", hidden, 500), []);
+    assert.deepEqual(look("blinkit", hidden, 403), []);
+    globals.__DEV__ = false;
+    assert.deepEqual(look("instamart", hidden, 403), []);
+  }
 });
 
 test("Instamart's own location button receives the delivery point chosen in thriftto", async () => {
@@ -3221,6 +4915,13 @@ test("Instamart keeps the priced WebView for one matching cart job and requires 
   let release: (() => void) | undefined;
   act(() => {
     release = listingAdd.current?.(cartJob, report);
+    // Another store's page is late now: the add still ends first.
+    renderer.update(
+      createElement(
+        renderer.root.type as ComponentType<Record<string, unknown>>,
+        { jobs: [], listingAdd, retainListing: false },
+      ),
+    );
   });
   assert.ok(find("web") === page, "the product page stays mounted");
   assert.equal(page.props.source.uri, url);
@@ -3712,7 +5413,7 @@ test("JioMart explains unconfirmed quick delivery, and says no matches only when
           type: "thriftto-capture",
           page: "ok",
           candidates: [],
-          diagnostic: { cards, reason },
+          diagnostic: { cards, reason, ...(!cards && { empty: true }) },
         }),
       },
       new Date(),
@@ -3814,6 +5515,7 @@ function milkAt(
     read: answer.items?.length ?? 0,
     shown,
     text,
+    answer: results[store],
     counted: !real.missingStores(results, [store]).includes(store),
   };
 }
@@ -3828,6 +5530,91 @@ test("JioMart with one unrelated price and 13 unconfirmed cards never says no ma
   assert.deepEqual([read, shown, counted], [1, 0, false]);
   assert.match(text, /JioMart: Prices found, but quick delivery wasn’t conf/);
   assert.doesNotMatch(text, /JioMart: No matches/);
+});
+
+test("JioMart's own words answer a search without a price, and it counts as asked", () => {
+  const { storeCoverage } = require("../prices.ts");
+  for (const [reason, expected] of [
+    ["laterOnly", "Only later delivery for this search"],
+    ["notHere", "JioMart doesn’t deliver here"],
+  ] as const)
+    for (const labels of [[], ["Butter Cookies"]]) {
+      const at = milkAt("jiomart", labels, 14, reason);
+      const { shown, counted, answer, text } = at;
+      assert.deepEqual([shown, counted], [0, true], reason);
+      // The chip names its store, and only once.
+      const chip = reason === "notHere" ? expected : `JioMart · ${expected}`;
+      assert.ok(text.includes(`"${chip}"`), text);
+      assert.doesNotMatch(text, /No matches/);
+      assert.equal(
+        storeCoverage(
+          answer,
+          { provider: "jiomart", status: "no_data" },
+          [],
+          new Date(),
+        ),
+        expected,
+      );
+    }
+  assert.match(
+    milkAt("bigbasket", [], 14, "hoursOnly:5-5").text,
+    /"BigBasket delivers in about 5 hours here"/,
+  );
+  // Only JioMart says these: another store's page can't borrow them.
+  assert.equal(milkAt("blinkit", [], 14, "laterOnly").counted, false);
+  // A later card never hides a quick one that fits.
+  assert.equal(milkAt("jiomart", ["Toned Milk"], 14, "laterOnly").shown, 1);
+});
+
+test("an ordinary empty answer still says no matches at every store", () => {
+  const real = require("../search.ts");
+  const { storeCoverage } = require("../prices.ts");
+  const { PROVIDERS } = require("../capture.ts");
+  for (const provider of PROVIDERS) {
+    const job = {
+      id: provider,
+      kind: "search",
+      provider,
+      ...real.searchTarget(provider, "milk"),
+    };
+    const result = real.settleSearch(
+      job,
+      {
+        type: "message",
+        url: job.url,
+        data: JSON.stringify({
+          type: "thriftto-capture",
+          page: "ok",
+          candidates: [],
+          diagnostic: { cards: 0, reason: "none", empty: true },
+        }),
+      },
+      new Date(),
+    );
+    assert.equal(result.status, "no_results", provider);
+    assert.equal("says" in result, false, provider);
+    assert.equal(
+      storeCoverage(result, { provider, status: "no_data" }, [], new Date()),
+      "No matches",
+    );
+    const { renderer } = renderScreen(
+      "Stores",
+      {
+        connected: [provider],
+        states: { [provider]: "connected" },
+        results: { [provider]: result },
+        hasProducts: false,
+        reduced: true,
+      },
+      {},
+      "Results",
+    );
+    const text = JSON.stringify(renderer.toJSON());
+    act(() => renderer.unmount());
+    assert.match(text, /: No matches"/, provider);
+    assert.match(text, /No matches yet/, provider);
+    assert.doesNotMatch(text, /later delivery|deliver here/, provider);
+  }
 });
 
 test("BigBasket without one confirmed card still says quick delivery wasn’t confirmed", () => {
@@ -3882,9 +5669,9 @@ test("a store with a matching price counts, whatever else can’t be confirmed",
   }
 });
 
-test("a disconnected Minutes location gate offers Flipkart sign-in without replacing the address picker", () => {
+test("a disconnected Minutes location gate has no sign-in offer in results", () => {
   const fix = test.mock.fn();
-  const { renderer, press } = renderScreen(
+  const { renderer } = renderScreen(
     "Stores",
     {
       connected: [],
@@ -3903,10 +5690,11 @@ test("a disconnected Minutes location gate offers Flipkart sign-in without repla
     {},
     "Results",
   );
-  press("Sign in to Flipkart for Minutes prices");
-  assert.deepEqual(
-    [...(fix.mock.calls[0]?.arguments ?? [])],
-    ["flipkart-minutes", "https://www.flipkart.com/account/login", "fix"],
+  assert.equal(
+    renderer.root.findAllByProps({
+      accessibilityLabel: "Sign in to Flipkart for Minutes prices",
+    }).length,
+    0,
   );
   act(() => renderer.unmount());
 });
@@ -3982,7 +5770,7 @@ test("Instamart opens first-party sign-in popups in the visible sheet only", () 
     const url = `https://${host}/auth/login`;
     assert.equal(
       web().onShouldStartLoadWithRequest({ url, isTopFrame: false }),
-      false,
+      true,
     );
     act(() => web().onOpenWindow({ nativeEvent: { targetUrl: url } }));
     assert.equal(web().source.uri, url);
@@ -3995,6 +5783,80 @@ test("Instamart opens first-party sign-in popups in the visible sheet only", () 
   assert.equal(confirmExternal.mock.callCount(), 1);
   assert.equal(web().source.uri, last);
   act(() => modal.renderer.unmount());
+});
+
+test("Swiggy's own pages open on every Instamart page, without a script, and Done leads back", () => {
+  const start = "https://www.swiggy.com/instamart";
+  const own = ["/auth", "/my-account", "/cart", "/restaurants", "/"].map(
+    (path) => `https://www.swiggy.com${path}`,
+  );
+  for (const mode of [
+    "address",
+    "connect",
+    "fix",
+    "session",
+    "buy",
+    "checkout",
+  ] as const) {
+    const confirmExternal = test.mock.fn();
+    const done = test.mock.fn();
+    const search = test.mock.fn();
+    const scripts: string[] = [];
+    const uri = mode === "checkout" ? cart.CHECKOUT_PAGES.instamart.url : start;
+    const modal = renderScreen(
+      "Stores",
+      {
+        page: { provider: "instamart", uri, mode },
+        pin: offer.pin,
+        locality: "Sample Area",
+        done,
+        unverified() {},
+      },
+      {
+        "./ui": {
+          palette: {},
+          design: {},
+          Button: "button",
+          Icon: "icon",
+          Bar: "bar",
+          confirmExternal,
+        },
+        "./capture.bundle": require("../capture.bundle.ts"),
+        "./search": { ...require("../search.ts"), startSearch: search },
+        "./session": require("../session.ts"),
+      },
+      "StorePage",
+      false,
+      { injectJavaScript: (script: string) => scripts.push(script) },
+    );
+    const web = () => modal.find("web").props;
+    const allows = (url: string) =>
+      web().onShouldStartLoadWithRequest({ url, isTopFrame: true });
+    act(() => web().onLoad({ nativeEvent: { url: uri } }));
+    scripts.length = 0;
+    for (const url of own) {
+      assert.equal(allows(url), true, `${mode} ${url}`);
+      act(() => web().onLoadStart({ nativeEvent: { url } }));
+      act(() => web().onLoad({ nativeEvent: { url } }));
+    }
+    assert.equal(confirmExternal.mock.callCount(), 0, mode);
+    // The one question which page this is reads nothing on it.
+    assert.deepEqual(
+      scripts.filter((script) => !script.includes("__thrifttoDocument")),
+      [],
+      mode,
+    );
+    // A frame that moves the whole page asks like any other move.
+    assert.equal(allows("https://www.swiggy.com.example.org/auth"), false);
+    assert.equal(confirmExternal.mock.callCount(), 1, mode);
+    if (["address", "connect", "fix"].includes(mode))
+      modal.press("Done with Instamart");
+    // The address page comes back by itself; the others hand over to it.
+    assert.equal(web().source.uri, uri);
+    assert.equal(done.mock.callCount(), /connect|fix/.test(mode) ? 1 : 0);
+    assert.equal(search.mock.callCount(), 0, mode);
+    act(() => modal.renderer.unmount());
+  }
 });
 
 test("Done verifies only the selected store, rejects unpriced pages and offers an explicit retry", () => {
@@ -4092,6 +5954,7 @@ test("Done verifies only the selected store, rejects unpriced pages and offers a
 });
 
 test("address setup is visible and script-free, then verifies just that store before connecting", () => {
+  const savedArea = { pin: "110001", locality: "Test City" };
   for (const provider of ["amazon-now", "flipkart-minutes"] as const) {
     const { ADDRESS_PAGES } = require("../search.ts");
     const { STORES } = require("../capture.ts");
@@ -4101,8 +5964,17 @@ test("address setup is visible and script-free, then verifies just that store be
       "App",
       {},
       {
+        // Without a place name the app asks for one first.
+        "./Cart.tsx": {
+          useCart: () => ({ cart: lines, ready: true, savedArea, update() {} }),
+        },
         "./Stores": {
-          useConnected: () => ({ connected: stores, connect, record }),
+          useConnected: () => ({
+            connected: stores,
+            connect,
+            record,
+            heard: async () => false,
+          }),
           HiddenPages: "jobs",
           ConnectStores: "stores",
           Results: "results",
@@ -4122,7 +5994,9 @@ test("address setup is visible and script-free, then verifies just that store be
     assert.equal(page.mode, "address");
     assert.equal(page.uri, ADDRESS_PAGES[provider]);
     let search!: Parameters<typeof startSearch>[0];
-    const modal = renderScreen("Stores", app.find("page").props, {
+    // And without one, as for a store that is connected already.
+    const props = { ...app.find("page").props, locality: undefined };
+    const modal = renderScreen("Stores", props, {
       "./search": {
         ...require("../search.ts"),
         startSearch: (options: typeof search) => {
@@ -4291,6 +6165,58 @@ test("a store report cannot start another cart line or mark an item as added", a
   assert.equal(current[1]?.uncertain, undefined);
   assert.equal(find("sheet").props.title, "Before Blinkit");
   act(() => renderer.unmount());
+});
+
+test("two of a product at Amazon Now: the app says it can't add them, opens no page and adds the others first", async () => {
+  const [line] = lines;
+  assert.ok(line);
+  const now = (productId: string, quantity: number) => ({
+    ...line,
+    provider: "amazon-now" as const,
+    productId,
+    key: `amazon-now:${productId}`,
+    productUrl: `https://www.amazon.in/dp/${productId}`,
+    quantity,
+    added: 0,
+  });
+  const two = now("B0ZORBLAX2", 2);
+  const one = now("B0ZORBLAX1", 1);
+  const asked: string[] = [];
+  for (const items of [[two], [two, one]]) {
+    const { renderer, find, press } = renderScreen(
+      "Cart",
+      {
+        cart: items,
+        connected: ["amazon-now"],
+        offers: [],
+        update: async () => assert.fail("Nothing is being added"),
+      },
+      {
+        "./cart": {
+          ...cart,
+          startCheckout: (next: Parameters<typeof cart.startCheckout>[0]) => {
+            asked.push(next.cart.map((item) => item.key).join());
+            return next.cart.includes(two)
+              ? cart.startCheckout(next)
+              : { cancel() {} };
+          },
+        },
+      },
+    );
+    press("Checkout on Amazon Now");
+    await act(async () => find("approval").props.onConfirm());
+    if (items.length === 1) {
+      renderer.root.findByProps({
+        children:
+          "thriftto can add only 1 of each item at Amazon Now. Please add your 2 on its page.",
+      });
+      renderer.root.findByProps({
+        accessibilityLabel: "Continue to Amazon Now",
+      });
+    }
+    act(() => renderer.unmount());
+  }
+  assert.deepEqual(asked, [two.key, one.key]);
 });
 
 test("a stale uncertain line never blocks a fresh sibling or gets replayed", async () => {
@@ -4726,15 +6652,21 @@ test("a scoped quantity readback confirms just the reserved item without another
   act(() => renderer.unmount());
 });
 
-test("a timeout or load error reports the failure without disconnecting a verified store", () => {
+test("a timeout, a load error or a sign-in reports the failure without disconnecting a verified store", () => {
   let search!: Parameters<typeof startSearch>[0];
   const record = test.mock.fn();
+  const takeBack = test.mock.fn();
   const { renderer, find, press } = renderScreen(
     "App",
     {},
     {
       "./Stores": {
-        useConnected: () => ({ connected: ["blinkit"], states: {}, record }),
+        useConnected: () => ({
+          connected: ["blinkit"],
+          states: {},
+          record,
+          takeBack,
+        }),
         HiddenPages: "jobs",
         Results: "results",
       },
@@ -4760,12 +6692,15 @@ test("a timeout or load error reports the failure without disconnecting a verifi
   assert.equal(find("results").props.results.blinkit.reason, "error");
   assert.equal(record.mock.callCount(), 0);
   press("Compare prices");
+  assert.equal(takeBack.mock.callCount(), 0);
   act(() =>
     search.update("blinkit", { status: "attention", reason: "login", url }),
   );
-  assert.equal(record.mock.callCount(), 1);
-  assert.equal(record.mock.calls[0]?.arguments[0], "blinkit");
-  assert.equal(record.mock.calls[0]?.arguments[1], "login");
+  // It may be asked for at one product only: the next search asks the store again.
+  assert.equal(find("results").props.results.blinkit.reason, "login");
+  assert.equal(record.mock.callCount(), 0);
+  // The user's own yes to its place ends, though.
+  assert.equal(takeBack.mock.calls[0]?.arguments[0], "blinkit");
   act(() => renderer.unmount());
 });
 
@@ -4908,6 +6843,69 @@ test("stopping refresh keeps completed quotes, shows the remaining count and res
   assert.notEqual(run.jobs?.[0]?.url, first.url);
   act(() => run.done([]));
   assert.ok(renderer.root.findByProps({ children: "1 more not refreshed" }));
+  act(() => renderer.unmount());
+});
+
+test("a refresh keeps nothing of a store that showed another place, and goes on with the others", () => {
+  const template = lines[0];
+  assert.ok(template);
+  const line = (provider: "blinkit" | "zepto", i: number) => ({
+    ...template,
+    provider,
+    key: `${provider}:${i}`,
+    productId: String(i),
+    label: `Item ${i}`,
+  });
+  const cart = Array.from({ length: 16 }, (_, i) =>
+    line(i ? "blinkit" : "zepto", i),
+  );
+  let current: typeof lines = cart;
+  let run!: Parameters<typeof import("../basket/index.ts").startRecheck>[0];
+  const { renderer, find, press } = renderScreen(
+    "Cart",
+    {
+      cart,
+      offers: [],
+      connected: ["blinkit", "zepto"],
+      update: (change: (items: typeof lines) => typeof lines) => {
+        current = change(current);
+      },
+      setOffers: () => {},
+    },
+    {
+      "./basket": {
+        ...basket,
+        startRecheck: (options: typeof run) => {
+          run = options;
+          return { cancel() {} };
+        },
+      },
+    },
+  );
+  press("Refresh cart prices");
+  act(() => find("approval").props.onConfirm());
+  const marked = run.jobs?.find((job) => job.provider === "blinkit");
+  assert.ok(marked);
+  const fresh = (provider: "blinkit" | "zepto", i: number) => ({
+    ...offer,
+    provider,
+    label: `Item ${i}`,
+    productId: String(i),
+    priceInr: "27",
+  });
+  act(() => {
+    run.away?.(marked);
+    run.done([fresh("zepto", 0), fresh("blinkit", 1)]);
+  });
+  assert.deepEqual(
+    current.map((item) => item.priceInr),
+    ["27", ...cart.slice(1).map((item) => item.priceInr)],
+  );
+  assert.notEqual(cart[1]?.priceInr, "27");
+  press("Continue refreshing cart prices");
+  act(() => find("approval").props.onConfirm());
+  assert.ok(run.jobs?.length);
+  assert.ok(run.jobs?.every((job) => job.provider === "zepto"));
   act(() => renderer.unmount());
 });
 
@@ -5100,6 +7098,32 @@ const connectedAll = {
   ),
 };
 
+test("a store on another place, or not confirmed, never counts as no matches", () => {
+  const render = (more: object) => {
+    const { renderer } = renderScreen(
+      "Stores",
+      {
+        connected: ["blinkit"],
+        states: { blinkit: "connected" },
+        results: { blinkit: { status: "no_results" } },
+        hasProducts: false,
+        reduced: true,
+        ...more,
+      },
+      {},
+      "Results",
+    );
+    const text = JSON.stringify(renderer.toJSON());
+    act(() => renderer.unmount());
+    return text;
+  };
+  assert.match(render({}), /No matches yet/);
+  const away = render({ elsewhere: ["blinkit"] });
+  assert.doesNotMatch(away, /No matches/);
+  assert.match(away, /Not compared: Blinkit\./);
+  assert.doesNotMatch(render({ unshown: ["blinkit"] }), /No matches yet/);
+});
+
 test("a store that needs the user is named while prices show, and its action stays reachable", () => {
   const fix = test.mock.fn();
   const { renderer, press } = renderScreen(
@@ -5214,9 +7238,9 @@ test("two store names always share the attention line", () => {
   act(() => wide.renderer.unmount());
 });
 
-test("priced results keep store notices and the Minutes sign-in button out of the sideways strip", () => {
+test("priced results keep store notices without a Minutes sign-in offer", () => {
   const fix = test.mock.fn();
-  const { renderer, press } = renderScreen(
+  const { renderer } = renderScreen(
     "Stores",
     {
       connected: ["blinkit"],
@@ -5247,12 +7271,251 @@ test("priced results keep store notices and the Minutes sign-in button out of th
     JSON.stringify(renderer.toJSON()),
     /Flipkart Minutes: Set your delivery address on Flipkart Minutes/,
   );
-  press("Sign in to Flipkart for Minutes prices");
-  assert.deepEqual(
-    [...(fix.mock.calls[0]?.arguments ?? [])],
-    ["flipkart-minutes", "https://www.flipkart.com/account/login", "fix"],
+  assert.equal(
+    renderer.root.findAllByProps({
+      accessibilityLabel: "Sign in to Flipkart for Minutes prices",
+    }).length,
+    0,
   );
   act(() => renderer.unmount());
+});
+
+test("after a restart, a signed-in user with no place set yet is not told to sign in to Minutes", () => {
+  const { restoreConnections } = require("../search.ts");
+  // What an older build saved: it took an unset place for a missing sign-in.
+  const states = restoreConnections(
+    JSON.stringify({ blinkit: "connected", "flipkart-minutes": "login" }),
+    null,
+    null,
+  );
+  assert.equal(states["flipkart-minutes"], "address");
+  const props = {
+    states,
+    connected: ["blinkit"],
+    results: {
+      blinkit: { status: "found", items: [offer] },
+      "flipkart-minutes": {
+        status: "attention",
+        reason: "location",
+        url: "https://www.flipkart.com/search?q=milk&marketplace=HYPERLOCAL",
+      },
+    },
+    hasProducts: true,
+    reduced: true,
+  };
+  for (const screen of ["Results", "ConnectStores"]) {
+    const view = renderScreen("Stores", props, {}, screen);
+    assert.doesNotMatch(
+      JSON.stringify(view.renderer.toJSON()),
+      /Sign in to/,
+      screen,
+    );
+    act(() => view.renderer.unmount());
+  }
+});
+
+test("once Minutes asks for a sign-in, the chip says so in few words and reads out whole", () => {
+  const url = "https://www.flipkart.com/search?q=milk&marketplace=HYPERLOCAL";
+  const results = {
+    "flipkart-minutes": { status: "attention", reason: "login", url },
+  };
+  for (const connected of [[], ["flipkart-minutes"]]) {
+    const fix = test.mock.fn();
+    const { renderer } = renderScreen(
+      "Stores",
+      {
+        connected,
+        states: { "flipkart-minutes": "login" },
+        results,
+        fix,
+        hasProducts: true,
+        reduced: true,
+      },
+      {},
+      "Results",
+    );
+    const chip = renderer.root.findByProps({
+      accessibilityLabel: "Sign in to Flipkart for Minutes prices",
+    });
+    assert.match(JSON.stringify(renderer.toJSON()), /"Sign in to Flipkart"/);
+    const style = Object.assign({}, ...chip.props.style.filter(Boolean));
+    assert.equal(style.borderRadius, 12);
+    assert.ok(style.minHeight >= 44);
+    assert.equal(style.height, undefined);
+    act(() => chip.props.onPress());
+    assert.equal(fix.mock.calls[0]?.arguments[0], "flipkart-minutes");
+    act(() => renderer.unmount());
+  }
+});
+
+test("each store chip shows its name with what it found", () => {
+  const { renderer } = renderScreen(
+    "Stores",
+    {
+      connected: ["zepto", "amazon-now"],
+      states: { zepto: "connected", "amazon-now": "connected" },
+      results: {
+        zepto: { status: "no_results" },
+        "amazon-now": { status: "found", items: [offer] },
+      },
+      pending: ["jiomart"],
+      hasProducts: true,
+      reduced: true,
+    },
+    {},
+    "Results",
+  );
+  const text = JSON.stringify(renderer.toJSON());
+  assert.match(text, /"Zepto · No matches"/);
+  assert.match(text, /"Amazon Now · 1 found"/);
+  act(() => renderer.unmount());
+});
+
+test("Amazon Now's page offers no sign-in that would press nothing", () => {
+  const { setupPage } = require("../search.ts");
+  for (const [provider, offers] of [
+    ["amazon-now", 0],
+    ["blinkit", 1],
+  ] as const) {
+    const page = setupPage(provider, "address");
+    const scripts: string[] = [];
+    const { renderer, find } = renderScreen(
+      "Stores",
+      { page, unverified() {}, pin: offer.pin, locality: "Sample Area" },
+      { "./capture.bundle": require("../capture.bundle.ts") },
+      "StorePage",
+      false,
+      { injectJavaScript: (script: string) => scripts.push(script) },
+    );
+    act(() => find("web").props.onLoad({ nativeEvent: { url: page.uri } }));
+    const buttons = renderer.root.findAllByProps({
+      accessibilityLabel: `Sign in on ${STORES[provider].name} for saved addresses and faster checkout`,
+    });
+    assert.equal(buttons.length, offers, provider);
+    if (offers) {
+      act(() => buttons[0]?.props.onPress());
+      const { openSignIn } = require("../bridge.ts");
+      const { coverScript } = require("../capture.bundle.ts");
+      assert.equal(scripts.at(-1), openSignIn(provider, coverScript));
+      assert.match(
+        JSON.stringify(renderer.toJSON()),
+        /If nothing opens, tap its account icon/,
+      );
+    }
+    act(() => renderer.unmount());
+  }
+});
+
+test("the bar asks for no sign-in once the store's page shows an account", () => {
+  const { setupPage } = require("../search.ts");
+  for (const provider of ["zepto", "jiomart"] as const) {
+    const page = setupPage(provider, "address");
+    const label = `Sign in on ${STORES[provider].name} for saved addresses and faster checkout`;
+    const { renderer, find } = renderScreen(
+      "Stores",
+      { page, unverified() {}, pin: offer.pin, locality: "Sample Area" },
+      { "./capture.bundle": require("../capture.bundle.ts") },
+      "StorePage",
+      false,
+      { injectJavaScript() {} },
+    );
+    act(() => find("web").props.onLoad({ nativeEvent: { url: page.uri } }));
+    for (const [state, offers] of [
+      ["session:guest", 1],
+      // Signed in, a store's home page has an account control and no "Log out".
+      ["session:unclear", 0],
+      ["session:guest", 1],
+      ["session:signed-in", 0],
+    ] as const) {
+      act(() =>
+        find("web").props.onMessage({
+          nativeEvent: {
+            url: page.uri,
+            data: `thriftto-location:job:${state}`,
+          },
+        }),
+      );
+      assert.equal(
+        renderer.root.findAllByProps({ accessibilityLabel: label }).length,
+        offers,
+        `${provider} ${state}`,
+      );
+    }
+    act(() => renderer.unmount());
+    // Already known from the store's account page.
+    const known = renderScreen(
+      "Stores",
+      { page, session: "signed-in" },
+      {},
+      "StorePage",
+    );
+    assert.equal(
+      known.renderer.root.findAllByProps({ accessibilityLabel: label }).length,
+      0,
+      provider,
+    );
+    act(() => known.renderer.unmount());
+  }
+  // A guest's phone header may show only an account icon: elsewhere that proves nothing.
+  const page = setupPage("blinkit", "address");
+  const { renderer, find } = renderScreen(
+    "Stores",
+    { page, pin: offer.pin, locality: "Sample Area" },
+    { "./capture.bundle": require("../capture.bundle.ts") },
+    "StorePage",
+    false,
+    { injectJavaScript() {} },
+  );
+  act(() => find("web").props.onLoad({ nativeEvent: { url: page.uri } }));
+  act(() =>
+    find("web").props.onMessage({
+      nativeEvent: {
+        url: page.uri,
+        data: "thriftto-location:job:session:unclear",
+      },
+    }),
+  );
+  assert.equal(
+    renderer.root.findAllByProps({
+      accessibilityLabel:
+        "Sign in on Blinkit for saved addresses and faster checkout",
+    }).length,
+    1,
+  );
+  act(() => renderer.unmount());
+});
+
+test("Done at Zepto that reads no area says so", () => {
+  const said =
+    "Couldn’t confirm Sample Area on Zepto. Choose it, close any window, tap Done.";
+  const shows = (zepto: ReturnType<typeof zeptoPage>) =>
+    JSON.stringify(zepto.renderer.toJSON()).includes(said);
+  const zepto = zeptoPage();
+  zepto.load();
+  zepto.answer("manual");
+  assert.ok(!shows(zepto));
+  zepto.press("Done with Zepto");
+  zepto.answer("manual");
+  assert.ok(shows(zepto));
+  // A guest can still sign in for a saved address.
+  assert.ok(
+    zepto.renderer.root.findByProps({
+      accessibilityLabel:
+        "Sign in on Zepto for saved addresses and faster checkout",
+    }),
+  );
+  assert.equal(zepto.done.mock.callCount(), 0);
+  act(() => zepto.renderer.unmount());
+  // The page gives no answer at all.
+  test.mock.timers.enable({ apis: ["setTimeout"] });
+  const silent = zeptoPage();
+  silent.load();
+  silent.answer("manual");
+  silent.press("Done with Zepto");
+  act(() => test.mock.timers.tick(60_000));
+  assert.ok(shows(silent));
+  act(() => silent.renderer.unmount());
+  test.mock.timers.reset();
 });
 
 test("chips wrap until the first price arrives, then the store row scrolls sideways", () => {
@@ -5421,12 +7684,13 @@ test("an Instamart refusal is named on the attention line while prices show", ()
 });
 
 test("a cart total says when it includes a price from an unconfirmed store", () => {
-  const notes = (unconfirmed: string[]) => {
+  const notes = (unconfirmed: string[], waking: string[] = []) => {
     const { renderer } = renderScreen("Cart", {
       cart: lines,
       offers: [],
       connected: stores,
       unconfirmed,
+      waking,
     });
     const found = renderer.root
       .findAll((node) => String(node.type) === "Text")
@@ -5441,6 +7705,8 @@ test("a cart total says when it includes a price from an unconfirmed store", () 
   );
   assert.equal(notes(["zepto"]).size, 0);
   assert.equal(notes([]).size, 0);
+  // Not read yet since the app was opened.
+  assert.equal(notes(["blinkit"], ["blinkit"]).size, 0);
 });
 
 test("with no confirmed store the results say so once, and each store offers a check", () => {
@@ -5757,7 +8023,7 @@ test("places saved under the name-only rule are unconfirmed once, and nothing el
   async function start() {
     const screen = renderScreen(
       "Stores",
-      { area: { scope: "home" } },
+      { area: { scope: "home", locality: "Test City" } },
       {
         "@react-native-async-storage/async-storage": {
           multiGet: async (keys: string[]) => {
@@ -5788,7 +8054,7 @@ test("places saved under the name-only rule are unconfirmed once, and nothing el
   const doubted = ["blinkit", "zepto", "flipkart-minutes"];
   for (const _ of ["first start", "second start"]) {
     const app = await start();
-    assert.deepEqual([...app.state().unshown], doubted);
+    assert.deepEqual(doubtful(app.state()), doubted);
     const { scope, ...states } = connected;
     assert.deepEqual({ ...app.state().states }, states);
     app.stop();
@@ -5798,7 +8064,7 @@ test("places saved under the name-only rule are unconfirmed once, and nothing el
   act(() => app.state().connect("zepto"));
   app.stop();
   const next = await start();
-  assert.deepEqual([...next.state().unshown], ["blinkit", "flipkart-minutes"]);
+  assert.deepEqual(doubtful(next.state()), ["blinkit", "flipkart-minutes"]);
   next.stop();
 });
 
@@ -5831,8 +8097,12 @@ test("a store that stays unconfirmed keeps its place in the list", async () => {
   assert.deepEqual(unshown(), ["zepto"]);
   // A new area keeps the store known; forgetting the location doesn't.
   const states = () => Object.entries(find("store-state").props.states);
+  act(() => find("store-state").props.record("amazon-now", "login"));
   act(() => find("store-state").props.reset());
-  assert.deepEqual(states(), [["zepto", "address"]]);
+  assert.deepEqual(states(), [
+    ["zepto", "address"],
+    ["amazon-now", "address"],
+  ]);
   act(() => find("store-state").props.reset(true));
   assert.deepEqual(states(), []);
   act(() => renderer.unmount());
@@ -6405,6 +8675,16 @@ test("a cart line stays free after a page too slow to tap, and locked when a tap
       true,
       "Not added: couldn’t read the price in time. Try again.",
     ],
+    [
+      "not_quick",
+      true,
+      "Not added: Blinkit doesn’t show quick delivery for this item now.",
+    ],
+    [
+      "two_alike",
+      true,
+      "Not added: Blinkit shows more than one of these at ₹30, and thriftto can’t tell them apart. Add yours on Blinkit.",
+    ],
     ["timed_out", false, "Quantity not confirmed."],
     ["not_confirmed", false, "Quantity not confirmed."],
     ["quantity_limit", false, "Blinkit: quantity limit reached."],
@@ -6424,6 +8704,7 @@ test("a cart line stays free after a page too slow to tap, and locked when a tap
         },
       },
       {
+        "./products": { price: (p: number) => `₹${p / 100}` },
         "./cart": {
           ...cart,
           startCheckout: (next: typeof options) => {
@@ -6568,7 +8849,7 @@ function CountedWeb(props: object) {
   return createElement("web", props);
 }
 
-test("Try again on the sign-in check loads the account page afresh and drops the old page's code", (t) => {
+test("Retry on the sign-in check loads the account page afresh and drops the old page's code", (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   webMounts = 0;
   const { renderer, find, press } = renderScreen(
@@ -6592,9 +8873,11 @@ test("Try again on the sign-in check loads the account page afresh and drops the
   );
   const url = "https://blinkit.com/account";
   const old = find("web").props;
+  // iOS and Android tell the start first; without it nothing is read.
+  act(() => old.onLoadStart({ nativeEvent: { url } }));
   act(() => old.onLoad({ nativeEvent: { url } }));
-  act(() => t.mock.timers.tick(15_000));
-  press("Try again");
+  act(() => old.onError({ nativeEvent: {} }));
+  press("Retry");
   assert.equal(webMounts, 2);
   act(() =>
     old.onMessage({
@@ -6895,5 +9178,1273 @@ test("every amount in the cart can drop below its label at large text, whole, an
       String(node.type) === "Text" && /^All from|^No single/.test(words(node)),
   );
   assert.equal(single.props.numberOfLines, undefined, "never cut with dots");
+  const minimums = renderer.root.findAll(
+    (node) =>
+      String(node.type) === "Text" && /a minimum order of/.test(words(node)),
+  );
+  assert.ok(minimums.length);
+  for (const note of minimums)
+    assert.equal(note.props.numberOfLines, undefined, "never cut with dots");
   act(() => renderer.unmount());
+});
+
+test("a narrow unreadable chip keeps the full screen reader label", () => {
+  const { renderer, press } = renderScreen(
+    "Stores",
+    {
+      connected: ["zepto"],
+      results: {
+        zepto: {
+          status: "attention",
+          reason: "unreadable",
+          url: "https://www.zepto.com/search?query=milk",
+        },
+      },
+      states: { zepto: "connected" },
+      fix: () => {},
+      hasProducts: false,
+      reduced: true,
+    },
+    { fontScale: 2 },
+    "Results",
+  );
+  assert.match(JSON.stringify(renderer.toJSON()), /"Zepto: Couldn’t read"/);
+  press("Zepto: couldn’t read this store’s results. Opens Zepto.");
+  act(() => renderer.unmount());
+});
+
+const nowHomePage = "https://www.amazon.in/tez/browse/home";
+const amazonIn = "https://www.amazon.in/";
+
+/** Amazon Now in the setup, as a guest or not, with every script the app puts into it. */
+function nowSetup(props = {}, ios?: boolean, overrides = {}) {
+  const scripts: string[] = [];
+  const searches: Parameters<typeof startSearch>[0][] = [];
+  const done = test.mock.fn();
+  const unverified = test.mock.fn();
+  const screen = renderScreen(
+    "Stores",
+    {
+      page: require("../search.ts").setupPage("amazon-now", "address"),
+      background: true,
+      locality: "Sample Area",
+      pin: offer.pin,
+      done,
+      unverified,
+      ...props,
+    },
+    {
+      "./search": {
+        ...require("../search.ts"),
+        startSearch: (options: (typeof searches)[0]) => {
+          searches.push(options);
+          return { cancel() {} };
+        },
+      },
+      "./capture.bundle": require("../capture.bundle.ts"),
+      ios,
+      ...overrides,
+    },
+    "StorePage",
+    false,
+    { injectJavaScript: (script: string) => scripts.push(script) },
+  );
+  const web = () => screen.find("web").props;
+  return {
+    ...screen,
+    scripts,
+    searches,
+    done,
+    unverified,
+    web,
+    load: (url: string) => act(() => web().onLoad({ nativeEvent: { url } })),
+    say: (state: string) =>
+      act(() =>
+        web().onMessage({
+          nativeEvent: {
+            url: web().source.uri,
+            data: `thriftto-location:job:${state}`,
+          },
+        }),
+      ),
+    refuse: (statusCode: number) =>
+      act(() =>
+        web().onHttpError({
+          nativeEvent: { url: web().source.uri, statusCode },
+        }),
+      ),
+    bounce: () =>
+      act(() => {
+        web().onShouldStartLoadWithRequest({
+          url: `${amazonIn}ap/signin`,
+          isTopFrame: true,
+        });
+      }),
+    event: (name: "onLoadStart" | "onLoad", url: string) =>
+      act(() => web()[name]({ nativeEvent: { url } })),
+    /** The user's own tap on the page's button. */
+    tap: (name: RegExp) => {
+      const button = screen.renderer.root.findAll(
+        ({ props }) =>
+          /^(?:Retry|Done)/.test(props.accessibilityLabel ?? "") &&
+          name.test(props.accessibilityLabel) &&
+          props.onPress,
+      )[0];
+      assert.ok(button);
+      act(() => button.props.onPress());
+    },
+    guestNow: () =>
+      screen.renderer.root.find((node) => node.props.guestNow !== undefined)
+        .props.guestNow,
+    price: () =>
+      act(() => searches[0]?.done([{ ...offer, provider: "amazon-now" }])),
+  };
+}
+
+test("Now's home without a place control sets the PIN on amazon.in and connects", () => {
+  const now = nowSetup();
+  now.load(nowHomePage);
+  now.say("no-control");
+  assert.equal(now.web().source.uri, amazonIn);
+  assert.equal(now.searches.length, 0);
+  now.load(amazonIn);
+  assert.match(now.scripts.at(-1) ?? "", /"askAccount":true/);
+  now.say("synced");
+  assert.equal(now.guestNow(), true);
+  now.price();
+  assert.equal(now.done.mock.calls[0]?.arguments[0], false);
+  act(() => now.renderer.unmount());
+});
+
+test("Amazon Now's place is set though Amazon adds a query, also after the PIN reloads the page", () => {
+  for (const background of [true, false]) {
+    const now = nowSetup({ background });
+    const home = `${nowHomePage}?ref_=x`;
+    const front = `${amazonIn}?ref_=x`;
+    const say = (url: string, state: string) =>
+      act(() =>
+        now.web().onMessage({
+          nativeEvent: { url, data: `thriftto-location:job:${state}` },
+        }),
+      );
+    now.load(home);
+    assert.equal(now.scripts.length, 1);
+    say(home, "no-control");
+    assert.equal(now.web().source.uri, amazonIn);
+    now.load(front);
+    assert.equal(now.scripts.length, 2);
+    assert.match(now.scripts.at(-1) ?? "", /"check":false/);
+    // Pressing Apply loads the page again: now it is only read, never set a second time.
+    say(front, "choosing");
+    now.event("onLoadStart", front);
+    act(() =>
+      now.web().onMessage({
+        nativeEvent: { url: front, data: "thriftto-document:job:new" },
+      }),
+    );
+    now.load(front);
+    assert.match(now.scripts.at(-1) ?? "", /"check":true/);
+    assert.equal(
+      now.scripts.filter((script) => script.includes('"check":false')).length,
+      2,
+    );
+    say(front, "synced");
+    now.price();
+    assert.equal(now.unverified.mock.callCount(), 0);
+    assert.equal(now.done.mock.callCount(), 1);
+    act(() => now.renderer.unmount());
+  }
+});
+
+test("JioMart's place gets its whole time once more after our row, and no second one after that", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const setup = (provider: string) => {
+    const page = nowSetup({
+      page: require("../search.ts").setupPage(provider, "address"),
+    });
+    page.load(page.web().source.uri);
+    const wait = (ms: number) => act(() => t.mock.timers.tick(ms));
+    wait(25_000);
+    page.say("choosing");
+    wait(20_000);
+    return { ...page, wait };
+  };
+  const slow = setup("jiomart");
+  assert.equal(slow.unverified.mock.callCount(), 0);
+  slow.say("synced");
+  assert.equal(slow.searches.length, 1);
+  act(() => slow.renderer.unmount());
+  const silent = setup("jiomart");
+  silent.wait(10_001);
+  assert.equal(silent.unverified.mock.callCount(), 1);
+  assert.equal(silent.searches.length, 0);
+  act(() => silent.renderer.unmount());
+  // The other stores keep the one time they had.
+  const other = setup("blinkit");
+  assert.equal(other.unverified.mock.callCount(), 1);
+  act(() => other.renderer.unmount());
+});
+
+test("on Android an Amazon Now page that only adds a query to its address goes on being read", () => {
+  const now = nowSetup();
+  now.load(nowHomePage);
+  const url = `${nowHomePage}?ref_=x`;
+  now.event("onLoadStart", url);
+  // The page's answer: still the same document.
+  act(() =>
+    now.web().onMessage({
+      nativeEvent: { url, data: "thriftto-document:job:job" },
+    }),
+  );
+  now.say("no-control");
+  assert.equal(now.web().source.uri, amazonIn);
+  act(() => now.renderer.unmount());
+});
+
+test("another Amazon page with the same query is never taken for the place page", () => {
+  for (const url of [
+    `${amazonIn}gp/cart/view.html?ref_=x`,
+    `${amazonIn}?ref_=x`,
+    `${nowHomePage}/more?ref_=x`,
+  ]) {
+    const now = nowSetup();
+    now.load(url);
+    assert.equal(now.scripts.length, 0, url);
+    assert.equal(now.unverified.mock.calls[0]?.arguments[0], "address", url);
+    act(() => now.renderer.unmount());
+  }
+});
+
+test("after a refusal or a 503 nothing is pressed on a page the user opened", () => {
+  const { CHECKOUT_PAGES } = require("../cart.ts");
+  const uri = CHECKOUT_PAGES["amazon-now"].url;
+  const page = { provider: "amazon-now", uri, mode: "checkout" };
+  // Without one, the store's own basket is opened.
+  const free = nowSetup({ page, background: false });
+  free.load(uri);
+  assert.match(free.scripts.join(""), /go to cart/i);
+  act(() => free.renderer.unmount());
+  for (const status of [403, 429, 503]) {
+    const now = nowSetup({ page, background: false });
+    now.refuse(status);
+    now.load(uri);
+    now.load(uri);
+    assert.deepEqual(now.scripts, [], `${status}`);
+    act(() => now.renderer.unmount());
+  }
+});
+
+test("signed in on amazon.in goes on as before, and confirms no place", () => {
+  const now = nowSetup();
+  now.load(nowHomePage);
+  now.say("no-control");
+  now.load(amazonIn);
+  now.say("signed-in");
+  assert.equal(now.searches.length, 1);
+  // The price check starts where it always did, not on the guest's public listing.
+  assert.equal(now.guestNow(), false);
+  now.price();
+  assert.equal(now.done.mock.calls[0]?.arguments[0], true);
+  act(() => now.renderer.unmount());
+});
+
+/** One run of a script the app put into amazon.in, on a page of ours: what it says, and what it taps. */
+function runOnAmazon(script: string, html: string) {
+  const { parseHTML } = createRequire(import.meta.url)(
+    "linkedom",
+  ) as typeof import("linkedom");
+  const { document, window: dom } = parseHTML(
+    `<html><body>${html}</body></html>`,
+  );
+  const tapped: string[] = [];
+  const said: string[] = [];
+  let front: Element;
+  Object.assign(dom.HTMLElement.prototype, {
+    getBoundingClientRect(this: Element) {
+      front = this;
+      return { width: 30, height: 30, left: 0, top: 0 };
+    },
+    click(this: Element) {
+      this.dispatchEvent(new dom.Event("click", { bubbles: true }));
+    },
+  });
+  Object.defineProperty(dom.HTMLElement.prototype, "innerText", {
+    configurable: true,
+    get(this: Element) {
+      return this.textContent;
+    },
+  });
+  Object.assign(document, { elementFromPoint: () => front });
+  document.addEventListener("click", (event) =>
+    tapped.push((event.target as Element).id),
+  );
+  const window = {
+    ReactNativeWebView: { postMessage: (text: string) => said.push(text) },
+  };
+  runInNewContext(script, {
+    window,
+    top: window,
+    document,
+    location: { href: amazonIn, pathname: "/", origin: amazonIn.slice(0, -1) },
+    Event: dom.Event,
+    HTMLInputElement: dom.HTMLInputElement,
+    setTimeout: (fn: () => void) => fn(),
+  });
+  return { tapped, said };
+}
+
+test("Now's home asking a signed-in user for the password again never leads to a PIN typed on their amazon.in", () => {
+  const page = (who: string) =>
+    `<a id="nav-link-accountList">${who}</a><div id="glow-ingress-block">Deliver to 400001</div>
+    <div id="GLUXZipUpdate"><input type="text" id="GLUXZipUpdateInput"><input type="submit" id="apply" value="Apply"></div>`;
+  const run = (who: string) => {
+    const now = nowSetup();
+    now.bounce();
+    assert.equal(now.web().source.uri, amazonIn);
+    now.load(amazonIn);
+    const { tapped, said } = runOnAmazon(now.scripts.at(-1) ?? "", page(who));
+    act(() => now.renderer.unmount());
+    return { tapped, said: said.join() };
+  };
+  // A guest's PIN is set there.
+  assert.deepEqual(run("Hello, sign in").tapped, ["apply"]);
+  // Nobody known: nothing is pressed.
+  assert.deepEqual(run("Account").tapped, []);
+  const own = run("Hello, Zorblax");
+  assert.match(own.said, /session:signed-in/);
+  assert.deepEqual(own.tapped, []);
+});
+
+test("the open page of a signed-in user stays for them to set the place, and doesn't close by itself", () => {
+  const now = nowSetup({ background: false });
+  now.load(nowHomePage);
+  assert.match(now.scripts.at(-1) ?? "", /"userOpened":true/);
+  now.say("no-control");
+  now.load(amazonIn);
+  now.say("signed-in");
+  if (now.searches.length) now.price();
+  // Nothing has set or proven a place, and the user has not said Done.
+  assert.equal(now.done.mock.callCount(), 0);
+  assert.equal(now.searches.length, 0);
+  assert.equal(now.web().source.uri, amazonIn);
+  // Their Done goes on, with the place unconfirmed.
+  now.tap(/^Done with Amazon Now/);
+  assert.match(now.scripts.at(-1) ?? "", /"check":true/);
+  now.say("signed-in");
+  now.price();
+  assert.equal(now.done.mock.calls[0]?.arguments[0], true);
+  act(() => now.renderer.unmount());
+});
+
+test("after a restart Amazon's sign-in page doesn't cost a signed-in user the place amazon.in still shows", () => {
+  const now = nowSetup({ checkOnly: true });
+  now.bounce();
+  now.load(amazonIn);
+  const { tapped, said } = runOnAmazon(
+    now.scripts.at(-1) ?? "",
+    `<a id="nav-link-accountList">Hello, Zorblax</a><div id="glow-ingress-line2">Deliver to Sample City ${offer.pin}</div>`,
+  );
+  assert.match(said.at(-1) ?? "", /:synced$/);
+  assert.deepEqual(tapped, []);
+  act(() => now.renderer.unmount());
+});
+
+test("an unclear account on amazon.in asks for the address and searches nothing", () => {
+  const now = nowSetup();
+  now.load(nowHomePage);
+  now.say("no-control");
+  now.load(amazonIn);
+  now.say("unclear");
+  assert.equal(now.unverified.mock.calls[0]?.arguments[0], "address");
+  assert.equal(now.searches.length, 0);
+  act(() => now.renderer.unmount());
+});
+
+test("amazon.in sending the guest to its sign-in asks for a sign-in, and stops there", () => {
+  const now = nowSetup();
+  now.load(nowHomePage);
+  now.say("no-control");
+  now.load(amazonIn);
+  now.bounce();
+  assert.equal(now.unverified.mock.calls[0]?.arguments[0], "login");
+  assert.equal(now.web().source.uri, amazonIn);
+  assert.equal(now.searches.length, 0);
+  act(() => now.renderer.unmount());
+});
+
+test("after a check page or a refusal Amazon Now is not tried on amazon.in", () => {
+  for (const stop of ["captcha", "blocked"]) {
+    const checked = nowSetup();
+    checked.load(nowHomePage);
+    checked.say(stop);
+    checked.bounce();
+    assert.equal(checked.web().source.uri, nowHomePage);
+    assert.equal(checked.unverified.mock.calls[0]?.arguments[1].reason, stop);
+    assert.equal(checked.searches.length, 0);
+    act(() => checked.renderer.unmount());
+  }
+  for (const status of [403, 429, 503])
+    for (const hop of [false, true]) {
+      const now = nowSetup();
+      now.load(nowHomePage);
+      if (hop) now.say("no-control");
+      now.refuse(status);
+      assert.equal(
+        now.unverified.mock.calls[0]?.arguments[1].reason,
+        // Too busy to answer, which is no refusal.
+        status === 503 ? "error" : "blocked",
+      );
+      const scripts = now.scripts.length;
+      const uri = now.web().source.uri;
+      now.load(uri);
+      now.bounce();
+      assert.equal(now.web().source.uri, uri, `${status}`);
+      assert.equal(now.scripts.length, scripts);
+      assert.equal(now.searches.length, 0);
+      act(() => now.renderer.unmount());
+    }
+  // Amazon may only want a signed-in user's password again, so amazon.in is asked who is there first.
+  const sent = nowSetup();
+  sent.load(nowHomePage);
+  sent.bounce();
+  assert.equal(sent.web().source.uri, amazonIn);
+  sent.event("onLoadStart", amazonIn);
+  sent.load(amazonIn);
+  assert.match(sent.scripts.at(-1) ?? "", /"askAccount":true/);
+  act(() => sent.renderer.unmount());
+});
+
+test("Now's sign-in sheet at a later search opens the public listing, never a third page", () => {
+  const { NOW_HOME, NOW_SEARCH } = require("../bridge.ts");
+  const report = test.mock.fn();
+  const job = {
+    kind: "search",
+    id: "a",
+    provider: "amazon-now",
+    url: NOW_HOME,
+    storefrontQuery: "milk",
+  };
+  const { renderer, find } = renderScreen(
+    "Stores",
+    { jobs: [job], report },
+    {
+      "./ui": { design: { ios: true }, palette: {} },
+      "./capture.bundle": require("../capture.bundle.ts"),
+      "./bridge": {
+        ...require("../bridge.ts"),
+        bridge: () => ({
+          allows: () => true,
+          commit: () => true,
+          script: (code: string) => code,
+          accept: (_: string, data: string) => data,
+          invalidate() {},
+        }),
+      },
+    },
+    "HiddenPages",
+  );
+  const load = () => {
+    const web = find("web").props;
+    act(() => web.onLoadStart({ nativeEvent: { url: web.source.uri } }));
+  };
+  const login = (sheet?: true) => {
+    const web = find("web").props;
+    const data = JSON.stringify({ page: "login", sheet });
+    act(() => web.onMessage({ nativeEvent: { url: web.source.uri, data } }));
+  };
+  const last = () => report.mock.calls.at(-1)?.arguments[1];
+  load();
+  // A password or code page is a real sign-in: the answer goes through.
+  login();
+  assert.equal(last().type, "message");
+  assert.equal(find("web").props.source.uri, NOW_HOME);
+  login(true);
+  assert.equal(last().switched, true);
+  const listing = `${NOW_SEARCH}&searchKeyword=milk`;
+  assert.equal(find("web").props.source.uri, listing);
+  load();
+  login(true);
+  assert.equal(last().type, "message");
+  assert.equal(find("web").props.source.uri, listing);
+  act(() => renderer.unmount());
+});
+
+test("on the open page a stop keeps Amazon Now off amazon.in, until the user's own Retry", () => {
+  const now = nowSetup({ background: false });
+  const asked = () => /"askAccount":true/.test(now.scripts.at(-1) ?? "");
+  const goOn = () => {
+    now.load(nowHomePage);
+    assert.equal(asked(), false);
+    now.say("no-control");
+    assert.equal(now.web().source.uri, amazonIn);
+    now.load(amazonIn);
+    assert.equal(asked(), true);
+  };
+  const retry = (name: RegExp) => {
+    now.bounce();
+    const button = now.renderer.root.findAll(
+      ({ props }) => name.test(props.accessibilityLabel ?? "") && props.onPress,
+    )[0];
+    act(() => button?.props.onPress());
+    assert.equal(now.web().source.uri, nowHomePage);
+  };
+  goOn();
+  // The price check of a signed-in user starts on the store's own home page ...
+  now.say("signed-in");
+  assert.equal(now.guestNow(), false);
+  now.refuse(403);
+  retry(/^Retry Amazon Now/);
+  now.load(nowHomePage);
+  now.say("captcha");
+  now.bounce();
+  assert.equal(now.web().source.uri, nowHomePage);
+  retry(/^Retry Amazon Now/);
+  // ... and nothing of that visit is left after the user's Retry.
+  now.load(nowHomePage);
+  now.refuse(503);
+  now.bounce();
+  assert.equal(now.web().source.uri, nowHomePage);
+  retry(/Amazon Now/);
+  goOn();
+  now.say("synced");
+  assert.equal(now.guestNow(), true);
+  act(() => now.renderer.unmount());
+});
+
+test("after a refusal or a 503 the open Amazon Now page gets no script, until the user's own tap", () => {
+  for (const status of [403, 429, 503]) {
+    const now = nowSetup({ background: false });
+    now.refuse(status);
+    now.load(nowHomePage);
+    assert.equal(now.scripts.length, 0, `${status}`);
+    now.tap(/Amazon Now/);
+    now.load(nowHomePage);
+    assert.equal(now.scripts.length, 1, `${status}`);
+    act(() => now.renderer.unmount());
+  }
+});
+
+test("a refusal in the price check keeps the open Amazon Now page off amazon.in", () => {
+  for (const outcome of [
+    { reason: "blocked" },
+    { reason: "captcha" },
+    { reason: "error", busy: true },
+  ]) {
+    const now = nowSetup({ background: false });
+    now.load(nowHomePage);
+    now.say("synced");
+    act(() =>
+      now.searches[0]?.update("amazon-now", {
+        status: "attention",
+        url: nowHomePage,
+        ...outcome,
+      } as import("../search.ts").StoreResult),
+    );
+    now.bounce();
+    assert.equal(now.web().source.uri, nowHomePage, outcome.reason);
+    const scripts = now.scripts.length;
+    now.load(nowHomePage);
+    assert.equal(now.scripts.length, scripts, outcome.reason);
+    act(() => now.renderer.unmount());
+  }
+});
+
+test("an Amazon Now page that keeps loading itself ends the setup after two reloads", () => {
+  for (const background of [true, false])
+    for (const at of [nowHomePage, amazonIn, "price"])
+      for (const only of ["onLoadStart", "onLoad", "iPhone"] as const) {
+        const ios = only === "iPhone";
+        const event = ios ? "onLoadStart" : only;
+        const now = nowSetup({ background }, ios);
+        const name = `${background} ${at} ${only}`;
+        now.load(nowHomePage);
+        if (at === amazonIn) {
+          now.say("no-control");
+          now.load(amazonIn);
+        }
+        if (at === "price") now.say("synced");
+        const uri = now.web().source.uri;
+        // The first load is the app's own.
+        if (event === "onLoadStart") now.event(event, uri);
+        const again = () => {
+          now.event(event, uri);
+          // The store's question for a sign-in may not start it again either.
+          now.bounce();
+        };
+        const limit = () =>
+          background
+            ? now.unverified.mock.callCount() > 0
+            : now.web().source.html === "" &&
+              // iOS closes the app over "about:blank" as an address.
+              now.web().source.uri === undefined;
+        now.event(event, uri);
+        now.event(event, uri);
+        assert.equal(limit(), false, name);
+        again();
+        assert.equal(limit(), true, name);
+        const scripts = now.scripts.length;
+        for (let i = 0; i < 20; i++) again();
+        assert.equal(now.scripts.length, scripts, name);
+        if (background) {
+          // "address" is a state the app doesn't try again by itself.
+          assert.equal(now.unverified.mock.callCount(), 1, name);
+          const [state, result] = now.unverified.mock.calls[0]?.arguments ?? [];
+          assert.deepEqual([state, result.reason], ["address", "location"]);
+        } else {
+          // The empty page itself may load, and nothing runs in it.
+          assert.equal(
+            now.web().onShouldStartLoadWithRequest({ url: "about:blank" }),
+            true,
+            name,
+          );
+          now.event("onLoadStart", "about:blank");
+          now.load("about:blank");
+          assert.equal(now.scripts.length, scripts, name);
+          now.tap(/^Retry/);
+          assert.equal(now.web().source.uri, nowHomePage, name);
+          now.load(nowHomePage);
+          assert.equal(now.scripts.length, scripts + 1, name);
+        }
+        act(() => now.renderer.unmount());
+      }
+});
+
+test("on an iPhone a page that only changes its address is no reload", () => {
+  const now = nowSetup({ background: false }, true);
+  now.event("onLoadStart", nowHomePage);
+  // iOS ends a "load" for every step in the page's history, without a start.
+  for (let i = 0; i < 10; i++) now.load(`${nowHomePage}?sheet=${i}`);
+  assert.equal(now.web().source.uri, nowHomePage);
+  act(() => now.renderer.unmount());
+});
+
+test("no web view ever gets an address without a host", () => {
+  const { WebView, hosted } = loadScreen(
+    "WebView",
+    {},
+  ) as unknown as typeof import("../WebView.tsx");
+  const given = (source: object) => {
+    let renderer!: ReactTestRenderer;
+    act(() => {
+      renderer = create(createElement(WebView, { source }));
+    });
+    const props = renderer.root.find(
+      (node) => String(node.type) === "web",
+    ).props;
+    act(() => renderer.unmount());
+    return JSON.parse(JSON.stringify(props.source));
+  };
+  for (const uri of [
+    undefined,
+    null,
+    "",
+    "about:blank",
+    "about:srcdoc",
+    "data:text/html,x",
+    "javascript:void(0)",
+    "blob:https://blinkit.com/1",
+    "tel:1",
+    "upi://pay?am=1",
+    "file:///x",
+    "blinkit.com",
+    "/cart",
+    "https:",
+    "https://",
+    "https:///cart",
+    "https://?q=milk",
+    "https://:443/",
+  ]) {
+    assert.equal(hosted(uri), false, `${uri}`);
+    assert.deepEqual(given({ uri }), { html: "" }, `${uri}`);
+  }
+  for (const source of [
+    { uri: nowHomePage },
+    { uri: "https://blinkit.com" },
+    { uri: "https://blinkit.com?q=milk" },
+    { uri: "http://127.0.0.1:9089/store/x" },
+    { html: "<p>map</p>", baseUrl: "https://thriftto.app/" },
+  ])
+    assert.deepEqual(given(source), source);
+  for (const start of Object.values(ADDRESS_PAGES)) assert.ok(hosted(start));
+  for (const { start } of Object.values(STORES)) assert.ok(hosted(start));
+
+  // Nothing goes round that one place.
+  const folder = new URL("../", import.meta.url);
+  const files = ["", "shell/", "shop/"].flatMap((name) =>
+    readdirSync(new URL(name, folder)).map((file) => name + file),
+  );
+  const direct = files.filter(
+    (file) =>
+      /\.tsx?$/.test(file) &&
+      readFileSync(new URL(file, folder), "utf8").includes(
+        '"react-native-webview"',
+      ),
+  );
+  for (const file of ["shell/Tabs.tsx", "shop/web.ts"])
+    assert.ok(files.includes(file), file);
+  assert.deepEqual(direct, ["WebView.tsx"]);
+});
+
+test("a new window without an address leaves the open store page as it is", () => {
+  for (const name of ["Stores", "Shop"] as const) {
+    const { renderer, find } = renderScreen(
+      name,
+      name === "Shop"
+        ? { initialPin: "" }
+        : {
+            page: {
+              provider: "blinkit",
+              uri: "https://blinkit.com/",
+              mode: "buy",
+            },
+            reduced: true,
+          },
+      { "./capture.bundle": require("../capture.bundle.ts") },
+      name === "Shop" ? "default" : "StorePage",
+    );
+    const open = (targetUrl: string) =>
+      act(() => find("web").props.onOpenWindow({ nativeEvent: { targetUrl } }));
+    const before = find("web").props.source.uri;
+    open("about:blank");
+    assert.equal(find("web").props.source.uri, before, name);
+    open("https://blinkit.com/cart");
+    assert.equal(find("web").props.source.uri, "https://blinkit.com/cart");
+    act(() => renderer.unmount());
+  }
+});
+
+test("a window opened empty takes no page away, and an address it gets later is opened", () => {
+  const amazon = () => nowSetup({ background: false }, true);
+  const shop = () =>
+    renderScreen(
+      "Shop",
+      { initialPin: "" },
+      { "./capture.bundle": require("../capture.bundle.ts") },
+      "default",
+    );
+  for (const [screen, later] of [
+    [amazon, `${amazonIn}ap/signin`],
+    [shop, "https://blinkit.com/cart"],
+  ] as const) {
+    const { renderer, find } = screen();
+    const page = () => find("web").props;
+    const open = (targetUrl: string) =>
+      act(() => page().onOpenWindow({ nativeEvent: { targetUrl } }));
+    const before = page().source.uri;
+    act(() => page().onLoad({ nativeEvent: { url: before } }));
+    // window.open("") and window.open("about:blank"), each more than once.
+    for (const empty of ["", "about:blank", "", "about:blank"]) {
+      open(empty);
+      assert.deepEqual({ ...page().source }, { uri: before }, empty);
+    }
+    // Its script sets `location` in that window: where the phone reports it, it opens here.
+    open(later);
+    assert.deepEqual({ ...page().source }, { uri: later });
+    act(() => renderer.unmount());
+  }
+});
+
+/** Amazon Now's open page after its place script gave up: the user goes on by hand, and nothing is read. */
+function nowByHand(ios: boolean) {
+  const now = nowSetup({ background: false }, ios);
+  now.event("onLoadStart", nowHomePage);
+  now.load(nowHomePage);
+  now.say("address");
+  return {
+    ...now,
+    halted: () => now.web().source.html === "",
+    /** Which document answers the app's question. */
+    answer: (doc: string) =>
+      act(() =>
+        now.web().onMessage({
+          nativeEvent: {
+            url: nowHomePage,
+            data: `thriftto-document:job:${doc}`,
+          },
+        }),
+      ),
+  };
+}
+
+test("moving about on Amazon Now's open page is no reload", () => {
+  for (const ios of [true, false]) {
+    const now = nowByHand(ios);
+    for (let i = 0; i < 10; i++) {
+      now.event("onLoadStart", `${nowHomePage}#s${i}`);
+      if (!ios) now.answer("job");
+      // Android also ends a "load" for it.
+      now.load(`${nowHomePage}#s${i}`);
+      assert.equal(now.halted(), false, `${ios} #s${i}`);
+    }
+    // Those steps don't hide real reloads, at an address with "#" either.
+    const at = `${nowHomePage}#s9`;
+    for (let i = 0; i < 4; i++) now.event("onLoadStart", at);
+    assert.equal(now.halted(), true, `${ios}`);
+    act(() => now.renderer.unmount());
+  }
+  // Android reports each step in the page's history as a start. The page then says that it is the same one.
+  const now = nowByHand(false);
+  for (let i = 0; i < 10; i++) {
+    now.event("onLoadStart", `${nowHomePage}?sheet=${i}`);
+    now.answer("job");
+    assert.equal(now.halted(), false, `?sheet=${i}`);
+  }
+  act(() => now.renderer.unmount());
+});
+
+test("an open Amazon Now page that nobody reads still ends when it keeps loading itself", () => {
+  // The page answers for itself, or never.
+  for (const answers of [true, false]) {
+    const now = nowByHand(false);
+    let loads = 0;
+    let doc = "job";
+    while (!now.halted() && loads < 20) {
+      loads++;
+      // Android tells the start twice: the old page may still answer the first.
+      now.event("onLoadStart", nowHomePage);
+      if (answers) now.answer(doc);
+      now.event("onLoadStart", nowHomePage);
+      doc = `page${loads}`;
+      if (answers) now.answer(doc);
+      // A step on the page in between changes nothing.
+      now.event("onLoadStart", `${nowHomePage}#s${loads}`);
+      if (answers) now.answer(doc);
+    }
+    assert.ok(loads <= 3, `${answers} ${loads}`);
+    act(() => now.renderer.unmount());
+  }
+});
+
+test("after the halt the store's page can't load again until Retry", () => {
+  for (const ios of [true, false]) {
+    const now = nowByHand(ios);
+    for (let i = 0; i < 4; i++) now.event("onLoadStart", nowHomePage);
+    assert.equal(now.halted(), true);
+    const asks = (url: string, isTopFrame = true) =>
+      now.web().onShouldStartLoadWithRequest({ url, isTopFrame });
+    assert.equal(asks("about:blank"), true);
+    for (const url of [nowHomePage, `${nowHomePage}#s1`, amazonIn])
+      for (const top of [true, false]) assert.equal(asks(url, top), false, url);
+    now.tap(/^Retry/);
+    assert.equal(asks(nowHomePage), true);
+    act(() => now.renderer.unmount());
+  }
+});
+
+test("a mock page is emptied after the halt too", () => {
+  const now = nowSetup({ background: false }, true, {
+    "./mock-origin": { mock: "http://127.0.0.1:9089" },
+  });
+  const { uri } = now.web().source;
+  assert.equal(
+    uri,
+    `http://127.0.0.1:9089/store/${encodeURIComponent(nowHomePage)}`,
+  );
+  for (let i = 0; i < 4; i++) now.event("onLoadStart", uri);
+  assert.deepEqual({ ...now.web().source }, { html: "" });
+  assert.equal(
+    now.web().onShouldStartLoadWithRequest({ url: "about:blank" }),
+    true,
+  );
+  act(() => now.renderer.unmount());
+});
+
+test("one Amazon Now page that reports its start again and again is no reload", () => {
+  for (const background of [true, false]) {
+    const now = nowSetup({ background });
+    now.load(nowHomePage);
+    for (let i = 0; i < 10; i++) {
+      now.event("onLoadStart", nowHomePage);
+      // The page's answer: still the same document.
+      act(() =>
+        now.web().onMessage({
+          nativeEvent: { url: nowHomePage, data: "thriftto-document:job:job" },
+        }),
+      );
+    }
+    assert.equal(now.unverified.mock.callCount(), 0);
+    assert.equal(now.web().source.uri, nowHomePage);
+    // Its place is still read.
+    now.say("no-control");
+    assert.equal(now.web().source.uri, amazonIn);
+    act(() => now.renderer.unmount());
+  }
+});
+
+test("a sign-in at an Amazon Now search never leads to a third page load", () => {
+  const { NOW_HOME, NOW_SEARCH } = require("../bridge.ts");
+  const listing = `${NOW_SEARCH}&searchKeyword=milk`;
+  const signIn = "https://www.amazon.in/ap/signin";
+  // Where each sign-in shows itself, and what the app has loaded by the end.
+  const home = [NOW_HOME, listing];
+  for (const ios of [true, false])
+    for (const [ways, expected] of [
+      [["sheet", "sheet"], home],
+      [["sheet", "redirect"], home],
+      [["redirect", "sheet"], home],
+      [["redirect", "redirect"], home],
+      // The store has opened its results page itself.
+      [["results", "sheet"], home],
+      [["results", "redirect"], home],
+    ] as const) {
+      const report = test.mock.fn();
+      const { renderer, find } = renderScreen(
+        "Stores",
+        {
+          jobs: [
+            {
+              kind: "search",
+              id: "a",
+              provider: "amazon-now",
+              url: NOW_HOME,
+              storefrontQuery: "milk",
+            },
+          ],
+          report,
+        },
+        {
+          "./ui": { design: { ios }, palette: {} },
+          "./capture.bundle": require("../capture.bundle.ts"),
+          "./bridge": {
+            ...require("../bridge.ts"),
+            bridge: () => ({
+              allows: (url: string) => url !== signIn,
+              commit: () => true,
+              renew() {},
+              script: (code: string) => code,
+              accept: (_: string, data: string) => data,
+              invalidate() {},
+            }),
+          },
+        },
+        "HiddenPages",
+      );
+      const loads: string[] = [];
+      const load = (url: string) => {
+        loads.push(url);
+        act(() => find("web").props.onLoadStart({ nativeEvent: { url } }));
+      };
+      load(find("web").props.source.uri);
+      for (const way of ways) {
+        const web = find("web").props;
+        const url = loads.at(-1);
+        if (way === "results") load(listing);
+        else if (way === "redirect")
+          act(() => {
+            web.onShouldStartLoadWithRequest({ url: signIn, isTopFrame: true });
+          });
+        else {
+          // As the page's script marks it: never on the results page.
+          const sheet = url === NOW_HOME || undefined;
+          const data = JSON.stringify({ page: "login", sheet });
+          act(() => web.onMessage({ nativeEvent: { url, data } }));
+        }
+        if (find("web").props.source.uri !== web.source.uri)
+          load(find("web").props.source.uri);
+      }
+      const name = `${ios ? "iOS" : "Android"} ${ways.join(", ")}`;
+      assert.deepEqual(loads, expected, name);
+      const last = report.mock.calls.at(-1)?.arguments[1];
+      assert.ok(last.type === "message" || last.reason === "login", name);
+      act(() => renderer.unmount());
+    }
+});
+
+test("Done on a page the store moved on to runs no script that traces the page", () => {
+  const zepto = zeptoPage({}, true);
+  zepto.load();
+  assert.match(zepto.scripts.at(-1) ?? "", /trace:/);
+  zepto.answer("manual");
+  const url = `${zepto.uri}item/1`;
+  act(() => {
+    zepto.web().onShouldStartLoadWithRequest({ url, isTopFrame: true });
+  });
+  zepto.load(url);
+  zepto.press("Done with Zepto");
+  assert.ok(zepto.scripts.at(-1)?.includes(JSON.stringify(url)));
+  assert.doesNotMatch(zepto.scripts.at(-1) ?? "", /trace:/);
+  act(() => zepto.renderer.unmount());
+});
+
+test("in every store and mode the page starts right under the bar, with one short line at most and one slim strip below", () => {
+  const { STORES } = require("../capture.ts") as typeof import("../capture.ts");
+  const { ADDRESS_PAGES } =
+    require("../search.ts") as typeof import("../search.ts");
+  const { accountPages } =
+    require("../session.ts") as typeof import("../session.ts");
+  type Shown = {
+    type: string;
+    props: Record<string, unknown>;
+    children: (Shown | string)[] | null;
+  };
+  const all = (node: Shown | string): Shown[] =>
+    typeof node === "string"
+      ? []
+      : [node, ...(node.children ?? []).flatMap(all)];
+  const words = (node: Shown) =>
+    all(node)
+      .filter((n) => n.type === "Text")
+      .map((n) => (n.children ?? []).join(""));
+  const style = (node: Shown) =>
+    iosNative.StyleSheet.flatten(node.props.style) as {
+      height?: number;
+      position?: string;
+    };
+  let strips = 0;
+  for (const provider of Object.keys(STORES) as (keyof typeof STORES)[])
+    for (const [mode, uri, extra, checked] of [
+      ["session", accountPages[provider] ?? STORES[provider].start],
+      ["session", STORES[provider].start],
+      ["address", ADDRESS_PAGES[provider] ?? STORES[provider].start],
+      ["connect", STORES[provider].start],
+      ["connect", STORES[provider].start, { optional: true }],
+      ["fix", STORES[provider].start],
+      ["buy", STORES[provider].start],
+      [
+        "checkout",
+        cart.CHECKOUT_PAGES[provider]?.url ?? STORES[provider].start,
+      ],
+      ["checkout", STORES[provider].start, {}, "cart"],
+    ] as const)
+      for (const ends of ["loaded", "refused", "broken"]) {
+        const { renderer, find } = renderScreen(
+          "Stores",
+          {
+            page: { provider, uri, mode, ...extra },
+            pin: "110001",
+            locality: "Sample Area, Sample City",
+            unverified: () => {},
+            reduced: true,
+            reconcile: checked ? () => {} : undefined,
+          },
+          {
+            fontScale: 3.571,
+            "./capture.bundle": require("../capture.bundle.ts"),
+            "./session": require("../session.ts"),
+          },
+          "StorePage",
+          false,
+          { injectJavaScript: () => {} },
+        );
+        const event = { nativeEvent: { url: uri, statusCode: 429 } };
+        const look = () => {
+          const what = `${provider} ${mode} ${ends}`;
+          const [screen] = all(renderer.toJSON() as unknown as Shown).filter(
+            (n) => n.type === "SafeArea",
+          );
+          // The price check's hidden pages lie over the screen and take no room.
+          const parts = ((screen?.children ?? []) as Shown[]).filter(
+            (n) => style(n).position !== "absolute",
+          );
+          const bar = parts.findIndex((n) => n.type === "bar");
+          const web = parts.findIndex((n) =>
+            all(n).some((x) => x.type === "web"),
+          );
+          assert.equal(web, bar + 1, `${what}: nothing between bar and page`);
+          const [, line, ...more] = words(parts[bar] as Shown).filter(
+            (text) => !/^(Done|Retry|Open\sexternally)$/.test(text),
+          );
+          assert.deepEqual(more, [], what);
+          assert.ok((line ?? "").length <= 40, `${what}: ${line}`);
+          const [hint] = all(parts[bar] as Shown).filter(
+            (n) => n.type === "Text" && n.children?.[0] === line,
+          );
+          if (hint) {
+            // Only an error may take a second line, and nothing is shrunk to fit.
+            assert.equal(
+              hint.props.numberOfLines,
+              /^(Couldn’t|Instamart is busy)/.test(line ?? "") ? 2 : 1,
+              `${what}: ${line}`,
+            );
+            assert.equal(hint.props.adjustsFontSizeToFit, undefined);
+            const grows = Number(hint.props.maxFontSizeMultiplier);
+            assert.ok(grows > 1 && grows <= 1.2);
+            assert.ok(hint.props.accessibilityLabel);
+          }
+          // What stands below is inside the one part that keeps clear of the phone's home bar.
+          const [foot, ...others] = parts.slice(web + 1);
+          assert.ok(foot && !others.length, what);
+          assert.equal(foot.type, "SafeArea", what);
+          assert.equal(String(foot.props.edges), "bottom", what);
+          assert.equal(style(foot).height, undefined, what);
+          const below = (foot.children ?? []) as Shown[];
+          assert.ok(below.length <= 1, what);
+          assert.equal(
+            "borderTopWidth" in style(foot),
+            below.length === 1 && !checked,
+            `${what}: a line on top of the strip only`,
+          );
+          for (const strip of below) {
+            strips++;
+            assert.equal(style(strip).height, 44, what);
+            assert.ok(all(strip).filter((n) => n.props.onPress).length <= 1);
+            for (const text of all(strip).filter((n) => n.type === "Text"))
+              assert.ok(Number(text.props.maxFontSizeMultiplier) <= 1.2);
+          }
+          return below.flatMap(words);
+        };
+        look();
+        if (ends === "refused") act(() => find("web").props.onHttpError(event));
+        if (!renderer.root.findAll((n) => String(n.type) === "web").length) {
+          // The pause after a refusal has no page: one button in the bar, one in its place.
+          assert.equal(`${provider} ${ends}`, "instamart refused");
+          renderer.root.findByProps({ accessibilityLabel: "Retry Instamart" });
+          act(() => renderer.unmount());
+          continue;
+        }
+        if (ends === "broken") act(() => find("web").props.onError(event));
+        else act(() => find("web").props.onLoad(event));
+        const said = look();
+        if (checked) {
+          assert.match(said.join(), /^I checked my cart on [^,]+$/);
+          if (ends === "broken")
+            renderer.root.findByProps({
+              children: "Couldn’t load. Close and retry.",
+            });
+        } else if (ends === "broken")
+          assert.match(said[0] ?? "", /^Couldn’t load/);
+        if (ends === "refused" && mode === "session" && accountPages[provider])
+          if (uri === accountPages[provider])
+            assert.deepEqual(said, ["The store blocked this search", "Retry"]);
+        if (ends === "loaded" && mode === "session") assert.deepEqual(said, []);
+        act(() => renderer.unmount());
+      }
+  assert.ok(strips > 0);
+});
+
+test("at the largest text no word breaks in an open page's bar on a 320-point phone, and normal text is left alone", () => {
+  // Widths in points at normal size, measured in Android's Roboto and in Inter, close to the iPhone's font.
+  // The longest word of a title, the widest word of each button.
+  const phones = [
+    { ios: false, title: 105.1, Open: 66.3, Done: 32.4, Retry: 33.4 },
+    { ios: true, title: 103.2, Open: 72, Done: 35.7, Retry: 36.7 },
+  ];
+  const { STORES } = require("../capture.ts") as typeof import("../capture.ts");
+  const cap = (node: { props: Record<string, unknown> }) =>
+    Number(node.props.maxFontSizeMultiplier);
+  const open = (
+    provider: keyof typeof STORES,
+    mode: string,
+    fontScale: number,
+  ) => {
+    return renderScreen(
+      "Stores",
+      {
+        page: { provider, uri: STORES[provider].start, mode },
+        pin: "110001",
+        unverified: () => {},
+        reduced: true,
+      },
+      {
+        fontScale,
+        "./capture.bundle": require("../capture.bundle.ts"),
+        "./session": require("../session.ts"),
+      },
+      "StorePage",
+      false,
+      { injectJavaScript: () => {} },
+    );
+  };
+  for (const fontScale of [1, 1.15, 1.3, 2, 3.571])
+    for (const [provider, mode, words, full] of [
+      [
+        "bigbasket",
+        "checkout",
+        "Open externally",
+        "Open BigBasket basket outside thriftto",
+      ],
+      ["bigbasket", "address", "Done", "Done with BigBasket"],
+      ["instamart", "address", "Done", "Done with Instamart"],
+      ["instamart", "address", "Retry", "Retry Instamart"],
+    ] as const) {
+      const { renderer, find } = open(provider, mode, fontScale);
+      const what = `${provider} ${words} at ${fontScale}`;
+      const large = fontScale > 1.15;
+      if (words === "Retry")
+        act(() =>
+          find("web").props.onHttpError({
+            nativeEvent: { url: STORES[provider].start, statusCode: 429 },
+          }),
+        );
+      const title = renderer.root.findByProps({ accessibilityRole: "header" });
+      assert.equal(title.props.numberOfLines, large ? 2 : undefined, what);
+      assert.equal(title.props.ellipsizeMode ?? "tail", "tail");
+      assert.equal(title.props.adjustsFontSizeToFit, undefined);
+      const button = renderer.root.findByProps({ accessibilityLabel: full });
+      const [label] = button.findAll((n) => String(n.type) === "Text");
+      assert.ok(label, what);
+      assert.equal(label.props.adjustsFontSizeToFit, undefined);
+      assert.equal(
+        label.props.children,
+        large ? words.replace(" ", "\n") : words,
+        what,
+      );
+      // Nothing is held back until text is larger than normal.
+      assert.ok(cap(title) >= 1.15 && cap(label) >= 1.15, what);
+      if (large)
+        for (const phone of phones) {
+          const target = phone.ios ? 44 : 48;
+          const wide =
+            words === "Open externally"
+              ? phone.Open * Math.min(fontScale, cap(label))
+              : phone[words] * Math.min(fontScale, cap(label)) + 32;
+          // The bar's margins and padding, its two gaps and the close button.
+          const room = 320 - 48 - 16 - target - Math.max(target, wide);
+          assert.ok(
+            phone.title * Math.min(fontScale, cap(title)) <= room,
+            `${what}, ${phone.ios ? "iPhone" : "Android"}: ${room} left`,
+          );
+        }
+      act(() => renderer.unmount());
+    }
+});
+
+test("another site's address in the bar stays whole at the largest text", () => {
+  const { STORES } = require("../capture.ts") as typeof import("../capture.ts");
+  const host = "accounts.a-long-name-in-front.example.com";
+  const { renderer, find } = renderScreen(
+    "Stores",
+    {
+      page: {
+        provider: "bigbasket",
+        uri: STORES.bigbasket.start,
+        mode: "checkout",
+      },
+      reduced: true,
+    },
+    {
+      fontScale: 3.571,
+      "./capture.bundle": require("../capture.bundle.ts"),
+      "./session": require("../session.ts"),
+    },
+    "StorePage",
+    false,
+    { injectJavaScript: () => {} },
+  );
+  act(() =>
+    find("web").props.onNavigationStateChange({ url: `https://${host}/` }),
+  );
+  const title = renderer.root.findByProps({ accessibilityRole: "header" });
+  assert.equal(title.props.children, host);
+  assert.equal(title.props.numberOfLines, undefined);
+  act(() => renderer.unmount());
+});
+
+test("a long place ends in dots after the words that say what to do, on one line", () => {
+  const zepto = zeptoPage({ locality: "Banjara Hills Road No. 12, Hyderabad" });
+  zepto.load();
+  zepto.answer("manual");
+  const { props } = zepto.renderer.root.findByProps({
+    accessibilityLabel:
+      "Finish location on Zepto. Choose Banjara Hills Road No. 12, Hyderabad and tap Done.",
+  });
+  assert.equal(
+    props.children,
+    "Tap Done after picking Banjara Hills Road No. 12",
+  );
+  assert.equal(props.numberOfLines, 1);
+  assert.equal(props.adjustsFontSizeToFit, undefined);
+  // Cut at the end, which is also what a phone does by itself.
+  assert.equal(props.ellipsizeMode ?? "tail", "tail");
+  act(() => zepto.renderer.unmount());
 });

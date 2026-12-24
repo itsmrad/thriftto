@@ -6,12 +6,16 @@ export {
   parseAmazonNow,
   readAmazonNow,
 } from "./parsers/amazon-now.js";
-export { parseBigbasket, readBigbasket } from "./parsers/bigbasket.js";
+export {
+  bigbasketQuickCard,
+  parseBigbasket,
+  readBigbasket,
+} from "./parsers/bigbasket.js";
 export { parseBlinkit, readBlinkit } from "./parsers/blinkit.js";
 export {
   availabilityFromSchema,
   availabilityFromText,
-  blinkitSearchCard,
+  blinkitSearchCards,
   CAPTURE_PROVIDERS,
   type Candidate,
   type CandidateDraft,
@@ -60,9 +64,20 @@ export {
   readFlipkartMinutes,
 } from "./parsers/flipkart-minutes.js";
 export {
-  instamartSearchCard,
+  instamartSearchCards,
   parseInstamart,
   readInstamart,
 } from "./parsers/instamart.js";
 export { parseJiomart, readJiomart } from "./parsers/jiomart.js";
+export {
+  type AmazonRead,
+  readAmazonProduct,
+  readAmazonSearch,
+} from "./parsers/shop-amazon.js";
+export { readMeeshoProduct, readMeeshoSearch } from "./parsers/shop-meesho.js";
+export {
+  type MyntraRead,
+  readMyntraProduct,
+  readMyntraSearch,
+} from "./parsers/shop-myntra.js";
 export { parseZepto, readZepto } from "./parsers/zepto.js";
