@@ -27,7 +27,7 @@ export type GroceryTab = {
   busy: (on: boolean) => void;
   /**
    * A shop's page on a grocery store's site was opened: that store's place may have changed. A new object each
-   * time, also when the user comes back to Grocery, as that page can stay open behind it.
+   * time, also when the user leaves Grocery or comes back, as that page can still be open in Shop.
    */
   visit?: { provider: Provider } | undefined;
 };
@@ -78,11 +78,12 @@ export function Tabs({ grocery }: { grocery: (tab: GroceryTab) => ReactNode }) {
     title: string,
     icon: "basket" | "tag" | "car",
     render: (active: boolean) => ReactNode,
-    front?: () => void,
+    /** It came in front or went behind. */
+    moved?: () => void,
   ) => (
     <Tab.Screen
       name={title}
-      listeners={{ focus: () => front?.() }}
+      listeners={{ focus: () => moved?.(), blur: () => moved?.() }}
       options={{
         tabBarIcon: ({ color, focused }) => (
           <Icon name={icon} size={ICON} color={color} filled={focused} />

@@ -215,8 +215,9 @@ test("Amazon's own page puts Amazon Now's place in doubt until it is read with G
   assert.equal(await inDoubt(), false);
   // That page can still be open in Shop, and the place change after all.
   await ui.go("Shop");
-  await ui.go("Grocery");
   assert.equal(await inDoubt(), true);
+  assert.equal(syncing().length, 0);
+  await ui.go("Grocery");
   await proven();
   assert.equal(await inDoubt(), false);
   // Shopping can say it any number of times.
