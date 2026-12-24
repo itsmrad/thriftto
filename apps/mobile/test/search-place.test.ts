@@ -55,6 +55,8 @@ type Play = {
   main?: string;
   /** Blinkit's own answer to the search. */
   listing?: ListingMap;
+  /** Blinkit's window with this in it is open, and its whole body is marked as hidden. */
+  marked?: string;
   /** Until this moment a window that speaks of a place lies over the page. */
   window?: number;
 };
@@ -69,8 +71,9 @@ function play(t: TestContext, options: Play) {
       ? nowListing("milk")
       : searchUrl(provider, "milk");
   const { document } = parseHTML(
-    `<html><body>${options.window ? '<div id="over" role="dialog">Updating your location</div>' : ""}<header><div id="chip" ${headers[provider]}></div></header><main>${options.main ?? cards[provider]}</main></body></html>`,
+    `<html><body>${options.window ? '<div id="over" role="dialog">Updating your location</div>' : ""}<header><div id="chip" ${headers[provider]}></div></header><main>${options.main ?? cards[provider]}</main>${options.marked ? `<div class="ReactModalPortal"><div role="dialog" aria-modal="true">${options.marked}</div></div>` : ""}</body></html>`,
   );
+  if (options.marked) document.body.setAttribute("aria-hidden", "true");
   const chip = document.getElementById("chip");
   assert.ok(chip);
   const all = [...document.querySelectorAll<HTMLElement>("*")];
@@ -674,6 +677,13 @@ test("JioMart's default place over a page still without products doesn't mark th
 });
 
 for (const [what, options] of [
+  [
+    "behind Blinkit's advert for its app",
+    {
+      marked:
+        "<p>Get the blinkit app</p> <p>Download the app now</p> <p>Continue on web</p>",
+    },
+  ],
   [
     "from Blinkit's own answer",
     {
