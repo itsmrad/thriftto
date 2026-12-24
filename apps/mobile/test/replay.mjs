@@ -1129,6 +1129,60 @@ for (const engine of [chromium, webkit]) {
       [],
     );
   });
+  test(`${engine.name()}: JioMart's advert over the results`, async (t) => {
+    const page = await (await open(t)).newPage();
+    await page.setViewportSize({ width: 390, height: 800 });
+    const { href, fixture } = stores.find(({ store }) => store === "jiomart");
+    const results = readFileSync(
+      new URL(
+        `../../../packages/capture/test/fixtures/${fixture}.html`,
+        import.meta.url,
+      ),
+      "utf8",
+    );
+    const target = {
+      provider: "jiomart",
+      pin: "560001",
+      locality: "Sample Nagar, Bengaluru",
+    };
+    // As it was seen: the page is dimmed, the sheet fills the lower two thirds, and the cross stands above it.
+    const read = async (more) => {
+      await load(
+        page,
+        href,
+        results.replace(
+          "</body>",
+          `<div id="over" style="position:fixed;inset:0;z-index:9;background:rgba(0,0,0,.6)"><button class="AppDownloadSheet__closeBtn" aria-label="Close" style="position:absolute;left:175px;top:200px;width:40px;height:40px">×</button><div role="dialog" aria-label="Get the JioMart app" style="position:absolute;inset:260px 0 0;overflow:auto;background:#fff"><h2>Get the JioMart app</h2><p>5% back on each order</p><button>Download the app now</button><button>Continue on web</button><p>Sign in to use your saved addresses</p>${more}</div></div></body>`,
+        ),
+      );
+      await page.evaluate(() => {
+        window.presses = [];
+        document.addEventListener("click", ({ target }) => {
+          window.presses.push(target.className);
+          setTimeout(() => document.querySelector("#over").remove(), 400);
+        });
+      });
+      const { page: state, candidates } = await inject(
+        page,
+        `(()=>{const target=${JSON.stringify(target)};window.__thrifttoSettle=9000;${captureScript}})()`,
+      );
+      return [
+        state,
+        candidates.length > 0,
+        await page.evaluate(() => window.presses),
+      ];
+    };
+    assert.deepEqual(await read(""), [
+      "ok",
+      true,
+      ["AppDownloadSheet__closeBtn"],
+    ]);
+    // An unknown button counts below the sheet's edge, too.
+    assert.deepEqual(
+      await read('<div style="height:900px"></div><button>Sign in</button>'),
+      ["location", false, []],
+    );
+  });
   test(`${engine.name()}: a store never gets the phone's own position`, async (t) => {
     const context = await open(t);
     await context.grantPermissions(["geolocation"]);
