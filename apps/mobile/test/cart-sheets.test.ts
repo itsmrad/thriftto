@@ -209,3 +209,156 @@ test("Blinkit: two after one tap are told, and never followed by a second tap", 
     "a sheet over it",
   );
 });
+
+/** Made up, with the build of a real card: an icon without a name stands beside the pack, and "Add" in a group. */
+const basket = {
+  href: "https://www.bigbasket.com/ps/?q=milk",
+  params: { productId: "123", label: "Milk", pack: "500 ml", priceInr: "27" },
+  html: '<div id="app" box="0 0 400 800"><main><ul><li box="20 60 200 140"><div><a href="/pd/123/milk/" box="20 60 60 40">Milk</a></div><div>10 mins</div><div><p box="80 60 40 20">500 ml</p><button box="120 60 20 20"></button></div><div><span box="20 100 40 20">₹27</span><s box="60 100 40 20">₹29</s></div><div role="group" box="20 130 90 40"><button box="20 130 90 40"><p>Add</p></button></div></li></ul></main></div>',
+  stepper:
+    '<button aria-label="Decrease quantity" box="20 130 30 40"></button><span box="50 130 30 40">1</span><button aria-label="Increase quantity" box="80 130 30 40"></button>',
+};
+const appAdvert =
+  '<div id="advert"><div box="0 0 400 800" style="position:fixed;background-color:rgba(0, 0, 0, 0.5)"></div><div box="0 0 400 800" style="position:fixed"><section role="dialog" aria-modal="true" box="0 500 400 300" style="background-color:rgb(255, 255, 255)"><button aria-label="Close" box="360 510 30 30"></button><p box="20 540 300 30">Get the bigbasket app for Better experience</p><button box="20 600 300 40">Download App now</button><button box="20 660 300 40">Continue with web</button></section></div></div>';
+/** BigBasket's advert comes, and marks the page behind it as hidden from screen readers. */
+const cover = (page: Document, advert = appAdvert) => {
+  if (page.querySelector("#advert")) return;
+  page.querySelector("#app")?.setAttribute("aria-hidden", "true");
+  append(page, advert);
+};
+
+/** After the advert came, 1.9 s after the press, `then` changes the page behind it. */
+const behind = (
+  then: (page: Document) => void = () => {},
+  advert = appAdvert,
+  page = basket,
+) =>
+  add(page, {
+    tick: (document, ms) => {
+      if (ms < 1900 || document.querySelector("#advert")) return;
+      cover(document, advert);
+      then(document);
+    },
+  });
+const inCart = { taps: 1, added: 1, status: "added" };
+const inDoubt = { taps: 1, added: 0, status: "failed" };
+
+test("BigBasket's own count is read behind the advert for its app, which marks the page as hidden", async () => {
+  assert.deepEqual(await add(basket, {}), inCart);
+  for (const at of [0, 1900, 5900])
+    assert.deepEqual(
+      await add(basket, {
+        tick: (page, ms) => {
+          if (ms >= at) cover(page);
+        },
+      }),
+      inCart,
+      `${at}`,
+    );
+});
+
+test("behind BigBasket's advert only its count for our product, pack and price confirms, and it must stay", async () => {
+  const text = (page: Document, from: string, to: string) => {
+    const app = page.querySelector("#app");
+    assert.ok(app);
+    assert.ok(app.innerHTML.includes(from), from);
+    app.innerHTML = app.innerHTML.replace(from, to);
+  };
+  for (const [name, then] of Object.entries<(page: Document) => void>({
+    "Add is back": (page) => {
+      const group = page.querySelector("[role=group]");
+      if (group) group.innerHTML = '<button box="20 130 90 40">Add</button>';
+    },
+    "no count": (page) => text(page, ">1<", "><"),
+    "a count on another card only": (page) => {
+      const card = page.querySelector("li");
+      card?.insertAdjacentHTML(
+        "afterend",
+        card.outerHTML.replaceAll("/pd/123/", "/pd/124/"),
+      );
+      const group = card?.querySelector("[role=group]");
+      if (group) group.innerHTML = "";
+    },
+    "another count": (page) => text(page, ">1<", ">2<"),
+    "another product": (page) => text(page, "/pd/123/", "/pd/124/"),
+    "another pack": (page) => text(page, "500 ml", "1 l"),
+    "another price": (page) => text(page, "₹27", "₹28"),
+    "a refusal": (page) =>
+      page
+        .querySelector("#app")
+        ?.insertAdjacentHTML(
+          "beforeend",
+          '<div role="alert">Unable to add</div>',
+        ),
+    "a basket that loads": (page) =>
+      page
+        .querySelector("#app")
+        ?.insertAdjacentHTML(
+          "beforeend",
+          '<a href="/basket/"><i class="skeleton"></i></a>',
+        ),
+    "a hidden card": (page) =>
+      page.querySelector("li")?.setAttribute("aria-hidden", "true"),
+    "a second window behind it": (page) =>
+      page
+        .querySelector("#app")
+        ?.insertAdjacentHTML(
+          "beforeend",
+          '<div role="dialog">Pick a slot</div>',
+        ),
+    "a second window beside it": (page) =>
+      append(
+        page,
+        '<div aria-hidden="true"><div role="dialog">Pick a slot</div></div>',
+      ),
+  }))
+    assert.deepEqual(await behind(then), inDoubt, name);
+});
+
+test("no other window is looked past, and nothing is pressed under BigBasket's advert", async () => {
+  for (const [from, to] of [
+    ["Get the bigbasket app", "Get the new app"],
+    ["Continue with web", "Continue"],
+    ["Continue with web", "Continue with web</button><input><button>"],
+    // The advert's words with something else that wants the user.
+    ["Download App now", "Sign in with your phone number"],
+    ["Download App now", "Select your delivery location"],
+    ["Download App now", "We do not deliver here"],
+  ] as const)
+    assert.deepEqual(
+      await behind(undefined, appAdvert.replace(from, to)),
+      inDoubt,
+      to,
+    );
+  for (const words of [
+    "Sign in to continue",
+    "We don't deliver here",
+    "Select your delivery location",
+    "Verify you are human",
+    "Something new",
+  ]) {
+    const { status, taps, added } = await behind(
+      undefined,
+      `<div id="advert" role="dialog" aria-modal="true" box="0 500 400 300" style="position:fixed;background-color:rgb(255, 255, 255)">${words}<button>Close</button></div>`,
+    );
+    assert.notEqual(status, "added", words);
+    assert.deepEqual([taps, added], [1, 0], words);
+  }
+  const { html } = basket;
+  // One that stood there before is not ours.
+  const had = html.replace(
+    /<button[^>]*><p>Add<\/p><\/button>/,
+    basket.stepper,
+  );
+  assert.notEqual(had, html);
+  assert.equal((await add({ ...basket, html: had }, {})).taps, 0);
+  const under = {
+    ...basket,
+    html: html.replace("<div", '<div aria-hidden="true"') + appAdvert,
+  };
+  assert.deepEqual(await add(under, {}), {
+    taps: 0,
+    added: 0,
+    status: "failed",
+  });
+});
