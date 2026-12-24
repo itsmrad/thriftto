@@ -147,6 +147,34 @@ test("a new search and the store's own page replace a late page", async (t) => {
   assert.doesNotMatch(pages(ui, "swiggy")[0].source.uri, /query=curd/);
 });
 
+/** Zepto's milk is in the cart, which is open. */
+async function cartBesideLatePage(t) {
+  const ui = await lateInstamart(t);
+  await ui.press(/^Add Amul/);
+  await ui.press(/^Add 1 Amul/);
+  await ui.press(/^View cart/);
+  assert.equal(pages(ui, "swiggy").length, 1, "the cart closed the late page");
+  return ui;
+}
+
+test("a late page goes on while the cart is open", async (t) => {
+  const ui = await cartBesideLatePage(t);
+  await ui.tick(70_000);
+  await ui.capture("swiggy", [milk("instamart", 25)]);
+  await ui.press("Close cart");
+  ui.label("Instamart: 1 found");
+  await ui.tick(200_000);
+  assert.equal(loads(ui, "swiggy"), 1);
+});
+
+test("a refresh in the cart takes the place of a late page", async (t) => {
+  const ui = await cartBesideLatePage(t);
+  await ui.press("Refresh cart prices");
+  await ui.press(/^Refresh prices/);
+  assert.equal(pages(ui, "swiggy").length, 0);
+  assert.equal(ui.webs().length, 2);
+});
+
 test("another store's late page leaves its place to Instamart's", async (t) => {
   const ui = await launch(t, false, ["blinkit", "zepto", "instamart"]);
   await ui.search();

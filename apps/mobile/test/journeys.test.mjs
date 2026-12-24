@@ -4,6 +4,7 @@ import test from "node:test";
 import { runInNewContext } from "node:vm";
 import { searchIdentity } from "@thriftto/capture";
 import { parseHTML } from "linkedom";
+import { createElement, useEffect } from "react";
 import { act } from "react-test-renderer";
 import { PROVIDERS, STORES } from "../capture.ts";
 import { doneReads, setupPage } from "../search.ts";
@@ -1298,6 +1299,188 @@ test("the setup waits while the cart is open and goes on after it", async (t) =>
   assert.deepEqual(syncing(ui), []);
   await ui.press("Close cart");
   assert.equal(syncing(ui)[0], "blinkit.com");
+});
+
+/** `seen`: all pages that were open whenever one opened, also between two steps of a test. */
+const newWatch = () => ({ open: new Set(), seen: [], loads: [] });
+let watch = newWatch();
+/** Stands for the web view. */
+function WatchedPage(props) {
+  const { uri } = props.source;
+  useEffect(() => {
+    if (!uri) return;
+    const { open, seen, loads } = watch;
+    const page = { uri };
+    open.add(page);
+    loads.push(uri);
+    seen.push([...open]);
+    return () => {
+      open.delete(page);
+    };
+  }, [uri]);
+  return createElement("Web", props);
+}
+/** The search's own pages that are open. Instamart's is kept for its basket, so it isn't one of them. */
+const searchPages = (ui) =>
+  uris(ui).filter((uri) => uri && !uri.includes("swiggy"));
+/**
+ * All seven stores are searched. Blinkit's milk is in the cart, Zepto had none, Instamart's page is kept for its
+ * basket, BigBasket and Amazon Now are open, and two stores are still to come.
+ */
+async function cartDuringSearch(t) {
+  watch = newWatch();
+  const ui = await launch(t, false, PROVIDERS, undefined, undefined, {
+    WebView: WatchedPage,
+  });
+  await ui.search();
+  await ui.capture("blinkit", [milk("blinkit", 0, 29)]);
+  await ui.capture("zepto");
+  await ui.capture("swiggy", [{ ...instamartMilk, priceInr: "35" }]);
+  await ui.press(/^Add Amul/);
+  await ui.press(/^Blinkit, ₹29/);
+  await ui.press(/^Add 1 Amul/);
+  assert.equal(searchPages(ui).length, 2);
+  return ui;
+}
+const stillToCome = ["bigbasket", "amazon-now", "flipkart-minutes", "jiomart"];
+const once = Object.fromEntries(PROVIDERS.map((store) => [store, 1]));
+
+test("a search goes on while the cart is open, and its answers are there when the cart is closed", async (t) => {
+  const ui = await cartDuringSearch(t);
+  const pages = uris(ui);
+  await ui.press(/^View cart/);
+  assert.deepEqual(uris(ui), pages, "opening the cart closed a page");
+  const before = total(ui);
+  const told = ui.announced.length;
+  await answerAll(ui, {}, stillToCome);
+  assert.deepEqual(searchPages(ui), []);
+  // Nothing of it is heard or seen in the cart.
+  assert.deepEqual(ui.announced.slice(told), []);
+  assert.equal(total(ui), before);
+  assert.doesNotMatch(ui.text(), /just set up/);
+  await ui.press("Close cart");
+  for (const store of ["BigBasket", "Amazon Now"])
+    ui.label(`${store}: No matches`);
+  assert.ok(!ui.labels().some((label) => /Searching…/.test(label)));
+  await ui.tick(600_000);
+  assert.deepEqual(loadsByStore(watch), once);
+  assert.ok(watch.seen.every((open) => open.length <= 3));
+});
+
+test("closing the cart during a search loads nothing twice, and the search says its end as before", async (t) => {
+  const ui = await cartDuringSearch(t);
+  const pages = uris(ui);
+  await ui.press(/^View cart/);
+  await ui.press("Close cart");
+  assert.deepEqual(uris(ui), pages);
+  await answerAll(ui, {}, stillToCome);
+  assert.equal(ui.announced.at(-1), "2 prices from your stores");
+  await ui.tick(600_000);
+  assert.deepEqual(loadsByStore(watch), once);
+});
+
+for (const [what, stop] of [
+  ["a refusal", (ui) => refuses(ui, pageOf(ui, "bigbasket"))],
+  ["a check", (ui) => ui.capture("bigbasket", [], "captcha")],
+  ["a sign-in", (ui) => ui.capture("bigbasket", [], "login")],
+])
+  test(`${what} behind the open cart: that store isn't loaded again, and the others go on`, async (t) => {
+    const ui = await cartDuringSearch(t);
+    await ui.press(/^View cart/);
+    assert.equal(searchPages(ui).length, 2, "the search ended");
+    await stop(ui);
+    await answerAll(ui, {}, stillToCome.slice(1));
+    await ui.press("Close cart");
+    await ui.tick(600_000);
+    assert.deepEqual(loadsByStore(watch), once);
+  });
+
+for (const [what, start, end] of [
+  [
+    "a refresh",
+    async (ui) => {
+      await ui.press("Refresh cart prices");
+      // Only a question so far.
+      assert.equal(searchPages(ui).length, 2);
+      await ui.press(/^Refresh prices/);
+    },
+    (ui) => ui.press("Stop refreshing prices"),
+  ],
+  [
+    "an add",
+    async (ui) => {
+      await ui.press("Checkout on Blinkit");
+      assert.equal(searchPages(ui).length, 2);
+      await ui.press(/^Review on/);
+    },
+    (ui) => ui.press("Stop adding items"),
+  ],
+])
+  test(`${what} in the cart stops a running search before its own first page opens`, async (t) => {
+    const ui = await cartDuringSearch(t);
+    await ui.press(/^View cart/);
+    const search = [...watch.open].filter(({ uri }) => !uri.includes("swiggy"));
+    assert.equal(search.length, 2, "the search ended with the cart's opening");
+    const steps = watch.seen.length;
+    await start(ui);
+    const since = watch.seen.slice(steps);
+    assert.ok(since.length, "no page of the cart's own");
+    for (const open of since) {
+      assert.ok(open.length <= 3);
+      assert.ok(!open.some((page) => search.includes(page)));
+    }
+    await end(ui);
+    await ui.press("Close cart");
+    // No store is said to be searched any more, and nothing starts again.
+    assert.ok(!ui.labels().some((label) => /Searching…/.test(label)));
+    const loads = watch.loads.length;
+    await ui.tick(600_000);
+    assert.equal(watch.loads.length, loads);
+  });
+
+test("a store's own page opened from the cart stops a running search first", async (t) => {
+  const ui = await cartDuringSearch(t);
+  await ui.press(/^View cart/);
+  await ui.press("Checkout on Blinkit");
+  await ui.press(/^Review on/);
+  // Nobody knows whether the store took it, so the cart offers a look at the store's own.
+  const job = pageOf(ui, "blinkit");
+  await act(async () => job.onError({ nativeEvent: { url: job.source.uri } }));
+  await ui.press("Close cart");
+  await ui.search("toned milk");
+  await ui.press(/^View cart/);
+  const search = [...watch.open];
+  assert.equal(searchPages(ui).length, 2, "the search ended");
+  const steps = watch.seen.length;
+  await ui.press("Check cart on Blinkit");
+  assert.deepEqual(searchPages(ui), ["https://blinkit.com/"]);
+  for (const open of watch.seen.slice(steps))
+    assert.ok(!open.some((page) => search.includes(page)));
+});
+
+test("new words or a new area still end a search that went on behind the cart", async (t) => {
+  for (const leave of [
+    async (ui) => {
+      await ui.press("Close cart");
+      assert.equal(searchPages(ui).length, 2);
+      await ui.change("Search groceries", "mil");
+    },
+    async (ui) => {
+      await ui.press("Choose delivery PIN");
+      assert.equal(searchPages(ui).length, 2);
+      await pickArea(ui);
+      ui.label("Switch to 560002");
+    },
+  ]) {
+    const ui = await cartDuringSearch(t);
+    await ui.press(/^View cart/);
+    await leave(ui);
+    assert.deepEqual(searchPages(ui), []);
+    const loads = watch.loads.length;
+    await ui.tick(600_000);
+    assert.equal(watch.loads.length, loads);
+    t.mock.timers.reset();
+  }
 });
 
 test("leaving a search stops it, and the setup goes on", async (t) => {

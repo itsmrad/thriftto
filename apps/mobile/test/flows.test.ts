@@ -7736,7 +7736,7 @@ test("a timeout, a load error or a sign-in reports the failure without disconnec
   act(() => renderer.unmount());
 });
 
-test("dismissing a new query and opening the cart never leave unrelated results or loading chips", () => {
+test("dismissing a new query never leaves unrelated results or loading chips, and opening the cart leaves the search alone", () => {
   let search!: Parameters<typeof startSearch>[0];
   const { renderer, find, press } = renderScreen(
     "App",
@@ -7784,6 +7784,8 @@ test("dismissing a new query and opening the cart never leave unrelated results 
   act(() => {
     find("Cart").props.close();
   });
+  assert.ok(Object.values(find("results").props.results).includes("loading"));
+  act(() => find("TextInput").props.onChangeText("bread"));
   assert.ok(!Object.values(find("results").props.results).includes("loading"));
   act(() => renderer.unmount());
 });
