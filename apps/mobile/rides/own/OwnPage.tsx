@@ -145,8 +145,9 @@ function OwnPage({
 
   const close = () => setExtra(undefined);
   /**
-   * Back closes the page's extra window, then covers the page, or closes the warning. Only from
-   * the covered page it takes the page away.
+   * Back, and the arrow, closes the page's extra window, then covers the page, or closes the
+   * warning. Only from the covered page it takes the page away. No other button of ours closes the
+   * window: one over the page would leave the second half of a double tap to the page.
    */
   const back = () =>
     step === "covered"
@@ -256,7 +257,15 @@ function OwnPage({
   return (
     <View style={s.fill}>
       <View style={s.header}>
-        <Button accessibilityLabel="Back" onPress={back} style={s.back}>
+        <Button
+          accessibilityLabel={
+            open && extra
+              ? `Close this window and go back to ${name}'s page`
+              : "Back"
+          }
+          onPress={back}
+          style={s.back}
+        >
           <Icon name="back" />
         </Button>
         <Text accessibilityRole="header" style={s.title}>
@@ -298,15 +307,6 @@ function OwnPage({
       )}
       {extra && (
         <Shown shown={open}>
-          <View style={s.close}>
-            <Button
-              accessibilityLabel={`Close this window and go back to ${name}'s page`}
-              onPress={close}
-              style={s.secondary}
-            >
-              <Text style={s.secondaryText}>Close</Text>
-            </Button>
-          </View>
           <Web
             key={extra.n}
             {...webProps(extra.url)}
@@ -437,12 +437,6 @@ const s = StyleSheet.create({
   unseen: design.ios
     ? { position: "absolute", inset: 0, opacity: 0 }
     : { display: "none" },
-  close: {
-    alignItems: "flex-start",
-    paddingHorizontal: space.l,
-    paddingBottom: space.s,
-    backgroundColor: c.surface,
-  },
   field: { position: "absolute", width: 1, height: 1, opacity: 0 },
   row: {
     flexDirection: "row",

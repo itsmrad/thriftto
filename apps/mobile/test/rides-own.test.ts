@@ -829,11 +829,31 @@ test("a new window lies over the page, and closing it leaves the page as it was"
     app.all("WebView")[1]?.props.source.uri,
     "https://terms.example/",
   );
+  assert.equal(app.all("Button").length, 1, "only the arrow, off the page");
   await app.press(/^Close this window/);
   assert.equal(app.pages(), 1);
   app.reachable(true);
   assert.equal(app.all("WebView")[0]?.props.source.uri, START);
   assert.equal(app.made.length, 4, "the booking page wasn't loaded again");
+  // The second half of a double tap on the arrow only covers.
+  await app.window(help);
+  assert.ok(await app.press(/^Close this window/));
+  assert.ok(await app.press(/^Back/));
+  assert.equal(app.pages(), 1);
+  app.reachable(false);
+  // A covered window: the arrow says Back again.
+  await app.press(/^Go on on Uber's page/);
+  await app.confirm();
+  await app.window(help);
+  await app.app("background");
+  assert.ok(!app.button(/^Close this window/));
+  await app.press(/^Go on on Uber's page/);
+  await app.press(/^Back/);
+  assert.ok(!app.words().includes(CALLS), "only the warning is closed");
+  assert.equal(app.pages(), 2);
+  await app.press(/^Go on on Uber's page/);
+  await app.confirm();
+  await app.press(/^Close this window/);
 
   // Back: the window, then the cover, then the page.
   await app.window(help);
