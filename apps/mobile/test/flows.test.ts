@@ -5743,7 +5743,11 @@ test("JioMart's cart can't be opened anew where that could cost a payment, a sig
 
 const OPENING = /"JioMart’s cart opens by itself in up to half a minute\."/;
 /** Both of the app's screens over one clock: `hides` shows hidden pages, `opens` a store's checkout. */
-function afterHidden(t: import("node:test").TestContext, ios: boolean) {
+function afterHidden(
+  t: import("node:test").TestContext,
+  ios: boolean,
+  overrides: Record<string, unknown> = {},
+) {
   const clock = t.mock.timers;
   clock.reset();
   clock.enable({ apis: ["setTimeout", "Date"], now: 1_000_000 });
@@ -5759,8 +5763,11 @@ function afterHidden(t: import("node:test").TestContext, ios: boolean) {
     "./session": require("../session.ts"),
     alert: (...[, , buttons]: { text: string; onPress?: () => void }[][]) =>
       buttons?.find(({ text }) => text === "Leave")?.onPress?.(),
+    ...overrides,
   });
   assert.ok(HiddenPages && StorePage);
+  const tried = t.mock.fn();
+  let area: object | undefined;
   let hidden: Provider | undefined;
   let open: Provider | undefined;
   let other: { provider: Provider; mode: string; uri: string } | undefined;
@@ -5803,6 +5810,9 @@ function afterHidden(t: import("node:test").TestContext, ios: boolean) {
           key: `${page.provider}:${page.mode}:${page.uri}`,
           page,
           background: !!other && other.mode !== "buy",
+          displayArea: area,
+          ...area,
+          tried,
           reconcile() {},
         } as object),
     );
@@ -5823,7 +5833,30 @@ function afterHidden(t: import("node:test").TestContext, ios: boolean) {
     });
   return {
     cleared,
+    tried,
     webs,
+    /** A hidden or set-up page still runs, and the cart takes its place in one draw. */
+    takenOver(running: Provider | NonNullable<typeof other>) {
+      if (typeof running === "string") hidden = running;
+      else other = running;
+      draw();
+      assert.equal(
+        webs(typeof running === "string" ? "hidden" : undefined).length,
+        1,
+      );
+      hidden = other = undefined;
+      open = "jiomart";
+      draw();
+    },
+    /** A set-up page that still looks up its map point, shown and gone again. */
+    looksUp(page: NonNullable<typeof other>) {
+      area = { locality: "Sample Area", pin: "400001" };
+      other = page;
+      draw();
+      assert.equal(webs().length, 0, "it never loaded");
+      other = area = undefined;
+      draw();
+    },
     hides(provider: Provider) {
       hidden = provider;
       draw();
@@ -5893,6 +5926,47 @@ for (const [name, page] of [
     waitsItsTurn(ui);
     ui.ends();
   });
+
+for (const [name, running] of [
+  ["set-up", require("../search.ts").setupPage("jiomart", "address")],
+  ["hidden", "jiomart"],
+] as const)
+  test(`JioMart's cart waits if a ${name} page still runs when it opens`, (t) => {
+    const ui = afterHidden(t, true);
+    ui.takenOver(running);
+    assert.equal(ui.webs().length, 0, "too soon: JioMart leaves it blank");
+    assert.match(ui.text(), OPENING);
+    ui.later(33_000);
+    assert.equal(ui.webs().length, 1);
+    ui.ends();
+  });
+
+test("a JioMart set-up that never got past looking up its point starts no wait", async (t) => {
+  const ui = afterHidden(t, true, {
+    "./store-point": {
+      storePoint: () => new Promise(() => {}),
+      ownPosition: require("../store-point.ts").ownPosition,
+    },
+  });
+  ui.looksUp(require("../search.ts").setupPage("jiomart", "address"));
+  ui.opens("jiomart");
+  assert.equal(ui.webs().length, 1);
+  assert.doesNotMatch(ui.text(), OPENING);
+  ui.ends();
+});
+
+test("JioMart's cart with nothing to wait for opens at once, with one load", (t) => {
+  const ui = afterHidden(t, true);
+  ui.opens("jiomart");
+  const [web] = ui.webs();
+  assert.ok(web);
+  assert.doesNotMatch(ui.text(), OPENING);
+  assert.equal(ui.tried.mock.callCount(), 1);
+  ui.later(120_000);
+  assert.deepEqual(ui.webs(), [web]);
+  assert.equal(ui.tried.mock.callCount(), 1);
+  ui.ends();
+});
 
 test("JioMart's cart closed and opened again waits only the rest, also if closed during the wait", (t) => {
   const ui = afterHidden(t, true);

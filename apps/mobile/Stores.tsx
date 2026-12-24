@@ -14,6 +14,7 @@ import {
   useEffect,
   useEffectEvent,
   useImperativeHandle,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -1304,8 +1305,10 @@ export function StorePage({
   const halted = useRef(false);
   const waits = page.mode === "checkout" && page.provider === "jiomart";
   /** JioMart's cart isn't loaded yet, as that would be too soon. */
-  const [waiting, setWaiting] = useState(() => waits && jiomartCartWait() > 0);
-  useEffect(() => {
+  const [waiting, setWaiting] = useState(waits);
+  // A page dropped as the cart opens notes its time only after the cart's first render, so this decides, before anything
+  // shows. Layout effects, as React runs every dropped one's clean-up before any new one.
+  useLayoutEffect(() => {
     if (!waiting) return;
     let timer: ReturnType<typeof setTimeout>;
     // Another hidden page may have ended meanwhile.
@@ -1317,16 +1320,6 @@ export function StorePage({
     look();
     return () => clearTimeout(timer);
   }, [waiting]);
-  // A set-up, an add page and the cart itself ask for it, too. A cart closed while it waits never did.
-  const unasked = useRef(waiting);
-  unasked.current = waiting;
-  useEffect(
-    () => () => {
-      if (page.provider === "jiomart" && !unasked.current)
-        jiomartEnded = Date.now();
-    },
-    [page.provider],
-  );
   /** Loads the store's page once more, from the start. */
   function reload() {
     setWaiting(waits && jiomartCartWait() > 0);
@@ -2581,6 +2574,16 @@ export function StorePage({
     </>
   );
   const locating = lookup && point === undefined;
+  // A set-up, an add page and the cart itself ask for it, too. One closed while it waits or looks up its point never did.
+  const unasked = useRef(waiting);
+  unasked.current = waiting || !!locating;
+  useLayoutEffect(
+    () => () => {
+      if (page.provider === "jiomart" && !unasked.current)
+        jiomartEnded = Date.now();
+    },
+    [page.provider],
+  );
   // The page the user asked for starts to load, which a pause or a lookup holds back.
   const starts = !background && !busy && !locating && !waiting;
   const started = useEffectEvent(() => tried?.());
@@ -3210,7 +3213,7 @@ function JobPage({
     });
   }
   useEffect(() => () => channel.invalidate(), [channel]);
-  useEffect(
+  useLayoutEffect(
     () => () => {
       if (job.provider === "jiomart") jiomartEnded = Date.now();
     },
