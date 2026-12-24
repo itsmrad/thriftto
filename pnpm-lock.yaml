@@ -270,11 +270,11 @@ importers:
         specifier: 2.2.0
         version: 2.2.0(react-native@0.88.2(@babel/core@7.29.19(supports-color@8.1.1))(@types/react@19.3.3)(react@19.3.0)(supports-color@8.1.1))
       '@react-navigation/bottom-tabs':
-        specifier: 7.23.0
-        version: 7.23.0(@react-navigation/native@7.5.4(react-native@0.88.2(@babel/core@7.29.19(supports-color@8.1.1))(@types/react@19.3.3)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0))(react-native-safe-area-context@5.11.1(react-native@0.88.2(@babel/core@7.29.19(supports-color@8.1.1))(@types/react@19.3.3)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0))(react-native-screens@4.31.0(react-native@0.88.2(@babel/core@7.29.19(supports-color@8.1.1))(@types/react@19.3.3)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0))(react-native@0.88.2(@babel/core@7.29.19(supports-color@8.1.1))(@types/react@19.3.3)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0)
+        specifier: 7.24.0
+        version: 7.24.0(@react-navigation/native@7.5.5(react-native@0.88.2(@babel/core@7.29.19(supports-color@8.1.1))(@types/react@19.3.3)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0))(react-native-safe-area-context@5.11.1(react-native@0.88.2(@babel/core@7.29.19(supports-color@8.1.1))(@types/react@19.3.3)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0))(react-native-screens@4.31.0(react-native@0.88.2(@babel/core@7.29.19(supports-color@8.1.1))(@types/react@19.3.3)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0))(react-native@0.88.2(@babel/core@7.29.19(supports-color@8.1.1))(@types/react@19.3.3)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0)
       '@react-navigation/native':
-        specifier: 7.5.4
-        version: 7.5.4(react-native@0.88.2(@babel/core@7.29.19(supports-color@8.1.1))(@types/react@19.3.3)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0)
+        specifier: 7.5.5
+        version: 7.5.5(react-native@0.88.2(@babel/core@7.29.19(supports-color@8.1.1))(@types/react@19.3.3)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0)
       '@thriftto/capture':
         specifier: workspace:*
         version: link:../../packages/capture
@@ -1897,10 +1897,10 @@ packages:
       '@types/react':
         optional: true
 
-  '@react-navigation/bottom-tabs@7.23.0':
-    resolution: {integrity: sha512-YbLOunotVJpgPsk40FbxdrY21LSEUrACW4njmc0/x0V20mcmJJORNfwRYQ5yKnKVb67ksOC/k6BOsaymDflw6g==}
+  '@react-navigation/bottom-tabs@7.24.0':
+    resolution: {integrity: sha512-Y4Q2EzpK5B+qAfoOdZRCCFnsX88eyvWGDQ70YCI0CeylrwVAedAEF7E4G3dp1hzR/BPa8iL3cNx9vVo5GYr8Jg==}
     peerDependencies:
-      '@react-navigation/native': ^7.5.4
+      '@react-navigation/native': ^7.5.5
       react: '>= 18.2.0'
       react-native: '*'
       react-native-safe-area-context: '>= 4.0.0'
@@ -1923,8 +1923,8 @@ packages:
       '@react-native-masked-view/masked-view':
         optional: true
 
-  '@react-navigation/native@7.5.4':
-    resolution: {integrity: sha512-MRKXDQBcz5EHFB9ky9sP8DRzNSQTsPNfz53NVYU+MPockb6yCsqGao+v6Fl96jA6H+SARPlJo4kd+QwFn1hBgA==}
+  '@react-navigation/native@7.5.5':
+    resolution: {integrity: sha512-bGjzZTr71a0dB+b+sG63e1CdJYTcNouc64qDNVJxjQ7ynt78YQyCIybm1Z6nEHGZCJeN61yVbJiSgrGLl8uPbA==}
     peerDependencies:
       react: '>= 18.2.0'
       react-native: '*'
@@ -5362,10 +5362,10 @@ snapshots:
     optionalDependencies:
       '@types/react': 19.3.3
 
-  '@react-navigation/bottom-tabs@7.23.0(@react-navigation/native@7.5.4(react-native@0.88.2(@babel/core@7.29.19(supports-color@8.1.1))(@types/react@19.3.3)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0))(react-native-safe-area-context@5.11.1(react-native@0.88.2(@babel/core@7.29.19(supports-color@8.1.1))(@types/react@19.3.3)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0))(react-native-screens@4.31.0(react-native@0.88.2(@babel/core@7.29.19(supports-color@8.1.1))(@types/react@19.3.3)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0))(react-native@0.88.2(@babel/core@7.29.19(supports-color@8.1.1))(@types/react@19.3.3)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0)':
+  '@react-navigation/bottom-tabs@7.24.0(@react-navigation/native@7.5.5(react-native@0.88.2(@babel/core@7.29.19(supports-color@8.1.1))(@types/react@19.3.3)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0))(react-native-safe-area-context@5.11.1(react-native@0.88.2(@babel/core@7.29.19(supports-color@8.1.1))(@types/react@19.3.3)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0))(react-native-screens@4.31.0(react-native@0.88.2(@babel/core@7.29.19(supports-color@8.1.1))(@types/react@19.3.3)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0))(react-native@0.88.2(@babel/core@7.29.19(supports-color@8.1.1))(@types/react@19.3.3)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0)':
     dependencies:
-      '@react-navigation/elements': 2.9.49(@react-navigation/native@7.5.4(react-native@0.88.2(@babel/core@7.29.19(supports-color@8.1.1))(@types/react@19.3.3)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0))(react-native-safe-area-context@5.11.1(react-native@0.88.2(@babel/core@7.29.19(supports-color@8.1.1))(@types/react@19.3.3)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0))(react-native@0.88.2(@babel/core@7.29.19(supports-color@8.1.1))(@types/react@19.3.3)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0)
-      '@react-navigation/native': 7.5.4(react-native@0.88.2(@babel/core@7.29.19(supports-color@8.1.1))(@types/react@19.3.3)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0)
+      '@react-navigation/elements': 2.9.49(@react-navigation/native@7.5.5(react-native@0.88.2(@babel/core@7.29.19(supports-color@8.1.1))(@types/react@19.3.3)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0))(react-native-safe-area-context@5.11.1(react-native@0.88.2(@babel/core@7.29.19(supports-color@8.1.1))(@types/react@19.3.3)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0))(react-native@0.88.2(@babel/core@7.29.19(supports-color@8.1.1))(@types/react@19.3.3)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0)
+      '@react-navigation/native': 7.5.5(react-native@0.88.2(@babel/core@7.29.19(supports-color@8.1.1))(@types/react@19.3.3)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0)
       color: 4.2.3
       react: 19.3.0
       react-native: 0.88.2(@babel/core@7.29.19(supports-color@8.1.1))(@types/react@19.3.3)(react@19.3.0)(supports-color@8.1.1)
@@ -5384,16 +5384,16 @@ snapshots:
       react-is: 19.3.1
       use-latest-callback: 0.2.6(react@19.3.0)
 
-  '@react-navigation/elements@2.9.49(@react-navigation/native@7.5.4(react-native@0.88.2(@babel/core@7.29.19(supports-color@8.1.1))(@types/react@19.3.3)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0))(react-native-safe-area-context@5.11.1(react-native@0.88.2(@babel/core@7.29.19(supports-color@8.1.1))(@types/react@19.3.3)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0))(react-native@0.88.2(@babel/core@7.29.19(supports-color@8.1.1))(@types/react@19.3.3)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0)':
+  '@react-navigation/elements@2.9.49(@react-navigation/native@7.5.5(react-native@0.88.2(@babel/core@7.29.19(supports-color@8.1.1))(@types/react@19.3.3)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0))(react-native-safe-area-context@5.11.1(react-native@0.88.2(@babel/core@7.29.19(supports-color@8.1.1))(@types/react@19.3.3)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0))(react-native@0.88.2(@babel/core@7.29.19(supports-color@8.1.1))(@types/react@19.3.3)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0)':
     dependencies:
-      '@react-navigation/native': 7.5.4(react-native@0.88.2(@babel/core@7.29.19(supports-color@8.1.1))(@types/react@19.3.3)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0)
+      '@react-navigation/native': 7.5.5(react-native@0.88.2(@babel/core@7.29.19(supports-color@8.1.1))(@types/react@19.3.3)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0)
       color: 4.2.3
       react: 19.3.0
       react-native: 0.88.2(@babel/core@7.29.19(supports-color@8.1.1))(@types/react@19.3.3)(react@19.3.0)(supports-color@8.1.1)
       react-native-safe-area-context: 5.11.1(react-native@0.88.2(@babel/core@7.29.19(supports-color@8.1.1))(@types/react@19.3.3)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0)
       use-latest-callback: 0.2.6(react@19.3.0)
 
-  '@react-navigation/native@7.5.4(react-native@0.88.2(@babel/core@7.29.19(supports-color@8.1.1))(@types/react@19.3.3)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0)':
+  '@react-navigation/native@7.5.5(react-native@0.88.2(@babel/core@7.29.19(supports-color@8.1.1))(@types/react@19.3.3)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0)':
     dependencies:
       '@react-navigation/core': 7.25.3(react@19.3.0)
       escape-string-regexp: 4.0.0
