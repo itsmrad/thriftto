@@ -3,7 +3,7 @@ import test from "node:test";
 import { parseHTML } from "linkedom";
 import { acceptCapture, PROVIDERS, type Provider } from "../capture.ts";
 import { observeSession } from "../session.ts";
-import { logSessionTrace, sessionRegion } from "../session-trace.ts";
+import { logSessionTrace, sessionTrace } from "../session-trace.ts";
 
 const fixtures: Record<Provider, [string, string]> = {
   blinkit: [
@@ -155,7 +155,7 @@ test("jiomart: a greeting on the account button is not proof", () =>
     read("jiomart", '<span class="Header__user">Hi, Asha</span>'),
     "unclear",
   ));
-test("session traces mask untrusted labels, text, attributes and links on both sides of the bridge", (t) => {
+test("session traces only count the controls, on both sides of the bridge", (t) => {
   const { document } = parseHTML(
     '<header><a href="/account/PRIVATE" role="PRIVATE" aria-label="Hello, PRIVATE">PRIVATE</a><button>Login</button></header>',
   );
@@ -163,25 +163,31 @@ test("session traces mask untrusted labels, text, attributes and links on both s
     Object.assign(node, {
       getBoundingClientRect: () => ({ width: 30, height: 20, top: 10 }),
     });
-  const rows = sessionRegion(document);
-  assert.doesNotMatch(JSON.stringify(rows), /PRIVATE/);
-  assert.match(JSON.stringify(rows), /login/);
+  const line = sessionTrace(document);
+  assert.deepEqual(JSON.parse(line), {
+    controls: 3,
+    signIn: 1,
+    signOut: 0,
+    account: 0,
+    hello: 1,
+    delivery: 0,
+  });
   const log = t.mock.method(console, "log", () => {});
   const dev = globalThis as typeof globalThis & { __DEV__?: boolean };
   const previous = dev.__DEV__;
   try {
     dev.__DEV__ = false;
-    logSessionTrace("blinkit", JSON.stringify(rows));
+    logSessionTrace("blinkit", line);
     assert.equal(log.mock.callCount(), 0);
     dev.__DEV__ = true;
-    logSessionTrace(
-      "blinkit",
-      JSON.stringify([...rows, Array(5).fill("PRIVATE")]),
-    );
-    assert.equal(log.mock.callCount(), 1);
-    assert.doesNotMatch(
-      JSON.stringify(log.mock.calls[0]?.arguments),
-      /PRIVATE/,
+    logSessionTrace("blinkit", line);
+    logSessionTrace("blinkit", line.replace("3", '"PRIVATE"'));
+    assert.deepEqual(
+      log.mock.calls.map((call) => call.arguments[0]),
+      [
+        `[thriftto-session] {"provider":"blinkit",${line.slice(1)}`,
+        "[thriftto-session] blinkit: a line was held back",
+      ],
     );
   } finally {
     if (previous === undefined) delete dev.__DEV__;

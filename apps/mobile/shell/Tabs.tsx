@@ -1,0 +1,139 @@
+import { createBottomTabNavigator } from "@react-navigation/bottom-tabs";
+import {
+  DefaultTheme,
+  NavigationContainer,
+  useIsFocused,
+} from "@react-navigation/native";
+import { type ReactNode, useState } from "react";
+import { StyleSheet, useWindowDimensions } from "react-native";
+import {
+  SafeAreaProvider,
+  useSafeAreaInsets,
+} from "react-native-safe-area-context";
+import { enableScreens } from "react-native-screens";
+import type { Provider } from "../capture";
+import { space, type, weights } from "../tokens";
+import { palette as c, Icon, scheme } from "../ui";
+import { groceryOf, Rides, ridesOn, Shopping, shoppingOn } from "./modes";
+
+/** One tab alone needs no bar, so then the app is Grocery and nothing else. */
+export const tabbed = shoppingOn || ridesOn;
+
+/** What the Grocery tab hears from the tabs around it, and tells them. */
+export type GroceryTab = {
+  /** It is in front. Behind another tab its pages go on. */
+  active: boolean;
+  /** Whether a grocery search runs. */
+  busy: (on: boolean) => void;
+  /**
+   * A shop's page on a grocery store's site was opened: that store's place may have changed. A new object each
+   * time, also when the user leaves Grocery or comes back, as that page can still be open in Shop.
+   */
+  visit?: { provider: Provider } | undefined;
+};
+
+/**
+ * Its screens give a tab behind another one `display: "none"`, also with `detachInactiveScreens={false}`. An iPhone
+ * then ends that tab's pages, and Android gives them no size, so nothing on them can be read. Plain views only lie
+ * behind the tab in front.
+ * shortcut: this holds for the whole app, so a native stack needs another way to keep the tabs' pages.
+ */
+enableScreens(false);
+
+const Tab = createBottomTabNavigator();
+const theme = {
+  ...DefaultTheme,
+  dark: scheme === "dark",
+  // The bar's labels take this one: the app's own typeface, not a medium cut of it.
+  fonts: { ...DefaultTheme.fonts, medium: DefaultTheme.fonts.regular },
+  colors: {
+    primary: c.ivory,
+    background: c.ink,
+    card: c.ink,
+    text: c.ivory,
+    border: c.border,
+    notification: c.warning,
+  },
+};
+const ICON = 24;
+
+/**
+ * Beside the bar a tab reaches less far down than the screen, so it measures its own safe area.
+ * Otherwise what sits at its bottom would keep clear of the home indicator a second time.
+ */
+function Scene({ children }: { children: (active: boolean) => ReactNode }) {
+  return <SafeAreaProvider>{children(useIsFocused())}</SafeAreaProvider>;
+}
+
+/** All tabs are mounted from the start and stay attached: a page taken out of the window would reload or stop. */
+export function Tabs({ grocery }: { grocery: (tab: GroceryTab) => ReactNode }) {
+  const [busy, setBusy] = useState(false);
+  const [visit, setVisit] = useState<GroceryTab["visit"]>();
+  const { fontScale } = useWindowDimensions();
+  const { bottom } = useSafeAreaInsets();
+  // Three tabs side by side have room for twice the size. A long press shows an iPhone's larger one.
+  const scale = Math.min(fontScale, 2);
+  const lineHeight = Math.ceil(type.micro.lineHeight * scale);
+  const tab = (
+    title: string,
+    icon: "basket" | "tag" | "car",
+    render: (active: boolean) => ReactNode,
+    /** It came in front or went behind. */
+    moved?: () => void,
+  ) => (
+    <Tab.Screen
+      name={title}
+      listeners={{ focus: () => moved?.(), blur: () => moved?.() }}
+      options={{
+        tabBarIcon: ({ color, focused }) => (
+          <Icon name={icon} size={ICON} color={color} filled={focused} />
+        ),
+      }}
+    >
+      {() => <Scene>{render}</Scene>}
+    </Tab.Screen>
+  );
+  return (
+    <NavigationContainer theme={theme}>
+      <Tab.Navigator
+        detachInactiveScreens={false}
+        screenOptions={({ navigation }) => ({
+          lazy: false,
+          freezeOnBlur: false,
+          headerShown: false,
+          tabBarInactiveTintColor: c.muted,
+          tabBarLabelPosition: "below-icon",
+          tabBarAllowFontScaling: false,
+          tabBarLabelStyle: {
+            fontSize: type.micro.fontSize * scale,
+            lineHeight,
+            fontWeight: navigation.isFocused() ? weights.bold : weights.regular,
+          },
+          tabBarStyle: {
+            height: space.l + ICON + space.xs + lineHeight + bottom,
+            borderTopWidth: StyleSheet.hairlineWidth,
+          },
+        })}
+      >
+        {tab(
+          "Grocery",
+          "basket",
+          (active) => grocery({ active, busy: setBusy, visit }),
+          () => setVisit((last) => last && { ...last }),
+        )}
+        {shoppingOn &&
+          tab("Shop", "tag", (active) => (
+            <Shopping
+              active={active}
+              groceriesBusy={busy}
+              onVisit={(shop) => {
+                const provider = groceryOf[shop];
+                if (provider) setVisit({ provider });
+              }}
+            />
+          ))}
+        {ridesOn && tab("Rides", "car", (active) => <Rides active={active} />)}
+      </Tab.Navigator>
+    </NavigationContainer>
+  );
+}
