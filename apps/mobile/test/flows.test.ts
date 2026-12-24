@@ -11413,7 +11413,9 @@ test("in every store and mode the page starts right under the bar, with one shor
           assert.match(
             said.join("|"),
             ends === "loaded"
-              ? /^I checked my cart on [^|]+$/
+              ? provider === "jiomart"
+                ? /^Open JioMart’s cart again\|I checked my cart on JioMart$/
+                : /^I checked my cart on [^|]+$/
               : /pay again\.\|Back to [^|]+\|I checked my cart on [^|]+$/,
           );
         } else if (ends === "broken")
