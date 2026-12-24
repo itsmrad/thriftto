@@ -10,9 +10,6 @@ import {
   words,
 } from "./place-words.ts";
 
-/** After the user's own Done these stores' header is theirs to judge: they are asked, whatever kept it from proving itself. */
-export const asksUser = (provider: Provider) => provider === "zepto";
-
 /** What a store's page shows as its place. It can hold a home address: never log, save or send it. */
 export type Header = {
   text: string;
@@ -343,8 +340,7 @@ export function placeOf(
         ),
       );
   const [first] = against.sort((a, b) => Number(b.sure) - Number(a.sure));
-  // Our PIN beside a road called after a city: where the user is asked, they can tell.
-  if (first && !(ownPin && !pin && asksUser(provider))) return first;
+  if (first) return first;
   if (!locality) return { says: "nothing" };
   // A digit of another script could be a PIN this can't check.
   if (
@@ -370,8 +366,5 @@ export function placeOf(
           .split(" ")
           .some((word) => /\p{L}{2}/u.test(word) && !plain.has(word)),
     );
-  // Our PIN is a place to ask about, also with no name beside it: "Home 122002".
-  return named || (ownPin && asksUser(provider))
-    ? { says: "place", text: header.text }
-    : { says: "nothing" };
+  return named ? { says: "place", text: header.text } : { says: "nothing" };
 }

@@ -6,7 +6,7 @@ import {
   samePlacePage,
 } from "./amazon-press";
 import type { Provider } from "./capture";
-import { asksUser, hasCity, parseHeader, placeOf } from "./confirm-area";
+import { hasCity, parseHeader, placeOf } from "./confirm-area";
 import {
   covers,
   measurable,
@@ -71,8 +71,6 @@ type Target = {
   accountOnly?: boolean;
   /** The user says the place is set. */
   done?: boolean;
-  /** The user said yes to this store's header, or is still asked about it: a hidden look hands it over. */
-  saidYes?: boolean;
   askAccount?: boolean;
   /** Amazon Now: the user opened this page to set the place. */
   userOpened?: boolean;
@@ -2620,36 +2618,6 @@ const needsPin = () =>
   (target.provider === "bigbasket" && !!target.hasPoint);
 
 /**
- * The store's own header, whatever lies over the page, and what it says. It proves nothing: the app asks the user
- * about it, or compares it with the one they said yes to. Another place anywhere in it comes first.
- */
-function readable() {
-  const known = headerOf(target.provider);
-  const over = `[hidden],[role=dialog],[aria-modal=true],dialog,${zeptoPicker}`;
-  // An open sheet may mark the page behind it as hidden. The user still sees the header there, and the sheet's own
-  // places are none.
-  const seen = [
-    ...document.querySelectorAll<HTMLElement>(known),
-    ...deliveryChips(known),
-  ].flatMap((el) => {
-    if (el.closest(over) || !el.getBoundingClientRect().width) return [];
-    const header = parseHeader(wholeHeader(el));
-    return header
-      ? [{ el, says: placeOf(target.provider, header, target).says }]
-      : [];
-  });
-  const own = seen.filter(({ el }) =>
-    el.matches('[data-testid="user-address"]'),
-  );
-  const all = [...own, ...seen];
-  return (
-    all.find(({ says }) => says === "other") ??
-    all.find(({ says }) => says === "place") ??
-    own[0]
-  );
-}
-
-/**
  * After the user's own pick: a slow look at the header while the store's page is open. It reads that and nothing
  * else: no press, no typing, no load. A header that proves the place for two looks running is told once.
  */
@@ -2922,32 +2890,7 @@ export function sync() {
       },
       true,
     );
-  /** The user said Done here: they are asked about the header, so neither a doubt nor a proof of ours answers for them. */
-  const asks = !!target.done && asksUser(target.provider);
   function finish(state: string) {
-    if (
-      asksUser(target.provider) &&
-      target.check &&
-      /^(?:manual|unknown|away|login|synced)$/.test(state) &&
-      (asks || target.saidYes || state !== "synced") &&
-      !signInRoute.test(location.pathname) &&
-      !visible("input[type=password],input[autocomplete=one-time-code]").length
-    ) {
-      const header = readable();
-      // The page may still be drawing it.
-      const place = header?.says === "place";
-      if (asks && !place && state !== "unknown" && ticks < 12) {
-        ticks++;
-        return setTimeout(step, 300);
-      }
-      // A look without Done stays as it is, but the app hears the header: the user may have said yes to it.
-      if (header) shown = header.el;
-      if (asks && place) state = "unknown";
-      else if (asks && state === "synced") state = "manual";
-      // Our PIN in the header doesn't answer for the user: their yes was for one header, or is still to come.
-      else if (target.saidYes && header && state === "synced")
-        state = "unknown";
-    }
     // A tap on Instamart's own "Share location" must still get the chosen point.
     if (
       target.provider === "instamart" &&
@@ -3140,13 +3083,7 @@ export function sync() {
     setTimeout(step, 300);
   }
   function step() {
-    if (window !== top) return;
-    if (!samePlacePage(location.href, target.url)) {
-      if (!asks) return;
-      // Zepto changes its address without a load. The app has checked that it is still the store's.
-      target.url = location.href;
-      target.moved = true;
-    }
+    if (window !== top || !samePlacePage(location.href, target.url)) return;
     shown = undefined;
     const stop = stopSign();
     if (stop) return finish(stop);
@@ -3154,12 +3091,6 @@ export function sync() {
     if (signInRoute.test(location.pathname)) return finish("login");
     if (interrupted) return finish("manual");
     ticks++;
-    if (asks) {
-      // Told now: the app may stop waiting before this look ends.
-      const header = readable();
-      if (header) post(`place:${wholeHeader(header.el)}`);
-      if (ticks > 12) return finish("manual");
-    }
     // Nobody but a sign-in asks for these, whatever address stands beside them.
     if (
       visible("input[type=password],input[autocomplete=one-time-code]").length

@@ -43,13 +43,7 @@ import {
   setQuantity,
   unconfirmPrices,
 } from "./cart";
-import {
-  asksUser,
-  type Header,
-  hasCity,
-  placeOf,
-  withCity,
-} from "./confirm-area";
+import { type Header, hasCity, placeOf, withCity } from "./confirm-area";
 import type { TestAdd } from "./dev-e2e";
 import {
   brands,
@@ -1126,17 +1120,11 @@ function Compare({
    * same, or that can't be read, says nothing of the kind.
    */
   async function isLost(provider: Provider) {
-    if (
-      !saidYes.includes(provider) &&
-      !(asksUser(provider) && inDoubt.includes(provider))
-    )
-      return true;
+    if (!saidYes.includes(provider)) return true;
     const same = await sameAsYes.current[provider];
     const header = latestPlaces.current[provider];
-    const { says } = placeOf(provider, header, area ?? { pin: "" });
-    // Where the user is asked, they are asked again: our own set-up could take our PIN in the new header for proof.
     return (
-      !same && says !== "nothing" && !(says === "place" && asksUser(provider))
+      !same && placeOf(provider, header, area ?? { pin: "" }).says !== "nothing"
     );
   }
   /** A yes stands only for exactly the header it was given for. `mapped`: the store's map proved it, so it needs no user. */
@@ -2037,9 +2025,6 @@ function Compare({
         setDoubted((stores) => [...stores, page.provider]);
       }
       compareAgain(page.provider);
-      // What the store showed is the user's to judge, right away.
-      if (pinNotShown && page.mode === "address" && asksUser(page.provider))
-        setStoresOpen(page.provider);
     }
     setPage(undefined);
   }
@@ -2538,12 +2523,6 @@ function Compare({
               }}
               key={`${runId}:${area.scope ?? area.pin}:${provider}:${retry}:${recheck}:${cut.includes(provider)}:${recheck || placing.includes(provider) ? returns : ""}`}
               checkOnly={recheck}
-              // Also while the question still waits for its answer.
-              saidYes={
-                saidYes.includes(provider) ||
-                inDoubt.includes(provider) ||
-                (unshown.includes(provider) && !waking.includes(provider))
-              }
               movedAway={() => doubt(provider)}
               read={(header, mapped) =>
                 void readPlace(provider, header, mapped)
@@ -2671,10 +2650,7 @@ function Compare({
           pending={queue}
           syncAll={() => syncStores()}
           unshown={unshown}
-          // Where the user is asked, an open question stays open over a restart.
-          waking={waking.filter(
-            (store) => !(asksUser(store) && inDoubt.includes(store)),
-          )}
+          waking={waking}
           byYou={byYou}
           byMap={byMap}
           differs={differs}

@@ -82,6 +82,12 @@ const iosNative = {
   View: "View",
   Text: "Text",
   Easing: { out: () => undefined, bezier: () => undefined },
+  Animated: {
+    Value: class {
+      interpolate() {}
+    },
+    createAnimatedComponent: (component: unknown) => component,
+  },
   AccessibilityInfo: {
     announceForAccessibility() {},
     isReduceMotionEnabled: async () => true,
@@ -244,6 +250,13 @@ function loadScreen(
     "./confirm-area": require("../confirm-area.ts"),
     "./ConfirmArea": { ConfirmArea: "confirm-area" },
     "./Home": { Home: "home" },
+    "./kit/parts": {
+      Action: ({ label, ...props }: { label: string }) =>
+        createElement(realButton ?? "button", {
+          ...props,
+          accessibilityLabel: label,
+        } as object),
+    },
     "./prices": { pricesEndpoint: () => undefined },
     "./useAssistant": {
       useAssistant: () => undefined,
@@ -1275,11 +1288,12 @@ test("map opens on first run, accepts a corrected PIN, and saves the settled poi
     web.props.onShouldStartLoadWithRequest({ url: "https://example.org/" }),
     false,
   );
-  assert.equal(
-    map.renderer.root.findByProps({ accessibilityLabel: "Confirm location" })
-      .props.disabled,
-    true,
-  );
+  const confirm = map.renderer.root.findByProps({
+    accessibilityLabel: "Confirm location",
+  }).props;
+  assert.equal(confirm.disabled, true);
+  // The shared main button: its disabled words can be read.
+  assert.equal(confirm.kind, "main");
   await act(async () => {
     map.press("Use current location");
   });
@@ -2921,7 +2935,7 @@ test("connected stores with unconfirmed location keep prices but do not inflate 
     }),
   );
   const zepto = chooser.renderer.root.findByProps({
-    accessibilityLabel: "Zepto, Check your area. Location not confirmed",
+    accessibilityLabel: "Zepto, Connected. Location not confirmed",
   });
   assert.equal(zepto.props.accessibilityValue.text, "Sign-in status unknown");
   act(() => chooser.renderer.unmount());
@@ -3393,11 +3407,6 @@ function doneAfterMove(provider: Provider, moved: string, loads = false) {
       renderer.root.findByProps({ accessibilityLabel: label }).props.disabled,
     read:
       sent.includes(`location.href!==${JSON.stringify(moved)}`) ||
-      // Zepto may move on once more by itself: its script asks only whose page it is.
-      (provider === "zepto" &&
-        sent.includes(
-          `location.origin!==${JSON.stringify(new URL(moved).origin)}`,
-        )) ||
       sent.includes(
         `location.href.split(/[?#]/)[0]!==${JSON.stringify(moved.split("?")[0])}`,
       ),
@@ -10762,9 +10771,7 @@ test("Android shows selected words and a pressed button through a see-through co
 test("round button ends don't cut the guest sign-in line or a wrapped filled button", () => {
   const radius = (
     node: ReturnType<ReactTestRenderer["root"]["find"]>,
-  ): unknown =>
-    iosNative.StyleSheet.flatten(node.props.style({ pressed: false }))
-      .borderRadius;
+  ): unknown => iosNative.StyleSheet.flatten(node.props.style).borderRadius;
   const page = require("../search.ts").setupPage("blinkit", "address");
   const { renderer } = renderScreen(
     "Stores",

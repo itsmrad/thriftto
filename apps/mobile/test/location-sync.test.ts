@@ -743,11 +743,7 @@ test("a page hands over its header as it stands, for the user to judge", () => {
     ]) {
       const none: string[] = [];
       run(provider, mode, none);
-      // Zepto's own header is handed over under a list and drawn twice too: it only asks the user, or tells whether
-      // the one they said yes to still stands.
-      const still: boolean =
-        provider === "zepto" && ["names-list", "names-twice"].includes(mode);
-      assert.deepEqual(none, still ? places : [], `${provider}: ${mode}`);
+      assert.deepEqual(none, [], `${provider}: ${mode}`);
     }
   }
 });
