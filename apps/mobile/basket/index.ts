@@ -85,7 +85,7 @@ function plan(choices: readonly Choice[], rules: Rules): BasketPlan {
     freeAtPaise: freeAt(rules[provider], itemsPaise),
     minimumNote: minimumNote(
       STORES[provider].name,
-      rules[provider].bill?.minimum,
+      rules[provider],
       itemsPaise,
     ),
   }));
