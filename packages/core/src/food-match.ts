@@ -5,6 +5,7 @@ import {
   type Dish,
   FOOD_SERVICES,
   type FoodMatch,
+  type Meal,
   type MenuPage,
   type Restaurant,
 } from "./food.js";
@@ -294,4 +295,82 @@ export function matchDish(
   return differs.length + missing.length === 0
     ? { ...key, verdict: "same" }
     : { ...key, verdict: "similar", differs, missing };
+}
+
+/** The one dish of the other menu that a dish is, or else is most like: of the
+ *  similar, the one sharing most words. Two that are the same: neither. */
+function bestMatch(menuA: MenuPage, idA: string, menuB: MenuPage) {
+  const found = menuB.dishes.flatMap<FoodMatch>((dish) =>
+    dish.id === null ? [] : (matchDish(menuA, idA, menuB, dish.id) ?? []),
+  );
+  const sames = found.filter((match) => match.verdict === "same");
+  if (sames.length > 0) return sames.length === 1 ? (sames[0] ?? null) : null;
+  const nameOf = (menu: MenuPage, id: string) => {
+    const dish = menu.dishes.find((other) => other.id === id);
+    return dish ? readDish(dish).name : [];
+  };
+  const wanted = nameOf(menuA, idA);
+  const shared = (match: FoodMatch) =>
+    overlap(wanted, nameOf(menuB, match.b.dishId));
+  // Sorting is stable: equals keep the menu's order.
+  return found.sort((p, q) => shared(q) - shared(p))[0] ?? null;
+}
+
+/** What the user may settle. Never a known difference. */
+const ASKABLE: readonly Aspect[] = ["outlet", "portion", "diet", "options"];
+
+/** Whether the user may be asked if this pair is what they meant. */
+function askable(match: FoodMatch, menuA: MenuPage, menuB: MenuPage) {
+  const settled = (menu: MenuPage, id: string) => {
+    const options = menu.dishes.find((dish) => dish.id === id)?.options;
+    return options === "none" || options === "optional";
+  };
+  return (
+    settled(menuA, match.a.dishId) &&
+    settled(menuB, match.b.dishId) &&
+    (match.verdict === "same" ||
+      (match.differs.length === 0 &&
+        match.missing.every((aspect) => ASKABLE.includes(aspect))))
+  );
+}
+
+/** A meal of menuA, looked for in another service's menu. `meal`: every line is
+ *  the same there. `askUser`: the meal to ask the user "Is this the same
+ *  meal?" about. */
+export function matchMeal(
+  menuA: MenuPage,
+  meal: Meal,
+  menuB: MenuPage,
+): {
+  meal: Meal | null;
+  askUser: Meal | null;
+  lines: { dishId: string; best: FoodMatch | null }[];
+} {
+  // Another restaurant's meal may hold the same ids.
+  const ours =
+    meal.service === menuA.restaurant.service &&
+    meal.restaurantId === menuA.restaurant.id;
+  const lines = meal.lines.map(({ dishId }) => ({
+    dishId,
+    best: ours ? bestMatch(menuA, dishId, menuB) : null,
+  }));
+  const moved = meal.lines.flatMap(({ quantity }, i) => {
+    const best = lines[i]?.best;
+    return best ? [{ dishId: best.b.dishId, quantity }] : [];
+  });
+  // Every line found, each at a dish of its own.
+  const whole =
+    moved.length === meal.lines.length &&
+    new Set(moved.map((line) => line.dishId)).size === moved.length;
+  const there: Meal | null = whole
+    ? {
+        service: menuB.restaurant.service,
+        restaurantId: menuB.restaurant.id,
+        lines: moved,
+      }
+    : null;
+  const same = lines.every(({ best }) => best?.verdict === "same");
+  const ask =
+    !same && lines.every(({ best }) => best && askable(best, menuA, menuB));
+  return { meal: same ? there : null, askUser: ask ? there : null, lines };
 }

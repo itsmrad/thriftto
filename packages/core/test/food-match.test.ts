@@ -7,9 +7,15 @@ import {
   type Dish,
   foodMatchSchema,
   type MenuPage,
+  mealSchema,
   type Restaurant,
 } from "../dist/food.js";
-import { matchDish, type Outlet, sameRestaurant } from "../dist/food-match.js";
+import {
+  matchDish,
+  matchMeal,
+  type Outlet,
+  sameRestaurant,
+} from "../dist/food-match.js";
 import { MADE_UP_RESTAURANT } from "./food-samples.ts";
 
 const at = (change: Partial<Restaurant> = {}): Restaurant => ({
@@ -40,9 +46,9 @@ function outlet(
   b: Partial<Restaurant>,
   expected: Outlet,
 ) {
-  const pair = JSON.stringify([a, b]);
-  assert.deepEqual(sameRestaurant(at(a), onZomato(b)), expected, pair);
-  assert.deepEqual(sameRestaurant(onZomato(b), at(a)), expected, pair);
+  const asked = JSON.stringify([a, b]);
+  assert.deepEqual(sameRestaurant(at(a), onZomato(b)), expected, asked);
+  assert.deepEqual(sameRestaurant(onZomato(b), at(a)), expected, asked);
 }
 
 test("one outlet is the same restaurant", () => {
@@ -106,6 +112,11 @@ const page = (restaurant: Restaurant, dishes: Dish[]): MenuPage => ({
 });
 const swiggy = (...dishes: Dish[]) => page(at(), dishes);
 const zomato = (...dishes: Dish[]) => page(onZomato(), dishes);
+const bistro = at({ service: "bistro", url: "https://bistro.blinkit.com/" });
+const elsewhere = onZomato({
+  address: "Test Street, Sample Layout",
+  area: "Sample Layout",
+});
 
 type Expected = "same" | null | [differs: Aspect[], missing: Aspect[]];
 
@@ -185,16 +196,11 @@ test("a dish that differs or may differ is only similar", () => {
 });
 
 test("Bistro's dish, or one at an unsure outlet, is only similar", () => {
-  const bistro = at({ service: "bistro", url: "https://bistro.blinkit.com/" });
   menus(
     page(bistro, [dish("Masala Dosa")]),
     zomato(dish("Masala Dosa", { portion: "Half" })),
     [["kitchen"], []],
   );
-  const elsewhere = onZomato({
-    address: "Test Street, Sample Layout",
-    area: "Sample Layout",
-  });
   menus(swiggy(dish("Masala Dosa")), page(elsewhere, [dish("Masala Dosa")]), [
     [],
     ["outlet"],
@@ -204,4 +210,114 @@ test("Bistro's dish, or one at an unsure outlet, is only similar", () => {
 test("nothing alike, or a dish without an id, is no match", () => {
   pair(dish("Masala Dosa"), dish("Chicken Biryani"), null);
   pair(dish("Masala Dosa"), dish("Masala Dosa", { id: null }), null);
+});
+
+/** The meal of the dishes `ids` at a menu, the nth of them n times. */
+const mealAt = ({ restaurant }: MenuPage, ids: string[]) =>
+  mealSchema.parse({
+    service: restaurant.service,
+    restaurantId: restaurant.id,
+    lines: ids.map((dishId, i) => ({ dishId, quantity: i + 1 })),
+  });
+
+function order(menuA: MenuPage, ids: string[], menuB: MenuPage) {
+  const found = matchMeal(menuA, mealAt(menuA, ids), menuB);
+  for (const meal of [found.meal, found.askUser]) {
+    if (meal) mealSchema.parse(meal);
+  }
+  for (const { best } of found.lines) {
+    if (best) foodMatchSchema.parse(best);
+  }
+  return found;
+}
+
+/** Which of the two is set, asked both ways. Each dish is expected to go to the
+ *  dish of the same id. */
+function meals(
+  menuA: MenuPage,
+  menuB: MenuPage,
+  ids: string[],
+  set: "meal" | "askUser" | null,
+) {
+  for (const [from, to] of [
+    [menuA, menuB],
+    [menuB, menuA],
+  ] as const) {
+    const { meal, askUser } = order(from, ids, to);
+    assert.deepEqual(
+      { meal, askUser },
+      {
+        meal: set === "meal" ? mealAt(to, ids) : null,
+        askUser: set === "askUser" ? mealAt(to, ids) : null,
+      },
+      JSON.stringify([from.dishes, to.dishes]),
+    );
+  }
+}
+
+const dosa = dish("Masala Dosa");
+const tikka = (change: Partial<Dish> = {}) =>
+  dish("Paneer Tikka", { id: "d2", ...change });
+
+test("meal is set when every line is the same, quantities kept", () => {
+  meals(swiggy(dosa, tikka()), zomato(dosa, tikka()), ["d1", "d2"], "meal");
+});
+
+test("askUser is set when something unstated is all that is in the way", () => {
+  const sized = tikka({ portion: "6 pieces" });
+  meals(swiggy(sized), zomato(tikka()), ["d2"], "askUser");
+  meals(swiggy(dosa, sized), zomato(dosa, tikka()), ["d1", "d2"], "askUser");
+  meals(swiggy(dosa), page(elsewhere, [dosa]), ["d1"], "askUser");
+});
+
+test("askUser is never set over a difference or a choice", () => {
+  const not = (a: Dish, b: Dish) => meals(swiggy(a), zomato(b), ["d1"], null);
+  const biryani = (portion: string) => dish("Chicken Biryani", { portion });
+  not(biryani("Half"), biryani("Full"));
+  const thali = (description: string) => dish("Veg Thali", { description });
+  not(thali("Rice and dal"), thali("Rice and curd"));
+  not(dosa, dish("Masala Dosa", { options: "required" }));
+  not(dosa, dish("Masala Dosa", { options: null }));
+  const twin = dish("Masala Dosa", { id: "d2" });
+  meals(swiggy(dosa), zomato(dosa, twin), ["d1"], null);
+  meals(page(bistro, [dosa]), zomato(dosa), ["d1"], null);
+});
+
+test("two lines never go to one dish, nor one line to two", () => {
+  const short = dish("Paneer Tikka (6 pcs)");
+  const two = swiggy(short, tikka({ portion: "6 pieces" }));
+  const one = zomato(short);
+  const found = order(two, ["d1", "d2"], one);
+  assert.deepEqual(
+    found.lines.map((line) => line.best?.b.dishId),
+    ["d1", "d1"],
+  );
+  assert.deepEqual([found.meal, found.askUser], [null, null]);
+  // The other way round, both dishes are "same" as the one ordered.
+  const back = order(one, ["d1"], two);
+  assert.deepEqual(back.lines, [{ dishId: "d1", best: null }]);
+  assert.deepEqual([back.meal, back.askUser], [null, null]);
+});
+
+test("of the similar dishes, the one sharing most words is best", () => {
+  const found = order(
+    swiggy(dish("Paneer Butter Masala")),
+    ["d1"],
+    zomato(
+      dish("Paneer Tikka Masala"),
+      dish("Paneer Butter Masala", { id: "d2", diet: null }),
+    ),
+  );
+  assert.equal(found.lines[0]?.best?.b.dishId, "d2");
+});
+
+test("another restaurant's meal, or an unknown id, gives no match", () => {
+  const meal = { ...mealAt(swiggy(dosa), ["d1"]), restaurantId: "another" };
+  assert.deepEqual(matchMeal(swiggy(dosa), meal, zomato(dosa)), {
+    meal: null,
+    askUser: null,
+    lines: [{ dishId: "d1", best: null }],
+  });
+  assert.equal(matchDish(swiggy(dosa), "d9", zomato(dosa), "d1"), null);
+  assert.equal(matchDish(swiggy(dosa), "d1", zomato(dosa), "d9"), null);
 });
