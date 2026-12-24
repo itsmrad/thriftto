@@ -88,6 +88,39 @@ test("with both switches off there is no tab and no bar, and nothing of rides ru
   assert.doesNotMatch(ui.loads.join(), /rapido/i);
 });
 
+test("Shop gets the price tracker only after the saved cart and place were read", async (t) => {
+  const { promise, resolve } = Promise.withResolvers();
+  for (const [key, reading, later] of [
+    ["thriftto.cart", () => promise, true],
+    [
+      "thriftto.cart",
+      () => {
+        throw new Error("disk");
+      },
+      false,
+    ],
+    [
+      "thriftto.confirmedPin",
+      () => {
+        throw new Error("disk");
+      },
+      false,
+    ],
+  ])
+    await t.test(`${key}, ${later ? "slow" : "failed"}`, async (t) => {
+      const ui = await open(t, { reading: (k) => k === key && reading() });
+      await ui.go("Shop");
+      await ui.tick(60_000);
+      const shop = () => ui.mode("shop");
+      assert.equal(shop().tracker, null);
+      assert.equal(shop().onOffers, undefined);
+      await act(async () => resolve());
+      assert.equal(!!shop().tracker, later);
+      assert.equal(shop().onOffers, shop().tracker?.save);
+      assert.ok(![...ui.saved.keys()].some((k) => k.includes("price")));
+    });
+});
+
 test("a grocery page counts on through ten tab changes and is never loaded again", async (t) => {
   const ui = await open(t, { WebView: Page });
   await ui.search();

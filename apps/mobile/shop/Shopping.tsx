@@ -1,6 +1,13 @@
 import type { Offer } from "@thriftto/core/shop";
-import { useCallback, useEffect, useRef, useState } from "react";
 import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
+import {
+  AppState,
   FlatList,
   Keyboard,
   StyleSheet,
@@ -10,6 +17,7 @@ import {
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
+import type { Tracker, Watched } from "../history";
 import { ProductImage } from "../ProductImage";
 import { quoteAge } from "../quotes";
 import { numerals, radius, space, type as t } from "../tokens";
@@ -23,17 +31,25 @@ import {
 } from "../ui";
 import { Ad } from "./Ad";
 import { byPrice, type Card, idOf, lowest, oneList } from "./compare.ts";
+import { PriceTracker } from "./price-tracker";
+import { soldOut } from "./price-words";
 import {
+  myTurn,
+  pageOf,
   productLink,
   readPage,
   readProduct,
+  readWatched,
   type ShopRead,
   type ShopSource,
+  setInFront,
   shops,
 } from "./run";
 import { ShopPages } from "./ShopPages";
 import { ShopProduct } from "./ShopProduct";
 import { ShopVisit } from "./ShopVisit";
+import { WatchEntry } from "./WatchEntry";
+import { WatchList } from "./WatchList";
 import { deliveryText, priceText, problem, rupees, waitText } from "./words";
 
 type Said = ShopRead | { state: "no-search" };
@@ -42,6 +58,52 @@ type Reads = Record<string, Said | undefined>;
 type Row = { cards: Card[]; end: number };
 const shopOf = (offer: Offer) =>
   shops.find((shop) => shop.id === offer.key.store) as ShopSource;
+
+/** A watched product as a result, with what this phone last knew, until its page is read. */
+function rowOf(item: Watched, url: string): Offer {
+  const { key, title, imageUrl, current, signedIn } = item;
+  const gone = soldOut(item);
+  const price = gone ? null : (current?.pricePaise ?? null);
+  return {
+    key,
+    url,
+    title,
+    imageUrl,
+    pricePaise: price,
+    audience: price === null || signedIn ? null : "everyone",
+    inStock: gone ? false : (current?.inStock ?? null),
+    seen: {
+      at: gone ?? current?.at ?? item.addedAt,
+      by: "this-phone",
+      page: "product",
+      method: "dom",
+    },
+    attributes: {
+      brand: null,
+      model: null,
+      modelNumber: null,
+      gtin: null,
+      ramGb: null,
+      storageGb: null,
+      colour: null,
+      size: null,
+      pack: null,
+      condition: null,
+      bundle: null,
+    },
+    variantText: null,
+    variants: null,
+    packText: null,
+    mrpPaise: null,
+    seller: null,
+    rating: null,
+    delivery: null,
+    extras: null,
+    sponsored: null,
+    withOffers: null,
+    place: null,
+  };
+}
 
 /** A screen reader skips what lies under another view. */
 const covered = (hidden: boolean) => ({
@@ -59,6 +121,7 @@ const covered = (hidden: boolean) => ({
 export function Shopping({
   active,
   groceriesBusy,
+  tracker,
   onOffers,
   onVisit,
 }: {
@@ -67,7 +130,9 @@ export function Shopping({
   /** A grocery search is running. No hidden page is read beside it; a shop page the user opened stays. */
   groceriesBusy: boolean;
   onVisit: (shop: ShopSource["id"]) => void;
-  onOffers?: (offers: readonly Offer[]) => void;
+  /** Null until the app's own storage was read: then no price is kept and nothing is watched. */
+  tracker: Tracker | null;
+  onOffers?: ((offers: readonly Offer[]) => void) | undefined;
 }) {
   const [draft, setDraft] = useState("");
   const [words, setWords] = useState<string>();
@@ -87,12 +152,37 @@ export function Shopping({
     },
     [],
   );
+  const [listed, setListed] = useState(false);
+  const [news, setNews] = useState<ReadonlySet<string>>(new Set());
+  const [away, setAway] = useState(false);
+  useEffect(() => {
+    const listener = AppState.addEventListener("change", (state) =>
+      setAway(state === "background"),
+    );
+    return () => listener.remove();
+  }, []);
+  const inFront = active && !away;
+  useLayoutEffect(() => {
+    setInFront(inFront);
+    return () => setInFront(false);
+  }, [inFront]);
+  const check = useCallback(() => {
+    void tracker?.checkWatched(readWatched, myTurn).then((fallen) => {
+      if (fallen.length)
+        setNews(
+          (old) =>
+            new Set([...old, ...fallen.map((f) => JSON.stringify(f.key))]),
+        );
+    });
+  }, [tracker]);
+  useEffect(() => {
+    if (inFront) check();
+  }, [inFront, check]);
   const searching = useRef<AbortController>(undefined);
   const looking = useRef<AbortController>(undefined);
   const now = useQuoteTime();
   const { width, fontScale } = useWindowDimensions();
-  const columns =
-    fontScale > 1.5 ? 1 : fontScale > 1.2 || width < 360 ? 2 : 3;
+  const columns = fontScale > 1.5 ? 1 : fontScale > 1.2 || width < 360 ? 2 : 3;
   const tile = `${100 / columns}%` as const;
   useEffect(
     () => () => {
@@ -171,130 +261,162 @@ export function Shopping({
     rows.push({ cards, end: i + cards.length });
   }
   return (
-    <SafeAreaView style={s.root}>
-      <ShopPages groceriesBusy={groceriesBusy} />
-      <View style={s.root} {...covered(!!open || !!visit)}>
-        <View style={s.box}>
-          <Icon name="search" color={c.muted} />
-          <TextInput
-            accessibilityLabel="Search shops"
-            value={draft}
-            onChangeText={setDraft}
-            onSubmitEditing={search}
-            returnKeyType="search"
-            maxLength={80}
-            autoCorrect={false}
-            keyboardAppearance={scheme}
-            placeholder="Search shops"
-            placeholderTextColor={c.placeholder}
-            selectionColor={c.selection}
-            cursorColor={c.ivory}
-            selectionHandleColor={c.ivory}
-            style={s.input}
-          />
-          <Button accessibilityLabel="Search" onPress={search} style={s.go}>
-            <Icon name="arrow" color={c.onGreen} />
-          </Button>
-        </View>
-        <FlatList
-          data={rows}
-          keyExtractor={({ cards: [card], end }) =>
-            card ? idOf(card[0]) : `${end}`
-          }
-          onViewableItemsChanged={see}
-          // What a shop says above the list pushes nothing away that the user looks at.
-          maintainVisibleContentPosition={{ minIndexForVisible: 0 }}
-          keyboardShouldPersistTaps="handled"
-          contentContainerStyle={s.list}
-          renderItem={({ item: { cards } }) => (
-            <View style={s.row}>
-              {cards.map((card) => (
-                <Result
-                  key={idOf(card[0])}
-                  card={card}
-                  claim={lowest(card, shops, reads, now)}
-                  now={now}
-                  width={tile}
-                  open={show}
-                />
-              ))}
-            </View>
-          )}
-          ListHeaderComponent={
-            words === undefined ? (
-              <View style={s.state}>
-                <Text style={s.head}>What are you looking for?</Text>
-                <Text style={s.note}>
-                  thriftto reads the shop’s own page on this phone.
-                </Text>
-              </View>
-            ) : (
-              <View>
-                {shops.map((source) => (
-                  <ShopState
-                    key={source.id}
-                    name={source.name}
-                    read={reads[source.id]}
-                    waiting={groceriesBusy}
+    <PriceTracker value={tracker}>
+      <SafeAreaView style={s.root}>
+        <ShopPages groceriesBusy={groceriesBusy} />
+        <View style={s.root} {...covered(listed || !!open || !!visit)}>
+          <View style={s.box}>
+            <Icon name="search" color={c.muted} />
+            <TextInput
+              accessibilityLabel="Search shops"
+              value={draft}
+              onChangeText={setDraft}
+              onSubmitEditing={search}
+              returnKeyType="search"
+              maxLength={80}
+              autoCorrect={false}
+              keyboardAppearance={scheme}
+              placeholder="Search shops"
+              placeholderTextColor={c.placeholder}
+              selectionColor={c.selection}
+              cursorColor={c.ivory}
+              selectionHandleColor={c.ivory}
+              style={s.input}
+            />
+            <Button accessibilityLabel="Search" onPress={search} style={s.go}>
+              <Icon name="arrow" color={c.onGreen} />
+            </Button>
+          </View>
+          <FlatList
+            data={rows}
+            keyExtractor={({ cards: [card], end }) =>
+              card ? idOf(card[0]) : `${end}`
+            }
+            onViewableItemsChanged={see}
+            // What a shop says above the list pushes nothing away that the user looks at.
+            maintainVisibleContentPosition={{ minIndexForVisible: 0 }}
+            keyboardShouldPersistTaps="handled"
+            contentContainerStyle={s.list}
+            renderItem={({ item: { cards } }) => (
+              <View style={s.row}>
+                {cards.map((card) => (
+                  <Result
+                    key={idOf(card[0])}
+                    card={card}
+                    claim={lowest(card, shops, reads, now)}
                     now={now}
-                    again={() => ask(source, words)}
-                    open={() =>
-                      enter(
-                        source,
-                        // The shop's front page, when it can't be asked for these words.
-                        source.search(words) ?? `https://${source.hosts[0]}/`,
-                      )
-                    }
+                    width={tile}
+                    open={show}
                   />
                 ))}
               </View>
-            )
-          }
-          ListFooterComponent={
-            words !== undefined &&
-            !groceriesBusy &&
-            shops.some(({ id }) => !reads[id]) ? (
-              <Loading
-                count={list.length ? columns : 2 * columns}
-                width={tile}
-                scale={fontScale}
-              />
-            ) : undefined
-          }
-        />
-      </View>
-      {open && (
-        <View style={StyleSheet.absoluteFill} {...covered(!!visit)}>
-          <ShopProduct
-            key={idOf(open)}
-            row={open}
-            read={products[idOf(open)]}
-            name={shopOf(open).name}
-            active={active}
-            waiting={groceriesBusy}
-            again={() => look(open)}
-            open={() => {
-              const url = productLink(open.url);
-              if (url) enter(shopOf(open), url);
-            }}
-            close={leave}
-            around={{
-              offers: list.flat(),
-              shops,
-              said: { ...reads, [open.key.store]: products[idOf(open)] },
-              open: show,
-            }}
+            )}
+            ListHeaderComponent={
+              <>
+                {tracker && (
+                  <WatchEntry news={news} open={() => setListed(true)} />
+                )}
+                {words === undefined ? (
+                  <View style={s.state}>
+                    <Text style={s.head}>What are you looking for?</Text>
+                    <Text style={s.note}>
+                      thriftto reads the shop’s own page on this phone.
+                    </Text>
+                  </View>
+                ) : (
+                  <View>
+                    {shops.map((source) => (
+                      <ShopState
+                        key={source.id}
+                        name={source.name}
+                        read={reads[source.id]}
+                        waiting={groceriesBusy}
+                        now={now}
+                        again={() => ask(source, words)}
+                        open={() =>
+                          enter(
+                            source,
+                            // The shop's front page, when it can't be asked for these words.
+                            source.search(words) ??
+                              `https://${source.hosts[0]}/`,
+                          )
+                        }
+                      />
+                    ))}
+                  </View>
+                )}
+              </>
+            }
+            ListFooterComponent={
+              words !== undefined &&
+              !groceriesBusy &&
+              shops.some(({ id }) => !reads[id]) ? (
+                <Loading
+                  count={list.length ? columns : 2 * columns}
+                  width={tile}
+                  scale={fontScale}
+                />
+              ) : undefined
+            }
           />
         </View>
-      )}
-      {visit && (
-        <ShopVisit
-          {...visit}
-          active={active}
-          close={() => setVisit(undefined)}
-        />
-      )}
-    </SafeAreaView>
+        {listed && (
+          <View style={StyleSheet.absoluteFill} {...covered(!!open || !!visit)}>
+            <WatchList
+              active={active}
+              check={check}
+              open={(item) => {
+                const page = pageOf(item.key);
+                if (page) show(rowOf(item, page.url));
+              }}
+              close={() => {
+                setListed(false);
+                // They stood in the entry, and in the list.
+                setNews(new Set());
+              }}
+            />
+          </View>
+        )}
+        {open && (
+          <View style={StyleSheet.absoluteFill} {...covered(!!visit)}>
+            <ShopProduct
+              key={idOf(open)}
+              row={open}
+              read={products[idOf(open)]}
+              name={shopOf(open).name}
+              active={active}
+              waiting={groceriesBusy}
+              again={() => look(open)}
+              open={() => {
+                const url = productLink(open.url);
+                if (url) enter(shopOf(open), url);
+              }}
+              close={leave}
+              around={
+                listed
+                  ? undefined
+                  : {
+                      offers: list.flat(),
+                      shops,
+                      said: {
+                        ...reads,
+                        [open.key.store]: products[idOf(open)],
+                      },
+                      open: show,
+                    }
+              }
+            />
+          </View>
+        )}
+        {visit && (
+          <ShopVisit
+            {...visit}
+            active={active}
+            close={() => setVisit(undefined)}
+          />
+        )}
+      </SafeAreaView>
+    </PriceTracker>
   );
 }
 

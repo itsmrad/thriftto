@@ -35,7 +35,8 @@ export type Storage = {
 export type ProductRead =
   | { state: "ok"; data: { offers: Offer[] } }
   | { state: "empty" | "needs-user" | "blocked" | "changed" }
-  | { state: "unreached"; why: "offline" | "timeout" };
+  /** "groceries": others came first each time, so the page was never read to its end. */
+  | { state: "unreached"; why: "offline" | "timeout" | "groceries" };
 export type ReadProduct = (key: ListingKey) => Promise<ProductRead>;
 
 export const WATCH_LIMIT = 10;
@@ -313,7 +314,7 @@ export function priceHistory(storage: Storage, now: () => number = Date.now) {
       null,
     );
 
-  async function round(readProduct: ReadProduct) {
+  async function round(readProduct: ReadProduct, turn: () => Promise<void>) {
     offline = false;
     const fallen: Watched[] = [];
     const list = (await watched()) ?? [];
@@ -324,6 +325,8 @@ export function priceHistory(storage: Storage, now: () => number = Date.now) {
     for (const listed of list) {
       const { key } = listed;
       if (stopped.has(key.store) || !isDue(listed, rests, now())) continue;
+      // Before the mark: an app closed while it waits has cost no look.
+      await turn();
       // Marked before the read: with no mark saved, no page is read.
       let old: Item["check"];
       const before = await edit(key, (it) => {
@@ -348,6 +351,8 @@ export function priceHistory(storage: Storage, now: () => number = Date.now) {
         offline = true;
         break;
       }
+      // The mark stays as it is: the look was cut short.
+      if (read.state === "unreached" && read.why === "groceries") break;
       if (read.state !== "ok" && read.state !== "empty") stopped.add(key.store);
       const offer =
         read.state === "ok"
@@ -434,9 +439,12 @@ export function priceHistory(storage: Storage, now: () => number = Date.now) {
     status: (): "checking" | "offline" | "idle" =>
       checking ? "checking" : offline ? "offline" : "idle",
     /** Looks at each watched product once, one after another. Gives the ones
-     *  whose price has just fallen. */
-    checkWatched(readProduct: ReadProduct): Promise<Watched[]> {
-      checking ??= round(readProduct)
+     *  whose price has just fallen. `turn` resolves when the next look may start. */
+    checkWatched(
+      readProduct: ReadProduct,
+      turn = () => Promise.resolve(),
+    ): Promise<Watched[]> {
+      checking ??= round(readProduct, turn)
         .catch(() => [])
         .finally(() => {
           checking = undefined;

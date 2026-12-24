@@ -12,6 +12,7 @@ import {
 } from "react-native-safe-area-context";
 import { enableScreens } from "react-native-screens";
 import type { Provider } from "../capture";
+import { tracker } from "../history/index";
 import { space, type, weights } from "../tokens";
 import { palette as c, Icon, scheme } from "../ui";
 import { groceryOf, Rides, ridesOn, Shopping, shoppingOn } from "./modes";
@@ -25,6 +26,8 @@ export type GroceryTab = {
   active: boolean;
   /** Whether a grocery search runs. */
   busy: (on: boolean) => void;
+  /** Whether the saved cart and place were read. Until then nothing else may write to the phone's storage. */
+  basketRead: (on: boolean) => void;
   /**
    * A shop's page on a grocery store's site was opened: that store's place may have changed. A new object each
    * time, also when Shop comes in front or goes behind, as that page can still be open there. `inFront`: Shop is.
@@ -75,6 +78,7 @@ function Scene({ children }: { children: (active: boolean) => ReactNode }) {
 /** All tabs are mounted from the start and stay attached: a page taken out of the window would reload or stop. */
 export function Tabs({ grocery }: { grocery: (tab: GroceryTab) => ReactNode }) {
   const [busy, setBusy] = useState(false);
+  const [basketRead, setBasketRead] = useState(false);
   const [visit, setVisit] = useState<GroceryTab["visit"]>();
   const { fontScale } = useWindowDimensions();
   const { bottom } = useSafeAreaInsets();
@@ -121,7 +125,7 @@ export function Tabs({ grocery }: { grocery: (tab: GroceryTab) => ReactNode }) {
         })}
       >
         {tab("Grocery", "basket", (active) =>
-          grocery({ active, busy: setBusy, visit }),
+          grocery({ active, busy: setBusy, basketRead: setBasketRead, visit }),
         )}
         {shoppingOn &&
           tab(
@@ -131,6 +135,8 @@ export function Tabs({ grocery }: { grocery: (tab: GroceryTab) => ReactNode }) {
               <Shopping
                 active={active}
                 groceriesBusy={busy}
+                tracker={basketRead ? tracker : null}
+                onOffers={basketRead ? tracker.save : undefined}
                 onVisit={(shop) => {
                   const provider = groceryOf[shop];
                   if (provider) setVisit({ provider, inFront: active });

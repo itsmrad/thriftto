@@ -235,6 +235,8 @@ export async function launch(
     define,
     /** A made-up service: what it gives for an address, if the address is its own. */
     answer = noop,
+    /** Called before each read of the phone's storage: it can throw, or give a promise to wait for. */
+    reading = noop,
     /** Stands for the web view. */
     WebView = Web,
   } = {},
@@ -267,6 +269,8 @@ export async function launch(
     getAllKeys: async () => [...saved.keys()],
     getItem: async (k) => {
       read.push(k);
+      const wait = reading(k);
+      if (wait) await wait;
       return saved.get(k) ?? null;
     },
     setItem: async (k, v) => {
@@ -494,7 +498,11 @@ export async function launch(
     /** What the app hands to its store list. */
     list: () => root.root.find((n) => n.type?.name === "ConnectStores").props,
     /** What the tabs tell Grocery. */
-    tab: () => root.root.find((n) => n.type?.name === "Compare").props.tab,
+    tab: () =>
+      root.root.find(
+        // The bundler numbers it, as shop/ has a Compare too.
+        (n) => /^Compare\d*$/.test(n.type?.name) && "watch" in n.props,
+      ).props.tab,
     requests,
     /** What a screen reader was told, in all tests of this file. */
     announced,

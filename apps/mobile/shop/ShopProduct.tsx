@@ -41,8 +41,10 @@ export function ShopProduct({
   again: () => void;
   open: () => void;
   close: () => void;
-  /** The search this product is from. */
-  around: Omit<ComponentProps<typeof Compare>, "opened" | "waiting">;
+  /** The search this product is from. None for one from the watchlist. */
+  around:
+    | Omit<ComponentProps<typeof Compare>, "opened" | "waiting">
+    | undefined;
 }) {
   const now = useQuoteTime();
   const large = useWindowDimensions().fontScale > 1.5;
@@ -88,7 +90,10 @@ export function ShopProduct({
   return (
     <SafeAreaView style={s.root}>
       <View style={s.bar}>
-        <Button accessibilityLabel="Back to results" onPress={close}>
+        <Button
+          accessibilityLabel={around ? "Back to results" : "Back to watchlist"}
+          onPress={close}
+        >
           <Icon name="back" />
         </Button>
         <Text accessibilityRole="header" style={s.name}>
@@ -178,7 +183,7 @@ export function ShopProduct({
             </View>
           </View>
         )}
-        <Compare opened={offer} waiting={waiting} {...around} />
+        {around && <Compare opened={offer} waiting={waiting} {...around} />}
       </ScrollView>
       <Button
         accessibilityLabel={`Open on ${name}`}

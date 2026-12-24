@@ -68,8 +68,8 @@ export function PriceHistorySlot({ offer }: { offer: Offer }) {
           </Button>
           <Text style={s.note}>
             {watching
-              ? "Checked when you open thriftto, not in between."
-              : "A watched price is checked when you open thriftto."}
+              ? "Checked when you open Shop, not in between."
+              : "A watched price is checked when you open Shop."}
           </Text>
         </>
       )}

@@ -90,7 +90,7 @@ export function WatchList({
                 ? "Checking your watched prices."
                 : status === "offline"
                   ? "You were offline, so not every price was checked. These are the last seen ones."
-                  : "Prices are checked when you open thriftto, each at most once in 6 hours."}
+                  : "Prices are checked when you open Shop, each at most once in 6 hours."}
             </Text>
             {list.map((item) => (
               <Row

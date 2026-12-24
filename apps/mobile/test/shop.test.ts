@@ -15,6 +15,7 @@ import {
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { pageScripts, sources } from "../capture.bundle.ts";
 import { mediaUrl } from "../capture.ts";
+import { priceHistory, type Tracker } from "../history/tracker.ts";
 import myntraSource from "../shop/myntra-source.ts";
 import type { Load, ShopRead } from "../shop/run.ts";
 import { offer as phone } from "./shop-offers.ts";
@@ -61,6 +62,8 @@ function load(
   /** The phone's screen. */
   const size = { width: 360, height: 720, fontScale: 1 };
   const back: (() => boolean)[] = [];
+  /** Hears that the app went behind another one, or came back. */
+  const state = new Set<(state: string) => void>();
   const asked: string[] = [];
   const stored = new Map<string, string>();
   const modules = new Map<string, Record<string, unknown>>();
@@ -78,6 +81,12 @@ function load(
       ScrollView: "ScrollView",
       Keyboard: { dismiss: () => void asked.push("keyboard away") },
       useWindowDimensions: () => ({ ...size }),
+      AppState: {
+        addEventListener: (_: string, listener: (state: string) => void) => {
+          state.add(listener);
+          return { remove: () => state.delete(listener) };
+        },
+      },
       BackHandler: {
         addEventListener: (_: string, listener: () => boolean) => {
           back.push(listener);
@@ -174,7 +183,7 @@ function load(
     modules.set(name, module.exports);
     return module.exports;
   }
-  return { file, back, stored, asked, size };
+  return { file, back, state, stored, asked, size };
 }
 
 type Page = { url: string; name: string; sender?: string };
@@ -212,6 +221,7 @@ async function screen(
   mock?: string,
   extra: readonly object[] = others.slice(0, 2),
   sameOn = false,
+  tracker: Tracker | null = null,
 ) {
   t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: NOW });
   const app = load(mock, extra, sameOn);
@@ -238,8 +248,12 @@ async function screen(
       createElement(Shopping, {
         active: true,
         groceriesBusy: false,
+        tracker,
         ...tab,
-        onOffers: (offers: readonly Offer[]) => heard.push(offers),
+        onOffers: (offers: readonly Offer[]) => {
+          heard.push(offers);
+          void tracker?.save(offers);
+        },
         onVisit: (id: string) => visited.push(id),
       } as never),
     );
@@ -1618,6 +1632,187 @@ test("behind another tab everything goes on, and Back is let through", async (t)
   assert.match(s.text(), /Sold by/);
   assert.equal(await back(), true);
   assert.doesNotMatch(s.text(), /Sold by/);
+});
+
+const DAY = 86_400_000;
+/** A tracker that watches these products since yesterday, each at ₹20,000. */
+async function watching(...ids: string[]) {
+  const kept = new Map<string, string>();
+  let now = NOW - DAY;
+  const tracker = priceHistory(
+    {
+      getItem: async (key) => kept.get(key) ?? null,
+      setItem: async (key, value) => void kept.set(key, value),
+      multiGet: async (keys) => keys.map((k) => [k, kept.get(k) ?? null]),
+      multiSet: async (pairs) => {
+        for (const [key, value] of pairs) kept.set(key, value);
+      },
+      multiRemove: async (keys) => {
+        for (const key of keys) kept.delete(key);
+      },
+      getAllKeys: async () => [...kept.keys()],
+    },
+    () => now || Date.now(),
+  );
+  for (const id of ids)
+    await tracker.watch({
+      ...phone("amazon", id, { title: `Watched ${id}`, pricePaise: 2_000_000 }),
+      seen: {
+        at: new Date(now).toISOString(),
+        by: "this-phone",
+        page: "product",
+        method: "dom",
+      },
+    });
+  // From here on the phone's clock.
+  now = 0;
+  return tracker;
+}
+const settled = () =>
+  act(async () => {
+    for (let i = 0; i < 200; i++) await Promise.resolve();
+  });
+const opened = async (t: TestContext, ...ids: string[]) => {
+  const tracker = await watching(...ids);
+  const s = await screen(t, undefined, [], false, tracker);
+  await settled();
+  const answer = async (page: Page) => {
+    await s.answer(page);
+    await settled();
+  };
+  const tell = async (tab: Parameters<typeof s.tell>[0]) => {
+    await s.tell(tab);
+    await settled();
+  };
+  return { ...s, tracker, answer, tell };
+};
+const PRODUCT = { url: PHONE, name: "product" };
+
+test("Shop in front checks a watched price once, and says a fall once", async (t) => {
+  const s = await opened(t, "B0G2B1S4YL");
+  assert.equal(s.web().source.uri, PHONE);
+  await s.answer(PRODUCT);
+  assert.match(s.text(), /Prices you watch[\s\S]*₹3,501 less than on 22 Dec/);
+  await s.tell({ active: false });
+  await s.tell({ active: true });
+  assert.equal(s.loads(), 1);
+  await s.press(/^Prices you watch\. .*₹3,501 less/);
+  await settled();
+  assert.match(s.text(), /Watchlist[\s\S]*Checked at/);
+  await s.press("Back");
+  assert.match(s.text(), /Prices you watch/);
+  assert.doesNotMatch(s.text(), /less than/);
+  // The next look finds the same price: no news.
+  await s.tell({ active: false });
+  await act(async () => t.mock.timers.tick(6 * 3_600_000));
+  assert.equal(s.loads(), 1);
+  await s.tell({ active: true });
+  assert.equal(s.loads(), 2);
+  await s.answer(PRODUCT);
+  assert.doesNotMatch(s.text(), /less than/);
+});
+
+test("no watched price is checked behind another tab, app or grocery search", async (t) => {
+  const s = await opened(t, "B0G2B1S4YL");
+  const app = async (state: string) => {
+    await act(async () => {
+      for (const listener of s.app.state) listener(state);
+    });
+    await settled();
+  };
+  const looks = async (
+    away: () => Promise<void>,
+    home: () => Promise<void>,
+  ) => {
+    await away();
+    assert.equal(s.webs().length, 0);
+    await act(async () => t.mock.timers.tick(60_000));
+    assert.equal(s.webs().length, 0);
+    await home();
+  };
+  await looks(
+    () => s.tell({ active: false }),
+    () => s.tell({}),
+  );
+  assert.equal(s.loads(), 2);
+  await looks(
+    () => app("background"),
+    () => app("active"),
+  );
+  assert.equal(s.loads(), 3);
+  // Three loads are what one look may cost.
+  await looks(
+    () => s.tell({ groceriesBusy: true }),
+    () => s.tell({}),
+  );
+  assert.equal(s.loads(), 3);
+  assert.deepEqual(s.run.limiter.pages(), []);
+  await s.press("Prices you watch");
+  await settled();
+  assert.match(s.text(), /was cut short/);
+});
+
+test("a search goes before the watched prices, and is kept once", async (t) => {
+  const s = await opened(t, "B0G2B1S4YL");
+  const saves: number[] = [];
+  const { save } = s.tracker;
+  s.tracker.save = (offers) => {
+    saves.push(offers.length);
+    return save(offers);
+  };
+  assert.equal(s.web().source.uri, PHONE);
+  await s.search();
+  assert.equal(s.web().source.uri, SEARCH);
+  await s.answer({ url: SEARCH, name: "search" });
+  assert.deepEqual(saves, [4]);
+  // Then the round goes on.
+  assert.equal(s.web().source.uri, PHONE);
+  await s.answer(PRODUCT);
+  assert.equal(s.loads(), 3);
+  assert.deepEqual(saves, [4]);
+  assert.equal((await s.tracker.watched())?.[0]?.check?.state, "ok");
+});
+
+test("a refusal ends the round for that shop, also for the next opening", async (t) => {
+  const s = await opened(t, "B0G2B1S4YL", "B0G2B1S4YM");
+  await s.fire("onHttpError", { statusCode: 503 });
+  await settled();
+  assert.equal(s.webs().length, 0);
+  await act(async () => t.mock.timers.tick(3_600_000));
+  await s.tell({ active: false });
+  await s.tell({ active: true });
+  assert.equal(s.loads(), 1);
+});
+
+test("without a tracker nothing is watched, checked or shown of it", async (t) => {
+  const s = await screen(t, undefined, []);
+  assert.equal(s.loads(), 0);
+  await s.search();
+  await s.answer({ url: SEARCH, name: "search" });
+  await s.press(/^Redmi 15C 5G Prime Edition/);
+  assert.doesNotMatch(s.text(), /watch|Price history/i);
+});
+
+test("the watchlist opens a product, without a comparison nobody searched for", async (t) => {
+  const s = await opened(t, "B0G2B1S4YL");
+  await s.answer(PRODUCT);
+  await s.press(/^Prices you watch/);
+  await settled();
+  await s.press(/^Redmi 15C/);
+  await settled();
+  // At once what was known, then its page.
+  assert.match(s.text(), /₹16,499[\s\S]*Price history/);
+  assert.equal(s.web().source.uri, PHONE);
+  await s.answer(PRODUCT);
+  assert.match(s.text(), /Sold by/);
+  assert.doesNotMatch(s.text(), /Same product|Similar|other shops/i);
+  const back = () => act(async () => void s.app.back.at(-1)?.());
+  await back();
+  assert.doesNotMatch(s.text(), /Sold by/);
+  assert.match(s.text(), /Watchlist/);
+  await back();
+  assert.doesNotMatch(s.text(), /Watchlist/);
+  assert.equal(s.loads(), 2);
 });
 
 test("the rest of the app takes nothing from shop/ but its index", () => {

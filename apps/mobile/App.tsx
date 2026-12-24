@@ -1182,6 +1182,7 @@ function Compare({
   const busy = tab?.busy;
   const searchingStores = working || listSearching;
   useEffect(() => busy?.(searchingStores), [busy, searchingStores]);
+  useEffect(() => tab?.basketRead(ready && !unread));
 
   function searchStores(
     next: string,

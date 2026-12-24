@@ -73,23 +73,54 @@ export function onLoads(listener: () => void) {
 }
 
 let busy = false;
+let inFront = false;
+/** Reads the user asked for that have not ended. */
+let asking = 0;
+/** The page the price tracker's round reads. It gives way to all others. */
+let looking: AbortController | undefined;
+let waiting: (() => void)[] = [];
+const quiet = () => inFront && !busy && !asking;
+function settle() {
+  if (!quiet()) return looking?.abort();
+  const go = waiting;
+  waiting = [];
+  for (const next of go) next();
+}
+/** Shop is what the user looks at: its tab is in front, and so is the app. */
+export function setInFront(next: boolean) {
+  inFront = next;
+  settle();
+}
+/** Resolves when Shop is in front and neither the user nor the groceries wait for a page. */
+export async function myTurn() {
+  while (!quiet()) await new Promise<void>((go) => waiting.push(go));
+}
+
 /** While the groceries search, no page starts and those being read are ended. */
 export function giveWay(next: boolean) {
   if (next === busy) return;
   busy = next;
   limiter.set({ active: !busy });
   if (busy) for (const load of loads) load.end({ state: "gave-way" });
+  settle();
 }
 
 /** The one result of a page. It never rejects, and only a grocery search makes it load again. */
 export async function readPage(
   ...asked: Parameters<typeof loadPage>
 ): Promise<ShopRead> {
-  for (let load = 0; load < MAX_LOADS; load++) {
-    const read = await loadPage(...asked);
-    if (read.state !== "gave-way") return read;
+  asking++;
+  settle();
+  try {
+    for (let load = 0; load < MAX_LOADS; load++) {
+      const read = await loadPage(...asked);
+      if (read.state !== "gave-way") return read;
+    }
+    return { state: "unreached", why: "groceries" };
+  } finally {
+    asking--;
+    settle();
   }
-  return { state: "unreached", why: "groceries" };
 }
 
 function loadPage(
@@ -265,14 +296,34 @@ export function productLink(href: string) {
   return link.status === "product" ? link.url : undefined;
 }
 
-/** For the price tracker. It needs `<ShopPages />` on screen, which `<Shopping />` brings. */
+/** The shop and the page of a product, while the app still knows both. */
+export function pageOf(key: ListingKey) {
+  const source = shops.find((shop) => shop.id === key.store);
+  const url = source && productLink(source.product(key.storeProductId));
+  return url ? { source, url } : undefined;
+}
+const BAD_KEY: ShopRead = { state: "changed", code: "badKey" };
+
+/** A product the user opened. It needs `<ShopPages />` on screen, which `<Shopping />` brings. */
 export async function readProduct(
   key: ListingKey,
   signal?: AbortSignal,
 ): Promise<ShopRead> {
-  const source = shops.find((shop) => shop.id === key.store);
-  const url = source && productLink(source.product(key.storeProductId));
-  return url
-    ? readPage(source, "product", url, signal)
-    : { state: "changed", code: "badKey" };
+  const page = pageOf(key);
+  return page ? readPage(page.source, "product", page.url, signal) : BAD_KEY;
+}
+
+/** For the price tracker's round: it waits for its turn, and again when others come in between. */
+export async function readWatched(key: ListingKey): Promise<ShopRead> {
+  const page = pageOf(key);
+  if (!page) return BAD_KEY;
+  for (let load = 0; load < MAX_LOADS; load++) {
+    await myTurn();
+    looking = new AbortController();
+    const { signal } = looking;
+    const read = await loadPage(page.source, "product", page.url, signal);
+    const cut = read.state === "unreached" && signal.aborted;
+    if (read.state !== "gave-way" && !cut) return read;
+  }
+  return { state: "unreached", why: "groceries" };
 }

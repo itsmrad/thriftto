@@ -636,6 +636,38 @@ test("offline ends the round and marks nothing", async () => {
   });
 });
 
+test("a look waits for its turn before its mark, and one cut short ends the round", async () => {
+  const h = await three();
+  const turn = Promise.withResolvers<void>();
+  const asked: string[] = [];
+  const round = h.tracker.checkWatched(
+    async (k) => {
+      asked.push(k.storeProductId);
+      return { state: "unreached", why: "groceries" };
+    },
+    () => turn.promise,
+  );
+  // Closed while it waits, the app has lost no look.
+  assert.deepEqual(await h.looks(), {
+    C: undefined,
+    B: undefined,
+    A: undefined,
+  });
+  assert.deepEqual(asked, []);
+  turn.resolve();
+  await round;
+  assert.deepEqual(asked, ["C"]);
+  assert.deepEqual(await h.looks(), {
+    C: "cut-short",
+    B: undefined,
+    A: undefined,
+  });
+  // It counts as a look, and its shop has refused nothing.
+  asked.length = 0;
+  await h.round(h.good);
+  assert.deepEqual(h.asked, ["B", "A"]);
+});
+
 test("a read that breaks keeps its mark and stops that shop alone", async () => {
   const h = setup();
   const myntra = { ...key("M"), store: "myntra" as const };
