@@ -5312,7 +5312,8 @@ test("a store that refuses its page at checkout invites nobody to pay again", ()
         shown,
         /This page has a problem\. If you were paying, check your Instamart orders or your bank before you pay again\./,
       );
-    } else assert.match(shown, /Instamart is busy\. Retry in a minute/);
+    } else
+      assert.match(shown, /Instamart doesn’t open inside thriftto right now/);
     // The store rests all the same.
     assert.equal(limited.mock.callCount(), 1);
     act(() => renderer.unmount());
@@ -5971,14 +5972,16 @@ test("Instamart setup stays closed while the store is busy, then Retry opens it"
   press("Retry Instamart");
   await reopen("from the store list");
   assert.equal(webs(), 0);
-  assert.match(text(), /Instamart is busy/);
+  // The minute is only our own pause. When the store lets us in again isn't known.
+  assert.match(text(), /Instamart doesn’t open inside thriftto right now/);
+  assert.doesNotMatch(text(), /in a minute/);
   assert.ok(
     renderer.root.findByProps({ accessibilityLabel: "Close Instamart" }),
   );
   t.mock.timers.tick(1);
   press("Retry Instamart");
   assert.equal(webs(), 1);
-  assert.doesNotMatch(text(), /Instamart is busy/);
+  assert.doesNotMatch(text(), /Instamart doesn’t open/);
   act(() => find("web").props.onLoad({ nativeEvent: { url: page.uri } }));
   assert.match(text(), /Checking Sample Area on Instamart/);
   act(() => renderer.unmount());
@@ -7796,7 +7799,8 @@ test("a refusal during an Instamart add says to check the store cart, not to ret
   );
   assert.ok(
     renderer.root.findByProps({
-      children: "Instamart is busy. Check your cart there before adding again.",
+      children:
+        "Instamart doesn’t open inside thriftto right now. Check your cart there before adding again.",
     }),
   );
   act(() => renderer.unmount());
@@ -8865,7 +8869,12 @@ test("an Instamart refusal is named on the attention line while prices show", ()
   assert.equal(line.props.accessibilityRole, "button");
   assert.match(
     JSON.stringify(renderer.toJSON()),
-    /Instamart is busy. Retry in a minute/,
+    /Instamart doesn’t open inside thriftto right now/,
+  );
+  assert.ok(
+    renderer.root.findByProps({
+      accessibilityLabel: "Open Instamart outside thriftto",
+    }),
   );
   press("Instamart needs attention");
   act(() => renderer.unmount());
@@ -11784,7 +11793,7 @@ test("in every store and mode the page starts right under the bar, with one shor
             // Only an error may take a second line, and nothing is shrunk to fit.
             assert.equal(
               hint.props.numberOfLines,
-              /^(Couldn’t|Instamart is busy)/.test(line ?? "") ? 2 : 1,
+              /^(Couldn’t|Instamart doesn’t)/.test(line ?? "") ? 2 : 1,
               `${what}: ${line}`,
             );
             assert.equal(hint.props.adjustsFontSizeToFit, undefined);
