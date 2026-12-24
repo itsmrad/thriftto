@@ -725,12 +725,15 @@ export function useConnected(ready: boolean, area: Area | undefined) {
         dropYes(provider);
         setDiffers((stores) => [...stores, provider]);
         logByYou(provider, false);
-      } else
+      } else {
+        // Read since the start, so the set-up that ends next holds nothing back for that.
+        early.current.add(provider);
         setYes((all) =>
           all[provider]?.digest === old.digest
             ? { ...all, [provider]: { ...old, held: false } }
             : all,
         );
+      }
       return same;
     },
     unread: list === "unread",
