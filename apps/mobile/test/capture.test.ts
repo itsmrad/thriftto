@@ -514,17 +514,14 @@ test("slow storefronts get a longer search cap and settle", () => {
     assert.equal(storeTimeout(provider), 20_000);
     assert.equal(settleMs(provider), 13_000);
   }
-  for (const provider of [
-    "amazon-now",
-    "jiomart",
-    "bigbasket",
-    "blinkit",
-  ] as const) {
+  for (const provider of ["amazon-now", "jiomart", "bigbasket"] as const) {
     assert.equal(storeTimeout(provider), 30_000);
     assert.equal(settleMs(provider), 23_000);
   }
-  assert.equal(storeTimeout("flipkart-minutes"), 15_000);
-  assert.equal(settleMs("flipkart-minutes"), 8_000);
+  for (const provider of ["blinkit", "flipkart-minutes"] as const) {
+    assert.equal(storeTimeout(provider), 15_000);
+    assert.equal(settleMs(provider), 8_000);
+  }
 });
 
 test("Blinkit waits through a transient location prompt for a rendered listing", async () => {

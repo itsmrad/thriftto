@@ -12,14 +12,6 @@ let past: Element | undefined;
 export const lookPast = (window: Element | undefined) => {
   past = window;
 };
-/** Blinkit marks its whole body, with the window in it, while a window is open (seen 24 Dec 2026). */
-export const bodyMarked = () =>
-  document.body?.getAttribute("aria-hidden") === "true";
-let pastBody = false;
-/** Only for a reader that judges every window under that mark by markedWindow(). */
-export const lookPastBody = () => {
-  pastBody = true;
-};
 /** Marked as not there for a screen reader, and not only because the window we look past lies over the page. */
 export function unread(element: Element) {
   if (element.closest("[inert]")) return true;
@@ -28,10 +20,7 @@ export function unread(element: Element) {
     mark;
     mark = mark.parentElement?.closest('[aria-hidden="true"]') ?? null
   )
-    if (
-      !(pastBody && mark === document.body) &&
-      (!past || mark.contains(past) || !mark.parentElement?.contains(past))
-    )
+    if (!past || mark.contains(past) || !mark.parentElement?.contains(past))
       return true;
   return false;
 }

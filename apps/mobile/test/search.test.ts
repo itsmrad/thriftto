@@ -381,7 +381,7 @@ test("Blinkit redirects stay on store hosts; diagnostics exclude queries, privat
   slow.timers[0]?.fn();
   assert.equal(
     slow.updates[0]?.[1].diagnostic,
-    "www.blinkit.com/search/… · timeout · 30000 ms · 0 cards · no response",
+    "www.blinkit.com/search/… · timeout · 15000 ms · 0 cards · no response",
   );
   const blocked = fakeWebViews(["blinkit"]);
   blocked.fire("blinkit", { type: "error", reason: "blocked", url });
@@ -518,9 +518,7 @@ test("all seven can run in parallel with per-store deadlines", () => {
       .map((job) =>
         ["zepto", "instamart"].includes(job.provider)
           ? 20_000
-          : ["amazon-now", "jiomart", "bigbasket", "blinkit"].includes(
-                job.provider,
-              )
+          : ["amazon-now", "jiomart", "bigbasket"].includes(job.provider)
             ? 30_000
             : 15_000,
       ),
@@ -813,8 +811,7 @@ test("a slow page that lives gives its place to the next store and still counts 
   for (const id of state.open) alive(id as Provider);
   t.mock.timers.tick(20_000);
   assert.equal(state.late, second);
-  // Blinkit's 30 s and then BigBasket's.
-  t.mock.timers.tick(40_000);
+  t.mock.timers.tick(20_000);
   assert.deepEqual(state.open, [second]);
   assert.equal(state.done, 1, "the search is done without the late store");
   run.event(second, {

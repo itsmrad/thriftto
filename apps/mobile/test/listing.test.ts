@@ -153,28 +153,6 @@ test("a complete listing can supply a missing card but never bypass a page gate"
   assert.deepEqual(login.capture(), []);
 });
 
-test("Blinkit's own answer gives the prices of a page that draws none, whatever else there has a ₹", () => {
-  const read = (html: string) => {
-    const blank = page(32, true);
-    blank.window.document.body.innerHTML = html;
-    // The rendered text, as a browser gives it.
-    Object.defineProperty(blank.window.document.body, "innerText", {
-      get: () => blank.window.document.body.textContent,
-    });
-    return blank
-      .capture()
-      .map(({ productId, priceInr }) => [productId, priceInr]);
-  };
-  const offer = '<p>Free delivery above ₹199</p><a href="/cart">₹50</a>';
-  assert.deepEqual(read(offer), [["123", "32"]]);
-  // The page shows the product in a shape we can't read: its price may be another one.
-  assert.deepEqual(read(`${offer}<p>Sample Milk</p><p>₹30</p>`), []);
-  assert.deepEqual(read(`${offer}<p>No results</p>`), []);
-  assert.deepEqual(read(`${offer}<input type="password">`), []);
-  assert.deepEqual(read(`${offer}<p>Are you a robot?</p>`), []);
-  assert.deepEqual(read(`${offer}<p>Select your delivery location</p>`), []);
-});
-
 test("Zepto observes only its GET search gateway and supplies variant offers without DOM cards", async () => {
   const { document } = parseHTML("<html><body></body></html>");
   const location = new URL("https://www.zepto.com/search?query=milk");

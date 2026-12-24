@@ -27,6 +27,7 @@ import type { StoreResult } from "./search";
 import {
   availableQuantity,
   NO_PRICE,
+  noneConfirmed,
   notCompared,
   type ProductPacks,
   UNCONFIRMED,
@@ -432,7 +433,7 @@ export function ProductTile({
           {store ?? ""}
         </Text>
       </View>
-      {unsure ? (
+      {unsure && !noneConfirmed(connected, unconfirmed) ? (
         <Text maxFontSizeMultiplier={GRID_TEXT_SCALE} style={s.meta}>
           {UNCONFIRMED}
         </Text>
@@ -503,6 +504,7 @@ export function AddSheet({
   const low = best ?? lowest(pack, now, []);
   const unsure = !!low && !best;
   const claim = lowestClaim(pack, now, connected, missing, unconfirmed);
+  const labelled = !noneConfirmed(connected, unconfirmed);
   const options = storeOptions(pack, connected, unconfirmed, cart, now);
   const selectable = options.filter((o) => !o.reason);
   const only = selectable.length === 1 ? selectable[0]?.provider : undefined;
@@ -641,7 +643,7 @@ export function AddSheet({
           <Button
             accessibilityRole="radio"
             accessibilityState={{ checked: choice === "auto", disabled: !low }}
-            accessibilityLabel={`Auto-adjust${low ? `, from ${price(low.pricePaise)}` : ""}${unsure ? `, ${UNCONFIRMED}` : ""}`}
+            accessibilityLabel={`Auto-adjust${low ? `, from ${price(low.pricePaise)}` : ""}`}
             disabled={!low}
             onPress={() => setChoice("auto")}
             style={[s.option, choice === "auto" && s.optionOn]}
@@ -655,7 +657,6 @@ export function AddSheet({
               <Text numberOfLines={1} style={s.optionTitle}>
                 Auto-adjust
               </Text>
-              {unsure && <Text style={s.meta}>{UNCONFIRMED}</Text>}
             </View>
             <View style={s.end}>
               <Text style={s.optionPrice}>
@@ -704,7 +705,9 @@ export function AddSheet({
                   {reason ??
                     `In stock · ${age?.label.replace("Seen ", "") ?? ""}`}
                 </Text>
-                {item && unchecked && <Text style={s.meta}>{UNCONFIRMED}</Text>}
+                {item && unchecked && labelled && (
+                  <Text style={s.meta}>{UNCONFIRMED}</Text>
+                )}
                 {lead && !lead.all && (
                   <Text style={[s.meta, s.lowest]}>{lead.label}</Text>
                 )}

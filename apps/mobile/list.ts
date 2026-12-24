@@ -331,9 +331,8 @@ export function compareList(
     return {
       provider,
       missing,
-      /** Item prices alone. None where the place isn't confirmed: those prices are in no total. */
-      itemsPaise:
-        missing.length || unconfirmed.includes(provider) ? null : subtotal,
+      /** Item prices alone. */
+      itemsPaise: missing.length ? null : subtotal,
     };
   });
   const cart = selection(lines, [], pin, now);
