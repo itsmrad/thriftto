@@ -5870,7 +5870,7 @@ test("JioMart's cart waits for nothing it needn't, and no other store waits for 
 test("JioMart's cart opens at once if the phone's clock was set back", (t) => {
   const ui = afterHidden(t, true);
   ui.hides("jiomart");
-  ui.clockBack(3_600_000);
+  ui.clockBack(600_000);
   ui.opens("jiomart");
   assert.equal(ui.webs().length, 1);
   assert.doesNotMatch(ui.text(), OPENING);
