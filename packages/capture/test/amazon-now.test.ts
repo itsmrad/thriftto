@@ -226,17 +226,66 @@ test("Now checks the current-price label against visible text and the named cart
     assert.equal(parse(bad).length, 0);
 });
 
+const nowRow = (
+  name: string,
+  lines: string,
+  price = "<p>₹<span>40</span></p>",
+) =>
+  parseAmazonNow(
+    page(
+      `<div data-csa-c-search-result-count="1"><div role="button"><img alt="${name}">${lines}${price}<button data-csa-c-content-id="AsinFaceout-AddToCart-${asin}">Add</button></div></div>`,
+    ).document,
+    new URL(
+      "https://www.amazon.in/tez/browse/search?qcbrand=qqfsWw9RkO&searchKeyword=milk",
+    ),
+  )[0];
+
+test("Now takes no price per amount for the pack size", () => {
+  const milk = "Zorblax Buffalo Milk";
+  for (const [name, lines, expected] of [
+    [`${milk} 450 ml`, "<p>25 g PROTEIN</p><p>₹9/100 ml</p>", "450 ml"],
+    [`${milk} 1 L`, "<p>₹6.20/100 ml</p>", "1 l"],
+    [milk, "<p>(₹40.00/100 g)</p><p>500 g</p>", "500 g"],
+    [milk, "<p>₹8 / 100 g</p><p>500 g</p>", "500 g"],
+    [milk, "<p>₹1,240 per 1 kg</p><p>500 g</p>", "500 g"],
+    [milk, "<p>₹62 per l</p><p>500 ml</p>", "500 ml"],
+    [milk, "<p>500 ml <span>₹62/1 l</span></p>", "500 ml"],
+    [milk, "<p><span>₹9</span><span>/100 ml</span></p><p>1 l</p>", "1 l"],
+    [milk, "<p>₹9/100 ml</p>", undefined],
+  ] as const)
+    assert.equal(nowRow(name, lines)?.pack, expected, `${name}: ${lines}`);
+});
+
+test("Now's selling price is read as before beside a price per amount", () => {
+  const line = "<p>₹<span>6.20</span>/100 ml</p>";
+  for (const [lines, price, expected] of [
+    ["", "<p>₹<span>62</span></p>", "62"],
+    [line, "<p>₹<span>62</span></p>", "62"],
+    ["", `<p>₹<span>62</span></p>${line}`, "62"],
+    ["", `<div><p>₹<span>62</span></p>${line}</div><s>₹70</s>`, "62"],
+    [line, '<span aria-label="Current price: ₹62">₹62</span>', "62"],
+    // Two prices, or none to pay, are still no price.
+    [line, "<p>₹<span>62</span></p><p>₹<span>60</span></p>", undefined],
+    [line, "", undefined],
+  ] as const)
+    assert.equal(
+      nowRow("Zorblax Milk", `<p>1 l</p>${lines}`, price)?.priceInr,
+      expected,
+      lines + price,
+    );
+});
+
+test("Now keeps a size of 100 g and more that stands beside a nutrient's name", () => {
+  for (const [name, lines] of [
+    ["Sugar", "<div><p>Sugar</p><p>500 g</p></div>"],
+    ["Zorblax Sugar", "<p>Sugar 500 g</p>"],
+    ["Zorblax Sugar", "<p>500 g Sugar</p>"],
+  ] as const)
+    assert.equal(nowRow(name, lines)?.pack, "500 g", lines);
+});
+
 test("Now takes no nutrition line for the pack size, and no product name for a nutrition line", () => {
-  const url = new URL(
-    "https://www.amazon.in/tez/browse/search?qcbrand=qqfsWw9RkO&searchKeyword=milk",
-  );
-  const pack = (name: string, lines: string) =>
-    parseAmazonNow(
-      page(
-        `<div data-csa-c-search-result-count="1"><div role="button"><img alt="${name}">${lines}<p>₹<span>40</span></p><button data-csa-c-content-id="AsinFaceout-AddToCart-${asin}">Add</button></div></div>`,
-      ).document,
-      url,
-    )[0]?.pack;
+  const pack = (name: string, lines: string) => nowRow(name, lines)?.pack;
   const milk = "Zorblax Buffalo Milk";
   for (const [name, lines, expected] of [
     [milk, `<p>25 g PROTEIN</p><p>${milk}</p><p>450 ml</p>`, "450 ml"],
@@ -283,7 +332,8 @@ test("Now takes no nutrition line for the pack size, and no product name for a n
           ["Zorblax Pantry", `<p>${trap} Zorblax</p>`, size],
         ] as const,
     ),
-    // Its own name is no nutrition line, so the price per 100 g behind it is not asked.
+    // Its own name is no nutrition line, so what stands behind it is not asked.
+    ["50 g Sugar", "<p>50 g Sugar</p><p>2 pcs</p>", "50 g"],
     ["500 g Sugar", "<p>500 g Sugar</p><p>₹8/100 g</p>", "500 g"],
     // No store tells a nutrient by the kilo.
     ["Zorblax Sweet", "<p>1 kg Sugar</p>", "1 kg"],
