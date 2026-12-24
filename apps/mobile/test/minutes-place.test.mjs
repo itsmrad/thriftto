@@ -457,7 +457,29 @@ test('Minutes: "Confirm" is pressed on the map page as it was seen, for our stag
     ["no PIN", swap(", 560038", "")],
     ["a second PIN", swap("5th Main Road", "560008")],
     ["our PIN twice", { more: "<div>560038</div>" }],
-    ["a second address", { more: "<div>Domlur, Mysuru, Karnataka</div>" }],
+    [
+      "a second address",
+      { more: "<div>7 Other Road, Koramangala, Bengaluru</div>" },
+    ],
+    [
+      "a second address with the names of ours",
+      {
+        title: "Indiranagar",
+        more: "<div>7 Other Road, Indiranagar, Bengaluru</div>",
+      },
+    ],
+    ["another name beside the title", { more: "<div>Domlur</div>" }],
+    ["a title with a city", { title: "Domlur, Bengaluru" }],
+    ["a state as the title", { title: "Kerala" }],
+    [
+      "a distance line with a name in it",
+      { more: "<div>You are 1.2 km away from Domlur</div>" },
+    ],
+    ...["Stage2", "2ndStage", "2nd Stg", "Stg 2", "StageII"].flatMap((unit) => [
+      [`${unit} in a street`, swap("5th", `HAL ${unit}`)],
+      [`${unit} as a part`, swap(SHOP, unit)],
+      [`${unit} in the title`, { title: `Indiranagar ${unit}` }],
+    ]),
     ["a title in another stage", { title: "Indiranagar 2nd Stage" }],
     ["a saved address", { title: "Home" }],
     ["a label on the address", swap("5th", "Work, 5th")],
@@ -467,6 +489,29 @@ test('Minutes: "Confirm" is pressed on the map page as it was seen, for our stag
     assert.deepEqual(pressed(page), [], name);
   // The user chose the same names in another state.
   assert.deepEqual(pressed({}, { locality: `${STAGE.locality}, Kerala` }), []);
+});
+
+test('Minutes: only the card that "Confirm" belongs to proves the place, no box around it', () => {
+  const ours = `<div box="20 300 360 40">${LINE}</div>`;
+  const line = (text) => `<div box="20 600 200 20">${text}</div>`;
+  for (const [name, inside] of [
+    ["another place without a PIN", line("Domlur") + line("Domlur, Bengaluru")],
+    ["only another name", line("Domlur")],
+    ["nothing yet", ""],
+  ])
+    for (const [where, more] of [
+      ["with the field and the map", SEARCH + ours],
+      ["alone", ours],
+    ]) {
+      const full = mapPage(card(inside), more);
+      // The same before the card has its heading, with the field or the map in the box around it.
+      const bare = full.replace("Deliver To", "");
+      const head = bare.replace(ours, `${ours}<div>Deliver To</div>`);
+      for (const body of [full, bare, ...(more === ours ? [] : [head])]) {
+        const { pressed } = onMap(`<div>${body}</div>`, STAGE);
+        assert.deepEqual(pressed, [], `${name}, ${where}`);
+      }
+    }
 });
 
 test("Minutes: beside the map only its own search field is let through, and only one", () => {
@@ -485,12 +530,25 @@ test("Minutes: beside the map only its own search field is let through, and only
     ["a role", input(`role="textbox" ${own}`)],
     ["another tag", `<textarea ${own} box="20 60 360 40"></textarea>`],
     ["a phone label", input(`aria-label="Phone" ${own}`)],
+    ...["phone", "tel", "fullName", "address-line1", "flat"].map((name) => [
+      `the name ${name}`,
+      input(`name="${name}" ${own}`),
+    ]),
+    ...["tel-national", "name", "street-address"].map((fill) => [
+      `filled in with ${fill}`,
+      input(`autocomplete="${fill}" ${own}`),
+    ]),
     ["a form", `<form>${SEARCH}</form>`],
     ["two of them", SEARCH + SEARCH],
     ["an address form", SEARCH + input('placeholder="House number"')],
     ["a tick box", `${SEARCH}<input type="checkbox">`],
   ])
     assert.deepEqual(onMap(seenMap({ field }), STAGE).pressed, [], name);
+  // A name of another kind is no reason.
+  const named = input(`name="search" autocomplete="off" ${own}`);
+  assert.deepEqual(onMap(seenMap({ field: named }), STAGE).pressed, [
+    "confirm",
+  ]);
   // The window's field still stands there for a moment.
   const old = `<div id="old">${input('placeholder="Search by area, street name, pin code"')}</div>`;
   const late = onMap(seenMap({ field: SEARCH + old }), {
@@ -505,13 +563,21 @@ test("Minutes: beside the map only its own search field is let through, and only
 test("Minutes: the long line of the map page in the store's header is not read as our place", () => {
   for (const place of [LINE, LINE.replace(", 560038", "")])
     for (const header of [store, plain]) {
-      const { state, pressed } = look(header(place), STORE, {
-        ...STAGE,
-        target: { confirmed: true, check: true, waits: true },
-      });
-      assert.equal(state, "manual", place);
-      assert.deepEqual(pressed, [], place);
+      const read = (done) =>
+        look(header(place), STORE, {
+          ...STAGE,
+          target: { confirmed: true, check: true, waits: true, done },
+        });
+      assert.equal(read(false).state, "manual", place);
+      assert.deepEqual(read(false).pressed, [], place);
+      // "Done" ends it, unconfirmed.
+      assert.equal(read(true).state, "unknown", place);
+      assert.deepEqual(read(true).pressed, [], place);
     }
+  // With another PIN it is another place, also after "Done".
+  const other = store(`Deliver to ${LINE.replace("560038", "560008")}`);
+  const target = { confirmed: true, check: true, waits: true, done: true };
+  assert.equal(look(other, STORE, { ...STAGE, target }).state, "manual");
 });
 
 test('Minutes: words beside a row stay its own, also when they end in "India"', () => {

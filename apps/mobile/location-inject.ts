@@ -643,7 +643,6 @@ function blinkitHeader(line: HTMLElement) {
   return !!place && provesChosen(line, place);
 }
 
-const unit = /\b(?:sector|block|phase|pocket|ward|stage)\b/;
 /**
  * Zepto's header is a name, a dash and an address, each in its own element: "DLF Phase 1" - "EBRWA DLF-1, DLF Phase 1,
  * Gurugram, Haryana". Where the name is exactly our area, a place may stand before our area in the address, but no
@@ -670,6 +669,7 @@ function zeptoNamed(el: HTMLElement) {
   const parts = shownPlace(address);
   const at = parts.indexOf(area);
   const inside = parts.slice(0, Math.max(at, 0));
+  const unit = /\b(?:sector|block|phase|pocket|ward|stage)\b/;
   if (
     // Each place can have a sector 5 of its own.
     (inside.length > 0 && numbered.test(area)) ||
@@ -1255,17 +1255,26 @@ function onOurCard(button: HTMLElement, pinOnly = false) {
         pinOnCard(panel, button)))
   );
 }
-/** The map page's own search field, exactly as it was seen: it stands outside the map. */
+/** The map page's own search field, exactly as it was seen: it stands outside the map. None that is for the user's own data. */
 const mapSearch = (el: Element) =>
   el.matches("input:not([type]):not([role])") &&
+  !/tel|phone|mobile|name|address|flat|house|postal|email/i.test(
+    `${el.getAttribute("name")} ${el.getAttribute("autocomplete")}`,
+  ) &&
   words(el.getAttribute("placeholder") ?? "") === "search by area name street";
 /** What may stand beside our area in the card's long line. Any other name may be a second area. */
 const streetOrShop =
   /\b(?:road|rd|marg|street|lane|main|cross|fruits?|vegetables?|stores?|shops?|supermarket|bakery|pharmacy|restaurant)$/;
+/** Another stage in any spelling, "Stage2" and "2nd Stg" too. A word that only sounds like one leaves "Confirm" to the user. */
+const anyUnit =
+  /stage|stg|sector|phase|block|blk|pocket|\bward|\dward|\b(?:sec|ph)\b/;
+/** How far away the place is, in these words only: its exact words were never read. */
+const distanceLine =
+  /^(?:(?:you|your|are|is|this|the|it|current|selected|delivery|location|address|pin|map|away|far|distance|from|to|of|at|here|about|approximately|around|\d+|k?ms?|met(?:er|re)s?|kilomet(?:er|re)s?)(?: |$))+$/;
 /**
  * The card's address in one line, for a stage of an area: "5th Main Road, Indira Nagar 1st Stage, Indiranagar,
  * Stage 1, Some Fruits, Bengaluru, Karnataka, 560038". Gives our area and what follows from the city on, if the line
- * names our area with our stage. The title over it proves nothing, and only another stage or state there refuses.
+ * names our area with our stage. Beside it only one name, as the title, which proves nothing, and the distance.
  */
 function stageLine(card: HTMLElement) {
   const { area, city } = chosenPlace();
@@ -1286,6 +1295,12 @@ function stageLine(card: HTMLElement) {
   const at = parts.findIndex((part) => cityName(part) === cityName(city));
   const before = parts.slice(0, Math.max(at, 0));
   const shown = partsBare(card);
+  const left = [...parts];
+  const [title = "", another] = shown.filter((part) => {
+    const at = left.indexOf(part);
+    if (at >= 0) left.splice(at, 1);
+    return at < 0 && !mapCardWords.has(part) && !distanceLine.test(part);
+  });
   return before.some(
     (part, i) =>
       ourStage(part) &&
@@ -1294,8 +1309,9 @@ function stageLine(card: HTMLElement) {
     before.every(
       (part) => ourStage(part) || ours(part) || streetOrShop.test(part),
     ) &&
-    shown.every((part) => !unit.test(part) || ourStage(part)) &&
-    shown.filter((part) => stateName(part)).length < 2
+    shown.every((part) => !anyUnit.test(part) || ourStage(part)) &&
+    !another &&
+    !stateName(title)
     ? [area, ...parts.slice(at)]
     : undefined;
 }
@@ -1320,11 +1336,14 @@ function minutesConfirm() {
     (field && !mapSearch(field))
   )
     return;
+  // Its own card, by the heading. A box around it, with the field or the map in it, may show another card's place.
   let card = button.parentElement;
-  while (card && !/\d{6}/.test(label(card))) card = card.parentElement;
+  while (card && !/\bdeliver to\b/i.test(label(card)))
+    card = card.parentElement;
   if (
     !card ||
     card.matches("body,html") ||
+    card.querySelector(`input,${mapBox}`) ||
     /\b(?:home|work|office)\b/.test(boxSays(card))
   )
     return;
@@ -3496,7 +3515,12 @@ export function sync() {
               (closed || !(target.hasPoint && shareButtons().length))) ||
             (closed && !pinShown && movedAfterShare())
           : closed &&
-            !pinShown &&
+            // After "Confirm" our PIN alone proves nothing, but the user's "Done" ends it all the same.
+            (!pinShown ||
+              (!!target.confirmed &&
+                !!target.done &&
+                !!chip &&
+                matches(chip, false, true))) &&
             !elsewhere &&
             !changed &&
             // Its question was open: there was no place.
