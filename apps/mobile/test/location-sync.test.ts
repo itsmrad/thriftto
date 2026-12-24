@@ -8822,3 +8822,49 @@ test("JioMart's question that opens as a dialog from the header is answered with
     assert.deepEqual(pressed.slice(0, 2), ["open", "manual"], mark);
   }
 });
+
+test("BigBasket: no confirm beside a label of the user's own", () => {
+  const ours = "Sample Area, Sample City 400001";
+  const own = `12 Fifth Main, ${ours}`;
+  const label = (word: string) =>
+    `<b box="20 400 300 20">${word}</b><p box="20 425 300 20">${own}</p>`;
+  const pressed = (card: string, button: string, map = "") =>
+    setUp(listed("bigbasket", ours), "bigbasket", undefined, undefined, {
+      // The sheet the store puts in the list's place once our row is pressed.
+      after: (id, document) => {
+        if (id !== "row") return;
+        document.querySelector("[role=dialog]")?.remove();
+        document.body.insertAdjacentHTML(
+          "beforeend",
+          `<div role="dialog" box="0 200 400 600" style="position:fixed;z-index:10;background-color:rgb(255, 255, 255)">${map}${card.replace("$", `<button type="button" id="take" box="20 500 200 40">${button}</button>`)}</div>`,
+        );
+      },
+    });
+  const map = '<div class="gm-style" box="0 220 400 160"></div>';
+  const wrong: string[] = [];
+  for (const button of ["Confirm location", "Use this location"]) {
+    // The sheet as it goes today is still confirmed.
+    for (const card of [
+      `<p box="20 425 300 20">${ours}</p>$`,
+      `<div box="20 420 300 130"><p box="20 425 300 20">${ours}</p>$</div>`,
+    ])
+      assert.deepEqual(pressed(card, button).pressed, ["row", "take"], button);
+    for (const [why, card] of [
+      ["Home", `<div box="20 400 300 60">${label("Home")}</div>$`],
+      ["Work", `<div box="20 400 300 60">${label("Work")}</div>$`],
+      ["one box", `<div box="20 400 300 150">${label("Other")}$</div>`],
+      [
+        "the label outside the button's box",
+        `<b box="20 400 300 20">Home</b><div box="20 420 300 130"><p box="20 425 300 20">${own}</p>$</div>`,
+      ],
+    ] as const)
+      for (const under of ["", map]) {
+        const result = pressed(card, button, under);
+        if (result.pressed.includes("take") || result.state !== "manual")
+          wrong.push(
+            `${button}, ${why}${under && ", map"}: ${result.pressed} ${result.state}`,
+          );
+      }
+  }
+  assert.deepEqual(wrong, []);
+});
