@@ -116,6 +116,8 @@ export type CartItem = {
   /** How many of this item thriftto already added to the store's cart. */
   added: number;
   uncertain?: true;
+  /** The store's checkout was opened with this line, so it may be in the cart there, or paid. */
+  opened?: true;
   imageUrl?: string;
   /** Fixed to this store. Unpinned lines (and carts saved before pinning existed) are auto-adjusted, only when the user applies a plan. */
   pinned?: true;
@@ -159,6 +161,7 @@ function validItem(value: unknown): value is CartItem {
     count(row.quantity, 1) &&
     count(row.added, 0) &&
     (row.uncertain === undefined || row.uncertain === true) &&
+    (row.opened === undefined || row.opened === true) &&
     (row.pinned === undefined || row.pinned === true) &&
     (row.imageUrl === undefined ||
       (text(row.imageUrl) && /^https:\/\//i.test(row.imageUrl as string)))
@@ -325,6 +328,17 @@ export function needsReview(item: CartItem) {
   return !!item.uncertain || item.added > 0;
 }
 
+/** Whether only the user knows if this line was ordered. */
+export function maybeOrdered(item: CartItem) {
+  return needsReview(item) || !!item.opened;
+}
+
+export function openStore(cart: readonly CartItem[], provider: Provider) {
+  return cart.map((entry) =>
+    entry.provider === provider ? { ...entry, opened: true as const } : entry,
+  );
+}
+
 export function clearStore(cart: readonly CartItem[], provider: Provider) {
   if (cart.some((entry) => entry.provider === provider && needsReview(entry)))
     return [...cart];
@@ -339,10 +353,13 @@ export function reconcileStore(
   if (decision === "empty")
     return cart.map((entry) => {
       if (entry.provider !== provider) return entry;
-      const { uncertain: _, ...rest } = entry;
+      const { uncertain: _, opened: __, ...rest } = entry;
       return { ...rest, added: 0 };
     });
-  return cart.filter((entry) => entry.provider !== provider);
+  // What was added to the list after checkout was opened isn't part of that order.
+  return cart.filter(
+    (entry) => entry.provider !== provider || !maybeOrdered(entry),
+  );
 }
 
 export function sections(cart: readonly CartItem[]) {

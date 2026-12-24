@@ -14,7 +14,6 @@ import {
 import {
   AccessibilityInfo,
   Alert,
-  type AlertButton,
   AppState,
   FlatList,
   Keyboard,
@@ -31,13 +30,13 @@ import {
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { Assistant } from "./Assistant";
 import { useBack } from "./back";
-import { CartSheet, checkoutPage, useCart } from "./Cart.tsx";
+import { askOrdered, CartSheet, checkoutPage, useCart } from "./Cart.tsx";
 import { PROVIDERS, type Provider, type ReviewItem, STORES } from "./capture";
 import {
   type CartItem,
   type Drops,
   dropped,
-  needsReview,
+  maybeOrdered,
   reconcileStore,
   setPinned,
   setQuantity,
@@ -2718,7 +2717,8 @@ function Compare({
           reconcile={
             page.mode === "checkout" &&
             cart.some(
-              (entry) => entry.provider === page.provider && needsReview(entry),
+              (entry) =>
+                entry.provider === page.provider && maybeOrdered(entry),
             )
               ? () => {
                   const resolve = (decision: "empty" | "finished") => {
@@ -2731,23 +2731,16 @@ function Compare({
                     setCartOpen(true);
                   };
                   const { name } = STORES[page.provider];
-                  // A paid order leaves an empty cart too, so no answer may be true for both.
-                  const answers: AlertButton[] = [
-                    {
-                      text: "Order completed",
-                      onPress: () => resolve("finished"),
-                    },
+                  askOrdered(
+                    page.provider,
+                    `Your cart there is also empty after you pay. If you may have paid, first check your orders on ${name}, or your bank. If you're not sure, keep your items locked, so you don't pay twice.`,
+                    "Keep locked",
+                    () => resolve("finished"),
+                    // False for whoever paid: an empty cart alone would be true for them too.
                     {
                       text: "No order, not in cart",
                       onPress: () => resolve("empty"),
                     },
-                  ];
-                  // Android gives the last button the main place, iOS the first.
-                  if (Platform.OS === "android") answers.reverse();
-                  Alert.alert(
-                    `Did you order on ${name}?`,
-                    `Your cart there is also empty after you pay. If you may have paid, first check your orders on ${name}, or your bank. If you're not sure, keep your items locked, so you don't pay twice.`,
-                    [{ text: "Keep locked", style: "cancel" }, ...answers],
                   );
                 }
               : undefined
