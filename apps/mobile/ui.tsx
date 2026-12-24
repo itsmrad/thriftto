@@ -71,23 +71,34 @@ void SystemUI.setBackgroundColorAsync(palette.ink).catch(() => undefined);
 
 export const serif = ios ? "Georgia" : "serif";
 
-export function confirmExternal(url: string) {
+export function confirmExternal(
+  url: string,
+  /** The payment app this link opens, as `checkoutDecision` says. */
+  app?: string,
+) {
   const target = URL.parse(url);
   if (
     !target ||
-    !["https:", "http:", "tel:", "mailto:"].includes(target.protocol)
+    (!app && !["https:", "http:", "tel:", "mailto:"].includes(target.protocol))
   )
     return;
   Alert.alert(
     "Leave thriftto?",
-    `Open ${target.hostname || target.protocol} in another app?`,
+    app
+      ? `Open ${app} to pay?`
+      : `Open ${target.hostname || target.protocol} in another app?`,
     [
       { text: "Cancel", style: "cancel" },
       {
         text: "Open",
         onPress: () =>
           void Linking.openURL(url).catch(() =>
-            Alert.alert("Couldn’t open the link."),
+            app
+              ? Alert.alert(
+                  `Couldn’t open ${app}`,
+                  "It may not be on this phone. The payment page is still open, so you can pay another way.",
+                )
+              : Alert.alert("Couldn’t open the link."),
           ),
       },
     ],

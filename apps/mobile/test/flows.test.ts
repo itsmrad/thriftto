@@ -39,6 +39,7 @@ function loadUi(native: Record<string, unknown>) {
     exports: {} as { Button: ComponentType; palette: Record<string, string> },
   };
   runInNewContext(code, {
+    URL,
     module,
     exports: module.exports,
     require: (id: string) =>
@@ -4138,6 +4139,87 @@ test("at checkout the bar names the real host of a page that isn’t the store�
   act(() => renderer.unmount());
 });
 
+test("only the page the user pays on opens the bank's pages and payment apps", () => {
+  const start = "https://blinkit.com/";
+  for (const mode of ["checkout", "buy", "session", "address", "connect"]) {
+    const confirmExternal = test.mock.fn();
+    const { find, renderer } = renderScreen(
+      "Stores",
+      { page: { provider: "blinkit", mode, uri: start } },
+      {
+        "./ui": {
+          design: {},
+          palette: {},
+          Button: "button",
+          Bar: "bar",
+          Icon: "icon",
+          confirmExternal,
+        },
+        "./session": require("../session.ts"),
+      },
+      "StorePage",
+    );
+    const asks = (url: string, isTopFrame?: boolean) =>
+      find("web").props.onShouldStartLoadWithRequest({ url, isTopFrame });
+    const paying = mode === "checkout";
+    for (const url of [
+      "https://gateway.example/pay",
+      "https://acs.bank.example/3ds",
+    ])
+      assert.equal(asks(url, true), paying, `${mode} ${url}`);
+    assert.equal(asks(`${start}paid`, true), true, "the way back");
+    assert.equal(confirmExternal.mock.callCount(), paying ? 0 : 2, mode);
+    confirmExternal.mock.resetCalls();
+    const before = find("web").props.source.uri;
+    for (const top of [true, false, undefined]) {
+      assert.equal(asks("phonepe://pay?am=1", top), false);
+      assert.equal(asks("custom://open", top), false);
+    }
+    assert.deepEqual(
+      confirmExternal.mock.calls.map((call) => [...call.arguments]),
+      paying ? Array(3).fill(["phonepe://pay?am=1", "PhonePe"]) : [],
+      mode,
+    );
+    // The page the user pays on stays as it is.
+    assert.equal(find("web").props.source.uri, before);
+    act(() => renderer.unmount());
+  }
+});
+
+test("a payment app is asked about by its name, and a missing one is told in plain words", async () => {
+  type Buttons = { text: string; onPress?: () => void }[];
+  const alerts: [string, string?, Buttons?][] = [];
+  const opened: string[] = [];
+  const { confirmExternal } = loadUi({
+    ...iosNative,
+    Alert: {
+      alert: (...said: [string, string?, Buttons?]) => alerts.push(said),
+    },
+    Linking: {
+      openURL: async (url: string) => {
+        opened.push(url);
+        throw new Error("no app");
+      },
+    },
+  }) as unknown as typeof import("../ui.tsx");
+  // Without the name of a payment app such an address never opens.
+  confirmExternal("phonepe://pay?am=1");
+  assert.equal(alerts.length, 0);
+  confirmExternal("phonepe://pay?am=1", "PhonePe");
+  assert.deepEqual(alerts[0]?.slice(0, 2), [
+    "Leave thriftto?",
+    "Open PhonePe to pay?",
+  ]);
+  assert.deepEqual(opened, []);
+  alerts[0]?.[2]?.find(({ text }) => text === "Open")?.onPress?.();
+  await new Promise(setImmediate);
+  assert.deepEqual(opened, ["phonepe://pay?am=1"]);
+  assert.match(
+    alerts[1]?.join(" ") ?? "",
+    /Couldn’t open PhonePe.*payment page is still open/,
+  );
+});
+
 test("BigBasket shows its guest login step and offers only the original basket externally", () => {
   const uri = cart.CHECKOUT_PAGES.bigbasket.url;
   const confirmExternal = test.mock.fn();
@@ -5798,8 +5880,10 @@ test("Swiggy's own pages open on every Instamart page, without a script, and Don
       mode,
     );
     // A frame that moves the whole page asks like any other move.
-    assert.equal(allows("https://www.swiggy.com.example.org/auth"), false);
-    assert.equal(confirmExternal.mock.callCount(), 1, mode);
+    // Only where the user pays may it be a bank's page.
+    const pays = mode === "checkout";
+    assert.equal(allows("https://www.swiggy.com.example.org/auth"), pays);
+    assert.equal(confirmExternal.mock.callCount(), pays ? 0 : 1, mode);
     if (["address", "connect", "fix"].includes(mode))
       modal.press("Done with Instamart");
     // The address page comes back by itself; the others hand over to it.

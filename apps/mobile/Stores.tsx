@@ -35,6 +35,7 @@ import { amazonPlacePage, samePlacePage } from "./amazon-press";
 import {
   bridge,
   canInspect,
+  checkoutDecision,
   checkRedirect,
   ELSEWHERE,
   minutesAddressSwitch,
@@ -1474,6 +1475,17 @@ export function StorePage({
       />
     </PlaceWatchContext>
   );
+  /** Whether the open page may go there. An address for another app is asked about, and the page stays. */
+  function opens(url: string, top?: boolean) {
+    const decision =
+      page.mode === "checkout"
+        ? checkoutDecision(url, top, page.provider)
+        : visibleDecision(url, top, page.provider, !signIn);
+    if (typeof decision === "object")
+      confirmExternal(decision.url, decision.app);
+    else if (decision === "external") confirmExternal(url);
+    return decision === "load";
+  }
   const browser = (
     <>
       {verificationPages}
@@ -1912,27 +1924,12 @@ export function StorePage({
               else fallback(noteSignIn(request.url) ? "login" : "address");
               return false;
             }
-            const decision = visibleDecision(
-              request.url,
-              request.isTopFrame,
-              page.provider,
-              !signIn,
-            );
-            if (decision === "load") return true;
-            if (decision === "external") confirmExternal(request.url);
-            return false;
+            return opens(request.url, request.isTopFrame);
           },
           onOpenWindow: (event) => {
             if (background) return;
             const target = event.nativeEvent.targetUrl;
-            const decision = visibleDecision(
-              target,
-              true,
-              page.provider,
-              !signIn,
-            );
-            if (decision === "load" && hosted(target)) setUri(target);
-            else if (decision === "external") confirmExternal(target);
+            if (opens(target, true) && hosted(target)) setUri(target);
           },
         })}
       </View>
