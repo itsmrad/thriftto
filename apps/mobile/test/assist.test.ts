@@ -475,12 +475,12 @@ test("the pasted list puts complete stores first, by item prices, never an uncon
   ]);
   assert.deepEqual(order(both, ["blinkit"]), [
     ["zepto", 0, true],
-    ["blinkit", 0, true],
+    ["blinkit", 0, false],
   ]);
-  // Nobody confirmed: the prices still decide.
+  // Nobody confirmed: no sums, and no price puts a store first.
   assert.deepEqual(order(both, [...connected], ["zepto", "blinkit"]), [
-    ["blinkit", 0, true],
-    ["zepto", 0, true],
+    ["zepto", 0, false],
+    ["blinkit", 0, false],
   ]);
 
   const none = parseList("milk,bread").map((line, i) =>
@@ -523,7 +523,7 @@ test("fallback compares only ambiguous same-size offers and sends only product d
   assert.equal(assistantEndpoint("http://example.org/v2/prices"), undefined);
 });
 
-test("the assistant shows an unconfirmed store's basket but never suggests it", async () => {
+test("the assistant shows an unconfirmed store's basket without a sum and never suggests it", async () => {
   const dear: ReviewItem = {
     ...milk,
     id: "z",
@@ -541,7 +541,13 @@ test("the assistant shows an unconfirmed store's basket but never suggests it", 
   const compare = (unconfirmed: ReviewItem["provider"][]) =>
     compareList(lines, connected, unconfirmed, now, milk.pin);
   const { stores, plan } = compare(["blinkit"]);
-  assert.ok(stores.every((store) => store.itemsPaise !== null));
+  assert.deepEqual(
+    stores.map((store) => [store.provider, store.itemsPaise]),
+    [
+      ["zepto", 9500],
+      ["blinkit", null],
+    ],
+  );
   assert.equal(plan?.best?.provider, "zepto");
   assert.equal(compare([]).plan?.best?.provider, "blinkit");
   assert.equal(compare([...connected]).plan?.best, undefined);

@@ -238,7 +238,7 @@ test("a page that never loads says so once its time is up, one that loads itself
       for (let i = 0; i < 100; i++) {
         if (again && i % 10 === 0) await page.load();
         await page.wait(1);
-        if (again || i + 1 < 45)
+        if (again || i + 1 < 90)
           assert.equal(page.ui.text(), quiet, `after ${i + 1} s`);
         else assert.match(page.ui.text(), /Blinkit’s page is taking too long/);
       }

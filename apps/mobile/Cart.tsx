@@ -95,6 +95,7 @@ import {
   refreshPrices,
   relevance,
   totalNote,
+  UNCONFIRMED,
 } from "./shopping";
 import { numerals, radius, space, type } from "./tokens";
 import {
@@ -592,17 +593,20 @@ export function CartSheet({
   const oldest = counted
     .map((item) => item.observedAt)
     .sort((a, b) => Date.parse(a ?? "") - Date.parse(b ?? ""))[0];
-  const summary = cartSummary(counted);
-  const { stores, state, from } = summary;
+  const { stores } = cartSummary(counted);
   const doubtful = unconfirmed.filter((store) => !waking.includes(store));
+  /** A price whose place isn't confirmed is in no total, but its item can still be ordered. */
+  const priced = counted.filter((item) => !doubtful.includes(item.provider));
+  const summary = cartSummary(priced);
+  const { state, from } = summary;
   const note = totalNote(counted, doubtful);
-  const without = notInTotal(cart, elsewhere);
+  const without = notInTotal(cart, [...elsewhere, ...doubtful]);
   const { suggestion, stale, plan } =
     busy ||
     orders ||
     review ||
     expired ||
-    counted.length < cart.length ||
+    priced.length < cart.length ||
     // Moved to another store, it could be bought twice.
     cart.some((item) => item.opened)
       ? { suggestion: undefined, stale: [] as string[], plan: undefined }
@@ -1299,7 +1303,7 @@ export function CartSheet({
           <Text style={s.note}>Add items from your search results.</Text>
         </View>
       )}
-      {pin && !review && !running && !orders && counted.length > 0 && (
+      {pin && !review && !running && !orders && priced.length > 0 && (
         <View style={s.panel}>
           <View accessible={!!without} style={s.sum}>
             <View style={s.summary}>
@@ -1317,7 +1321,9 @@ export function CartSheet({
           {!expired && <Text style={s.note}>{feesKnown(summary)}</Text>}
           {!expired && note && <Text style={s.note}>{note}</Text>}
           <Text style={s.fine}>
-            {feeNote(stores.flatMap(({ lines }) => Object.values(lines)))}
+            {feeNote(
+              summary.stores.flatMap(({ lines }) => Object.values(lines)),
+            )}
           </Text>
         </View>
       )}
@@ -1326,10 +1332,12 @@ export function CartSheet({
         !running &&
         !orders &&
         cart.length > 0 &&
-        !counted.length && (
+        !priced.length && (
           <View style={s.panel}>
             <Text style={s.name}>No total yet</Text>
-            <Text style={s.note}>None of these prices are for your area.</Text>
+            <Text style={s.note}>
+              {note ?? "None of these prices are for your area."}
+            </Text>
           </View>
         )}
       {pin && plan && (
@@ -1464,6 +1472,8 @@ export function CartSheet({
           const locked = !pending.length;
           const ready = pending.some((item) => isCurrent(item));
           const outdated = items.some((item) => !isCurrent(item));
+          const unsure = doubtful.includes(provider);
+          const noTotal = outdated || unsure;
           const solo = (stores.length === 1 || !!orders) && !suggestion;
           return (
             <View key={provider} style={s.card}>
@@ -1507,6 +1517,7 @@ export function CartSheet({
                         : item.observedAt && !waking.includes(provider)
                           ? price(paise(item.priceInr))
                           : "Not confirmed"}
+                      {!out && unsure ? ` · ${UNCONFIRMED}` : ""}
                     </Text>
                     <Button
                       accessibilityLabel={
@@ -1632,14 +1643,11 @@ export function CartSheet({
                   <View style={[s.summary, s.total]}>
                     <Text style={s.name}>Item subtotal</Text>
                     <Text style={s.subtotal}>
-                      {outdated ? "—" : price(subtotalPaise)}
+                      {noTotal ? "—" : price(subtotalPaise)}
                     </Text>
                   </View>
-                  {!outdated && (
+                  {!noTotal && (
                     <>
-                      {doubtful.includes(provider) && (
-                        <Text style={s.note}>{totalNote(items, doubtful)}</Text>
-                      )}
                       {Object.entries({
                         Delivery: lines.delivery,
                         Handling: lines.handling,
@@ -1671,7 +1679,7 @@ export function CartSheet({
                       )}
                     </>
                   )}
-                  {!outdated && store.minimumNote && (
+                  {!noTotal && store.minimumNote && (
                     <Text style={s.note}>{store.minimumNote}</Text>
                   )}
                   {!outdated && orders && (

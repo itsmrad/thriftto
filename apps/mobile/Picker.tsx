@@ -99,7 +99,6 @@ export function ProductSheet({
     : price(line ? paise(line.priceInr) * line.quantity : value);
   const name = STORES[item.provider].name;
   const unsure = (entry: ReviewItem) => unconfirmed.includes(entry.provider);
-  const allUnsure = product.packs.every((pack) => pack.items.every(unsure));
   const best = lowest(group, now, unconfirmed)?.pricePaise;
   const claim = lowestClaim(group, now, connected, missing, unconfirmed);
   const savings =
@@ -190,7 +189,7 @@ export function ProductSheet({
                       <Button
                         key={pack.pack}
                         accessibilityRole="radio"
-                        accessibilityLabel={`${pack.pack}, ${from ? price(from.pricePaise) : "No fresh price"}${from && !low && !allUnsure ? `, ${UNCONFIRMED}` : ""}`}
+                        accessibilityLabel={`${pack.pack}, ${from ? price(from.pricePaise) : "No fresh price"}${from && !low ? `, ${UNCONFIRMED}` : ""}`}
                         accessibilityState={{ checked: pack === group }}
                         style={[s.pack, pack === group && s.packOn]}
                         onPress={() => {
@@ -201,7 +200,7 @@ export function ProductSheet({
                         <Text style={s.meta}>
                           {from ? price(from.pricePaise) : "No fresh price"}
                         </Text>
-                        {from && !low && !allUnsure && (
+                        {from && !low && (
                           <Text style={s.meta}>{UNCONFIRMED}</Text>
                         )}
                       </Button>
@@ -269,7 +268,7 @@ export function ProductSheet({
                       ? claim
                       : undefined
                   }
-                  unsure={unsure(entry) && !allUnsure}
+                  unsure={unsure(entry)}
                   delta={
                     !offer || unsure(entry) || unsure(item)
                       ? 0
