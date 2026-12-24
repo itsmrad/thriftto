@@ -301,7 +301,7 @@ async function phone(
       all("Text")
         .map(({ props }) => [props.children].flat(9).filter(Boolean).join(""))
         .join("\n"),
-    async open() {
+    async open(first = () => {}) {
       await act(async () => {
         tree = create(createElement(CompanyPage, props), {
           createNodeMock: ({ type }) =>
@@ -317,12 +317,13 @@ async function phone(
               : null,
         });
       });
+      first();
       await self.covered();
     },
-    /** Back to the fares, and the page opened anew from there. */
-    async reopen() {
+    /** Back to the fares, and the page opened anew from there. `first`: before our window is there. */
+    async reopen(first?: () => void) {
       await act(async () => tree?.unmount());
-      await self.open();
+      await self.open(first);
     },
     /** Our window lies over the page: Android tells it is there. */
     async covered() {
@@ -869,6 +870,38 @@ test("where the covered page doesn't ask about a possible ride, it says one may 
     await said.press(/^Yes, I booked/);
     await said.told("onNavigationStateChange", { url });
     once(said, /can't see your ride/, "the person said so");
+    t.mock.timers.reset();
+  }
+});
+
+test("while a load is still being counted, a possible ride is named already", async (t) => {
+  const app = await phone(t);
+  const counting = (rides: boolean, way: string) => () => {
+    assert.equal(app.all("WebView").length, 0, `${way}: no page yet`);
+    assert.equal(RUNNING.test(app.words()), rides, way);
+    assert.doesNotMatch(app.words(), /Did you book|If you booked/, way);
+  };
+  await app.reopen(counting(false, "never open"));
+  await app.lift();
+  await app.reopen(counting(true, "opened again"));
+  assert.match(app.words(), /Did you book on Alder\?/);
+  assert.doesNotMatch(app.words(), RUNNING);
+  await app.told("onError");
+  // Not awaited: the count answers right after this.
+  act(() => app.button(/^Try again/)?.props.onPress());
+  assert.equal(!!app.button(/^Try again/), false);
+  counting(true, "tried again")();
+});
+
+test("a clock set back doesn't hold Back on the covered page", async (t) => {
+  for (const [way, back] of BACKS) {
+    const app = await phone(t);
+    await app.lift();
+    await app.told("onNavigationStateChange", { url: `${ORIGIN}/%zz` });
+    await app.covered();
+    t.mock.timers.setTime(Date.now() - 3_600_000);
+    await back(app);
+    assert.equal(app.left(), 1, way);
     t.mock.timers.reset();
   }
 });

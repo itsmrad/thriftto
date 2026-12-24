@@ -234,7 +234,7 @@ export function CompanyPage({
    */
   function back() {
     if (state.step !== "covered") keep();
-    else if (Date.now() - stepped.current >= ARM_MS) leave();
+    else if (Math.abs(Date.now() - stepped.current) >= ARM_MS) leave();
   }
   const latest = useRef(back);
   useLayoutEffect(() => {
@@ -410,7 +410,7 @@ export function CompanyPage({
                       <Text style={s.body}>{name}'s page has moved on.</Text>
                     )}
                     <Text style={s.body}>{words[load]}</Text>
-                    {again && load !== "yes" && load !== "asking" && (
+                    {again && load !== "yes" && (
                       <Text style={s.warn}>{running}</Text>
                     )}
                     {again && load === "yes" && !asks && ride !== "said" && (
