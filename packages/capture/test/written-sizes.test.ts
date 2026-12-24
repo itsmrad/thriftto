@@ -89,3 +89,10 @@ test("other numbers beside a size change nothing", () => {
   ] as const)
     assert.equal(packText(written), size, written);
 });
+
+test("a digit inside a word isn't a mixed number's whole", () => {
+  for (const written of ["A2 1/2 L", "Sample Milk B12 1/2 l"])
+    assert.equal(packText(written), "0.5 l", written);
+  assert.equal(packText("(1 1/2 kg)"), undefined);
+  assert.equal(packText("1.5 1/2 kg"), undefined);
+});
