@@ -16,7 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        variant: [user]
+        variant: [test]
     defaults:
       run:
         shell: bash
