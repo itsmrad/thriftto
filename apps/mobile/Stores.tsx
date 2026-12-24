@@ -3209,6 +3209,8 @@ function JobPage({
       injected.current === channel ||
       early.current?.page === ready.page ||
       started.current !== ready.url ||
+      // An add goes into Instamart's kept results page, and must find it loaded.
+      job.provider === "instamart" ||
       // Amazon's home shows no prices: there the search is typed, and only into a page that has loaded.
       (job.provider === "amazon-now" &&
         !URL.parse(ready.url)?.searchParams.has("searchKeyword")) ||

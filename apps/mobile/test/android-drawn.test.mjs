@@ -2,15 +2,17 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
 import { act } from "react-test-renderer";
+import { searchDestinations } from "../bridge.ts";
 import { phone, sync, targetOf, stores as three } from "./android-web.mjs";
 
 const stores = [
   ...three,
   ["blinkit", "blinkit.com"],
   ["zepto", "zepto.com"],
-  ["instamart", "swiggy.com"],
   ["jiomart", "jiomart.com"],
 ];
+/** Its results page is kept for an add, so it is read at the end of the load alone. */
+const instamart = ["instamart", "swiggy.com"];
 const now = "amazon-now";
 
 /** Whether a script does anything in a page with this mark: past its own checks it finds no store page here, and fails. */
@@ -138,6 +140,8 @@ for (const [store, part] of stores) {
     assert.equal(said({ __thrifttoDocument: "a", top: {} }), 0, "a frame");
     assert.equal(said({}), 0, "a page without our mark");
   });
+}
+for (const [store, part] of [...stores, instamart]) {
   test(`Android, ${store}: the place step still waits for the end of the load`, async (t) => {
     const { ui, open, until, scripts } = await phone(t, []);
     await sync(ui);
@@ -176,20 +180,91 @@ test("Android, Amazon Now: the page that was left may still end its load, and th
   assert.equal(usual(scripts).length, 1);
 });
 
-test("Android, Instamart: a search that moved on to its second address isn't ended by the first one's late end of load", async (t) => {
-  const { web, open, tell, scripts, ui } = await phone(t, ["instamart"]);
-  await ui.search();
-  const { uri } = web("swiggy.com").source;
-  await open("swiggy.com");
-  const { searchDestinations } = await import("../bridge.ts");
-  const next = searchDestinations(uri)[1];
-  const page = await open("swiggy.com", next);
+/** JioMart's search and its second address: the store may write a space as %20 or +. */
+async function twoAddresses(t, options) {
+  const phoned = await phone(t, ["jiomart"], options);
+  await phoned.ui.search("sample milk");
+  const { uri } = phoned.web("jiomart.com").source;
+  const [, next] = searchDestinations(uri);
+  assert.ok(next);
+  return { ...phoned, uri, next };
+}
+
+test("Android, JioMart: a search that moved on to its second address isn't ended by the first one's late end of load", async (t) => {
+  const { web, open, tell, scripts, uri, next } = await twoAddresses(t);
+  await open("jiomart.com");
+  const page = await open("jiomart.com", next);
   await page.drawn();
   assert.equal(early(scripts).length, 1);
-  await tell("swiggy.com", "onLoad", { url: uri });
-  assert.ok(web("swiggy.com"), "the search ended");
+  await tell("jiomart.com", "onLoad", { url: uri });
+  assert.ok(web("jiomart.com"), "the search ended");
   assert.equal(usual(scripts).length, 0);
   await page.loaded();
   assert.equal(usual(scripts).length, 1);
   assert.ok(acts(usual(scripts)[0], page.mark(), next));
+});
+
+for (const says of [true, false])
+  test(`Android, JioMart: the page that follows one with an early reader gets both readers of its own, or at least the usual one (it says that it is drawn: ${says})`, async (t) => {
+    const { open, scripts, next } = await twoAddresses(t);
+    const first = await open("jiomart.com");
+    await first.drawn();
+    const page = await open("jiomart.com", next);
+    if (says) await page.drawn();
+    await page.loaded();
+    assert.equal(early(scripts).length, says ? 2 : 1);
+    assert.equal(usual(scripts).length, 1);
+    assert.ok(acts(usual(scripts)[0], page.mark(), next));
+  });
+
+test("Android, JioMart: a page with an early reader that changes its own address is read once at the end of its load", async (t) => {
+  const { open, scripts, next } = await twoAddresses(t);
+  const page = await open("jiomart.com");
+  await page.drawn();
+  await page.push(next);
+  await page.loaded();
+  assert.equal(early(scripts).length, 1);
+  assert.equal(usual(scripts).length, 1);
+  assert.ok(acts(usual(scripts)[0], page.mark(), next));
+});
+
+for (const drawn of [false, true])
+  test(`Android: a page with an early reader that is loaded again ends the search, as without one (drawn: ${drawn})`, async (t) => {
+    const { web, open, scripts } = await twoAddresses(t);
+    const page = await open("jiomart.com");
+    if (drawn) await page.drawn();
+    const before = scripts.length;
+    await open("jiomart.com");
+    assert.equal(web("jiomart.com"), undefined);
+    assert.equal(scripts.length, before);
+  });
+
+test("Android: a second search after an early answer starts on a page of its own", async (t) => {
+  const { ui, web, open, scripts } = await twoAddresses(t);
+  const page = await open("jiomart.com");
+  await page.drawn();
+  await page.say(nothing(early(scripts)[0]));
+  assert.equal(web("jiomart.com"), undefined);
+  scripts.length = 0;
+  await ui.search("sample bread");
+  const next = await open("jiomart.com");
+  await next.drawn();
+  await next.loaded();
+  assert.equal(early(scripts).length, 1);
+  assert.equal(usual(scripts).length, 1);
+});
+
+test("Android, Instamart: its page is read at the end of the load alone, as before", async (t) => {
+  const [store, part] = instamart;
+  const { ui, web, open, scripts } = await phone(t, [store]);
+  await ui.search();
+  const page = await open(part);
+  await page.drawn();
+  await ui.tick(2_000);
+  assert.equal(reads(scripts).length, 0);
+  await page.loaded();
+  const [code] = usual(scripts);
+  assert.ok(code.startsWith("(()=>{"));
+  assert.ok(acts(code, page.mark(), web(part).source.uri));
+  assert.equal(reads(scripts).length, 1);
 });
