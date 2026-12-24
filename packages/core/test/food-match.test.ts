@@ -330,11 +330,15 @@ function streets(one: string, two: string, licensed: Outlet, bare: Outlet) {
   outlet({ ...a, licence: null }, { ...b, licence: null }, bare);
 }
 
-test("street numbers are compared whole", () => {
+test("door numbers and block letters are compared whole", () => {
   const street = unsure("street");
   streets("12, 2nd Cross", "40, 2nd Cross", street, street);
   streets("1, 12th Main", "12, 1st Main", street, street);
   streets("Shop 4A, Test Street", "Shop 4B, Test Street", street, street);
+  streets("Shop 4-A, Test Street", "Shop 4-B, Test Street", street, street);
+  streets("Shop 4, Block A", "Shop 4, Block C", street, street);
+  streets("Shop 4, Block A", "Shop 4, Block A", SAME, SAME);
+  streets("Block A, Test Street", "Block A, Test Street", SAME, street);
   streets("2nd Cross", "12, 2nd Cross", SAME, street);
   streets("12, 2nd Cross", "12 2ND CROSS", SAME, SAME);
 });

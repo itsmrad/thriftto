@@ -18,6 +18,8 @@ export type Outlet =
   | { verdict: "different"; why: "kitchen" | "restaurant" | "outlet" }
   | { verdict: "unsure"; missing: "name" | "area" | "licence" | "street" };
 
+const APOSTROPHE = /['‘’ʼ`]/g;
+
 /** Lower-case words of letters or of digits. "&" reads as "and"; an apostrophe
  *  splits nothing. */
 function words(text: string): string[] {
@@ -26,7 +28,7 @@ function words(text: string): string[] {
       .normalize("NFKC")
       .toLowerCase()
       .replace(/&/g, " and ")
-      .replace(/['‘’ʼ`]/g, "")
+      .replace(APOSTROPHE, "")
       .match(/\p{L}[\p{L}\p{M}]*|\p{N}+(?:\.\p{N}+)?|\.\p{N}+/gu) ?? []
   );
 }
@@ -55,19 +57,23 @@ function brand(name: string, places: Set<string>[]): string[] {
 /** Six digits, not starting with 0; a space after three is allowed. */
 const PIN = /(?<!\d)[1-9]\d{2} ?\d{3}(?!\d)/g;
 
-/** An address's PIN (the last such number), its other words and its street
- *  numbers. A street number is a whole run: "2nd" and "4b" are one each. */
+/** An address's PIN (the last such number), its other words and its door
+ *  marks: each whole run that holds a digit ("2nd", "4b") or is one letter. */
 function parts(address: string | null) {
   const text = (address ?? "").normalize("NFKC");
   const found = [...text.matchAll(PIN)].at(-1);
   const rest = found
     ? `${text.slice(0, found.index)} ${text.slice(found.index + found[0].length)}`
     : text;
-  const runs = rest.toLowerCase().match(/[\p{L}\p{M}\p{N}]+/gu) ?? [];
+  const runs =
+    rest
+      .toLowerCase()
+      .replace(APOSTROPHE, "")
+      .match(/[\p{L}\p{M}\p{N}]+/gu) ?? [];
   return {
     pin: found?.[0].replace(" ", ""),
     words: new Set(words(rest)),
-    numbers: new Set(runs.filter((run) => /\p{N}/u.test(run))),
+    marks: new Set(runs.filter((run) => /\p{N}|^\p{L}$/u.test(run))),
   };
 }
 
@@ -115,18 +121,19 @@ export function sameRestaurant(a: Restaurant, b: Restaurant): Outlet {
       return { verdict: "unsure", missing: "licence" };
     }
     // An address that isn't shown can't back up "same". Nor can two where
-    // each has a street number the other lacks.
+    // each has a door mark the other lacks.
     const clash =
-      !within([...x.numbers], y.numbers) && !within([...y.numbers], x.numbers);
+      !within([...x.marks], y.marks) && !within([...y.marks], x.marks);
     return a.address === null || b.address === null || clash
       ? { verdict: "unsure", missing: "street" }
       : { verdict: "same" };
   }
-  // No licence to lean on: the street numbers must be the very same.
+  // No licence to lean on: the marks must be the very same, and letters
+  // alone prove nothing.
   const matching =
-    x.numbers.size > 0 &&
-    x.numbers.size === y.numbers.size &&
-    within([...x.numbers], y.numbers);
+    x.marks.size === y.marks.size &&
+    within([...x.marks], y.marks) &&
+    [...x.marks].some((mark) => /\p{N}/u.test(mark));
   const [few, many] =
     x.words.size <= y.words.size ? [x.words, y.words] : [y.words, x.words];
   const common = [...few].filter((word) => many.has(word)).length;
