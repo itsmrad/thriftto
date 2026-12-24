@@ -158,8 +158,8 @@ export function record(item: Item, offer: Offer, now: number): boolean {
     // With no price the reader gives no audience: it is about the line seen last.
     const to = latest(item, now)?.name ?? "everyone";
     const line = item.lines[to] ?? { points: [] };
-    if (at <= Math.max(line.points.at(-1)?.[1] ?? 0, soldAt(line, now)))
-      return false;
+    const end = sane(line.points, now).at(-1)?.[1] ?? 0;
+    if (at <= Math.max(end, soldAt(line, now))) return false;
     line.soldOutAt = at;
     item.lines[to] = line;
     return true;

@@ -710,6 +710,16 @@ test("a sold-out mark from a fast clock is ignored", async () => {
   assert.equal(story.current?.inStock, true);
 });
 
+test("a price from a fast clock does not block a sold-out mark", async () => {
+  const h = setup();
+  await h.see(T0);
+  await h.see(T0 + 400 * DAY);
+  await h.see(T0 + DAY, soldOut);
+  const story = await h.story();
+  assert.equal(story.soldOutAt, iso(T0 + DAY));
+  assert.equal(story.current?.inStock, false);
+});
+
 test("two saves at once both reach the index", async () => {
   const h = setup();
   await Promise.all([h.see(T0), h.see(T0, { key: key("B") })]);
