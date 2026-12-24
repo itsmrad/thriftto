@@ -2934,7 +2934,7 @@ test("connected stores with unconfirmed location keep prices but do not inflate 
     }),
   );
   const zepto = chooser.renderer.root.findByProps({
-    accessibilityLabel: "Zepto, Connected. Location not confirmed",
+    accessibilityLabel: "Zepto, Check your area. Location not confirmed",
   });
   assert.equal(zepto.props.accessibilityValue.text, "Sign-in status unknown");
   act(() => chooser.renderer.unmount());
@@ -3411,6 +3411,11 @@ function doneAfterMove(provider: Provider, moved: string, loads = false) {
       ) &&
         sent.includes("target.url=location.href;")) ||
       sent.includes(`location.href!==${JSON.stringify(moved)}`) ||
+      // Zepto may move on once more by itself: its script asks only whose page it is.
+      (provider === "zepto" &&
+        sent.includes(
+          `location.origin!==${JSON.stringify(new URL(moved).origin)}`,
+        )) ||
       sent.includes(
         `location.href.split(/[?#]/)[0]!==${JSON.stringify(moved.split("?")[0])}`,
       ),

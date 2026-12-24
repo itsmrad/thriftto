@@ -350,7 +350,8 @@ export function placeOf(
         ),
       );
   const [first] = against.sort((a, b) => Number(b.sure) - Number(a.sure));
-  if (first) return first;
+  // Our PIN beside a road called after a city: where the user is asked, they can tell.
+  if (first && !(ownPin && !pin && BY_HAND.includes(provider))) return first;
   if (!locality) return { says: "nothing" };
   // A digit of another script could be a PIN this can't check.
   if (

@@ -675,6 +675,8 @@ export function useConnected(ready: boolean, area: Area | undefined) {
         mark();
         return false;
       }
+      // A sheet over the page says nothing against the yes. Only a header that was read does.
+      if (!header && asksUser(provider)) return false;
       const same =
         !!header &&
         says !== "nothing" &&
@@ -1385,6 +1387,15 @@ export function StorePage({
     });
   }
   const onBlank = useEffectEvent(noHeader);
+  /** Time ran out after Done, but the header had been read: the user is asked about it. */
+  const onHeader = useEffectEvent(() => {
+    const { says } = placeOf(page.provider, header.current, {
+      pin: pin ?? "",
+      ...(locality && { locality }),
+    });
+    if (says !== "nothing") finish(true);
+    return says !== "nothing";
+  });
   // biome-ignore lint/correctness/useExhaustiveDependencies: each page Minutes moves on to gets its own time, and JioMart's steps after our row.
   useEffect(() => {
     if (!syncing) return;
@@ -1393,6 +1404,7 @@ export function StorePage({
         channel.current = "";
         setSyncing(false);
         if (blank) return onBlank();
+        if (saidDone.current && asks && onHeader()) return;
         setNotice(
           saidDone.current && asks
             ? unseen
@@ -3621,6 +3633,11 @@ export function ConnectStores({
         const late = on ? lateText(provider, result) : undefined;
         // A failed search never reads "Connected", and a check or a refusal shows either way.
         const failed = !late && (on || stopped(result)) ? attention : undefined;
+        /** Its place waits for the user's word, so it isn't called connected yet. */
+        const waits =
+          on &&
+          (BY_HAND.includes(provider) || provider === "amazon-now") &&
+          unshown.includes(provider);
         const state = pending.includes(provider)
           ? "Syncing…"
           : failed
@@ -3636,7 +3653,7 @@ export function ConnectStores({
                   address: "Set location",
                   login: "Sign in",
                   retry: "Retry",
-                  connected: "Connected",
+                  connected: waits ? "Check your area" : "Connected",
                 }[access]);
         const confirmable =
           on &&
@@ -3658,7 +3675,7 @@ export function ConnectStores({
                 <Text
                   style={[
                     s.badge,
-                    on && !failed && !late && s.bestText,
+                    on && !failed && !late && !waits && s.bestText,
                     (access === "retry" || failed) && s.warn,
                   ]}
                 >

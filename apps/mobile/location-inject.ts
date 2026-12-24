@@ -2686,24 +2686,36 @@ const accountMayBeSet = () =>
 
 /**
  * After the user's Done, or where only the user sets the place: the store's own header, whatever PIN or area it
- * names and whatever lies over the page. It proves nothing here, as the user is asked about it.
+ * names and whatever lies over the page. It proves nothing here, as the user is asked about it. Another place
+ * anywhere in it comes first.
  */
 function readable() {
   const known = headerOf(target.provider);
-  const own = document.querySelectorAll<HTMLElement>(
-    target.provider === "zepto" ? '[data-testid="user-address"]' : known,
-  );
-  return [
+  const over = `[hidden],[role=dialog],[aria-modal=true],dialog,${zeptoPicker}`;
+  // An open sheet may mark the page behind it as hidden. The user still sees the header there, and the sheet's own
+  // places are none.
+  const seen = [
+    ...document.querySelectorAll<HTMLElement>(known),
     ...deliveryChips(known),
-    // An open sheet may mark the page behind it as hidden. The user still sees it there.
-    ...[...own].filter(
-      (el) => !el.closest("[hidden]") && el.getBoundingClientRect().width > 0,
-    ),
-  ].find(
-    (el) =>
-      placeOf(target.provider, parseHeader(wholeHeader(el)), target).says !==
-      "nothing",
+  ].flatMap((el) =>
+    el.closest(over) || !el.getBoundingClientRect().width
+      ? []
+      : [
+          {
+            el,
+            says: placeOf(target.provider, parseHeader(wholeHeader(el)), target)
+              .says,
+          },
+        ],
   );
+  const own = seen.filter(({ el }) =>
+    el.matches('[data-testid="user-address"]'),
+  );
+  const all = [...own, ...seen];
+  return (
+    all.find(({ says }) => says === "other") ??
+    all.find(({ says }) => says === "place")
+  )?.el;
 }
 
 /**
@@ -2894,6 +2906,7 @@ export function sync() {
     { once: true, capture: true },
   );
   let ticks = 0;
+  let toldHeader = "";
   let previous = "";
   function post(state: string) {
     if (target.say) return target.say(state);
@@ -3208,12 +3221,32 @@ export function sync() {
     setTimeout(step, 300);
   }
   function step() {
-    if (window !== top || !samePlacePage(location.href, target.url)) return;
+    if (window !== top) return;
+    if (!samePlacePage(location.href, target.url)) {
+      if (!target.asks || target.provider === "amazon-now") return;
+      // Zepto changes its address without a load. The app has checked that it is still the store's.
+      target.url = location.href;
+      target.moved = true;
+    }
     shown = undefined;
     ticks++;
-    // The user said Done: a header that can be read is theirs to judge, whatever lies over the page.
+    if (
+      target.asks &&
+      (target.provider !== "amazon-now" || accountMayBeSet())
+    ) {
+      // Told now: the app may stop waiting before this look ends.
+      const header = readable();
+      const text = header ? wholeHeader(header) : "";
+      if (text && text !== toldHeader) post(`place:${text}`);
+      toldHeader = text;
+    }
+    const stop = stopSign();
+    // The user said Done: a header that can be read is theirs to judge, whatever lies over the page. Only a check or
+    // a refusal comes first: there the store wants something of them.
     if (
       target.done &&
+      stop !== "captcha" &&
+      stop !== "blocked" &&
       (target.byUser ||
         (accountMayBeSet() &&
           observeSession(document, target.provider, false, true) ===
@@ -3221,7 +3254,6 @@ export function sync() {
       readable()
     )
       return byUser();
-    const stop = stopSign();
     if (stop && !(target.byUser && stop === "manual")) return finish(stop);
     // A page of signing in proves no place, whatever its header says.
     if (signInRoute.test(location.pathname)) return finish("login");
