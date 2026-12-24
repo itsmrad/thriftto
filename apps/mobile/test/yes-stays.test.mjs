@@ -416,6 +416,57 @@ for (const provider of ALL) {
         await expect(ui, provider, counts);
       });
 
+  /** The first store of all, while a search waits for one. */
+  const firstStore = async (t, place) => {
+    const made = page(provider, null);
+    const ui = await launch(t, false, [], undefined, { area });
+    await ui.search();
+    if (!has(ui, "Close store list")) await openStores(ui);
+    await ui.press(new RegExp(`^${nameOf(provider)}, (?!not connected)`));
+    await live(ui, provider, made, { rounds: 3 });
+    made.show(place);
+    for (let i = 0; i < 3 && canEnd(ui, provider); i++)
+      await done(ui, provider, made);
+    await live(ui, provider, made);
+    return { ui, made };
+  };
+  for (const place of [OTHER_PIN, OTHER_AREA]) {
+    test(`${provider}: the first store of all at "${place}" while a search waits: the question stays until the yes, and the yes starts the search`, async (t) => {
+      const { ui, made } = await firstStore(t, place);
+      assert.ok(yesOf(ui, provider), "the question went away");
+      assert.doesNotMatch(ui.text(), /Couldn’t read this store/);
+      assert.equal(ui.hasPriceTile(), false);
+      await ui.press(yesOf(ui, provider));
+      await live(ui, provider, made);
+      await expect(ui, provider, counts);
+      assert.equal(ui.hasPriceTile(), true, "searched by the yes");
+    });
+    test(`${provider}: the first store of all at "${place}", the question closed without a yes: nothing counts, and a search still works`, async (t) => {
+      const { ui, made } = await firstStore(t, place);
+      assert.ok(yesOf(ui, provider), "the question went away");
+      await ui.press("Close store list");
+      await live(ui, provider, made);
+      assert.equal(ui.hasPriceTile(), false);
+      const now = await state(ui, provider);
+      assert.deepEqual([now.counts, now.yes], [false, "none"]);
+      // Set to the user's own area since, the store is searched as ever.
+      made.show(mine(provider));
+      await visit(ui, provider, made);
+      if (yesOf(ui, provider)) await ui.press(yesOf(ui, provider));
+      if (has(ui, "Close store list")) await ui.press("Close store list");
+      await live(ui, provider, made);
+      if (!ui.hasPriceTile()) await ui.search();
+      await live(ui, provider, made);
+      assert.equal(ui.hasPriceTile(), true);
+    });
+  }
+  test(`${provider}: the first store of all in the user's own area starts the waiting search by itself`, async (t) => {
+    const { ui, made } = await firstStore(t, HERE);
+    if (yesOf(ui, provider)) await ui.press(yesOf(ui, provider));
+    if (has(ui, "Close store list")) await ui.press("Close store list");
+    await live(ui, provider, made);
+    assert.equal(ui.hasPriceTile(), true, ui.text());
+  });
   /** The user opens the row and taps Done, the place is read, and the check for prices ends so. `say`: what the page tells. */
   const priced = async (ui, made, stop, say) => {
     const reader = say && {

@@ -2071,6 +2071,8 @@ function Compare({
         place.shown === yesTo(page.provider)
       )
         compareAgain(page.provider);
+      // Nor may a search that waited for the first store.
+      else setUnanswered((now) => (now?.stores ? now : undefined));
     }
     setPage(undefined);
   }
