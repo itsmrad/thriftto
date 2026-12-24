@@ -1631,6 +1631,146 @@ test("a name that was cut off is not that name, at any store", () => {
       );
 });
 
+/** Zepto's header as read at the store: the name, a dash and the address. Only the screen cuts it off. */
+const zeptoNamed = (name: string, address: string, dash = " - ") =>
+  `<span>${name}</span>${dash}<span>${address}</span>`;
+test("Zepto's header may put a place between our area's name and its address", () => {
+  const chosen = "DLF Phase 1, Gurgaon";
+  const seen = "EBRWA DLF-1, DLF Phase 1, Gurugram, Haryana";
+  const answers = (header: string, state: RegExp, locality = chosen) =>
+    assert.match(
+      look("zepto", locality, header, { pin: "122002" }).at(-1) ?? "",
+      state,
+      `${locality} | ${header}`,
+    );
+  for (const [name, address, locality] of [
+    ["DLF Phase 1", seen],
+    ["DLF Phase 1", seen, "DLF Phase 1, Gurugram"],
+    ["DLF Phase 1", seen, "DLF Phase 1, Gurugram, Haryana"],
+    ["DLF Phase 1", "EBRWA DLF-1, DLF Phase 1, Gurgaon, Haryana, India"],
+    // As its list writes our own row.
+    ["DLF Phase 1", "DLF Phase 1, Sector 26, Gurgaon, Haryana, India"],
+    // A block or a sector the user didn't name is a part of the area, as the address says.
+    ["DLF Phase 1", "Block E, DLF Phase 1, Gurugram, Haryana"],
+    ["DLF Phase 1", "Sector 26, DLF Phase 1, Gurugram, Haryana"],
+  ] as const)
+    answers(zeptoNamed(name, address), /:synced$/, locality);
+  for (const [name, address, locality] of [
+    // Another place's name, or the user's own for an address.
+    ["DLF Phase 11", seen],
+    ["DLF Phase 21", seen],
+    ["Phase 1", seen],
+    ["DLF Phase 1 Extension", seen],
+    ["DLF Phase 1…", seen],
+    ["<i hidden>DLF Phase 1</i>", seen],
+    ["Home", seen],
+    ["Home, DLF Phase 1", seen],
+    ["Gurgaon - Faridabad Road", "A Block, DLF Phase 1, Gurugram, Haryana"],
+    // The address isn't in our area.
+    ["DLF Phase 1", "EBRWA DLF-1, Gurugram, Haryana"],
+    ["DLF Phase 1", "EBRWA DLF-1, DLF Phase 2, Gurugram, Haryana"],
+    ["DLF Phase 1", "DLF Phase 1, DLF Phase 2, Gurugram, Haryana"],
+    ["DLF Phase 1", "DLF Phase 2, DLF Phase 1, Gurugram, Haryana"],
+    ["DLF Phase 1", "EBRWA DLF-1, DLF Phase 11, Gurugram, Haryana"],
+    ["DLF Phase 1", "Near DLF Phase 1 Market, Gurugram, Haryana"],
+    // It holds two sectors, so it isn't clear where it is.
+    [
+      "DLF phase 1",
+      "DLF phase 1, Sector 28, DLF Phase 1, Sector 26, Gurgaon, Haryana, India",
+    ],
+    [
+      "DLF Phase 1",
+      seen.replace("1, G", "1, Sector 27, G"),
+      `DLF Phase 1, Sector 26, Gurgaon`,
+    ],
+    // Another sector or block than the user's own, on either side of the area.
+    ...[
+      "Sector 27, DLF Phase 1",
+      "Block E, DLF Phase 1",
+      "DLF Phase 1, Block E",
+    ].map(
+      (place) =>
+        [
+          "DLF Phase 1",
+          `${place}, Gurugram, Haryana`,
+          "DLF Phase 1, Sector 26, Gurgaon",
+        ] as const,
+    ),
+    ...[
+      "Sector 6, Sector 5",
+      "Block B, Sector 5",
+      "Sector 5, Sector 6",
+      "Sector 50",
+    ].map(
+      (place) =>
+        [
+          "Sector 5",
+          `${place}, Gurugram, Haryana`,
+          "Sector 5, Gurugram",
+        ] as const,
+    ),
+    [
+      "Block B",
+      "Block B, Sector 54, Gurugram, Haryana",
+      "Block B, Sector 43, Gurugram",
+    ],
+    // Another city or state, or none.
+    ["DLF Phase 1", "EBRWA DLF-1, DLF Phase 1, Noida, Uttar Pradesh"],
+    ["DLF Phase 1", "EBRWA DLF-1, DLF Phase 1, Gurugram, Uttar Pradesh"],
+    ["DLF Phase 1", "EBRWA DLF-1, DLF Phase 1, Gurugram, Noida"],
+    ["DLF Phase 1", "Noida, DLF Phase 1, Gurugram, Haryana"],
+    ["DLF Phase 1", "Gurugram, DLF Phase 1, Noida, Uttar Pradesh"],
+    ["DLF Phase 1", "EBRWA DLF-1, DLF Phase 1, Haryana"],
+    ["DLF Phase 1", "EBRWA DLF-1, DLF Phase 1"],
+    ["DLF Phase 1", "EBRWA DLF-1, DLF Phase 1, Guru…"],
+    ["DLF Phase 1", `${seen} 201301`],
+    // One city can have two of an area that is only a number.
+    ["Block B", "Market, Block B, Gurugram, Haryana", "Block B, Gurugram"],
+    // Chosen without a city.
+    ["DLF Phase 1", seen, "DLF Phase 1"],
+  ] as const)
+    answers(zeptoNamed(name, address), /:(?:unknown|manual)$/, locality);
+  // Without the store's dash between them the name may go on, and words in one piece may be cut anywhere.
+  for (const header of [
+    zeptoNamed("DLF Phase 1", seen, " "),
+    zeptoNamed("DLF Phase 1", seen, " - Extension "),
+    `${zeptoNamed("DLF Phase 1", seen)}<span>Noida</span>`,
+    `DLF Phase 1 - ${seen}`,
+  ])
+    answers(header, /:unknown$/);
+  // No other store was seen with such a header.
+  for (const provider of ["blinkit", "flipkart-minutes"] as const)
+    assert.doesNotMatch(
+      look(provider, chosen, zeptoNamed("DLF Phase 1", seen), {
+        pin: "122002",
+      }).join(),
+      /synced/,
+      provider,
+    );
+});
+
+test("Zepto's header that fills in a second after a restart is enough: its window stays shut", () => {
+  const { pressed, state, looks } = setUp(
+    '<header box="0 0 400 60"><button aria-label="DLF Phase 1" aria-haspopup="dialog" class="x_location-eta__button" box="20 10 300 40"><h3 data-testid="user-address" class="x_location-eta__address" id="open" box="20 10 300 40"></h3></button><i box="330 0 700 60"></i></header><p box="20 100 150 40">Milk ₹27</p>',
+    "zepto",
+    "DLF Phase 1, Gurgaon",
+    undefined,
+    {
+      target: { pin: "122002" },
+      start: (page) => Object.assign(page, { readyState: "complete" }),
+      before: (look, page) => {
+        const header = page.querySelector("#open");
+        // The screen cuts the address off: its middle can't be touched.
+        if (header && look === 4)
+          header.innerHTML =
+            '<span box="20 10 80 40">DLF Phase 1</span> - <span box="100 10 900 40">EBRWA DLF-1, DLF Phase 1, Gurugram, Haryana</span>';
+      },
+    },
+  );
+  assert.deepEqual([pressed, state], [[], "synced"]);
+  assert.ok(looks < 6, `${looks}`);
+});
+
 test("a block needs the user's own sector in the header: each sector can have one", () => {
   for (const provider of ["blinkit", "zepto", "flipkart-minutes"] as const)
     for (const [header, state] of [

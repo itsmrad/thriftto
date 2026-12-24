@@ -6,7 +6,7 @@ import {
   samePlacePage,
 } from "./amazon-press";
 import type { Provider } from "./capture";
-import { parseHeader, placeOf } from "./confirm-area";
+import { hasCity, parseHeader, placeOf } from "./confirm-area";
 import {
   covers,
   measurable,
@@ -520,7 +520,8 @@ function matches(el: HTMLElement, saved = false, deliveryChip = false) {
   }
   if (deliveryChip && target.provider === "flipkart-minutes")
     return provesChosen(el, minutesParts(el));
-  if (deliveryChip && !saved) return provesChosen(el, shownPlace(el));
+  if (deliveryChip && !saved)
+    return provesChosen(el, zeptoNamed(el) ?? shownPlace(el));
   return (
     !saved &&
     !!words(target.locality) &&
@@ -638,6 +639,41 @@ function blinkitHeader(line: HTMLElement) {
   }
   const place = blinkitParts(parts);
   return !!place && provesChosen(line, place);
+}
+
+/**
+ * Zepto's header is a name, a dash and an address, each in its own element: "DLF Phase 1" - "EBRWA DLF-1, DLF Phase 1,
+ * Gurugram, Haryana". Where the name is exactly our area, a place may stand before our area in the address, but no
+ * other unit and no city. Gives the address from our area on, which still has to prove it.
+ */
+function zeptoNamed(el: HTMLElement) {
+  const { area, city } = chosenPlace();
+  // Not by `visible`: the screen may cut the address off before its middle.
+  const [name, address, more] = [...el.children] as HTMLElement[];
+  const dash = [...el.childNodes]
+    .map((node) => (node.nodeType === 3 ? node.textContent : ""))
+    .join("")
+    .trim();
+  if (
+    !el.matches('[data-testid="user-address"]') ||
+    !name ||
+    !address ||
+    more ||
+    dash !== "-" ||
+    drawnPlace(name).join() !== area ||
+    shownPlace(name).join() !== area
+  )
+    return;
+  const parts = shownPlace(address);
+  const at = parts.indexOf(area);
+  const inside = parts.slice(0, Math.max(at, 0));
+  if (
+    !onlyStreets(inside, city) ||
+    anotherUnit(inside) ||
+    inside.some((part) => hasCity(part, city))
+  )
+    return;
+  return blinkitParts(parts.slice(at));
 }
 
 /** The parts of a place without our own PIN. Another number stays, and then nothing fits. */
