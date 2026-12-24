@@ -8,10 +8,14 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   check:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -21,6 +25,20 @@ jobs:
           node-version-file: .node-version
       - run: corepack pnpm install --frozen-lockfile
       - run: corepack pnpm check
+
+  coverage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+      - run: corepack pnpm install --frozen-lockfile
+      # The coverage run reads the built capture package and the mobile bundle.
+      - run: corepack pnpm --filter @thriftto/capture... build && corepack pnpm --filter @thriftto/mobile bundle:capture
       - run: corepack pnpm test:coverage
 
   # Playwright's image ships the browsers and their system packages, so no apt mirror can stall a PR.
