@@ -8784,7 +8784,7 @@ test("a line that only the user can choose lets the next one go first, and can b
   }
 });
 
-test("what was learned of a line is forgotten with its price, its quantity or the line itself", async () => {
+test("what was learned of a line is forgotten with its price, its quantity, its place or the line itself", async () => {
   const [milk, big] = lines;
   assert.ok(milk && big);
   const alike = { status: "failed", added: 0, reason: "two_alike" };
@@ -8794,6 +8794,11 @@ test("what was learned of a line is forgotten with its price, its quantity or th
       ({ change }) => change((now) => cart.updatePrice(now, milk.key, "35")),
     ],
     ["quantity", ({ app }) => app.press("Add one Milk, 500 ml, Blinkit")],
+    [
+      "place within the same PIN",
+      ({ change }) =>
+        change((now) => now.map((line) => ({ ...line, storeId: "branch-b" }))),
+    ],
     [
       "deleted and added again, exactly as it was",
       ({ app, change, current }) => {
@@ -8824,7 +8829,7 @@ test("what was learned of a line is forgotten with its price, its quantity or th
 test("of two lines that only the user can choose, the one looked at longest ago goes first", async () => {
   const [milk, big] = lines;
   assert.ok(milk && big);
-  const { app, openCart, checkout, marks, tried } = cartApp();
+  const { app, openCart, checkout, marks, tried, change } = cartApp();
   const alike = { status: "failed", added: 0, reason: "two_alike" };
   openCart();
   // A look that ends too early is one as well.
@@ -8837,7 +8842,7 @@ test("of two lines that only the user can choose, the one looked at longest ago 
   const { key: b } = big;
   assert.deepEqual(tried, [a, b, a, b, a]);
   assert.deepEqual([marks(), marks("1 l")], [1, 1]);
-  // The store names a new price: what was learned at the old one is gone.
+  // A new price is only named yet, so this one was looked at last. Once it is taken, what was learned is gone.
   await checkout({
     status: "price_changed",
     added: 0,
@@ -8845,10 +8850,14 @@ test("of two lines that only the user can choose, the one looked at longest ago 
     untapped: true,
   });
   app.press("Edit cart");
-  assert.deepEqual(tried.slice(5), [b]);
+  assert.deepEqual([marks(), marks("1 l")], [1, 1]);
+  await checkout(alike);
+  app.press("Edit cart");
+  assert.deepEqual(tried.slice(5), [b, a]);
+  change((now) => cart.updatePrice(now, b, "35"));
   assert.deepEqual([marks(), marks("1 l")], [1, 0]);
   await checkout(alike);
-  assert.deepEqual(tried.slice(6), [b]);
+  assert.deepEqual(tried.slice(7), [b]);
   act(() => app.renderer.unmount());
 });
 

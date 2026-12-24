@@ -650,13 +650,14 @@ function Compare({
     readSaved,
     startNewCart,
   } = useCart();
-  // It holds only for the line it was learned for, so not after a new price or quantity, nor once that was deleted.
+  // It holds only for the line it was learned for, so not after a new price, quantity or place, nor once that was deleted.
   useEffect(() => {
     const kept = Object.entries(asks).filter(([key, { item }]) =>
       cart.some(
         (line) =>
           line.key === key &&
           line.pin === item.pin &&
+          line.storeId === item.storeId &&
           line.priceInr === item.priceInr &&
           line.quantity === item.quantity,
       ),

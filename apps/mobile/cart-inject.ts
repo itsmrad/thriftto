@@ -1334,12 +1334,15 @@ async function run(id: string, quantity: number, expected: string) {
   if (__DEV__) traceTarget(id, "before", ready.element);
   const seen = ready.priceInr;
   if (ready.count !== 0)
-    return post({
-      status: "failed",
-      reason: "not_confirmed",
-      added: 0,
-      observed: ready.count,
-    });
+    // With several sizes on the card, its number may count another one than ours.
+    return [...ready.element.querySelectorAll("*")].some(asksSize)
+      ? post({ status: "failed", reason: "pick_size", added: 0 }, untapped)
+      : post({
+          status: "failed",
+          reason: "not_confirmed",
+          added: 0,
+          observed: ready.count,
+        });
   if (paise(seen) !== paise(expected))
     return post(
       { status: "price_changed", added: 0, priceInr: seen },

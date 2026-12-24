@@ -603,6 +603,25 @@ test("JioMart: a piece that is on our card already is told at once, and nothing 
   // So the line is locked.
   assert.ok(!coded);
   assert.ok(elapsed < 3_000, `${elapsed}`);
+  // With several sizes the number may count another one, wherever the card says so: then only the size is asked for.
+  for (const sized of [
+    html.replace(
+      "<button>+</button>",
+      '<button class="add-button__addButtonWithOptions">+</button>',
+    ),
+    html.replace("<button>+</button>", "<button>+</button><p>2 options</p>"),
+  ]) {
+    assert.notEqual(sized, html);
+    const asked = await add("jiomart", { html: sized });
+    assert.deepEqual(asked.pressed, []);
+    assert.deepEqual(asked.result, {
+      type: "thriftto-cart",
+      status: "failed",
+      reason: "pick_size",
+      added: 0,
+    });
+    assert.ok(asked.coded);
+  }
   // Another product's counter says nothing about ours.
   const [head, mine, ...rest] = jiomartCards as [string, string, ...string[]];
   const other = await add("jiomart", {

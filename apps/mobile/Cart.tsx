@@ -783,11 +783,7 @@ export function CartSheet({
           ["pick_size", "two_alike"].includes(result.reason);
         setAsks?.(
           first,
-          asking
-            ? result
-            : free && result?.status !== "price_changed"
-              ? asks[first.key]?.result
-              : undefined,
+          asking ? result : free ? asks[first.key]?.result : undefined,
         );
         run.current = undefined;
         setRunning(undefined);
