@@ -1295,6 +1295,8 @@ export function StorePage({
   const [shownHost, setShownHost] = useState("");
   /** At checkout: the store's cart is the page there, and not a later step, where a payment may be on its way. */
   const [atCart, setAtCart] = useState(true);
+  /** At checkout: the page asked for has ended its first load. Unlike `loaded`, its own later moves, which Android never ends, change nothing. */
+  const [there, setThere] = useState(false);
   /** Android ends the load of a page that answered with an error only after it has told the error. */
   const itsOwnLoad = useRef(false);
   const doubt = `If you were paying, check your ${name} orders or your bank before you pay again.`;
@@ -1360,7 +1362,10 @@ export function StorePage({
     if (!web || !/^https?:$/.test(web.protocol)) return;
     const own = !paysAt(url);
     if (!own) setPaid(true);
-    setAtCart(own && /^\/cart(\/bag)?\/?$/.test(web.pathname));
+    const cart = own && /^\/cart(\/bag)?\/?$/.test(web.pathname);
+    setAtCart(cart);
+    // Android ends no load when a sign-in comes back to the cart inside the page.
+    if (cart && sure) setCheckoutLogin(false);
     if (touched.current) setNotice((said) => (said.stays ? QUIET : said));
     setShownHost((shown) =>
       !sure && own && shown && !ownHost(page.provider, shown)
@@ -1372,6 +1377,7 @@ export function StorePage({
   function backToStore() {
     itsOwnLoad.current = false;
     touched.current = undefined;
+    setThere(false);
     setShownHost("");
     reload();
     if (paid) setNotice(standing);
@@ -1978,8 +1984,10 @@ export function StorePage({
               if (itsOwnLoad.current) freshLoad.current = false;
               itsOwnLoad.current = false;
               // The page is there only once all of it is: on iOS its own moves end a load too.
-              if (!(design.ios && event.nativeEvent.loading))
+              if (!(design.ios && event.nativeEvent.loading)) {
                 touched.current ??= false;
+                setThere(true);
+              }
               if (freshLoad.current)
                 setNotice((said) =>
                   said.stays ? standing : said.unsure ? QUIET : said,
@@ -2158,11 +2166,11 @@ export function StorePage({
                 short: "Sign in to check out",
               }
           : {
-              text: `Check your ${name} cart, choose payment and pay on ${name}.${page.provider === "blinkit" || page.provider === "amazon-now" ? " If the cart stays closed, tap the store’s cart button." : page.provider === "jiomart" ? " If JioMart asks you to sign in, do that first." : ""}${again ? " If the page stays empty, tap “Open JioMart’s cart again”." : ""}`,
+              text: `Check your ${name} cart, choose payment and pay on ${name}.${page.provider === "blinkit" || page.provider === "amazon-now" ? " If the cart stays closed, tap the store’s cart button." : page.provider === "jiomart" ? " If JioMart asks you to sign in, do that first." : ""}${again && there ? " If the page stays empty, tap “Open JioMart’s cart again”." : ""}`,
               short:
                 page.provider === "blinkit" || page.provider === "amazon-now"
                   ? "Cart closed? Tap the cart button"
-                  : again
+                  : again && there
                     ? "Page blank? Tap below"
                     : "Check your cart, then pay",
             }
@@ -2460,7 +2468,7 @@ export function StorePage({
           {again && (
             <Button
               accessibilityLabel="Open JioMart’s cart again"
-              disabled={!loaded}
+              disabled={!there}
               onPress={backToStore}
               style={s.stripButton}
             >

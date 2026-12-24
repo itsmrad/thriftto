@@ -5281,6 +5281,7 @@ test("JioMart's cart is opened anew by the user's tap alone, and nothing of the 
     for (const reconcile of [undefined, () => {}]) {
       const ui = jiomart(ios, { reconcile });
       assert.equal(ui.again()[0]?.props.disabled, true, "not there yet");
+      assert.doesNotMatch(ui.text(), /Page blank|stays empty/);
       ui.at(ui.uri);
       assert.equal(ui.again()[0]?.props.disabled, false);
       const old = ui.page();
@@ -5290,6 +5291,9 @@ test("JioMart's cart is opened anew by the user's tap alone, and nothing of the 
       assert.equal(ui.web().onMessage, undefined);
       assert.equal(ui.web().injectedJavaScript, undefined);
       assert.equal(ui.again()[0]?.props.disabled, true, "one tap, one load");
+      ui.starts(ui.uri);
+      assert.equal(ui.again()[0]?.props.disabled, true, "still loading");
+      assert.doesNotMatch(ui.text(), /Page blank|stays empty/);
       // The shop's other address of the same cart.
       ui.at("https://www.jiomart.com/cart/bag?from=cart");
       assert.equal(ui.again()[0]?.props.disabled, false);
@@ -5297,6 +5301,50 @@ test("JioMart's cart is opened anew by the user's tap alone, and nothing of the 
       assert.deepEqual([ui.calls, ui.asked], [[], []]);
       act(() => ui.renderer.unmount());
     }
+});
+
+test("JioMart's cart can still be opened anew after its page moved on inside itself", () => {
+  const bag = "https://www.jiomart.com/cart/bag";
+  const login = "https://www.jiomart.com/login";
+  const usable = (ui: ReturnType<typeof jiomart>) => {
+    assert.equal(ui.again()[0]?.props.disabled, false);
+    assert.match(ui.text(), /"Page blank\? Tap below"/);
+    assert.doesNotMatch(ui.text(), /sign in on JioMart to check out/);
+    ui.press(AGAIN);
+    assert.equal(ui.again()[0]?.props.disabled, true, "one tap, one load");
+    // Before the new page's load ends, its own moves don't make it ready.
+    ui.starts(ui.uri);
+    ui.starts(bag);
+    assert.equal(ui.again()[0]?.props.disabled, true);
+    ui.loads(bag);
+    assert.equal(ui.again()[0]?.props.disabled, false);
+    act(() => ui.renderer.unmount());
+  };
+  // Android tells such a move as a start and never ends it, iOS as an end without a start.
+  for (const ios of [true, false]) {
+    const moves = (ui: ReturnType<typeof jiomart>, url: string) =>
+      ios ? ui.loads(url) : ui.starts(url);
+    const moved = jiomart(ios);
+    moved.at(moved.uri);
+    moves(moved, bag);
+    usable(moved);
+    const signedIn = jiomart(ios);
+    signedIn.at(signedIn.uri);
+    signedIn.at(login);
+    assert.equal(signedIn.again().length, 0);
+    moves(signedIn, signedIn.uri);
+    usable(signedIn);
+  }
+  // On iOS a start may be given up: the sign-in is still the page there. A move while the page loads isn't its end.
+  const ui = jiomart(true);
+  ui.starts(ui.uri);
+  ui.loads(bag, true);
+  assert.equal(ui.again()[0]?.props.disabled, true);
+  ui.loads(bag);
+  ui.at(login);
+  ui.starts(ui.uri);
+  assert.equal(ui.again().length, 0);
+  act(() => ui.renderer.unmount());
 });
 
 test("JioMart's cart can't be opened anew where that could cost a payment, a sign-in or a refusal", () => {
