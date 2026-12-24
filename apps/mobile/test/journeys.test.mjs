@@ -3334,12 +3334,6 @@ for (const [name, end] of Object.entries({
     await ui.press("Disconnect Zepto");
     await answer(ui, "Disconnect");
   },
-  "a store that asks for a sign-in": async (ui) => {
-    await ui.press("Close store list");
-    await ui.capture("blinkit", [milk("blinkit", 0, 29)]);
-    await ui.capture("zepto", [], "login");
-    await openStores(ui);
-  },
   Forget: async (ui) => {
     await ui.press("Close store list");
     await ui.press(/^Delivery PIN/);
@@ -3359,6 +3353,18 @@ for (const [name, end] of Object.entries({
     if (name === "a new area" || name === "Forget")
       assert.deepEqual(ui.list().places, {});
   });
+
+test("a yes waits, and counts for nothing, when the store asks for a sign-in", async (t) => {
+  const ui = await unsureZepto(t);
+  await sayYes(ui);
+  await ui.press("Close store list");
+  await ui.capture("blinkit", [milk("blinkit", 0, 29)]);
+  await ui.capture("zepto", [], "login");
+  await openStores(ui);
+  // A sign-in names no other place. Only the same header, read again, makes it count.
+  assert.ok(!ui.labels().some((label) => byYou.test(label)));
+  assert.equal(JSON.parse(ui.saved.get(access)).byYou.zepto.held, true);
+});
 
 for (const [name, parts, state, says] of [
   ["Select Location", ["Select Location"], "unknown", "We can’t read"],

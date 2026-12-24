@@ -680,6 +680,9 @@ export function useConnected(ready: boolean, area: Area | undefined) {
       return true;
     },
     takeBack: dropYes,
+    /** The store wants a sign-in first. That is no other place, so the yes only waits. */
+    hold: (provider: Provider) =>
+      asksUser(provider) ? holdYes(provider) : dropYes(provider),
     /** The user opened the store's own page. */
     visited: (provider: Provider) => {
       // Minutes' header is the card's whole line, so a place chosen there since shows in it.

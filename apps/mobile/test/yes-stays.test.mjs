@@ -301,7 +301,14 @@ for (const provider of ALL) {
           await expect(ui, provider, counts, `start ${start}`);
         }
       });
-  for (const stop of ["captcha", "blocked", "http403", "location", "silent"])
+  for (const stop of [
+    "captcha",
+    "blocked",
+    "http403",
+    "location",
+    "silent",
+    "login",
+  ])
     test(`${provider}: "${stop}" in the searches of three starts: the yes only waits, and the same header brings it back`, async (t) => {
       let { ui, made } = await given(t, provider, mine(provider));
       const look = stop === "location" ? "manual" : stop;
@@ -382,4 +389,40 @@ for (const provider of ALL) {
         await live(ui, provider, made);
         await expect(ui, provider, counts);
       });
+
+  /** A search after the restart met a sign-in. */
+  const asked = async (t) => {
+    const { ui, made } = await given(t, provider, mine(provider));
+    const now = await restart(t, ui);
+    await now.search();
+    await live(now, provider, made, { stop: "login", look: "login" });
+    await expect(now, provider, waits);
+    return { ui: now, made };
+  };
+  test(`${provider}: signed in at the same area, the yes counts again unasked`, async (t) => {
+    const { ui, made } = await asked(t);
+    await visit(ui, provider, made);
+    await expect(ui, provider, counts);
+  });
+  test(`${provider}: a sign-in that brings another area is asked about, and nothing counts before the answer`, async (t) => {
+    const { ui, made } = await asked(t);
+    made.show(OTHER_AREA);
+    await visit(ui, provider, made);
+    if (!has(ui, "Close store list")) await openStores(ui);
+    assert.ok(yesOf(ui, provider)?.includes("Delhi"), ui.text());
+    const now = await state(ui, provider);
+    assert.deepEqual([now.counts, now.yes], [false, "none"]);
+  });
+  test(`${provider}: signed in where no area can be read, the yes still waits and nothing counts`, async (t) => {
+    const { ui, made } = await asked(t);
+    made.show(null);
+    await visit(ui, provider, made);
+    await expect(ui, provider, waits);
+  });
+  test(`${provider}: without the sign-in nothing counts, and its row says so`, async (t) => {
+    const { ui } = await asked(t);
+    const { row, counts: some } = await state(ui, provider);
+    assert.equal(some, false);
+    assert.match(row, /sign.?in/i);
+  });
 }

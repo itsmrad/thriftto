@@ -8176,7 +8176,7 @@ test("a scoped quantity readback confirms just the reserved item without another
 test("a timeout, a load error or a sign-in reports the failure without disconnecting a verified store", () => {
   let search!: Parameters<typeof startSearch>[0];
   const record = test.mock.fn();
-  const takeBack = test.mock.fn();
+  const hold = test.mock.fn();
   const { renderer, find, press } = renderScreen(
     "App",
     {},
@@ -8186,7 +8186,7 @@ test("a timeout, a load error or a sign-in reports the failure without disconnec
           connected: ["blinkit"],
           states: {},
           record,
-          takeBack,
+          hold,
         }),
         HiddenPages: "jobs",
         Results: "results",
@@ -8213,15 +8213,15 @@ test("a timeout, a load error or a sign-in reports the failure without disconnec
   assert.equal(find("results").props.results.blinkit.reason, "error");
   assert.equal(record.mock.callCount(), 0);
   press("Compare prices");
-  assert.equal(takeBack.mock.callCount(), 0);
+  assert.equal(hold.mock.callCount(), 0);
   act(() =>
     search.update("blinkit", { status: "attention", reason: "login", url }),
   );
   // It may be asked for at one product only: the next search asks the store again.
   assert.equal(find("results").props.results.blinkit.reason, "login");
   assert.equal(record.mock.callCount(), 0);
-  // The user's own yes to its place ends, though.
-  assert.equal(takeBack.mock.calls[0]?.arguments[0], "blinkit");
+  // The user's own yes to its place waits until its header is read again.
+  assert.equal(hold.mock.calls[0]?.arguments[0], "blinkit");
   act(() => renderer.unmount());
 });
 

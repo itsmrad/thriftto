@@ -708,6 +708,7 @@ function Compare({
     differs,
     sayYes,
     takeBack,
+    hold,
     visited,
     away,
     heard,
@@ -1589,8 +1590,8 @@ function Compare({
     if (!outcome || connectionState(outcome) !== "login") return;
     setStops((all) => ({ [provider]: outcome, ...all }));
     setQueue((stores) => stores.filter((store) => store !== provider));
-    // A guest may be shown another place than the one the user said yes to.
-    takeBack(provider);
+    // A guest may be shown another place than the one the user said yes to: nothing counts until its header is read.
+    hold(provider);
   }
   /**
    * Only the user clears a stop, never a later answer: another page may answer late. A page
