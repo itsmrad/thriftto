@@ -403,6 +403,45 @@ test("below a known minimum there is a subtotal, no total, and a proposed store 
   );
 });
 
+test("JioMart's cart says the minimum the store names, below ₹199 only", () => {
+  const said = (provider: Provider, price: string) =>
+    cartSummary([line(at(provider, price))]).stores[0]?.minimumNote;
+  const note =
+    "JioMart mentions a minimum order of ₹199. It may refuse a smaller one.";
+  assert.equal(said("jiomart", "32"), note);
+  assert.equal(said("jiomart", "198.99"), note);
+  assert.equal(said("jiomart", "199"), undefined);
+  assert.equal(said("zepto", "32"), undefined);
+  // What a read cart says goes before what was seen once.
+  const read = rules(
+    "jiomart",
+    bill({ itemsPaise: null, minimum: { state: "known", paise: 9900 } }),
+  );
+  const { stores } = cartSummary([line(at("jiomart", "32"))], read);
+  assert.equal(
+    stores[0]?.minimumNote,
+    "JioMart takes orders from ₹99. Add ₹67 more.",
+  );
+});
+
+test("JioMart below the minimum it names still has a total, and still competes", () => {
+  const jiomart = at("jiomart", "36");
+  const zepto = at("zepto", "60");
+  const { short, total } = cartSummary([line(jiomart)]);
+  assert.deepEqual([short, total], [false, 6600]);
+  const { best, savingsPaise, left } = optimizeBasket({
+    cart: [line(zepto)],
+    offers: [jiomart, zepto],
+    connected: ["jiomart", "zepto"],
+    unconfirmed: [],
+    now,
+  });
+  assert.equal(best?.orders[0]?.provider, "jiomart");
+  assert.deepEqual([best?.totalPaise, savingsPaise], [6600, 2400]);
+  assert.match(best?.orders[0]?.minimumNote ?? "", /minimum order of ₹199/);
+  assert.ok(!left.some(({ provider }) => provider === "jiomart"));
+});
+
 test("a total starts with only what is certain when one store's fees are unknown", () => {
   const { from, total } = cartSummary([
     line(at("blinkit", "45")),
