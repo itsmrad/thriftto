@@ -623,7 +623,7 @@ test("restart: the cart's total says nothing against a store before its place co
   await ui.press(/^View cart/);
   assert.match(
     ui.text(),
-    /Location not confirmed on Blinkit\. This total may change\./,
+    /No total yet \| Location not confirmed on Blinkit\./,
   );
 });
 

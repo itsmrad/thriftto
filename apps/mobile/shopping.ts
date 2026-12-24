@@ -346,9 +346,7 @@ export function totalNote(
   const names = unconfirmed
     .filter((p) => cart.some((item) => item.provider === p))
     .map((p) => STORES[p].name);
-  return names.length
-    ? `${UNCONFIRMED} on ${names.join(", ")}. This total may change.`
-    : undefined;
+  return names.length ? `${UNCONFIRMED} on ${names.join(", ")}.` : undefined;
 }
 
 export function cartSummary(

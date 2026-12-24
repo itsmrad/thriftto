@@ -1202,7 +1202,7 @@ function Compare({
       (answer === "loading" || (answer && answer.status === "found"))
     ) {
       readInDoubt.current.delete(provider);
-      unconfirmLines(provider);
+      unconfirmLines(provider, answer === "loading" ? [] : answer.items);
       return dropOffers(provider);
     }
     // Read before the yes, so maybe at another place.
@@ -1974,11 +1974,26 @@ function Compare({
     };
   }, [ready]);
 
-  function unconfirmLines(provider: Provider) {
+  /** `read`: a line added from one of these keeps its price. */
+  function unconfirmLines(
+    provider: Provider,
+    read: readonly ReviewItem[] = [],
+  ) {
+    const goes = (line: CartItem) =>
+      line.provider === provider &&
+      !!line.observedAt &&
+      !read.some(
+        (item) =>
+          item.productId === line.productId &&
+          item.observedAt === line.observedAt &&
+          item.priceInr === line.priceInr,
+      );
     // The latest cart: a line may have been added while the store was being checked.
     void updateCart((current) =>
-      current.some((item) => item.provider === provider && item.observedAt)
-        ? unconfirmPrices(current, { provider })
+      current.some(goes)
+        ? current.flatMap((line) =>
+            goes(line) ? unconfirmPrices([line], { provider }) : [line],
+          )
         : current,
     );
   }

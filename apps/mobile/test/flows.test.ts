@@ -9276,7 +9276,7 @@ test("an Instamart refusal is named on the attention line while prices show", ()
   act(() => renderer.unmount());
 });
 
-test("a cart total says when it includes a price from an unconfirmed store", () => {
+test("a cart says which prices and totals an unconfirmed store has no part in", () => {
   const notes = (
     unconfirmed: string[],
     waking: string[] = [],
@@ -9296,25 +9296,25 @@ test("a cart total says when it includes a price from an unconfirmed store", () 
     act(() => renderer.unmount());
     return new Set(found);
   };
-  assert.deepEqual(
-    notes(["blinkit"]),
-    new Set(["Location not confirmed on Blinkit. This total may change."]),
-  );
+  assert.ok(notes(["blinkit"]).has("Location not confirmed on Blinkit."));
+  assert.equal(notes(["blinkit"]).size, 3);
   assert.equal(notes(["zepto"]).size, 0);
   assert.equal(notes([]).size, 0);
   // Not read yet since the app was opened.
   assert.equal(notes(["blinkit"], ["blinkit"]).size, 0);
-  // An outdated price has no total to say it at.
+  // Said at each price, outdated or not.
   const old = lines.map((line) => ({
     ...line,
     observedAt: "2020-01-01T00:00:00.000Z",
   }));
   assert.ok(
     [...notes(["blinkit"], [], old)].every((text) =>
-      /^(500 ml|1 l) · ₹?\d+ · Location not confirmed$/.test(text),
+      /^((500 ml|1 l) · ₹?\d+ · Location not confirmed|Location not confirmed on Blinkit\.)$/.test(
+        text,
+      ),
     ),
   );
-  assert.equal(notes(["blinkit"], [], old).size, 2);
+  assert.equal(notes(["blinkit"], [], old).size, 3);
 });
 
 test("with no confirmed store the results say so once, and each store offers a check", () => {
