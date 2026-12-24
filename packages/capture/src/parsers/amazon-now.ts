@@ -335,6 +335,47 @@ export function nowAddLabel(value: string, name: string) {
   );
 }
 
+const NUTRIENT =
+  "(?:protein|fib(?:re|er)|fat|sugars?|carbs?|carbohydrates?|calcium)";
+// Two digits at most: "Sugar 500 g" is a pack.
+const GRAMS = String.raw`\d{1,2}(?:\.\d+)?\s*(?:g|gms?|grams?)`;
+const NUTRITION = new RegExp(
+  String.raw`^(?:${GRAMS}\s*(?:of\s+)?${NUTRIENT}|${NUTRIENT}\s*:?\s*${GRAMS})$`,
+  "i",
+);
+
+const PER_AMOUNT =
+  /^\(?\s*₹\s*\d[\d,]*(?:\.\d+)?\s*(?:\/|per\b)\s*(?:\d+(?:\.\d+)?\s*)?[a-z]+\s*\)?$/i;
+
+/**
+ * Reads the text of a card's elements without the lines whose amount is not the pack's:
+ * nutrition, "25 g PROTEIN", and a price per amount, "₹9/100 ml".
+ * Only a line with nothing else in it counts, and never the product's own name: "50 g Sugar" is a size.
+ * A line for one piece, "500 ml", reads as the name does when that tells the pack: "500 ml (Pack of 2)".
+ */
+export function nowSizeText(card: Element, name: string) {
+  const lines = new Set<Node>(
+    [...card.querySelectorAll("*")].filter((el) => {
+      const line = (el.textContent ?? "").replace(/\s+/g, " ").trim();
+      return (
+        (NUTRITION.test(line) || PER_AMOUNT.test(line)) &&
+        line.toLowerCase() !== name.trim().toLowerCase()
+      );
+    }),
+  );
+  const rest = (node: Node): string => {
+    if (lines.has(node)) return " ";
+    if (node.nodeType === 3) return node.textContent ?? "";
+    return [...node.childNodes].map(rest).join("");
+  };
+  const pack = packText(name);
+  return (el: Element) => {
+    if ([...lines].some((line) => line.contains(el))) return "";
+    const text = rest(el);
+    return pack?.endsWith(` x ${packText(text)}`) ? name : text;
+  };
+}
+
 export function nowSellingPrice(card: Element) {
   const prices = [...card.querySelectorAll("p,span[aria-label]")].filter(
     (el) => {
@@ -424,9 +465,10 @@ function nowResults(doc: Document, url: URL): PageRead {
       : [];
     const price = mobile ? nowSellingPrice(card) : undefined;
     if (mobile && !price) continue;
+    const sizeText = nowSizeText(card, name);
     const pack =
       packText(card.querySelector('[data-testid="pack-size"]')?.textContent) ??
-      paragraphs.map((p) => packText(p.textContent)).find(Boolean) ??
+      paragraphs.map((p) => packText(sizeText(p))).find(Boolean) ??
       packText(name);
     const selling =
       price ??

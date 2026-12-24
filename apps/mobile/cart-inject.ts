@@ -5,6 +5,7 @@ import {
   instamartSearchCards,
   nowAddLabel,
   nowSellingPrice,
+  nowSizeText,
   packText,
   parseInr,
   parseUrl,
@@ -38,6 +39,11 @@ type CartWindow = Window & {
 /** shortcut: ADD and + controls are found by visible label text; unverified on every store until a phone test. */
 const ADD =
   /^(?:add|add to cart|add to basket|add to bag|add item|add item to cart)$/i;
+/** Words that mean several pieces: "Pack of 2", "x 2". */
+const PIECES = /(?:\b(?:pack|combo|set)\s+of|\bx|×)\s*(?!1\b)[1-9]/i;
+/** Words that name an amount, whether packText can tell the size from them or not. */
+const AMOUNT =
+  /\d\s*(?:ml|millilit(?:re|er)s?|l|ltrs?|lit(?:re|er)s?|g|gms?|grams?|kgs?|kilograms?|pcs?|pieces?|packs?|units?)\b/i;
 const PLUS =
   /^(?:\+|increase(?: item)?(?: quantity)?|increment(?: quantity)?|add one(?: more)?|plus|add one item)$/i;
 const MINUS =
@@ -597,12 +603,44 @@ function scopedListing(id: string, readback: boolean) {
       listing.pack !== params.pack)
   )
     return lose("listing_differs");
+  const title = params.label;
+  const sizeText =
+    provider === "amazon-now" ? nowSizeText(element, title) : text;
   const sizes = new Set(
     fields
       .filter((el) => !el.childElementCount)
-      .map((el) => packText(text(el)))
+      .map((el) => packText(sizeText(el)))
       .filter(Boolean),
   );
+  // A size beside "Pack of 2" is one piece only, unless the name says the same. Leaves only: joined text can't be trusted.
+  if (
+    provider === "amazon-now" &&
+    fields.some((el) => {
+      const line = sizeText(el).trim().replace(/\s+/g, " ");
+      return (
+        !el.childElementCount &&
+        PIECES.test(line) &&
+        !packText(line) &&
+        !title.toLowerCase().includes(line.toLowerCase())
+      );
+    })
+  )
+    return lose("pack_differs");
+  // As the search does: a card that shows no size has it in its name, which can be the photo's text only.
+  // Not while the card names another amount, or one we can't read: "Pack of 2" is not the one piece we saved.
+  if (provider === "amazon-now" && !sizes.size) {
+    const named = packText(title);
+    if (
+      named &&
+      !fields.some((el) => {
+        const line = sizeText(el);
+        return (
+          (PIECES.test(line) || AMOUNT.test(line)) && packText(line) !== named
+        );
+      })
+    )
+      sizes.add(named);
+  }
   if (sizes.size ? sizes.size !== 1 || !sizes.has(params.pack) : !listing)
     return lose("pack_differs");
   const selling =
@@ -634,7 +672,6 @@ function scopedListing(id: string, readback: boolean) {
           : "no_price",
     );
   const buttons = fields.filter((el) => el.matches("button"));
-  const title = params.label;
   const adds = buttons.filter((el) =>
     provider === "amazon-now"
       ? nowAddLabel(label(el), title)

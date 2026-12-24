@@ -3,6 +3,7 @@ export { parseUrl } from "../../comparison/dist/product-id.js";
 export {
   nowAddLabel,
   nowSellingPrice,
+  nowSizeText,
   parseAmazonNow,
   readAmazonNow,
 } from "./parsers/amazon-now.js";
