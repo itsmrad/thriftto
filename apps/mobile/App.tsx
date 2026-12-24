@@ -30,13 +30,13 @@ import {
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { Assistant } from "./Assistant";
 import { useBack } from "./back";
-import { CartSheet, checkoutPage, useCart } from "./Cart.tsx";
+import { askOrdered, CartSheet, checkoutPage, useCart } from "./Cart.tsx";
 import { PROVIDERS, type Provider, type ReviewItem, STORES } from "./capture";
 import {
   type CartItem,
   type Drops,
   dropped,
-  needsReview,
+  maybeOrdered,
   reconcileStore,
   setPinned,
   setQuantity,
@@ -722,6 +722,8 @@ function Compare({
   const [cartOpen, setCartOpen] = useState(false);
   const [listSearching, setListSearching] = useState(false);
   const [cartWorking, setCartWorking] = useState(false);
+  /** A refresh in the open cart waits for the places of `waking`. */
+  const [cartWaits, setCartWaits] = useState(false);
   // Never a look on its own at a store that refused, wanted a check or asked for a sign-in.
   const rechecks = doubted.filter(
     (provider) =>
@@ -738,12 +740,18 @@ function Compare({
   /**
    * A sync waits for a search, the cart and a store's own page, so that no store has two pages at work.
    * The stores it was busy with start again after that.
-   * A place that is only read again, or lost and set again, also goes on behind the cart, where its prices count.
+   * A place that is only read again, or lost and set again, also goes on behind the cart, where its prices count,
+   * and so does one that the cart's refresh waits for.
    * After a trip to Shop it is also read beside a search, where that leaves a page free.
    */
   const wanted = [
     ...rechecks,
-    ...queue.filter((store) => !cartOpen || placing.includes(store)),
+    ...queue.filter(
+      (store) =>
+        !cartOpen ||
+        placing.includes(store) ||
+        (cartWaits && waking.includes(store)),
+    ),
   ].filter(
     // They wait for the late page, not for a place: JioMart's setup stays alone, also beside it.
     (store) =>
@@ -2179,7 +2187,12 @@ function Compare({
                 states={states}
                 reduced={reduced}
                 connected={connected}
-                results={answers}
+                results={{
+                  // A store that stopped in its setup has no answer here, but a reason.
+                  ...stops,
+                  ...(refusal && { instamart: refusal }),
+                  ...answers,
+                }}
                 late={lateStore}
                 hasProducts={products.length > 0}
                 fix={(provider, uri, mode) => {
@@ -2294,6 +2307,7 @@ function Compare({
               rechecking={[...doubted, ...waking]}
               waking={waking}
               reading={reading}
+              stops={stops}
               wake={() => void wake()}
               reduced={reduced}
               searching={working}
@@ -2685,7 +2699,9 @@ function Compare({
           rechecking={[...doubted, ...waking]}
           waking={waking}
           reading={reading}
+          stops={stops}
           wake={() => void wake()}
+          waits={setCartWaits}
           working={setCartWorking}
           open={(next) => {
             setCartOpen(false);
@@ -2717,7 +2733,8 @@ function Compare({
           reconcile={
             page.mode === "checkout" &&
             cart.some(
-              (entry) => entry.provider === page.provider && needsReview(entry),
+              (entry) =>
+                entry.provider === page.provider && maybeOrdered(entry),
             )
               ? () => {
                   const resolve = (decision: "empty" | "finished") => {
@@ -2729,20 +2746,17 @@ function Compare({
                     setPage(undefined);
                     setCartOpen(true);
                   };
-                  Alert.alert(
-                    `Checked ${STORES[page.provider].name}?`,
-                    "Only clear the lock if what you added here is no longer in the store's cart, or if you finished the order. This does not change the store cart.",
-                    [
-                      { text: "Keep locked", style: "cancel" },
-                      {
-                        text: "My items aren't in it",
-                        onPress: () => resolve("empty"),
-                      },
-                      {
-                        text: "Order completed",
-                        onPress: () => resolve("finished"),
-                      },
-                    ],
+                  const { name } = STORES[page.provider];
+                  askOrdered(
+                    page.provider,
+                    `Your cart there is also empty after you pay. If you may have paid, first check your orders on ${name}, or your bank. If you're not sure, keep your items locked, so you don't pay twice.`,
+                    "Keep locked",
+                    () => resolve("finished"),
+                    // False for whoever paid: an empty cart alone would be true for them too.
+                    {
+                      text: "No order, not in cart",
+                      onPress: () => resolve("empty"),
+                    },
                   );
                 }
               : undefined

@@ -1,7 +1,15 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as SecureStore from "expo-secure-store";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
-import { Linking, StyleSheet, Text, View } from "react-native";
+import {
+  Alert,
+  type AlertButton,
+  Linking,
+  Platform,
+  StyleSheet,
+  Text,
+  View,
+} from "react-native";
 import { feeNote, startRecheck } from "./basket";
 import {
   PROVIDERS,
@@ -18,12 +26,15 @@ import {
   CHECKOUT_PAGES,
   cleanCartImage,
   clearStore,
+  maybeOrdered,
   needsReview,
   type Outcome,
+  openStore,
   PIN_KEY,
   paise,
   parseCart,
   readWhole,
+  reconcileStore,
   restoredPin,
   setPinned,
   setQuantity,
@@ -52,8 +63,10 @@ import {
   onFirstPage,
   PRODUCTION_PARALLEL,
   replied,
+  type Stops,
   type StoreResult,
   setupPage,
+  stoppedSince,
   walled,
 } from "./search";
 import {
@@ -342,6 +355,25 @@ export function checkoutPage(provider: Provider): Visible {
   return { provider, uri: CHECKOUT_PAGES[provider].url, mode: "checkout" };
 }
 
+export function askOrdered(
+  provider: Provider,
+  note: string,
+  stay: string,
+  finished: () => void,
+  other: AlertButton,
+) {
+  const answers: AlertButton[] = [
+    { text: "Order completed", onPress: finished },
+    other,
+  ];
+  // Android gives the last button the main place, iOS the first.
+  if (Platform.OS === "android") answers.reverse();
+  Alert.alert(`Did you order on ${STORES[provider].name}?`, note, [
+    { text: stay, style: "cancel" },
+    ...answers,
+  ]);
+}
+
 export function CartSheet({
   consent,
   listingAdd,
@@ -366,7 +398,9 @@ export function CartSheet({
   rechecking = [],
   waking = [],
   reading = [],
+  stops = {},
   wake,
+  waits,
   working,
   open,
   close,
@@ -402,8 +436,12 @@ export function CartSheet({
   waking?: readonly Provider[];
   /** Those of `waking` whose place is being read or set now. A refresh waits for them. */
   reading?: readonly Provider[];
+  /** What the stores said that stopped the app. */
+  stops?: Stops;
   /** Has the places of all of `waking` read. */
   wake?: () => void;
+  /** Whether a refresh waits for those places. */
+  waits?: (on: boolean) => void;
   /** Whether the cart has store pages of its own at work. */
   working?: (on: boolean) => void;
   open: (page: Visible) => void;
@@ -443,7 +481,14 @@ export function CartSheet({
   const isCurrent = (item: CartItem, at = now) =>
     !waking.includes(item.provider) && currentPrice(item, pin, at);
   /** A refresh that waits for the stores' places. */
-  const [waiting, setWaiting] = useState<RecheckJob[]>();
+  const [waiting, setWaiting] = useState<{
+    jobs: RecheckJob[];
+    before: Stops;
+  }>();
+  useEffect(() => {
+    waits?.(!!waiting);
+    return () => waits?.(false);
+  }, [waiting, waits]);
   const counted = cart.filter((item) => !elsewhere.includes(item.provider));
   // A store may turn out to be elsewhere while the question is open: nothing is loaded there, or for its lines.
   const refreshable =
@@ -475,7 +520,13 @@ export function CartSheet({
   const note = totalNote(counted, doubtful);
   const without = notInTotal(cart, elsewhere);
   const { suggestion, stale, plan } =
-    busy || orders || review || expired || counted.length < cart.length
+    busy ||
+    orders ||
+    review ||
+    expired ||
+    counted.length < cart.length ||
+    // Moved to another store, it could be bought twice.
+    cart.some((item) => item.opened)
       ? { suggestion: undefined, stale: [] as string[], plan: undefined }
       : basketAdvice(
           cart,
@@ -535,20 +586,34 @@ export function CartSheet({
       return refresh(queue);
     setMessage("");
     wake?.();
-    setWaiting(queue);
+    setWaiting({ jobs: queue, before: stops });
   }
   const placesRead = useEffectEvent(() => {
     if (!waiting) return;
     setWaiting(undefined);
-    refresh(waiting.filter((job) => connected.includes(job.provider)));
+    const { jobs, before } = waiting;
+    // A store that stopped the app meanwhile isn't loaded for this tap any more.
+    const { left, why } = stoppedSince(
+      before,
+      stops,
+      jobs.map((job) => job.provider),
+    );
+    refresh(
+      jobs.filter(
+        ({ provider }) =>
+          connected.includes(provider) && !left.includes(provider),
+      ),
+      why,
+    );
   });
-  const held = !!waiting?.some((job) => reading.includes(job.provider));
+  const held = !!waiting?.jobs.some((job) => reading.includes(job.provider));
   useEffect(() => {
     if (waiting && !held) placesRead();
   }, [waiting, held]);
-  function refresh(queue: RecheckJob[]) {
-    if (run.current || !queue.length || !pin) return;
-    setMessage("");
+  function refresh(queue: RecheckJob[], why = "") {
+    if (run.current || !pin) return;
+    setMessage(why);
+    if (!queue.length) return;
     const batch = queue.slice(0, RECHECK_LIMIT);
     const completed = new Set<string>();
     const partial: ReviewItem[] = [];
@@ -580,6 +645,7 @@ export function CartSheet({
       );
       setMessage(
         [
+          why,
           result.unavailable.length
             ? `Out of stock: ${result.unavailable.join(", ")}.`
             : "",
@@ -673,7 +739,7 @@ export function CartSheet({
     const pending = cart.filter(
       (entry) =>
         entry.provider === provider &&
-        !needsReview(entry) &&
+        !maybeOrdered(entry) &&
         (!step || (step.key === entry.key && entry.quantity === 1)),
     );
     if (!pending.length)
@@ -767,6 +833,8 @@ export function CartSheet({
         }
         run.current = undefined;
         setRunning(undefined);
+        // It may end at once, and then `busy` never changed.
+        working?.(false);
         step?.reply(
           outcomeText(first, result),
           result?.status === "added" && !result.readback
@@ -788,11 +856,37 @@ export function CartSheet({
   }
 
   function proceed(provider: Provider) {
-    setReview(undefined);
-    open({
-      ...checkoutPage(provider),
-      ...(orderTitle ? { orderTitle } : {}),
+    // Saved first: the phone may end the app while the user pays.
+    void update((current) => openStore(current, provider)).then(() => {
+      setReview(undefined);
+      open({
+        ...checkoutPage(provider),
+        ...(orderTitle ? { orderTitle } : {}),
+      });
     });
+  }
+
+  function finish(provider: Provider) {
+    update((current) => reconcileStore(current, provider, "finished"));
+    if (orders) {
+      setMessage("");
+      setOrders(following);
+    }
+  }
+
+  function askCheckout(provider: Provider) {
+    const items = cart.filter((item) => item.provider === provider);
+    const next = () =>
+      items.every(maybeOrdered) ? proceed(provider) : setApproval({ provider });
+    if (!items.some((item) => item.opened)) return next();
+    const { name } = STORES[provider];
+    askOrdered(
+      provider,
+      `If you may have paid, first check your orders on ${name}, or your bank. What you added there may still be in its cart, so thriftto won't add it again.`,
+      "Cancel",
+      () => finish(provider),
+      { text: "Not ordered, go to checkout", onPress: next },
+    );
   }
 
   const blocked = review?.outcomes.find(
@@ -1531,7 +1625,7 @@ export function CartSheet({
                     }
                     disabled={busy || !pin || (!locked && !ready)}
                     onPress={() =>
-                      locked ? proceed(provider) : setApproval({ provider })
+                      locked ? proceed(provider) : askCheckout(provider)
                     }
                     style={[s.primary, !solo && s.secondary]}
                   >
