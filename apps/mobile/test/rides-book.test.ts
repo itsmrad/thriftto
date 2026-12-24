@@ -11,7 +11,12 @@ import {
   useLayoutEffect,
   useRef,
 } from "react";
-import { act, create, type ReactTestRenderer } from "react-test-renderer";
+import {
+  act,
+  create,
+  type ReactTestInstance,
+  type ReactTestRenderer,
+} from "react-test-renderer";
 import { parse } from "../../../packages/capture/test/ride-page.ts";
 import { mayUncover, UNCOVER } from "../rides/build.ts";
 import { ARM_MS, address, LIFT_MS } from "../rides/cover.ts";
@@ -188,6 +193,8 @@ async function phone(
   /** Who gets the keys on an iPhone. */
   const keys = { at: "nobody" };
   let left = 0;
+  /** The window Android has really put on the screen: only that one takes its Back. */
+  let there: ReactTestInstance | undefined;
   const start = (url: string, moved: (url: string) => void) => {
     const site = openSite(url, (to) => {
       if (lag) setTimeout(moved, lag, to);
@@ -321,6 +328,7 @@ async function phone(
       const windows = all("Modal");
       assert.equal(windows.length, 1, "one window of ours");
       await act(async () => windows[0]?.props.onShow());
+      there = windows[0];
       await wait();
     },
     async tab(active: boolean) {
@@ -332,7 +340,7 @@ async function phone(
     back: () =>
       act(async () => {
         const window = all("Modal")[0];
-        if (window) window.props.onRequestClose();
+        if (window && window === there) window.props.onRequestClose();
         else assert.equal(backs.at(-1)?.(), true, "Back is ours");
       }),
     background: (state: string) =>

@@ -1103,6 +1103,8 @@ test("Android's Back covers an open page, then leaves it for the fares, and is n
   await app.covered();
   await lift(app);
   await app.back();
+  // The second half of a double Back, before our window is there to take it.
+  await app.back();
   assert.equal(app.all("WebView").length, 1);
   await app.covered();
   assertCovered(app, "Back");
