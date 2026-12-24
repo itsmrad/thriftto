@@ -1,5 +1,5 @@
 import type { Offer } from "@thriftto/core/shop";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   FlatList,
   Keyboard,
@@ -23,6 +23,7 @@ import {
   useQuoteTime,
 } from "../ui";
 import { Ad } from "./Ad";
+import { byPrice, type Card, idOf, lowest, oneList } from "./compare.ts";
 import {
   productLink,
   readPage,
@@ -38,13 +39,10 @@ import { deliveryText, priceText, problem, rupees, waitText } from "./words";
 
 type Said = ShopRead | { state: "no-search" };
 type Reads = Record<string, Said | undefined>;
-/** Beside other shops, one shows this many results until the user asks for the rest. */
-const FIRST = 6;
+/** Cards side by side, and how many the list has up to here. */
+type Row = { cards: Card[]; end: number };
 const shopOf = (offer: Offer) =>
   shops.find((shop) => shop.id === offer.key.store) as ShopSource;
-const idOf = ({ key }: Offer) => `${key.store}:${key.storeProductId}`;
-const found = (read: Said | undefined) =>
-  read?.state === "ok" ? read.data.offers : [];
 
 /** A screen reader skips what lies under another view. */
 const covered = (hidden: boolean) => ({
@@ -80,7 +78,16 @@ export function Shopping({
   >({});
   const [open, setOpen] = useState<Offer>();
   const [visit, setVisit] = useState<{ source: ShopSource; url: string }>();
-  const [whole, setWhole] = useState<readonly string[]>([]);
+  const [list, setList] = useState<Card[]>([]);
+  /** How many of its cards have been on the screen. A late shop's come after those. */
+  const seen = useRef(0);
+  const see = useCallback(
+    ({ viewableItems }: { viewableItems: readonly { item: Row }[] }) => {
+      for (const { item } of viewableItems)
+        seen.current = Math.max(seen.current, item.end);
+    },
+    [],
+  );
   const searching = useRef<AbortController>(undefined);
   const looking = useRef<AbortController>(undefined);
   const now = useQuoteTime();
@@ -109,6 +116,11 @@ export function Shopping({
     void readPage(source, "search", url, signal).then((read) => {
       if (signal?.aborted) return;
       setReads((all) => ({ ...all, [source.id]: read }));
+      if (read.state === "ok") {
+        const { offers } = read.data;
+        const kept = seen.current;
+        setList((shown) => oneList(shown, [offers], kept));
+      }
       heard(read);
     });
   }
@@ -122,7 +134,8 @@ export function Shopping({
     searching.current = new AbortController();
     setWords(asked);
     setProducts({});
-    setWhole([]);
+    setList([]);
+    seen.current = 0;
     for (const source of shops) ask(source, asked);
   }
   function look(offer: Offer) {
@@ -138,6 +151,10 @@ export function Shopping({
       heard(read);
     });
   }
+  function show(offer: Offer) {
+    if (products[idOf(offer)]?.state === "ok") setOpen(offer);
+    else look(offer);
+  }
   function enter(source: ShopSource, url: string) {
     onVisit(source.id);
     setVisit({ source, url });
@@ -147,20 +164,11 @@ export function Shopping({
     setOpen(undefined);
   }
 
-  // Shop after shop, each in its own order: nothing proves yet that two shops sell the same thing.
-  const rows = (words === undefined ? [] : shops).flatMap((source) => {
-    const offers = found(reads[source.id]);
-    const some = shops.length > 1 && !whole.includes(source.id);
-    const shown = some ? offers.slice(0, FIRST) : offers;
-    const lines: { source: ShopSource; offers?: Offer[]; more?: number }[] = [
-      { source },
-    ];
-    for (let i = 0; i < shown.length; i += columns)
-      lines.push({ source, offers: shown.slice(i, i + columns) });
-    if (shown.length < offers.length)
-      lines.push({ source, more: offers.length });
-    return lines;
-  });
+  const rows: Row[] = [];
+  for (let i = 0; i < list.length; i += columns) {
+    const cards = list.slice(i, i + columns);
+    rows.push({ cards, end: i + cards.length });
+  }
   return (
     <SafeAreaView style={s.root}>
       <ShopPages groceriesBusy={groceriesBusy} />
@@ -189,55 +197,28 @@ export function Shopping({
         </View>
         <FlatList
           data={rows}
-          keyExtractor={({ source, offers, more }) =>
-            offers?.[0] ? idOf(offers[0]) : `${source.id}${more ? ":more" : ""}`
+          keyExtractor={({ cards: [card], end }) =>
+            card ? idOf(card[0]) : `${end}`
           }
+          onViewableItemsChanged={see}
+          // What a shop says above the list pushes nothing away that the user looks at.
+          maintainVisibleContentPosition={{ minIndexForVisible: 0 }}
           keyboardShouldPersistTaps="handled"
           contentContainerStyle={s.list}
-          renderItem={({ item: { source, offers, more } }) =>
-            offers ? (
-              <View style={s.row}>
-                {offers.map((offer) => (
-                  <Result
-                    key={idOf(offer)}
-                    offer={offer}
-                    shop={source.name}
-                    now={now}
-                    width={columns === 1 ? "100%" : "50%"}
-                    open={() =>
-                      products[idOf(offer)]?.state === "ok"
-                        ? setOpen(offer)
-                        : look(offer)
-                    }
-                  />
-                ))}
-              </View>
-            ) : more ? (
-              <Button
-                accessibilityLabel={`Show all ${more} at ${source.name}`}
-                onPress={() => setWhole((all) => [...all, source.id])}
-              >
-                <Text style={s.link}>
-                  Show all {more} at {source.name}
-                </Text>
-              </Button>
-            ) : (
-              <ShopState
-                name={source.name}
-                read={reads[source.id]}
-                waiting={groceriesBusy}
-                again={() => words && ask(source, words)}
-                open={() =>
-                  words &&
-                  enter(
-                    source,
-                    // The shop's front page, when it can't be asked for these words.
-                    source.search(words) ?? `https://${source.hosts[0]}/`,
-                  )
-                }
-              />
-            )
-          }
+          renderItem={({ item: { cards } }) => (
+            <View style={s.row}>
+              {cards.map((card) => (
+                <Result
+                  key={idOf(card[0])}
+                  card={card}
+                  claim={lowest(card, shops, reads, now)}
+                  now={now}
+                  width={columns === 1 ? "100%" : "50%"}
+                  open={show}
+                />
+              ))}
+            </View>
+          )}
           ListHeaderComponent={
             words === undefined ? (
               <View style={s.state}>
@@ -246,13 +227,33 @@ export function Shopping({
                   thriftto reads the shop’s own page on this phone.
                 </Text>
               </View>
-            ) : undefined
+            ) : (
+              <View>
+                {shops.map((source) => (
+                  <ShopState
+                    key={source.id}
+                    name={source.name}
+                    read={reads[source.id]}
+                    waiting={groceriesBusy}
+                    again={() => ask(source, words)}
+                    open={() =>
+                      enter(
+                        source,
+                        // The shop's front page, when it can't be asked for these words.
+                        source.search(words) ?? `https://${source.hosts[0]}/`,
+                      )
+                    }
+                  />
+                ))}
+              </View>
+            )
           }
         />
       </View>
       {open && (
         <View style={StyleSheet.absoluteFill} {...covered(!!visit)}>
           <ShopProduct
+            key={idOf(open)}
             row={open}
             read={products[idOf(open)]}
             name={shopOf(open).name}
@@ -264,6 +265,12 @@ export function Shopping({
               if (url) enter(shopOf(open), url);
             }}
             close={leave}
+            around={{
+              offers: list.flat(),
+              shops,
+              said: { ...reads, [open.key.store]: products[idOf(open)] },
+              open: show,
+            }}
           />
         </View>
       )}
@@ -341,18 +348,30 @@ function ShopState({
 }
 
 function Result({
-  offer,
-  shop,
+  card,
+  claim,
   now,
   width,
   open,
 }: {
-  offer: Offer;
-  shop: string;
+  /** More than one offer only for the same product: then each shop's price, lowest first. */
+  card: Card;
+  claim: string | undefined;
   now: Date;
   width: "50%" | "100%";
-  open: () => void;
+  open: (offer: Offer) => void;
 }) {
+  const [offer = card[0], ...rest] = byPrice(card, now);
+  const shop = shopOf(offer).name;
+  const others = rest.map((one) =>
+    [
+      one.sponsored && "Ad",
+      `${priceText(one)} ${shopOf(one).name}`,
+      quoteAge(one.seen.at, now).label,
+    ]
+      .filter(Boolean)
+      .join(". "),
+  );
   const mrp =
     offer.pricePaise !== null && offer.mrpPaise !== null
       ? rupees(offer.mrpPaise)
@@ -367,23 +386,29 @@ function Result({
     <Button
       accessibilityLabel={[
         offer.sponsored && "Ad",
-        offer.title,
+        card[0].title,
         `${priceText(offer)} at ${shop}`,
+        claim,
         mrp && `MRP ${mrp}`,
         cheaper,
         delivery,
         seen,
+        ...others,
       ]
         .filter(Boolean)
         .join(". ")}
-      onPress={open}
+      onPress={() => open(offer)}
       style={[s.tile, { width }]}
     >
       <View style={s.picture}>
-        <ProductImage uri={offer.imageUrl ?? undefined} provider="shop" large />
+        <ProductImage
+          uri={card[0].imageUrl ?? undefined}
+          provider="shop"
+          large
+        />
       </View>
       <Text numberOfLines={3} style={s.title}>
-        {offer.title}
+        {card[0].title}
       </Text>
       <View style={s.prices}>
         <Text style={[s.price, offer.pricePaise === null && s.none]}>
@@ -391,6 +416,7 @@ function Result({
         </Text>
         {offer.sponsored && <Ad />}
       </View>
+      {claim && <Text style={s.note}>{claim}</Text>}
       {mrp && (
         <Text style={s.note}>
           MRP <Text style={s.struck}>{mrp}</Text>
@@ -399,6 +425,11 @@ function Result({
       {cheaper && <Text style={s.note}>{cheaper}</Text>}
       {delivery && <Text style={s.note}>{delivery}</Text>}
       <Text style={s.note}>{seen}</Text>
+      {others.map((line) => (
+        <Text key={line} style={s.note}>
+          {line}
+        </Text>
+      ))}
     </Button>
   );
 }

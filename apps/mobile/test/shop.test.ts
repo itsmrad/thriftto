@@ -17,6 +17,7 @@ import { pageScripts, sources } from "../capture.bundle.ts";
 import { mediaUrl } from "../capture.ts";
 import myntraSource from "../shop/myntra-source.ts";
 import type { Load, ShopRead } from "../shop/run.ts";
+import { offer as phone } from "./shop-offers.ts";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 const require = createRequire(import.meta.url);
@@ -52,7 +53,11 @@ const others = ["Myntra", "Meesho", "Flipkart"].map((name) => {
 });
 
 /** The shop/ files as the app runs them, around stand-ins for the phone's own parts. */
-function load(mock?: string, extra: readonly object[] = others) {
+function load(
+  mock?: string,
+  extra: readonly object[] = others,
+  sameOn = false,
+) {
   const back: (() => boolean)[] = [];
   const asked: string[] = [];
   const stored = new Map<string, string>();
@@ -127,8 +132,14 @@ function load(mock?: string, extra: readonly object[] = others) {
     const exports = {};
     modules.set(name, exports);
     const module = { exports };
+    const source = readFileSync(
+      new URL(`../shop/${name}`, import.meta.url),
+      "utf8",
+    );
     const { code } = transformSync(
-      readFileSync(new URL(`../shop/${name}`, import.meta.url), "utf8"),
+      sameOn
+        ? source.replace("sameOn: boolean = false", "sameOn: boolean = true")
+        : source,
       { loader: "tsx", jsx: "automatic", format: "cjs" },
     );
     new Function("require", "module", "exports", code)(
@@ -140,7 +151,7 @@ function load(mock?: string, extra: readonly object[] = others) {
         if (id === "../WebView") return file("../WebView.tsx");
         if (id.startsWith("./"))
           return file(
-            /\.ts$/.test(id)
+            /\.tsx?$/.test(id)
               ? id.slice(2)
               : `${id.slice(2)}${/^\.\/[A-Z]/.test(id) ? ".tsx" : ".ts"}`,
           );
@@ -191,9 +202,10 @@ async function screen(
   t: TestContext,
   mock?: string,
   extra: readonly object[] = others.slice(0, 2),
+  sameOn = false,
 ) {
   t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: NOW });
-  const app = load(mock, extra);
+  const app = load(mock, extra, sameOn);
   const { Shopping } = app.file("Shopping.tsx") as { Shopping: ComponentType };
   const run = app.file("run.ts") as unknown as typeof import("../shop/run.ts");
   const heard: (readonly Offer[])[] = [];
@@ -690,8 +702,8 @@ test("a product answer must be the product asked for", () => {
 });
 
 const [myntra, meesho] = others as [Load["source"], Load["source"]];
-async function shopsBeside(t: TestContext) {
-  const s = await screen(t);
+async function shopsBeside(t: TestContext, sameOn = false) {
+  const s = await screen(t, undefined, undefined, sameOn);
   /** Amazon's saved results, sent by Amazon or changed into the other shop's. */
   const results = (
     shop: Load["source"],
@@ -729,8 +741,95 @@ async function shopsBeside(t: TestContext) {
       shop,
     );
   };
-  return { ...s, results };
+  /** The names of the results, in the list's order. */
+  const tiles = () =>
+    s.renderer.root
+      .findAll((node) => String(node.type) === "row")
+      .flatMap((row) => row.findAll((node) => String(node.type) === "button"))
+      .map(
+        ({ props }) =>
+          String(props.accessibilityLabel).split(
+            /\. (?=₹|No price|Out of stock)/,
+          )[0],
+      );
+  return { ...s, results, tiles };
 }
+
+/** Turns a result into the one made-up phone, for this price. */
+const asPhone = (pricePaise: number) => (offer: Json) => {
+  const { title, attributes, audience } = phone("amazon");
+  Object.assign(offer, { title, attributes, audience, pricePaise });
+  Object.assign(offer, { inStock: true, mrpPaise: null, delivery: null });
+  Object.assign(offer, { packText: null, variantText: null, variants: null });
+};
+
+test("one list: shops take turns, and what was seen keeps its place", async (t) => {
+  const s = await shopsBeside(t);
+  await s.search();
+  await s.results(amazon);
+  const first = s.tiles();
+  assert.equal(first.length, 4);
+  // The first row has been on the screen.
+  const [list] = s.renderer.root.findAll(
+    ({ props }) => props.onViewableItemsChanged,
+  );
+  await act(async () =>
+    list?.props.onViewableItemsChanged({
+      viewableItems: [{ item: list.props.data[0] }],
+    }),
+  );
+  await s.results(myntra, undefined, 3);
+  const both = [
+    ...first.slice(0, 2),
+    "Kurta 1",
+    first[2],
+    "Kurta 2",
+    first[3],
+    "Kurta 3",
+  ];
+  assert.deepEqual(s.tiles(), both);
+  // A shop that fails or is asked again takes nothing away.
+  await s.fire("onError", { code: -8, description: "" }, meesho);
+  await s.press("Try Meesho again");
+  assert.deepEqual(s.tiles(), both);
+  // What a shop says above the list doesn't push it down.
+  assert.deepEqual(list?.props.maintainVisibleContentPosition, {
+    minIndexForVisible: 0,
+  });
+  await s.search("kettle");
+  assert.deepEqual(s.tiles(), []);
+});
+
+test("an opened product has the other shops under it, and opens theirs", async (t) => {
+  const s = await shopsBeside(t);
+  await s.search();
+  await s.results(amazon, asPhone(20_000), 1);
+  await s.results(myntra, asPhone(15_000), 1);
+  assert.equal(s.tiles().length, 2);
+  await s.press(/^Zentra Nova 5.*at Amazon/);
+  assert.match(
+    s.text(),
+    /Similar at other shops\. Compare them yourself\.[\s\S]*₹150\nMyntra[\s\S]*Checking Meesho/,
+  );
+  assert.doesNotMatch(s.text(), /same product|lowest/i);
+  await s.press(/^₹150 at Myntra/);
+  assert.equal(s.loads(myntra), 2);
+  assert.equal(s.webs().length, 0);
+  assert.match(s.text(), /Open on Myntra/);
+  assert.match(s.text(), /yourself\.[\s\S]*₹200\nAmazon/);
+});
+
+test("switched on, one product of two shops is one card with both prices", async (t) => {
+  const s = await shopsBeside(t, true);
+  await s.search();
+  await s.results(amazon, asPhone(20_000), 1);
+  await s.results(myntra, asPhone(15_000), 1);
+  assert.equal(s.tiles().length, 1);
+  assert.match(s.text(), /₹150[\s\S]*₹200 Amazon\. Seen just now/);
+  assert.doesNotMatch(s.text(), /Lowest/);
+  await s.fire("onError", { code: -8, description: "" }, meesho);
+  assert.match(s.text(), /Lowest of the 2 shops that answered/);
+});
 
 test("three shops: each has its own results, fault and second try", async (t) => {
   const s = await shopsBeside(t);
@@ -739,7 +838,7 @@ test("three shops: each has its own results, fault and second try", async (t) =>
   await s.results(amazon);
   assert.match(
     s.text(),
-    /4 results at Amazon[\s\S]*₹16,499[\s\S]*Searching Myntra/,
+    /4 results at Amazon[\s\S]*Searching Myntra[\s\S]*₹16,499/,
   );
   await s.fire("onError", { code: -8, description: "" }, myntra);
   assert.match(s.text(), /4 results at Amazon[\s\S]*Myntra didn’t answer/);
@@ -751,13 +850,9 @@ test("three shops: each has its own results, fault and second try", async (t) =>
   assert.equal(s.web(myntra).source.uri, "https://www.myntra.com/phone");
   assert.match(s.text(), /4 results at Amazon[\s\S]*Searching Myntra/);
   await s.results(myntra, undefined, 9);
-  // Long lists don't push the next shop away.
-  assert.match(s.text(), /9 results at Myntra[\s\S]*Kurta 6/);
-  assert.doesNotMatch(s.text(), /Kurta 7|lowest/i);
-  await s.press("Show all 9 at Myntra");
-  assert.match(s.text(), /Kurta 9/);
-  assert.doesNotMatch(s.text(), /Show all/);
-  // The ninth stands alone in its row, as wide as the others.
+  assert.match(s.text(), /9 results at Myntra[\s\S]*Kurta 9/);
+  assert.doesNotMatch(s.text(), /lowest/i);
+  // The last stands alone in its row, as wide as the others.
   const tiles = s.renderer.root
     .findAll((node) => String(node.type) === "button")
     .filter((node) => /^Kurta/.test(String(node.props.accessibilityLabel)));

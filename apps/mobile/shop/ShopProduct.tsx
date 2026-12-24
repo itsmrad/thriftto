@@ -1,5 +1,5 @@
 import type { Offer } from "@thriftto/core/shop";
-import { useEffect, useEffectEvent } from "react";
+import { type ComponentProps, useEffect, useEffectEvent } from "react";
 import { BackHandler, ScrollView, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { ProductImage } from "../ProductImage";
@@ -7,6 +7,7 @@ import { quoteAge } from "../quotes";
 import { numerals, radius, space, type as t } from "../tokens";
 import { Button, palette as c, Icon, Skeleton, useQuoteTime } from "../ui";
 import { Ad } from "./Ad";
+import { Compare } from "./Compare.tsx";
 import { PriceHistorySlot } from "./PriceHistorySlot";
 import type { ShopRead } from "./run";
 import { deliveryText, priceText, problem, rupees, waitText } from "./words";
@@ -21,6 +22,7 @@ export function ShopProduct({
   again,
   open,
   close,
+  around,
 }: {
   row: Offer;
   read: ShopRead | undefined;
@@ -32,6 +34,8 @@ export function ShopProduct({
   again: () => void;
   open: () => void;
   close: () => void;
+  /** The search this product is from. */
+  around: Omit<ComponentProps<typeof Compare>, "opened" | "waiting">;
 }) {
   const now = useQuoteTime();
   const page = read?.state === "ok" ? read.data.offers[0] : undefined;
@@ -156,6 +160,7 @@ export function ShopProduct({
             </View>
           </View>
         )}
+        <Compare opened={offer} waiting={waiting} {...around} />
       </ScrollView>
       <Button
         accessibilityLabel={`Open on ${name}`}

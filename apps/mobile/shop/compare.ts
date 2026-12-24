@@ -23,7 +23,7 @@ export type Said = Readonly<
   >
 >;
 
-const idOf = ({ key }: Offer) => `${key.store}:${key.storeProductId}`;
+export const idOf = ({ key }: Offer) => `${key.store}:${key.storeProductId}`;
 
 type Judged = { match: Match | null; prices: ReadonlyMap<Offer, Paise> };
 const judgedBefore = new WeakMap<Offer, WeakMap<Offer, Judged>>();
