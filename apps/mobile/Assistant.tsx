@@ -1,4 +1,11 @@
-import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  Fragment,
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { Keyboard, StyleSheet, Text, TextInput, View } from "react-native";
 import { PROVIDERS, type Provider, STORES } from "./capture";
 import { type CartItem, type Drops, paise } from "./cart";
@@ -14,11 +21,20 @@ import {
 } from "./list";
 import { price } from "./products";
 import { HiddenPages } from "./Stores";
-import { type Job, PRODUCTION_PARALLEL, replied, startSearch } from "./search";
 import {
+  fitting,
+  type Job,
+  onFirstPage,
+  PRODUCTION_PARALLEL,
+  replied,
+  startSearch,
+} from "./search";
+import {
+  anotherPlace,
   leftOut,
   NONE_CONFIRMED,
   noneConfirmed,
+  notCompared,
   relevance,
   UNCONFIRMED,
 } from "./shopping";
@@ -38,9 +54,17 @@ type Props = {
   ask: Ask | undefined;
   cart: CartItem[];
   connected: readonly Provider[];
+  /** Connected, but on another place, so nothing is searched there. */
+  elsewhere?: readonly Provider[];
   unconfirmed: readonly Provider[];
   /** Unconfirmed only until their place is read again, so nothing found there is dropped yet. */
   rechecking?: readonly Provider[];
+  /** Not read yet since the app was opened. Nothing of them counts or is shown before that. */
+  waking?: readonly Provider[];
+  /** Those of `waking` whose place is being read or set now. A search waits for them. */
+  reading?: readonly Provider[];
+  /** Has the places of all of `waking` read. */
+  wake?: () => void;
 };
 
 const examples = [
@@ -53,10 +77,15 @@ export function Assistant({
   ask,
   cart,
   connected,
+  elsewhere = [],
   unconfirmed,
   rechecking = [],
+  waking = [],
+  reading = [],
+  wake,
   add,
   answered,
+  asked,
   drops = {},
   moved,
   reduced,
@@ -67,6 +96,7 @@ export function Assistant({
   pin: string | undefined;
   add: (lines: Line[]) => boolean;
   answered: Parameters<typeof startSearch>[0]["update"];
+  asked?: (providers: readonly Provider[]) => void;
   drops?: Drops;
   moved?: (provider: Provider) => void;
   reduced: boolean;
@@ -80,6 +110,12 @@ export function Assistant({
   const [busy, setBusy] = useState("");
   const [message, setMessage] = useState("");
   const [jobs, setJobs] = useState<readonly Job[]>([]);
+  /** A search that waits for the stores' places. */
+  const [waiting, setWaiting] = useState<{
+    index: number;
+    line: Line;
+    query: string;
+  }>();
   const run = useRef<ReturnType<typeof startSearch>>(undefined);
   const pending = useRef<AbortController>(undefined);
   const scope = `${pin}:${connected.join(",")}:${unconfirmed.filter((p) => !rechecking.includes(p)).join(",")}`;
@@ -105,8 +141,17 @@ export function Assistant({
     [],
   );
   const now = useQuoteTime();
-  const { stores, plan } = compareList(lines, connected, unconfirmed, now, pin);
-  const none = noneConfirmed(connected, unconfirmed);
+  const { stores, unread, plan } = compareList(
+    lines,
+    connected.filter((provider) => !waking.includes(provider)),
+    unconfirmed,
+    now,
+    pin,
+  );
+  const none = noneConfirmed(
+    connected,
+    unconfirmed.filter((provider) => !waking.includes(provider)),
+  );
   const unsure = (provider: Provider) =>
     !none && unconfirmed.includes(provider);
   const current = latestLines(lines);
@@ -162,30 +207,53 @@ export function Assistant({
     }
     setBusy("");
   }
-  function search(index: number, line: Line, query: string) {
+  const targetsOf = (line: Line) =>
+    connected.filter((p) => !line.store || p === line.store);
+  function askSearch(index: number, line: Line, query: string) {
     if (!line.intent || !searchPin) return;
+    if (!targetsOf(line).some((p) => waking.includes(p)))
+      return search(index, line, query);
+    setMessage("");
+    setBusy("Checking your area…");
+    wake?.();
+    setWaiting({ index, line, query });
+  }
+  const placesRead = useEffectEvent(() => {
+    if (!waiting) return;
+    setWaiting(undefined);
+    setBusy("");
+    search(waiting.index, waiting.line, waiting.query);
+  });
+  const waits =
+    !!waiting && targetsOf(waiting.line).some((p) => reading.includes(p));
+  useEffect(() => {
+    if (waiting && !waits) placesRead();
+  }, [waiting, waits]);
+  function search(index: number, line: Line, query: string) {
+    const stores = targetsOf(line).filter((p) => !waking.includes(p));
+    if (!pin || !stores.length) return;
     setBusy(`Searching for ${query}…`);
     setMessage("");
     const heard: Provider[] = [];
+    const score = relevance(query);
+    const starting = onFirstPage(stores, (started) => asked?.(started));
     run.current = startSearch({
       parallel: PRODUCTION_PARALLEL,
-      pin: searchPin,
+      pin,
       query,
-      connected: line.store
-        ? connected.filter((p) => p === line.store)
-        : connected,
+      connected: stores,
       mount: (active) => {
+        starting(active);
         setJobs(active);
         working(active.length > 0);
       },
       ...(moved && { moved }),
       update: (provider, result) => {
-        if (replied(result)) heard.push(provider);
+        if (replied(fitting(result, score))) heard.push(provider);
         answered(provider, result);
       },
       done: (items) => {
         run.current = undefined;
-        const score = relevance(query);
         replace(index, {
           id: line.id,
           source: line.source,
@@ -199,6 +267,7 @@ export function Assistant({
     });
   }
   function close() {
+    setWaiting(undefined);
     run.current?.cancel();
     pending.current?.abort();
     setOpen(false);
@@ -249,7 +318,9 @@ export function Assistant({
             placeholderTextColor={c.placeholder}
             style={s.input}
             keyboardAppearance={scheme}
-            selectionColor={c.mint}
+            selectionColor={c.selection}
+            cursorColor={c.ivory}
+            selectionHandleColor={c.ivory}
           />
           {!lines.length &&
             (ask
@@ -286,7 +357,9 @@ export function Assistant({
           )}
           {!connected.length && (
             <Text style={s.note}>
-              Connect stores on home to search your list.
+              {elsewhere.length
+                ? `${elsewhere.map(anotherPlace).join(". ")}.`
+                : "Connect stores on home to search your list."}
             </Text>
           )}
           {!!(busy || message) && (
@@ -311,9 +384,11 @@ export function Assistant({
                 <Text style={s.title}>{name}</Text>
                 {intent && (
                   <Text style={s.note}>
-                    {store
-                      ? `${targets.length ? "Pinned to" : "Connect"} ${STORES[store].name}`
-                      : "Auto-adjust"}
+                    {!store
+                      ? "Auto-adjust"
+                      : elsewhere.includes(store)
+                        ? anotherPlace(store)
+                        : `${targets.length ? "Pinned to" : "Connect"} ${STORES[store].name}`}
                   </Text>
                 )}
                 {intent ? (
@@ -323,7 +398,7 @@ export function Assistant({
                     accessibilityLabel={`Search stores for ${name}`}
                     onPress={() => {
                       Keyboard.dismiss();
-                      search(index, line, query);
+                      askSearch(index, line, query);
                     }}
                   >
                     <Text style={s.link}>
@@ -426,7 +501,7 @@ export function Assistant({
                   ))}
                 </>
               )}
-              {plan?.best && plan.best.totalPaise !== null && (
+              {plan?.best && plan.best.totalPaise !== null ? (
                 <View style={s.card}>
                   <Text style={s.title}>
                     Possible plan · {price(plan.best.totalPaise)}
@@ -460,6 +535,11 @@ export function Assistant({
                     </Text>
                   ))}
                 </View>
+              ) : (
+                // The plan card says this itself, so only one of the two does.
+                !!unread.length && (
+                  <Text style={s.note}>{notCompared(unread)}</Text>
+                )
               )}
               {ready && !valid && (
                 <Text style={s.note}>

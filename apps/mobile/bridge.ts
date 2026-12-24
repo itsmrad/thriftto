@@ -6,73 +6,167 @@ import {
   STORES,
 } from "./capture.ts";
 import { capturePath } from "./paths.ts";
+import { controls } from "./session.ts";
+
+export { minutesMapPage } from "./minutes-press.ts";
 export const canInspect = capturePath;
+/** Stands before a page's answer when its header surely shows another place. No word of the header goes with it. */
+export const ELSEWHERE = "elsewhere:";
+/** The same answer as an unfinished search: a check or a refusal in it stays, its prices don't. */
+export function unpriced(message: string) {
+  try {
+    const report = JSON.parse(message);
+    if (!report.candidates?.length) return message;
+    return JSON.stringify({
+      ...report,
+      candidates: [],
+      diagnostic: { cards: 0, reason: "searchIncomplete" },
+    });
+  } catch {
+    // Whoever reads the answer refuses it.
+    return message;
+  }
+}
+/** Before a reader's answer: that is all so far, and it goes on looking. */
+export const STILL_LOADING = "loading:";
 export const NOW_HOME = "https://www.amazon.in/tez/browse/home";
 export const NOW_SEARCH = AMAZON_NOW_ENTRY.replace(
   "/browse?",
   "/browse/search?",
 );
+/** A query as a page's own address writes it: with %27 where encodeURIComponent leaves an apostrophe. */
+export const asAddress = (encoded: string) => encoded.replaceAll("'", "%27");
 export function nowListing(query: string) {
-  return `${NOW_SEARCH}&searchKeyword=${encodeURIComponent(query)}`;
+  return `${NOW_SEARCH}&searchKeyword=${asAddress(encodeURIComponent(query))}`;
 }
 export function nowDestinations(query: string) {
   const prefix = `${NOW_SEARCH}&searchKeyword=`;
   const encoded = encodeURIComponent(query);
+  const written = asAddress(encoded);
   return [
     NOW_HOME,
     NOW_SEARCH,
     nowListing(query),
-    prefix + encoded.replaceAll("%20", "+"),
-    prefix + encodeURIComponent(encoded),
+    prefix + written.replaceAll("%20", "+"),
+    prefix + asAddress(encodeURIComponent(encoded)),
   ];
 }
 export function openStoreControl(
   provider: Provider,
-  control: "location" | "login",
+  /** `coverScript`: what lies over the page. */
+  cover: string,
 ) {
   const start = STORES[provider].start;
   const label =
-    control === "location"
-      ? /^(?:(?:select|choose|set|change|enter|add|update) (?:your )?(?:delivery )?(?:location|address|pin ?code)|deliver to|delivery location)$/i
-      : /^(?:log ?in|sign ?in)(?: ?\/ ?(?:sign ?up|register))?$/i;
-  return `(()=>{
+    /^(?:(?:select|choose|set|change|enter|add|update) (?:your )?(?:delivery )?(?:location|address|pin ?code)|deliver to|delivery location)$/i;
+  return `(()=>{${cover}
     if(window!==top||location.href!==${JSON.stringify(start)}||
       document.querySelector('dialog[open],[role="dialog"],[aria-modal="true"]'))return;
     const matches=[...document.querySelectorAll('button,[role="button"],header [aria-label],[data-testid="location-selector"],[class*="LocationBar__Container"]')].filter(el=>{
       if(el.closest('form,[disabled],[hidden],[inert],[aria-hidden="true"],[aria-disabled="true"]'))return false;
       const text=(el.getAttribute("aria-label")||el.innerText||"").trim().replace(/\\s+/g," ");
-      if(!${label}.test(text)&&!(${control === "location"}&&el.matches('[data-testid="location-selector"],[class*="LocationBar__Container"]')))return false;
+      if(!${label}.test(text)&&!el.matches('[data-testid="location-selector"],[class*="LocationBar__Container"]'))return false;
       const box=el.getBoundingClientRect();
       return box.width>0&&box.height>0&&el.contains(document.elementFromPoint(box.left+box.width/2,box.top+box.height/2));
     });
-    if(matches.length===1)matches[0].click();
+    if(matches.length===1&&thrifttoCover.pressable(matches[0]))matches[0].click();
   })();true;`;
 }
+
+/**
+ * Opens the store's own sign-in from its place page. It presses one control: the one that says "Login", or else the
+ * account icon, known by the store's mark, its label or its address. A phone's header may show only that icon.
+ * If it isn't clear which one it is, nothing is pressed. It never types or sends anything.
+ */
+export function openSignIn(
+  provider: Provider,
+  /** `coverScript`: what lies over the page. */
+  cover: string,
+) {
+  const start = new URL(STORES[provider].start);
+  const marks =
+    controls[provider] +
+    (provider === "blinkit" ? ',[class*="ProfileButton__"]' : "");
+  const login =
+    /^(?:log ?in|sign ?in)(?: ?(?:\/|or) ?(?:sign ?up|register))?$/i;
+  const account =
+    /^(?:(?:(?:my|your|user) )?(?:account|profile)(?: (?:icon|button))?)?$/i;
+  const path =
+    /^\/(?:account|my-account|profile|log-?in|sign-?in|(?:auth|account|customer\/account)\/login)\/?$/i;
+  return `(()=>{${cover}
+    const {pressable,visible}=thrifttoCover;
+    // A query is still the same page, a route after "#" is not.
+    if(window!==top||location.origin!==${JSON.stringify(start.origin)}||location.pathname!==${JSON.stringify(start.pathname)}||
+      /^#!?\\//.test(location.hash))return;
+    const marks=${JSON.stringify(marks)};
+    const words=el=>(el.getAttribute("aria-label")||(el.innerText??el.textContent)||"").replace(/\\s+/g," ").replace(/[\\s\u203a\u00bb>\u2192]+$/,"").trim();
+    const link=el=>{const a=el.closest("a[href]");try{return a&&new URL(a.getAttribute("href"),location.href)}catch{}};
+    const found=[...document.querySelectorAll(marks+',a[href],button,[role="button"],[aria-label]')].filter(el=>{
+      if(!visible(el)||el.closest('form,footer,[disabled],[aria-disabled="true"]'))return false;
+      const to=link(el);
+      if(el.closest("a[href]")&&to?.origin!==location.origin)return false;
+      const box=el.getBoundingClientRect();
+      return box.width>0&&box.height>0&&el.contains(document.elementFromPoint(box.left+box.width/2,box.top+box.height/2));
+    });
+    const only=list=>{
+      const inner=list.filter(el=>!list.some(other=>other!==el&&el.contains(other)));
+      // A page can offer the sign-in once more further down.
+      const top=inner.length>1?inner.filter(el=>el.matches(marks)||el.closest("header,nav")):inner;
+      return top.length===1?top[0]:undefined;
+    };
+    const says=found.filter(el=>${login}.test(words(el)));
+    const control=only(says.length?says:found.filter(el=>${account}.test(words(el))&&
+      (words(el)||el.matches(marks)||(el.matches("a")&&${path}.test(link(el)?.pathname??"")))));
+    if(!control||!pressable(control))return;
+    // As a finger does: what lies inside may be what listens. A drawing can't be clicked by a script.
+    const box=control.getBoundingClientRect();
+    const at=document.elementFromPoint(box.left+box.width/2,box.top+box.height/2);
+    const part=at?.closest("svg")?.parentElement??at;
+    (part&&control.contains(part)?part:control).click();
+  })();true;`;
+}
+/** Instamart's sign-in, account and basket are Swiggy's: these hosts by name, none below them. */
+const SWIGGY = /^https:\/\/(?:www\.)?swiggy\.(?:com|in)$/;
 export function visibleDecision(
   href: string,
   top?: boolean,
-  signIn?: Provider,
+  store?: Provider,
+  /** Buying or paying, where other pages keep their rule. */
+  paying = false,
 ) {
   const decision = navigationDecision(href, true);
-  if (signIn === "instamart") {
-    if (top === false || decision === "block") return "block";
-    const url = new URL(href);
-    if (
-      url.protocol !== "https:" ||
-      url.port ||
-      !/^(?:www\.)?swiggy\.(?:com|in)$/.test(url.hostname)
-    )
-      return "external";
-    if (
-      /^\/(?:login|sign-?in|auth|account|my-account|profile)(?:\/|$)/i.test(
-        url.pathname,
-      )
-    )
-      return "load";
-  }
+  const instamart = store === "instamart" && !paying;
+  if (decision === "block") return "block";
   // Visible store pages need third-party frames such as reCAPTCHA; hidden capture pages keep their own stricter rule.
-  if (top === false) return decision === "block" ? "block" : "load";
-  return decision;
+  if (top === false)
+    return instamart && !/^(?:https|about):/i.test(href) ? "block" : "load";
+  // Only loaded: no script of ours runs on Swiggy's pages outside Instamart.
+  if (store === "instamart" && SWIGGY.test(new URL(href).origin)) return "load";
+  return instamart ? "external" : decision;
+}
+
+// Exact hosts, as anybody can have a page of their own on another host of the same company.
+const PAYMENT_HOSTS = [
+  "api.razorpay.com",
+  "api.juspay.in",
+  "secure.payu.in",
+  "securegw.paytm.in",
+  "pgi.billdesk.com",
+];
+/** A store's own hosts, and every host below them. */
+export function ownHosts(provider: Provider) {
+  const own = [STORES[provider].host.replace(/^www\./, "")];
+  if (provider === "instamart") own.push("swiggy.in", "instamart.in");
+  return own;
+}
+/** Whether a page at checkout may stand under "Pay on (store)": the store's own, or a known payment page. */
+export function payHost(provider: Provider, host: string) {
+  return (
+    PAYMENT_HOSTS.includes(host) ||
+    ownHosts(provider).some(
+      (store) => host === store || host.endsWith(`.${store}`),
+    )
+  );
 }
 
 export function signInRedirect(start: string, target: string) {
@@ -88,6 +182,13 @@ export function signInRedirect(start: string, target: string) {
       (url.origin === "https://www.bigbasket.com" &&
         url.pathname === "/auth/login/") ||
       (url.origin === "https://www.amazon.in" && url.pathname === "/ax/claim"))
+  );
+}
+
+/** A store sent the page to a check. It is never loaded again by the app itself. */
+export function checkRedirect(target: string) {
+  return /^\/(?:captcha|challenge|errors\/validateCaptcha)\/?$/i.test(
+    URL.parse(target)?.pathname ?? "",
   );
 }
 
@@ -110,7 +211,7 @@ export function searchDestinations(href: string) {
     const query = source.searchParams.get("query");
     if (query)
       for (const value of new Set([
-        encodeURIComponent(query),
+        asAddress(encodeURIComponent(query)),
         source.searchParams.toString().slice("query=".length),
       ])) {
         const base = source.origin + source.pathname;
@@ -174,6 +275,77 @@ export function minutesAddressSwitch(href: string, search: string) {
   );
 }
 
+/** In the page: sends under the code of the moment, and once more when that code is renewed. */
+export const renewable = `const renewable=(code,send)=>{let said=[];
+  const say=data=>{said.push([location.href,data]);send(code,data);};
+  window.addEventListener?.("thriftto-document",({detail})=>{if(detail.from!==code)return;code=detail.to;
+    const again=said;said=[];for(const [at,data] of again)if(at===location.href)say(data);});
+  return say;};`;
+
+/**
+ * Android reports a page that only changed its own address like a new load, so we ask the page which document it is.
+ * That is only a hint, a page can make it up. What counts is the exact origin and a one-time code that is new
+ * after every "load started": the page before never gets it, so nothing it still says is taken.
+ */
+export function pageDocument(newId: () => string) {
+  type Decided = ((same: boolean) => void) | undefined;
+  let doc: string | undefined;
+  let ask = "";
+  let origin: string | undefined;
+  let decided: Decided;
+  let told: Decided;
+  let waiting: (() => void) | undefined;
+  return {
+    /** After "load started". The new code goes only to the document we know, and never to another origin. */
+    ask(
+      web: { injectJavaScript: (code: string) => void } | null,
+      url: string,
+      code: { from: string; to: string } | undefined,
+      then: Decided,
+      /** Hears the answer too, but nothing waits for it. */
+      tell?: Decided,
+    ) {
+      origin = URL.parse(url)?.origin;
+      ask = newId();
+      doc ??= ask;
+      decided = then;
+      told = tell;
+      if (!then) waiting = undefined;
+      web?.injectJavaScript(`(()=>{if(window!==top||location.origin!==${JSON.stringify(origin)})return;
+        const key="__thrifttoDocument",code=${JSON.stringify(code ?? null)};
+        if(!(key in window))Object.defineProperty(window,key,{value:"${ask}"});
+        const doc=String(window[key]);
+        window.ReactNativeWebView.postMessage("thriftto-document:${ask}:"+doc);
+        if(code&&doc===${JSON.stringify(doc)})window.dispatchEvent(new CustomEvent("thriftto-document",{detail:code}));
+      })();true;`);
+    },
+    /** True while we wait for the answer: `then` runs after it. */
+    wait(then: () => void) {
+      if (decided) waiting = then;
+      return !!decided;
+    },
+    /** True if this message was the answer. */
+    heard(sender: string, data: string) {
+      const prefix = `thriftto-document:${ask}:`;
+      if (
+        !ask ||
+        URL.parse(sender)?.origin !== origin ||
+        !data.startsWith(prefix)
+      )
+        return false;
+      const same = data.slice(prefix.length) === doc;
+      const [decide, then, hear] = [decided, waiting, told];
+      doc = data.slice(prefix.length);
+      ask = "";
+      decided = waiting = told = undefined;
+      hear?.(same);
+      decide?.(same);
+      then?.();
+      return true;
+    },
+  };
+}
+
 export function bridge(
   operation: string,
   href: string,
@@ -215,6 +387,13 @@ export function bridge(
     invalidate() {
       closed = true;
     },
+    /** A new one-time code. From here on nothing said under the old one counts. */
+    renew(to: string) {
+      if (!committed || closed) return;
+      const from = operation;
+      operation = to;
+      return { from, to };
+    },
     script(code: string) {
       if (!committed || closed) return "";
       const payload = JSON.stringify({ operation, href: committed, product });
@@ -223,9 +402,11 @@ export function bridge(
         const documentAtStart=document;
         const send=window.ReactNativeWebView.postMessage.bind(window.ReactNativeWebView);
         const context=${payload};
+        ${renewable}
+        const say=renewable(context.operation,(operation,data)=>send(JSON.stringify({...context,operation,data})));
         ((window)=>{${nowSearch ? `window.__thrifttoQuery=${JSON.stringify(nowQuery)};` : ""}${code}
         })({ReactNativeWebView:{postMessage(data){
-          if(allowed.includes(location.href)&&document===documentAtStart)send(JSON.stringify({...context,data}));
+          if(allowed.includes(location.href)&&document===documentAtStart)say(data);
         }}});
       })();true;`;
     },
@@ -273,7 +454,7 @@ export function bridge(
           )
             return envelope.data;
         }
-        closed = true;
+        if (product || !envelope.data.startsWith(STILL_LOADING)) closed = true;
         return envelope.data;
       } catch {
         return;

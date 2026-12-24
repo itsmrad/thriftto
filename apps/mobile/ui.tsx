@@ -17,7 +17,6 @@ import {
   Linking,
   Modal,
   Platform,
-  PlatformColor,
   Pressable,
   type PressableProps,
   ScrollView,
@@ -33,7 +32,6 @@ import type { Provider } from "./products";
 import { radius, space, themes, type } from "./tokens";
 
 const ios = Platform.OS === "ios";
-const android = Platform.OS === "android";
 export const design = {
   target: ios ? 44 : 48,
   card: ios ? 22 : 28,
@@ -61,16 +59,15 @@ export const design = {
 // shortcut: resolved once at launch from the system setting; a theme change mid-session applies on the next launch.
 export const scheme =
   Appearance.getColorScheme() === "light" ? "light" : "dark";
+const colours = themes[scheme];
 export const palette = {
-  ...themes[scheme],
-  focus:
-    android && Number(Platform.Version) >= 31
-      ? PlatformColor("@android:color/system_accent1_200")
-      : themes[scheme].mint,
+  ...colours,
+  focus: colours.ivory,
+  // iOS thins this colour itself and paints the cursor with it; Android paints it as it is.
+  selection: ios ? colours.ivory : colours.selection,
 };
 
-if (android)
-  void SystemUI.setBackgroundColorAsync(palette.ink).catch(() => undefined);
+void SystemUI.setBackgroundColorAsync(palette.ink).catch(() => undefined);
 
 export const serif = ios ? "Georgia" : "serif";
 
@@ -287,6 +284,9 @@ const paths = {
     "M3 9.5 4.5 4h15L21 9.5M3 9.5a3 3 0 0 0 6 0 3 3 0 0 0 6 0 3 3 0 0 0 6 0M5 12v8h14v-8M10 20v-5h4v5",
   repeat:
     "M3 12a9 9 0 0 1 15.5-6.3L21 8M21 3v5h-5M21 12a9 9 0 0 1-15.5 6.3L3 16M3 21v-5h5",
+  basket: "M3 10h18l-2 10H5L3 10ZM8 10l3-6M16 10l-3-6",
+  tag: "M4 4h7.5L21 13.5 13.5 21 4 11.5V4ZM8 8h.01",
+  car: "M5 17H2v-4.5l3-1L8 6h7l4 5.5 3 1V17h-3M9 17h6M5 11.5h14M9 17a2 2 0 1 1-4 0 2 2 0 0 1 4 0ZM19 17a2 2 0 1 1-4 0 2 2 0 0 1 4 0Z",
 };
 
 export function Icon({
@@ -314,17 +314,6 @@ export function Icon({
   );
 }
 
-export function Mark() {
-  return (
-    <Svg width={31} height={31} viewBox="0 0 40 40">
-      <Path
-        fill={palette.mint}
-        d="M1 18 17 4h20L21 18H1Zm2 18 16-14h20L23 36H3Z"
-      />
-    </Svg>
-  );
-}
-
 export function Button({
   style,
   onPress,
@@ -346,7 +335,13 @@ export function Button({
   return (
     <Pressable
       accessibilityRole="button"
-      android_ripple={{ color: "#8BADA54D", foreground: true }}
+      android_ripple={{
+        color:
+          backgroundColor === palette.green
+            ? `${palette.onGreen}40`
+            : palette.selection,
+        foreground: true,
+      }}
       {...props}
       onFocus={() => setFocused(true)}
       onBlur={() => setFocused(false)}
@@ -450,6 +445,9 @@ const styles = StyleSheet.create({
     boxShadow: "0px 12px 28px #00000066",
     backgroundColor: ios ? palette.glass : palette.raised,
     elevation: 8,
+    // An outline, not a border: no shadow shows on black, and a border would push the content in.
+    outlineWidth: StyleSheet.hairlineWidth,
+    outlineColor: palette.edge,
   },
   heading: {
     flexDirection: "row",
@@ -486,7 +484,7 @@ const styles = StyleSheet.create({
     backgroundColor: palette.raised,
     borderWidth: ios ? 1 : 0,
     borderColor: palette.border,
-    borderTopColor: scheme === "light" ? palette.border : "#53665D",
+    borderTopColor: scheme === "light" ? palette.border : palette.edge,
   },
   skeleton: { gap: 6, marginTop: 8 },
   bone: {

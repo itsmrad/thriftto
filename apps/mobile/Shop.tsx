@@ -24,7 +24,6 @@ import {
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { WebView } from "react-native-webview";
 import { bridge, canInspect, visibleDecision } from "./bridge";
 import {
   acceptCapture,
@@ -48,6 +47,7 @@ import { captureScript } from "./capture.bundle";
 import { detectPin } from "./location";
 import { permit } from "./locationPermission";
 import { PinConfirmation } from "./SwitchPin";
+import { ownPosition } from "./store-point";
 
 import {
   Bar,
@@ -58,10 +58,14 @@ import {
   Icon,
   scheme,
 } from "./ui";
+import { hosted, WebView } from "./WebView";
 
 type BrowserProps = {
   ref?: Ref<WebView>;
   source: { uri: string };
+  injectedJavaScriptBeforeContentLoaded?: string;
+  injectedJavaScriptBeforeContentLoadedForMainFrameOnly?: boolean;
+  geolocationEnabled?: boolean;
   style?: object;
   originWhitelist?: string[];
   sharedCookiesEnabled?: boolean;
@@ -121,7 +125,9 @@ function Field({
       autoCapitalize="none"
       keyboardAppearance={scheme}
       placeholderTextColor={c.muted}
-      selectionColor={c.mint}
+      selectionColor={c.selection}
+      cursorColor={c.ivory}
+      selectionHandleColor={c.ivory}
       style={s.field}
     />
   );
@@ -402,10 +408,10 @@ export default function Shop({
           {createElement(Browser, {
             key: store,
             ref: web,
+            ...ownPosition(store),
             source: { uri },
             style: s.web,
             originWhitelist: ["*"],
-            sharedCookiesEnabled: true,
             setSupportMultipleWindows: false,
             javaScriptCanOpenWindowsAutomatically: false,
             allowsBackForwardNavigationGestures: true,
@@ -420,7 +426,7 @@ export default function Shop({
               const decision = visibleDecision(target, true);
               if (decision === "external") {
                 confirmExternal(target);
-              } else if (decision === "load") {
+              } else if (decision === "load" && hosted(target)) {
                 setUri(target);
                 setPageUrl(target);
               }
@@ -509,7 +515,9 @@ export default function Shop({
                   autoCorrect={false}
                   placeholder="Indian PIN"
                   placeholderTextColor={c.muted}
-                  selectionColor={c.mint}
+                  selectionColor={c.selection}
+                  cursorColor={c.ivory}
+                  selectionHandleColor={c.ivory}
                   style={s.field}
                 />
                 <Button
@@ -593,7 +601,9 @@ export default function Shop({
                 placeholder="Token for this send only"
                 placeholderTextColor={c.muted}
                 keyboardAppearance={scheme}
-                selectionColor={c.mint}
+                selectionColor={c.selection}
+                cursorColor={c.ivory}
+                selectionHandleColor={c.ivory}
                 style={s.field}
               />
               {message ? (

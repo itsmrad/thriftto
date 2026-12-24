@@ -3,9 +3,14 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
 import { searchIdentity } from "@thriftto/capture";
-import { parseHTML } from "linkedom";
+import { DOMParser, parseHTML } from "linkedom";
 import { bridge, canInspect, nowListing } from "../bridge.ts";
-import { cartDebugScript, cartScript } from "../capture.bundle.ts";
+import {
+  captureScript,
+  cartDebugScript,
+  cartScript,
+  coverScript,
+} from "../capture.bundle.ts";
 import type { Provider, ReviewItem } from "../capture.ts";
 import {
   type AddResult,
@@ -29,6 +34,7 @@ import {
 import { cartDiagnostic, safeNodes } from "../cart-diagnostic.ts";
 import { sensitivePath } from "../paths.ts";
 import type { Job, JobEvent } from "../search.ts";
+import { layout } from "./layout.ts";
 
 const pvid = "2a231315-2b07-4de0-af4a-3a4f9c48ad0c";
 const pvid2 = "3b231315-2b07-4de0-af4a-3a4f9c48ad0d";
@@ -163,9 +169,12 @@ test("payment handoffs use cart routes or a single visible storefront control", 
   );
   for (const provider of ["blinkit", "amazon-now"] as const) {
     const href = CHECKOUT_PAGES[provider].url;
-    const code = openCartDrawer(provider, href);
+    const code = openCartDrawer(provider, href, coverScript);
     assert.ok(code);
-    assert.equal(openCartDrawer(provider, `${href}checkout`), undefined);
+    assert.equal(
+      openCartDrawer(provider, `${href}checkout`, coverScript),
+      undefined,
+    );
     const control =
       provider === "blinkit"
         ? '<div class="CartButton__Button-sc-1fuy2nj-5">My Cart</div>'
@@ -238,6 +247,61 @@ test("payment handoffs use cart routes or a single visible storefront control", 
   }
 });
 
+test("Amazon Now's basket opens beside a small dialog, and nothing is pressed under one that covers it", () => {
+  const href = CHECKOUT_PAGES["amazon-now"].url;
+  const code = openCartDrawer("amazon-now", href, coverScript);
+  assert.ok(code);
+  const dialog = (box: string) =>
+    `<div role="dialog" box="${box}" style="position:fixed;z-index:9;background-color:rgb(255, 255, 255)">Welcome<button aria-label="Close">x</button></div>`;
+  /** `gone`: the look at the page before which the dialog closes. */
+  const presses = (over: string, gone?: number, words = "Cart") => {
+    const { document, ...screen } = layout(
+      `<main box="0 0 400 800"><p box="20 100 100 30">Milk ₹27</p><button aria-label="Go to cart" box="300 10 80 40">${words}</button></main>${over}`,
+    );
+    const pressed: (string | null)[] = [];
+    document.addEventListener("click", (event) =>
+      pressed.push((event.target as Element).getAttribute("aria-label")),
+    );
+    let looks = 0;
+    const window = {};
+    runInNewContext(code, {
+      ...screen,
+      document,
+      window,
+      top: window,
+      location: { href },
+      setTimeout: (fn: () => void) => {
+        if (++looks === gone)
+          document.querySelector('[role="dialog"]')?.remove();
+        fn();
+      },
+    });
+    return pressed;
+  };
+  assert.deepEqual(presses(""), ["Go to cart"]);
+  for (const words of ["Place order", "I agree", "Subscribe", "Get the app"])
+    assert.deepEqual(presses("", undefined, words), [], words);
+  assert.deepEqual(presses(dialog("20 700 360 80")), ["Go to cart"]);
+  for (const box of ["0 0 400 800", "0 320 400 480", "280 0 120 80"])
+    assert.deepEqual(presses(dialog(box)), [], box);
+  assert.deepEqual(presses(dialog("0 0 400 800"), 5), ["Go to cart"]);
+  // A check, a refusal or a form in it holds the button back, however small it is.
+  for (const inside of [
+    "Verify you are human",
+    "Access Denied",
+    "<form><button>Continue shopping</button></form>",
+    'Sign in <input type="tel">',
+    "<button>Sign in</button>",
+    "<button>Log in to continue</button>",
+    "<button>Continue shopping</button>",
+  ])
+    assert.deepEqual(
+      presses(dialog("20 700 360 80").replace("Welcome", inside)),
+      [],
+      inside,
+    );
+});
+
 test("hidden cart pages load their product page once and never checkout pages", () => {
   assert.equal(cartNavigation(url(pvid), false), true);
   assert.equal(cartNavigation(url(pvid), true), false);
@@ -252,20 +316,74 @@ test("hidden cart pages load their product page once and never checkout pages", 
 
 type Timer = { fn: () => void; ms: number; cleared: boolean };
 
+test("after a restart Amazon Now and Zepto items are added from the store's search, not from a product page", () => {
+  const load = (provider: Provider, productId: string, productUrl: string) => {
+    let job: Job | undefined;
+    const [item] = addToCart(
+      [],
+      review(productId, {
+        provider,
+        productUrl,
+        label: "Zorblax's Milk",
+      }),
+    );
+    assert.ok(item);
+    startCheckout({
+      provider,
+      cart: [item],
+      connected: [provider],
+      mount: ([next]) => {
+        job ??= next;
+      },
+      update: () => {},
+      done: () => {},
+      timers: { set: () => 0, clear: () => {} },
+    });
+    return job;
+  };
+  const now = load(
+    "amazon-now",
+    "B0ZORBLAX1",
+    "https://www.amazon.in/dp/B0ZORBLAX1",
+  );
+  assert.equal(
+    now?.url,
+    "https://www.amazon.in/tez/browse/search?" +
+      nowListing("Zorblax's Milk 500 ml").split("?")[1]?.replace("'", "%27"),
+  );
+  assert.equal(now.url, new URL(now.url).href);
+  assert.equal(now.kind === "cart" && now.label, "Zorblax's Milk");
+  // Nothing we know on Zepto's own product page says which button adds it; its search has the card.
+  const zepto = load("zepto", pvid, url(pvid));
+  assert.equal(
+    zepto?.url,
+    "https://www.zepto.com/search?query=Zorblax%27s%20Milk",
+  );
+  assert.equal(zepto.url, new URL(zepto.url).href);
+  assert.equal(zepto.kind === "cart" && zepto.label, "Zorblax's Milk");
+  assert.equal(
+    load("blinkit", "231", "https://blinkit.com/prn/x/prid/231")?.url,
+    "https://blinkit.com/prn/x/prid/231",
+  );
+});
+
 function fakeCheckout(
   cart: CartItem[],
   connected: readonly Provider[] = ["zepto"],
+  provider: Provider = "zepto",
 ) {
   const loads: Job[] = [];
   const timers: Timer[] = [];
   let mounted: readonly Job[] = [];
+  let mounts = 0;
   const updates: [string, AddResult][] = [];
   let outcomes: Outcome[] | undefined;
   const run = startCheckout({
-    provider: "zepto",
+    provider,
     cart,
     connected,
     mount: (active) => {
+      mounts++;
       for (const job of active) if (!mounted.includes(job)) loads.push(job);
       mounted = active;
     },
@@ -287,7 +405,7 @@ function fakeCheckout(
   const reply = (
     key: string,
     message: object,
-    at = url(key.split(":")[1] ?? ""),
+    at = mounted.find((job) => job.id === key)?.url ?? url(pvid),
   ) =>
     run?.event(key, {
       type: "message",
@@ -300,6 +418,7 @@ function fakeCheckout(
     timers,
     updates,
     mounted: () => mounted,
+    mounts: () => mounts,
     outcomes: () => outcomes,
     reply,
   };
@@ -367,6 +486,20 @@ test("a login, location, captcha or error page aborts the rest", () => {
     const results = (web.outcomes() ?? []).map(({ result }) => result?.status);
     assert.deepEqual(results, ["added", "attention", undefined]);
   }
+});
+
+test("a check page met by an add is reported as a check", () => {
+  const web = fakeCheckout(threeItems());
+  web.run?.event(`zepto:${pvid}`, {
+    type: "error",
+    url: url(pvid),
+    reason: "captcha",
+  });
+  const [first] = web.outcomes() ?? [];
+  assert.equal(
+    first?.result && "reason" in first.result && first.result.reason,
+    "captcha",
+  );
 });
 
 test("price changes and partial adds are reported, not hidden", () => {
@@ -458,7 +591,9 @@ test("an add page that never got the script leaves its line free; one that did s
   assert.equal(untouched(result), true);
 
   const web = fakeCheckout(cart);
-  const start = { type: "loading", switched: true, url: url(pvid) } as const;
+  const [job] = web.loads;
+  assert.ok(job);
+  const start = { type: "loading", switched: true, url: job.url } as const;
   web.run?.event(key, start);
   // The script gets a full deadline of its own, once.
   assert.equal(web.timers[0]?.cleared, true);
@@ -472,6 +607,73 @@ test("an add page that never got the script leaves its line free; one that did s
     reason: "timed_out",
   });
   assert.equal(untouched(web.outcomes()?.[0]?.result), false);
+});
+
+test("a price that changed before any tap leaves the line free at every store, and one told after a tap doesn't", () => {
+  const pages = {
+    blinkit: "https://blinkit.com/prn/milk/prid/101",
+    zepto: url(pvid),
+    instamart: "https://www.swiggy.com/instamart/search?query=milk",
+    bigbasket: "https://www.bigbasket.com/pd/101/milk/",
+    "amazon-now": "https://www.amazon.in/dp/B000000001",
+    "flipkart-minutes": "https://www.flipkart.com/milk/p/itm101",
+    jiomart: "https://www.jiomart.com/p/groceries/milk/101",
+  } satisfies Record<Provider, string>;
+  const [line] = addToCart([], review(pvid));
+  assert.ok(line);
+  for (const provider of Object.keys(pages) as Provider[]) {
+    const cart = [{ ...line, provider, productUrl: pages[provider] }];
+    const answered = (lines: CartItem[], ...messages: object[]) => {
+      const web = fakeCheckout(lines, [provider], provider);
+      for (const message of messages)
+        web.run?.event(line.key, {
+          type: "message",
+          data: JSON.stringify({ type: "thriftto-cart", ...message }),
+          url: web.loads[0]?.url ?? "",
+          untapped: true,
+        });
+      return web.outcomes()?.[0]?.result;
+    };
+    const dearer = { status: "price_changed", added: 0, priceInr: "31" };
+    const first = answered(cart, dearer);
+    assert.deepEqual(first, { ...dearer, untapped: true }, provider);
+    assert.equal(untouched(first), true, provider);
+
+    // The new price is asked for exactly, and another one is asked about again.
+    const agreed = updatePrice(cart, line.key, "31");
+    const next = fakeCheckout(agreed, [provider], provider);
+    assert.deepEqual(
+      next.loads.map(
+        (job) => job.kind === "cart" && [job.priceInr, job.quantity],
+      ),
+      [["31", 1]],
+      provider,
+    );
+    const again = answered(agreed, { ...dearer, priceInr: "33" });
+    assert.deepEqual(again, { ...dearer, priceInr: "33", untapped: true });
+    assert.equal(untouched(again), true, provider);
+
+    const two = cart.map((item) => ({ ...item, quantity: 2 }));
+    // Amazon Now is asked for one only.
+    for (const messages of [
+      [{ ...dearer, added: 1 }],
+      [{ status: "added", added: 1, priceInr: "31" }],
+      [{ status: "added", added: 0, priceInr: "31" }],
+      [{ status: "progress", added: 1, priceInr: line.priceInr }, dearer],
+    ])
+      if (provider !== "amazon-now" || messages.length === 1) {
+        const result = answered(
+          provider === "amazon-now" ? cart : two,
+          ...messages,
+        );
+        assert.ok(result, `${provider} ${JSON.stringify(messages)}`);
+        assert.equal(
+          untouched(result),
+          false,
+          `${provider} ${JSON.stringify(messages)}`,
+        );
+      }
+  }
 });
 
 test("ten increments have time to settle and a stopped partial line stays blocked", () => {
@@ -559,7 +761,15 @@ function runCart(
   tick?: (elapsed: number) => void,
 ) {
   let now = 0;
-  return new Promise<Record<string, unknown>>((resolve) => {
+  let clicked = false;
+  (document as Document).addEventListener?.(
+    "click",
+    () => {
+      clicked = true;
+    },
+    true,
+  );
+  return new Promise<Record<string, unknown>>((resolve, reject) => {
     runInNewContext(diagnostic ? cartDebugScript : cartScript, {
       URL,
       URLSearchParams,
@@ -579,9 +789,14 @@ function runCart(
       addEventListener: (_: string, fn: () => void) => setTimeout(fn, 0),
       window: {
         __thrifttoCart: params,
+        __thrifttoUntapped: "untapped:",
         ReactNativeWebView: {
           postMessage: (message: string) => {
-            const report = JSON.parse(message);
+            const coded = message.startsWith("untapped:");
+            const report = JSON.parse(message.replace(/^untapped:/, ""));
+            // In every run: the code never goes out after a tap, and always with a changed price.
+            if (coded ? clicked : report.status === "price_changed")
+              return reject(new Error(`the code and a tap: ${message}`));
             if (report.type === "thriftto-cart-trace") {
               diagnostic?.trace(report);
               return;
@@ -615,12 +830,12 @@ test("listing adds bind one visible selling price, product, pack and stepper", a
     [
       "https://www.bigbasket.com/ps/?q=milk",
       "123",
-      '<li><a href="/pd/123/milk/">Milk</a><span>500 ml</span><span>₹27</span><s>₹28</s><p>₹1 OFF</p><button id="add">Add</button></li>',
+      '<li><a href="/pd/123/milk/">Milk</a><div>10 mins</div><span>500 ml</span><span>₹27</span><s>₹28</s><p>₹1 OFF</p><button id="add">Add</button></li>',
     ],
     [
       "https://www.jiomart.com/products?q=milk",
       "123",
-      '<div class="product-listing__searchResultGrid"><div data-product-slug="milk-abc123-123"><h3>Milk</h3><span>500 ml</span><span class="PriceContainer__currentPrice">₹27</span><s>₹28</s><button aria-label="Add to cart" id="add">Add</button></div></div>',
+      '<div class="product-listing__searchResultGrid"><div data-product-slug="milk-abc123-123"><div class="productCard__cardWrapper quickDelivery"><h3>Milk</h3><span>500 ml</span><span class="PriceContainer__currentPrice">₹27</span><s>₹28</s><button aria-label="Add to cart" id="add">Add</button></div></div></div>',
     ],
     [
       nowListing("milk"),
@@ -639,7 +854,12 @@ test("listing adds bind one visible selling price, product, pack and stepper", a
       [card.replace("500 ml", "500 ml</span><span>1 l"), productId, 0],
       [card.replace("<button", "<button>Add</button><button"), productId, 0],
       [card.replace('id="add"', 'disabled id="add"'), productId, 0],
-      [card.replace("Milk", "Other"), productId, 0],
+      // Only Amazon Now goes by the name too: elsewhere the id in the link is the product.
+      [
+        card.replace("Milk", "Other"),
+        productId,
+        href.includes("amazon") ? 0 : 1,
+      ],
       [card.replace("500 ml", "Sponsored 500 ml"), productId, 0],
     ] as const) {
       const { document } = parseHTML(`<html><body>${html}</body></html>`);
@@ -749,8 +969,10 @@ test("Minutes waits for a settled stepper and surfaces store rejections instead 
     assert.ok(slot && alert);
     let clicks = 0;
     let elapsed = 0;
+    let clicked = 0;
     slot.onclick = () => {
       clicks++;
+      clicked = elapsed;
       slot.innerHTML = stepper;
     };
     const result = await runCart(
@@ -761,14 +983,17 @@ test("Minutes waits for a settled stepper and surfaces store rejections instead 
       undefined,
       (ms) => {
         elapsed = ms;
-        if (ms === 250) slot.innerHTML = add;
-        if (ms === 1750 && message !== "rollback") slot.innerHTML = stepper;
-        if (ms === 2000 && message !== "rollback") alert.textContent = message;
+        if (!clicks) return;
+        const after = ms - clicked;
+        if (after === 250) slot.innerHTML = add;
+        if (after === 1750 && message !== "rollback") slot.innerHTML = stepper;
+        if (after === 2000 && message !== "rollback")
+          alert.textContent = message;
       },
     );
     assert.equal(clicks, 1);
     assert.equal(result.reason ?? result.page ?? result.status, expected);
-    if (expected === "added") assert.ok(elapsed >= 3250);
+    if (expected === "added") assert.ok(elapsed - clicked >= 3250);
     else assert.equal(result.added, 0);
   }
 });
@@ -809,13 +1034,13 @@ function storePages() {
     ],
     [
       "bigbasket",
-      '<li><a href="/pd/123/milk/">Milk</a><span>500 ml</span><span>₹27</span><button>Add</button></li>',
+      '<li><a href="/pd/123/milk/">Milk</a><div>10 mins</div><span>500 ml</span><span>₹27</span><button>Add</button></li>',
       "https://www.bigbasket.com/ps/?q=milk",
       { ...target, productId: "123", label: "Milk" },
     ],
     [
       "jiomart",
-      '<div class="product-listing__searchResultGrid"><div data-product-slug="milk-abc123-123"><h3>Milk</h3><span>500 ml</span><span class="PriceContainer__currentPrice">₹27</span><button>Add</button></div></div>',
+      '<div class="product-listing__searchResultGrid"><div data-product-slug="milk-abc123-123"><div class="productCard__cardWrapper quickDelivery"><h3>Milk</h3><span>500 ml</span><span class="PriceContainer__currentPrice">₹27</span><button>Add</button></div></div></div>',
       "https://www.jiomart.com/products?q=milk",
       { ...target, productId: "123", label: "Milk" },
     ],
@@ -1070,7 +1295,7 @@ test("Blinkit icon-only stepper is readback only and requires one visible exact 
   }
 });
 
-test("Blinkit selected pack confirms a nested stepper or an exact cart delta, never a different total", async () => {
+test("Blinkit selected pack confirms a nested stepper or an exact cart delta, never a different total, and takes nothing out", async () => {
   for (const mode of ["stepper", "cart", "conflict", "hidden", "overshoot"]) {
     const { document, href, add, bar, params } = blinkitPage();
     let corrections = 0;
@@ -1095,10 +1320,47 @@ test("Blinkit selected pack confirms a nested stepper or an exact cart delta, ne
     const result = await runCart(document, href, params);
     assert.equal(
       result.status,
-      mode === "conflict" || mode === "hidden" ? "failed" : "added",
+      mode === "stepper" || mode === "cart" ? "added" : "failed",
       `${mode}: ${result.reason}`,
     );
-    assert.equal(corrections, mode === "overshoot" ? 1 : 0);
+    // Two after one tap: the basket may have held one before, so it is told and left alone.
+    if (mode === "overshoot") assert.equal(result.observed, 2);
+    assert.equal(corrections, 0);
+  }
+});
+
+test("Blinkit's Add is left alone inside a button that says an order, but not for an offer on its card", async () => {
+  const milk = searchIdentity("blinkit", "Sample Milk", "500 ml");
+  assert.ok(milk);
+  for (const [offer, around, expected] of [
+    ["", "<div>", 1],
+    ["Buy 1 Get 1", "<div>", 1],
+    ["", '<div role="button" aria-label="Place order">', 0],
+  ] as const) {
+    const { document } = parseHTML(
+      `<html><body><div role="button" data-pf=""><div>Sample Milk</div><div>500 ml</div><span>₹27</span><i>${offer}</i>${around}<button>ADD</button></div></div></body></html>`,
+    );
+    for (const el of document.querySelectorAll("*"))
+      Object.getPrototypeOf(el).getBoundingClientRect = () => ({
+        width: 40,
+        height: 20,
+      });
+    const add = document.querySelector("button");
+    const box = add?.parentElement;
+    assert.ok(add && box);
+    let pressed = 0;
+    add.onclick = () => {
+      pressed++;
+      box.innerHTML = "<button>−</button><div>1</div><button>+</button>";
+    };
+    const result = await runCart(document, milk.productUrl, {
+      ...target,
+      productId: milk.productId,
+      priceInr: "27",
+      searchOnly: true,
+    });
+    assert.equal(pressed, expected, offer + around);
+    assert.equal(result.status, expected ? "added" : "failed", offer + around);
   }
 });
 
@@ -1109,13 +1371,19 @@ test("a stale cart total never confirms an item the card has rolled back", async
   assert.ok(slot);
   const stepper = document.createElement("div");
   stepper.innerHTML = "<button>−</button><span>1</span><button>+</button>";
+  let elapsed = 0;
+  let clicked: number | undefined;
   add.onclick = () => {
+    clicked = elapsed;
     add.replaceWith(stepper);
     bar.textContent = "View cart · 3 items · ₹151";
   };
   const result = await runCart(document, href, params, [], undefined, (ms) => {
-    if (ms === 500) stepper.replaceWith(fresh);
+    elapsed = ms;
+    if (clicked !== undefined && ms - clicked === 500)
+      stepper.replaceWith(fresh);
   });
+  assert.ok(clicked !== undefined && fresh.isConnected);
   assert.equal(result.reason, "not_confirmed");
   assert.equal(result.added, 0);
 });
@@ -1163,8 +1431,11 @@ test("a refusal shown after the tap beats a drawn stepper on every store", async
     alert.textContent = before;
     document.body.append(alert);
     let clicks = 0;
+    let elapsed = 0;
+    let clicked = 0;
     add.onclick = () => {
       clicks++;
+      clicked = elapsed;
       add.outerHTML =
         "<div><button>−</button><span>1</span><button>+</button></div>";
     };
@@ -1175,7 +1446,8 @@ test("a refusal shown after the tap beats a drawn stepper on every store", async
       [],
       undefined,
       (ms) => {
-        if (ms === 2000) alert.innerHTML = after;
+        elapsed = ms;
+        if (clicks && ms - clicked === 2000) alert.innerHTML = after;
       },
     );
     assert.equal(clicks, 1);
@@ -1220,6 +1492,261 @@ test("a refusal page after the tap is reported as blocked, never as added", asyn
   assert.equal(result.status, "attention");
   assert.equal(result.page, "blocked");
   assert.equal(result.added, 0);
+});
+
+/** Instamart's saved search page. Its products come at `comes` ms; until then `before` stands there. */
+async function slowInstamart(
+  comes: number,
+  params: object = {},
+  before = "<div><div></div></div>",
+  edit = (html: string) => html,
+) {
+  const [, html, href, item] = storePages()[0] as ReturnType<
+    typeof storePages
+  >[number];
+  const { document } = parseHTML(html);
+  for (const el of document.querySelectorAll("*"))
+    Object.getPrototypeOf(el).getBoundingClientRect = () => ({
+      width: 40,
+      height: 20,
+    });
+  const products = edit(document.body.innerHTML);
+  document.body.innerHTML = before;
+  let clicks = 0;
+  let elapsed = 0;
+  let shown = false;
+  const result = await runCart(
+    document,
+    href,
+    { ...item, quantity: 1, ...params },
+    [],
+    undefined,
+    (now) => {
+      elapsed = now;
+      if (shown || now < comes) return;
+      shown = true;
+      document.body.innerHTML = products;
+      for (const add of document.querySelectorAll<HTMLElement>("button"))
+        add.onclick = () => {
+          clicks++;
+          add.outerHTML =
+            '<button aria-label="Decrease quantity"></button><span>1</span><button aria-label="Increase quantity"></button>';
+        };
+    },
+  );
+  return { result, clicks, elapsed };
+}
+
+test("an Instamart add waits for products that come after a minute, and taps only ours at its price", async () => {
+  const added = await slowInstamart(60_000);
+  assert.equal(added.result.status, "added");
+  assert.equal(added.clicks, 1);
+
+  const dearer = await slowInstamart(60_000, { priceInr: "79" });
+  assert.equal(dearer.result.status, "price_changed");
+  assert.equal(dearer.clicks, 0);
+
+  // Other products stand there, so the page is ready and ours isn't on it.
+  const other = await slowInstamart(30_000, { productId: "search-other" });
+  assert.equal(other.result.reason, "price_unreadable");
+  assert.equal(other.clicks, 0);
+  assert.ok(other.elapsed < 40_000, `${other.elapsed}`);
+
+  const never = await slowInstamart(Number.POSITIVE_INFINITY);
+  assert.equal(never.result.reason, "price_unreadable");
+  assert.ok(never.elapsed >= 90_000 && never.elapsed < 91_000);
+
+  const refused = await slowInstamart(
+    60_000,
+    {},
+    undefined,
+    () => "<p>Access denied</p>",
+  );
+  assert.equal(refused.result.status, "attention");
+  assert.equal(refused.clicks, 0);
+  assert.ok(refused.elapsed < 61_000);
+});
+
+/** The saved page has this milk twice with one name and size: at 37, and at 41 as a bestseller. */
+async function twins(
+  priceInr: string,
+  edit: (html: string) => string = (html) => html,
+  quantity = 1,
+) {
+  const milk = searchIdentity(
+    "instamart",
+    "Nandini GoodLife Toned Milk",
+    "500 ml",
+  );
+  assert.ok(milk);
+  const [, html] = storePages()[0] as ReturnType<typeof storePages>[number];
+  const { document } = parseHTML(html);
+  for (const el of document.querySelectorAll("*"))
+    Object.getPrototypeOf(el).getBoundingClientRect = () => ({
+      width: 40,
+      height: 20,
+    });
+  document.body.innerHTML = edit(document.body.innerHTML);
+  const pressed: (string | undefined)[] = [];
+  document.addEventListener("click", (event) => {
+    const add = event.target as HTMLElement;
+    const card = add.closest('[data-testid="item-collection-card-full"]');
+    pressed.push(
+      card?.nextElementSibling?.lastElementChild?.firstElementChild
+        ?.textContent ?? undefined,
+    );
+    const count = Number(add.parentElement?.querySelector("span")?.textContent);
+    const box = add.parentElement;
+    assert.ok(box);
+    box.innerHTML = `<button aria-label="Decrease quantity"></button><span>${(count || 0) + 1}</span><button aria-label="Increase quantity"></button>`;
+  });
+  const result = await runCart(document, milk.productUrl, {
+    productId: milk.productId,
+    pack: "500 ml",
+    priceInr,
+    quantity,
+    searchOnly: true,
+  });
+  return { result, pressed };
+}
+const swapped = (html: string) =>
+  html.replace(">37<", ">x<").replace(">41<", ">37<").replace(">x<", ">41<");
+
+test("of two Instamart cards with one name and size, only the one at the agreed price is added", async () => {
+  for (const edit of [(html: string) => html, swapped])
+    for (const price of ["37", "41"]) {
+      const { result, pressed } = await twins(price, edit);
+      assert.equal(result.status, "added", price);
+      assert.deepEqual(pressed, [price]);
+    }
+  // Every further piece goes to the same card.
+  const two = await twins("37", undefined, 2);
+  assert.equal(two.result.status, "added");
+  assert.equal(two.result.added, 2);
+  assert.deepEqual(two.pressed, ["37", "37"]);
+});
+
+test("two Instamart cards that also share the price, or none at it, add nothing and say why", async () => {
+  const same = await twins("37", (html) => html.replace(">41<", ">37<"));
+  assert.deepEqual(same.pressed, []);
+  assert.equal(same.result.status, "failed");
+  assert.equal(same.result.reason, "two_alike");
+  // Both dearer: the user is told the lower one, and nothing is pressed.
+  const dearer = await twins("37", (html) => html.replace(">37<", ">45<"));
+  assert.deepEqual(dearer.pressed, []);
+  assert.equal(dearer.result.status, "price_changed");
+  assert.equal(dearer.result.priceInr, "41");
+  // Its card is gone, only the other one is left.
+  const gone = await twins("37", (html) =>
+    html
+      .split("\n")
+      .filter((line) => !line.includes(">37<"))
+      .join("\n"),
+  );
+  assert.deepEqual(gone.pressed, []);
+  assert.equal(gone.result.status, "price_changed");
+  assert.equal(gone.result.priceInr, "41");
+  // The one at the price is sold out: the other is no replacement.
+  const out = await twins("37", (html) =>
+    html.replace("<div>37</div>", "<div>37</div><div>Sold out</div>"),
+  );
+  assert.deepEqual(out.pressed, []);
+  assert.equal(out.result.status, "failed");
+});
+
+test("a Blinkit product known by its name and size only follows the same rule", async () => {
+  const milk = searchIdentity("blinkit", "Sample Milk", "500 ml");
+  assert.ok(milk);
+  const card = (price: string) =>
+    `<div role="button" data-pf=""><div>Sample Milk</div><div>500 ml</div><span>₹${price}</span><div role="button" data-pf="">ADD</div></div>`;
+  for (const [prices, expected, pressed] of [
+    [["27"], "added", ["₹27"]],
+    [["31", "27"], "added", ["₹27"]],
+    [["27", "27"], "two_alike", []],
+    [["31", "35"], "price_changed", []],
+  ] as const) {
+    const { document } = parseHTML(
+      `<html><body>${prices.map(card).join("")}</body></html>`,
+    );
+    for (const el of document.querySelectorAll("*"))
+      Object.getPrototypeOf(el).getBoundingClientRect = () => ({
+        width: 40,
+        height: 20,
+      });
+    const clicks: (string | null | undefined)[] = [];
+    for (const add of document.querySelectorAll<HTMLElement>(
+      '[role="button"] [role="button"]',
+    ))
+      add.onclick = () => {
+        clicks.push(add.parentElement?.querySelector("span")?.textContent);
+        add.innerHTML = "<button></button><div>1</div><button></button>";
+      };
+    const result = await runCart(document, milk.productUrl, {
+      ...target,
+      productId: milk.productId,
+      priceInr: "27",
+      searchOnly: true,
+    });
+    assert.deepEqual(clicks, pressed, `${prices}`);
+    assert.equal(result.reason ?? result.status, expected, `${prices}`);
+  }
+});
+
+test("a line that thriftto couldn't tell apart stays free, as nothing was pressed", () => {
+  const milk = searchIdentity("instamart", "Amul Taaza Toned Milk", "500 ml");
+  assert.ok(milk);
+  const cart = addToCart(
+    [],
+    review(pvid, { ...milk, provider: "instamart", searchOnly: true }),
+  );
+  const web = fakeCheckout(cart, ["instamart"], "instamart");
+  web.reply(cart[0]?.key ?? "", {
+    status: "failed",
+    reason: "two_alike",
+    added: 0,
+  });
+  const result = web.outcomes()?.[0]?.result;
+  assert.deepEqual(result, { status: "failed", reason: "two_alike", added: 0 });
+  assert.equal(untouched(result), true);
+});
+
+test("only an Instamart add outlives its usual limit, once its page can be read", () => {
+  for (const [provider, readable, limits] of [
+    ["instamart", true, [30_000, 30_000, 90_000]],
+    ["instamart", false, [30_000]],
+    ["zepto", true, [30_000, 30_000]],
+  ] as const) {
+    const milk = searchIdentity("instamart", "Amul Taaza Toned Milk", "500 ml");
+    assert.ok(milk);
+    const cart = addToCart(
+      [],
+      provider === "instamart"
+        ? review(pvid, { ...milk, provider, searchOnly: true })
+        : review(pvid),
+    );
+    const [item] = cart;
+    assert.ok(item);
+    const web = fakeCheckout(cart, [provider], provider);
+    if (readable)
+      web.run?.event(item.key, {
+        type: "loading",
+        switched: true,
+        alive: true,
+        url: web.loads[0]?.url ?? "",
+      });
+    for (let i = 0; i < web.timers.length; i++)
+      if (!web.timers[i]?.cleared) web.timers[i]?.fn();
+    assert.deepEqual(
+      web.timers.map((timer) => timer.ms),
+      limits,
+      `${provider}, ${readable}`,
+    );
+    const result = web.outcomes()?.[0]?.result;
+    assert.equal(result?.status, "failed");
+    assert.equal(untouched(result), !readable);
+    assert.equal(web.loads.length, 1);
+    assert.equal(web.mounts(), 2, "its start and its end");
+  }
 });
 
 test("scoped post-add steppers require an exact visible quantity, never a lone Remove", async () => {
@@ -1669,6 +2196,131 @@ test("the bundled cart script does not add when the price changed", async () => 
   assert.equal(clicks.count, 0);
 });
 
+test("any sheet over the product stops the add untouched; only its name differs", async () => {
+  for (const [sheet, page] of [
+    ["<p>Log in or sign up</p><button>ADD</button>", "login"],
+    ['<p>Sign up</p><input type="tel"><button>Continue</button>', "login"],
+    [
+      "<p>Choose your delivery address</p><button>Login to see saved addresses</button>",
+      "location",
+    ],
+    ["<p>Verify you are human</p><input>", "captcha"],
+  ] as const) {
+    const clicks = { count: 0 };
+    const { document } = productPage(clicks);
+    document.body.insertAdjacentHTML(
+      "beforeend",
+      `<div role="dialog">${sheet}</div>`,
+    );
+    Object.defineProperty(document.body, "innerText", {
+      get: () => document.body.textContent,
+    });
+    let pressed = 0;
+    document.addEventListener("click", () => pressed++);
+    assert.deepEqual(
+      await runCart(document, url(pvid), {
+        pack: "500 ml",
+        productId: pvid,
+        quantity: 1,
+        priceInr: "27",
+      }),
+      { type: "thriftto-cart", status: "attention", page, added: 0 },
+    );
+    assert.deepEqual([clicks.count, pressed], [0, 0]);
+  }
+});
+
+const phoneSheet =
+  '<div role="dialog">Enter phone<input inputmode="numeric" maxlength="10"></div>';
+
+test("a sheet that wants something typed stops the add at every store, before the tap and after it", async () => {
+  for (const store of storePages())
+    for (const sheet of [
+      phoneSheet,
+      phoneSheet.replace("Enter phone", "Enter PIN"),
+      '<div role="dialog"><p>Welcome</p><iframe></iframe></div>',
+    ]) {
+      const { document } = parseHTML(
+        /<html/i.test(store[1])
+          ? store[1]
+          : `<html><body>${store[1]}</body></html>`,
+      );
+      for (const el of document.querySelectorAll("*"))
+        Object.getPrototypeOf(el).getBoundingClientRect = () => ({
+          width: 40,
+          height: 20,
+        });
+      document.body.insertAdjacentHTML("beforeend", sheet);
+      let pressed = 0;
+      document.addEventListener("click", () => pressed++);
+      const before = await runCart(document, store[2], {
+        ...store[3],
+        quantity: 1,
+      });
+      assert.deepEqual(
+        before,
+        {
+          type: "thriftto-cart",
+          status: "failed",
+          reason: "price_unreadable",
+          added: 0,
+        },
+        store[0],
+      );
+      assert.equal(pressed, 0, store[0]);
+      // The store draws its stepper at once, and the sheet comes 1.5 s later.
+      const after = await drawnAdd(store, 0, Infinity, sheet);
+      assert.equal(after.status, "failed", store[0]);
+      assert.equal(after.added, 0, store[0]);
+    }
+});
+
+test("a sheet the tap itself opens is never an add, and no second unit is tapped", async () => {
+  for (const [opens, added] of [
+    [1, 0],
+    [2, 1],
+  ] as const) {
+    const clicks = { count: 0 };
+    const { document } = productPage(clicks);
+    document.addEventListener("click", () => {
+      if (clicks.count === opens)
+        document.body.insertAdjacentHTML("beforeend", phoneSheet);
+    });
+    const result = await runCart(document, url(pvid), {
+      ...target,
+      quantity: 3,
+    });
+    assert.equal(result.status, "failed");
+    assert.equal(result.reason, "not_confirmed");
+    assert.equal(result.added, added);
+    assert.equal(clicks.count, opens);
+  }
+});
+
+test("a check the tap itself opens in a sheet is a check, not an add that failed", async () => {
+  const clicks = { count: 0 };
+  const { document } = productPage(clicks);
+  Object.defineProperty(document.body, "innerText", {
+    get: () => document.body.textContent,
+  });
+  document.addEventListener("click", () =>
+    document.body.insertAdjacentHTML(
+      "beforeend",
+      '<div role="dialog">Verify you are human<input></div>',
+    ),
+  );
+  assert.deepEqual(
+    await runCart(document, url(pvid), { ...target, quantity: 2 }),
+    {
+      type: "thriftto-cart",
+      status: "attention",
+      page: "captcha",
+      added: 0,
+    },
+  );
+  assert.equal(clicks.count, 1);
+});
+
 test("the bundled cart script stops on a sign-in page and stays off on checkout", async () => {
   const { document } = parseHTML(
     '<html><body><form><input type="password"></form></body></html>',
@@ -1699,4 +2351,257 @@ test("the bundled cart script stops on a sign-in page and stays off on checkout"
     },
   });
   assert.equal(posted, false);
+});
+
+test("Amazon Now's Add button is left alone when it also orders, agrees or subscribes", async () => {
+  const [name, html, href, params] = storePages().find(
+    ([provider]) => provider === "amazon-now",
+  ) as ReturnType<typeof storePages>[number];
+  const add = async (inside: string, label = "Milk") => {
+    const page = html
+      .replace('alt="Milk"', `alt="${label}"`)
+      .replace(
+        ">Add</button>",
+        ` aria-label="Add ${label} to cart">${inside}</button>`,
+      );
+    return drawnAdd(
+      [name, page, href, { ...params, label }] as never,
+      100,
+      Infinity,
+    );
+  };
+  assert.equal((await add("Add")).status, "added");
+  // The words of the product itself don't count.
+  assert.equal((await add("Add", "Order Of Nature Milk")).status, "added");
+  // The helper counts the presses: here there is none.
+  for (const words of ["Subscribe", "Buy now", "I agree to the terms"])
+    await assert.rejects(add(words), /0 !== 1/, words);
+});
+
+test("an Instamart item with an apostrophe in its name is added from the address its page really has", () => {
+  const chips = searchIdentity("instamart", "Zorblax's Chips", "50 g");
+  assert.ok(chips);
+  const cart = addToCart(
+    [],
+    review(pvid, {
+      ...chips,
+      provider: "instamart",
+      label: "Zorblax's Chips",
+      variant: "Zorblax's Chips",
+      pack: "50 g",
+      searchOnly: true,
+    }),
+  );
+  const [job] = fakeCheckout(cart, ["instamart"], "instamart").loads;
+  assert.ok(job?.kind === "cart");
+  const page = new URL(job.url).href;
+  assert.equal(bridge("add", job.url, job.productId).commit(page), true, page);
+});
+
+test("Minutes: a card whose link holds only the name is read in the search and added to the basket", async () => {
+  const productId = "SAMPLE1234567890";
+  const href = "https://www.flipkart.com/search?q=milk&marketplace=HYPERLOCAL";
+  // Pack, price and "Add" stand beside the link, as in packages/capture/test/fixtures/flipkart-minutes-search.html.
+  const { document } = parseHTML(
+    `<html><body><div><div><div>500 ml</div></div><a href="/sample/p/itm0123456789abc?pid=${productId}&marketplace=HYPERLOCAL"><div><div>Sample Toned Milk</div><div>5 mins</div></div></a><div><div><div>₹27 </div></div><div id="slot"><div id="add">Add</div></div></div></div></body></html>`,
+  );
+  for (const el of [
+    ...document.querySelectorAll("*"),
+    document.createElementNS("http://www.w3.org/2000/svg", "svg"),
+  ])
+    Object.getPrototypeOf(el).getBoundingClientRect = () => ({
+      width: 40,
+      height: 20,
+    });
+  // The app's own reader of the search shows its price.
+  const said: string[] = [];
+  runInNewContext(`window.__thrifttoSettle=0;${captureScript}`, {
+    document,
+    window: {
+      ReactNativeWebView: { postMessage: (m: string) => said.push(m) },
+    },
+    URL,
+    URLSearchParams,
+    DOMParser,
+    Date: { now: () => 0 },
+    setTimeout: () => {},
+    getComputedStyle: () => ({
+      visibility: "visible",
+      textDecorationLine: "none",
+    }),
+    location: { href },
+  });
+  assert.equal(JSON.parse(said[0] ?? "{}").candidates?.[0]?.priceInr, "27");
+  let clicks = 0;
+  document.getElementById("add")?.addEventListener("click", () => {
+    clicks++;
+    const slot = document.getElementById("slot");
+    if (slot)
+      slot.innerHTML =
+        "<div><svg></svg><div><div><div>1</div></div></div><svg></svg></div>";
+  });
+  const result = await runCart(document, href, {
+    ...target,
+    productId,
+    label: "Sample Toned Milk",
+  });
+  assert.equal(result.reason ?? result.status, "added");
+  assert.equal(clicks, 1);
+});
+
+test("Minutes: only the Add that surely belongs to our product's card is pressed", async () => {
+  const href = "https://www.flipkart.com/search?q=milk&marketplace=HYPERLOCAL";
+  const link = (pid: string, name: string) =>
+    `<a href="/sample/p/itm0123456789abc?pid=${pid}&marketplace=HYPERLOCAL"><div>${name}</div><div>5 mins</div></a>`;
+  const ours = link("SAMPLE1234567890", "Toned Milk");
+  const pack = "<div>500 ml</div>";
+  const price = "<div><div>₹27 </div></div>";
+  const add = '<div class="add">Add</div>';
+  const card = (...parts: string[]) => `<div>${parts.join("")}</div>`;
+  const good = card(pack, ours, card(price, add));
+  const other = card(
+    "<div>1 l</div>",
+    link("OTHER12345678901", "Other Milk"),
+    card("<div>₹50 </div>", add),
+  );
+  const extra =
+    "<div><div><i></i><div>₹25</div></div><div><b>XtraSaver</b></div></div>";
+  const old = "<s>₹30</s>";
+  for (const [what, html, taps] of [
+    ["one card", good, 1],
+    ["another product before and after it", other + good + other, 1],
+    [
+      "a struck price and a members' price",
+      good.replace("</a>", `</a>${old}${extra}`),
+      1,
+    ],
+    [
+      "only a members' price",
+      good.replace(price, extra.replace("₹25", "₹27")),
+      0,
+    ],
+    [
+      "two products in the smallest box",
+      card(pack, ours, link("OTHER12345678901", "Other Milk"), price, add),
+      0,
+    ],
+    [
+      "its own Add is missing, the next product has one",
+      card(card(pack, ours, price), other),
+      0,
+    ],
+    ["its own price is missing", card(card(pack, ours, add), other), 0],
+    [
+      "it is coming soon, a loose Add lies in the next box",
+      card(card(pack, ours, price, "<div>Coming soon</div>"), card(add)),
+      0,
+    ],
+    [
+      "it has no price and no Add, the next box has both",
+      card(card(pack, ours), card(price, add)),
+      0,
+    ],
+    [
+      "only the members' price is there",
+      card(card(pack, ours, extra, add), other),
+      0,
+    ],
+    ["two Adds", card(pack, ours, price, add, add), 0],
+    ["two prices", card(pack, ours, price, "<div>₹25</div>", add), 0],
+    ["two packs", card(pack, ours, "<div>1 l</div>", price, add), 0],
+    ["the Add lies loose on the page", pack + ours + price + add, 0],
+    ["another price than the one agreed to", good.replace("₹27", "₹28"), 0],
+    ["another pack", good.replace("500 ml", "1 l"), 0],
+    [
+      "an advertisement",
+      good.replace("<div>", "<div><div>AD</div><div>13%</div>"),
+      0,
+    ],
+    ["sold out", good.replace("</a>", "</a><div>Sold out</div>"), 0],
+    [
+      "a link to something else",
+      good.replace("</a>", '</a><a href="/offers">Offers</a>'),
+      0,
+    ],
+    [
+      "in the store's basket already",
+      good.replace(add, "<div><svg></svg><div>2</div><svg></svg></div>"),
+      0,
+    ],
+  ] as const) {
+    const { document } = parseHTML(`<html><body>${html}</body></html>`);
+    for (const el of [
+      ...document.querySelectorAll("*"),
+      document.createElementNS("http://www.w3.org/2000/svg", "svg"),
+    ])
+      Object.getPrototypeOf(el).getBoundingClientRect = () => ({
+        width: 40,
+        height: 20,
+      });
+    const pressed: string[] = [];
+    for (const el of document.querySelectorAll<HTMLElement>(".add"))
+      el.onclick = () => {
+        let box: Element | null = el;
+        while (box && !box.querySelector("a")) box = box.parentElement;
+        pressed.push(box?.querySelector("a")?.textContent ?? "");
+        el.outerHTML = "<div><svg></svg><div>1</div><svg></svg></div>";
+      };
+    const result = await runCart(document, href, {
+      ...target,
+      productId: "SAMPLE1234567890",
+      label: "Toned Milk",
+    });
+    assert.deepEqual(pressed, taps ? ["Toned Milk5 mins"] : [], what);
+    assert.equal(result.status === "added", !!taps, what);
+  }
+});
+
+test("Minutes: every product the reader shows on the saved page can be added, each by its own button", async () => {
+  const href = "https://www.flipkart.com/search?q=milk&marketplace=HYPERLOCAL";
+  const html = readFileSync(
+    new URL(
+      "../../../packages/capture/test/fixtures/flipkart-minutes-search.html",
+      import.meta.url,
+    ),
+    "utf8",
+  );
+  for (const [productId, label, pack, priceInr] of [
+    ["MLKEUGQGVYFKTHWZ", "Amul Taaza Toned Milk", "200 ml", "18"],
+    ["MLKEUJRSJAZUGXEG", "Amul Lactose Free Milk", "250 ml", "26"],
+    ["MLKGC3HYCBJADDFM", "Amul Cow Milk", "1 l", "82"],
+    ["MLKEUGQGCC8GMDUC", "Amul Gold Milk", "1 l", "86"],
+  ] as const) {
+    const { document } = parseHTML(html);
+    for (const el of [
+      ...document.querySelectorAll("*"),
+      document.createElementNS("http://www.w3.org/2000/svg", "svg"),
+    ])
+      Object.getPrototypeOf(el).getBoundingClientRect = () => ({
+        width: 40,
+        height: 20,
+      });
+    const links = [...document.querySelectorAll("a")];
+    const pressed: (string | undefined)[] = [];
+    const adds = [...document.querySelectorAll<HTMLElement>("div")].filter(
+      (el) => !el.childElementCount && el.textContent === "Add",
+    );
+    assert.equal(adds.length, links.length);
+    adds.forEach((el, i) => {
+      el.onclick = () => {
+        pressed.push(
+          links[i]?.querySelector("a > div > div")?.textContent ?? "",
+        );
+        el.outerHTML = "<div><svg></svg><div>1</div><svg></svg></div>";
+      };
+    });
+    const result = await runCart(document, href, {
+      ...target,
+      productId,
+      label,
+      pack,
+      priceInr,
+    });
+    assert.deepEqual(pressed, [label]);
+    assert.equal(result.reason ?? result.status, "added", label);
+  }
 });

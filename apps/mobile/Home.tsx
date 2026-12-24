@@ -50,10 +50,12 @@ function Section({
 function StoreStrip({
   states,
   connected,
+  unconfirmed,
   manage,
 }: {
   states: Connections;
   connected: readonly Provider[];
+  unconfirmed: readonly Provider[];
   manage: () => void;
 }) {
   const order = [
@@ -83,24 +85,37 @@ function StoreStrip({
         {order.map((provider) => {
           const state = states[provider];
           const on = state === "connected";
+          const ticked = on && !unconfirmed.includes(provider);
           const attention = state === "address" || state === "retry";
           return (
             <Button
               key={provider}
-              accessibilityLabel={`${STORES[provider].name}, ${typeof state === "object" ? `closed · opens ${state.opens}` : on ? "connected" : attention ? "needs attention" : "not connected"}`}
+              accessibilityLabel={
+                on && !ticked
+                  ? STORES[provider].name
+                  : `${STORES[provider].name}, ${typeof state === "object" ? `closed · opens ${state.opens}` : on ? "connected" : attention ? "needs attention" : "not connected"}`
+              }
               onPress={manage}
               style={s.store}
             >
               <View style={!on && !attention && s.off}>
                 <StoreMark provider={provider} size={52} />
               </View>
-              {(on || attention) && (
+              {(ticked || attention) && (
                 <View
                   style={[
                     s.status,
                     { backgroundColor: on ? c.green : c.amber },
                   ]}
-                />
+                >
+                  {on ? (
+                    <Icon name="check" size={12} color={c.onGreen} />
+                  ) : (
+                    <Text allowFontScaling={false} style={s.alert}>
+                      !
+                    </Text>
+                  )}
+                </View>
               )}
               <Text numberOfLines={1} style={[s.storeName, !on && s.muted]}>
                 {typeof state === "object"
@@ -145,6 +160,7 @@ export function Home({
   width,
   states,
   connected,
+  unconfirmed = [],
   recent,
   search,
   focus,
@@ -153,6 +169,8 @@ export function Home({
   width: number;
   states: Connections;
   connected: readonly Provider[];
+  /** Only a place that is confirmed now has a tick. */
+  unconfirmed?: readonly Provider[];
   recent: readonly RecentItem[];
   search: (query: string) => void;
   focus: () => void;
@@ -162,7 +180,12 @@ export function Home({
   return (
     <View style={s.home}>
       {connected.length ? (
-        <StoreStrip states={states} connected={connected} manage={manage} />
+        <StoreStrip
+          states={states}
+          connected={connected}
+          unconfirmed={unconfirmed}
+          manage={manage}
+        />
       ) : (
         <FirstRun manage={manage} />
       )}
@@ -193,7 +216,7 @@ export function Home({
                         accessibilityIgnoresInvertColors
                       />
                     ) : (
-                      <Icon name="bag" size={28} color="#949C9B" />
+                      <Icon name="bag" size={28} color={c.blank} />
                     )}
                   </View>
                   <Text numberOfLines={2} style={s.againName}>
@@ -281,14 +304,17 @@ const s = StyleSheet.create({
   off: { opacity: 0.45 },
   status: {
     position: "absolute",
-    top: 40,
+    top: 36,
     right: 0,
-    width: 12,
-    height: 12,
-    borderRadius: 6,
+    width: 18,
+    height: 18,
+    borderRadius: 9,
     borderWidth: 2,
     borderColor: c.ink,
+    alignItems: "center",
+    justifyContent: "center",
   },
+  alert: { fontSize: 11, lineHeight: 14, fontWeight: "700", color: c.onGreen },
   storeName: { ...t.micro, color: c.ivory, textAlign: "center" },
   muted: { color: c.muted },
   intro: {

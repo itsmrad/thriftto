@@ -5,9 +5,15 @@
     "version": "0.1.0",
     "scheme": "thriftto",
     "platforms": ["ios", "android"],
+    "icon": "./assets/icon.png",
     "ios": {
       "bundleIdentifier": "com.itsmrad.thriftto",
       "buildNumber": "1",
+      "icon": {
+        "light": "./assets/ios-light.png",
+        "dark": "./assets/ios-dark.png",
+        "tinted": "./assets/ios-tinted.png"
+      },
       "infoPlist": {
         "NSAppTransportSecurity": { "NSAllowsArbitraryLoads": false }
       }
@@ -15,6 +21,11 @@
     "android": {
       "package": "com.itsmrad.thriftto",
       "versionCode": 1,
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/android-foreground.png",
+        "monochromeImage": "./assets/android-monochrome.png",
+        "backgroundColor": "#000000"
+      },
       "allowBackup": false,
       "blockedPermissions": ["android.permission.ACCESS_FINE_LOCATION"]
     },
@@ -33,7 +44,7 @@
       ]
     ],
     "userInterfaceStyle": "automatic",
-    "backgroundColor": "#101413",
+    "backgroundColor": "#000000",
     "extra": {
       "eas": {
         "projectId": "5afffb9d-02bb-477e-841e-d062212cc66d"

@@ -14,7 +14,7 @@ import {
 } from "../scripts/themes.ts";
 
 const themes = readThemes();
-const current = readFileSync(join(THEMES_DIR, "current.css"), "utf8");
+const plain = readFileSync(join(THEMES_DIR, "plain.css"), "utf8");
 
 test("generated files are up to date: node packages/core/scripts/themes.ts", () => {
   const files = outputs(themes);
@@ -41,18 +41,18 @@ test("every theme has the same names", () => {
 
 test("a broken theme file is refused, naming the variable", () => {
   const broken = (from: string | RegExp, to: string, why: RegExp) => {
-    const css = current.replace(from, to);
-    assert.notEqual(css, current);
+    const css = plain.replace(from, to);
+    assert.notEqual(css, plain);
     assert.throws(() => parseTheme("x.css", css), why);
   };
   broken(/--ink2:[^;]*;/, "", /x\.css: missing variable --ink2$/);
   broken("--ink2:", "--ink3:", /unknown variable --ink3$/);
   broken("--ink2:", "--ink:", /--ink is there twice$/);
-  broken("#5C6165", "#5C616", /unreadable: --ink2/);
-  broken("#5C6165", "teal", /unreadable: --ink2/);
-  broken("#A5ABAE)", "#A5ABAE)) ", /unreadable: --ink2/);
+  broken("#5E5E5E", "#5E5E5", /unreadable: --ink2/);
+  broken("#5E5E5E", "teal", /unreadable: --ink2/);
+  broken("#B0B0B0)", "#B0B0B0)) ", /unreadable: --ink2/);
   broken(/$/, ":root{}", /one :root block/);
-  const scrim = "rgba(15,20,20,.42)";
+  const scrim = "rgba(0,0,0,.45)";
   for (const bad of [
     "rgba(256,20,20,.42)",
     "rgba(15,999,20,.42)",
@@ -61,7 +61,7 @@ test("a broken theme file is refused, naming the variable", () => {
     "rgba(15,20,20,-.1)",
   ])
     broken(scrim, bad, /unreadable: --scrim/);
-  parseTheme("x.css", current.replace(scrim, "rgba(255,0,249,1)"));
+  parseTheme("x.css", plain.replace(scrim, "rgba(255,0,249,1)"));
 });
 
 /** WCAG contrast of two opaque #RRGGBB colours. */
@@ -95,7 +95,10 @@ const PAIRS = [
   ...on("warn", "bg card warnbg"),
   ...on("bad", "bg card badbg"),
   ...on("maptext", "land block park water"),
-  ...on("ctl", "bg", 3),
+  ...on("brand", "tile"),
+  ...on("onpack", "pack"),
+  ...on("warn bad", "tile soft"),
+  ...on("ctl", "bg card tile soft pack", 3),
 ];
 
 test("contrast in every theme, light and dark", () => {

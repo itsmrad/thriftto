@@ -18,7 +18,6 @@ import {
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { WebView } from "react-native-webview";
 import {
   type Area,
   type Coordinates,
@@ -37,6 +36,7 @@ import {
 import { mapPage } from "./map-page";
 import { radius, space, type } from "./tokens";
 import { Button, palette as c, design, Icon, Skeleton, scheme } from "./ui";
+import { WebView } from "./WebView";
 
 const MapWeb = WebView as unknown as ComponentType<{
   ref: Ref<WebView>;
@@ -266,6 +266,9 @@ export function MapPicker({
           <View style={s.search}>
             <Icon name="search" color={c.muted} size={20} />
             <TextInput
+              selectionColor={c.selection}
+              cursorColor={c.ivory}
+              selectionHandleColor={c.ivory}
               accessibilityLabel="Search for an area or city"
               style={s.input}
               placeholderTextColor={c.placeholder}
@@ -387,6 +390,9 @@ export function MapPicker({
             )}
             <View style={s.fields}>
               <TextInput
+                selectionColor={c.selection}
+                cursorColor={c.ivory}
+                selectionHandleColor={c.ivory}
                 style={s.field}
                 placeholder="Delivery PIN"
                 accessibilityLabel="Delivery PIN"
@@ -398,6 +404,9 @@ export function MapPicker({
                 onChangeText={setPin}
               />
               <TextInput
+                selectionColor={c.selection}
+                cursorColor={c.ivory}
+                selectionHandleColor={c.ivory}
                 style={s.field}
                 placeholder="Label (optional)"
                 placeholderTextColor={c.placeholder}

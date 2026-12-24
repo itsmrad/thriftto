@@ -8,6 +8,7 @@ import {
   type StoreResult,
   searchTarget,
   settleSearch,
+  walled,
 } from "../search.ts";
 
 export const RECHECK_LIMIT = 14;
@@ -65,6 +66,7 @@ export function startRecheck(options: {
   mount: (active: readonly Job[]) => void;
   update: (job: Job, result: StoreResult) => void;
   moved?: ((job: Job) => void) | undefined;
+  away?: ((job: Job) => void) | undefined;
   done: (items: ReviewItem[]) => void;
   now?: () => Date;
 }) {
@@ -76,9 +78,11 @@ export function startRecheck(options: {
     mount: options.mount,
     update: options.update,
     moved: options.moved,
+    away: options.away,
     settle: (job, event) =>
       settleSearch(job, event, options.now?.() ?? new Date(), 0, options.pin),
     timeout: (job) => ({ status: "timed_out", url: job.url }),
+    refused: walled,
     done: (results) =>
       options.done(
         [...results.values()].flatMap((r) =>

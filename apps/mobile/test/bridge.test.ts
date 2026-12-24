@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
 import {
   bridge,
   canInspect,
+  pageDocument,
   signInRedirect,
   visibleDecision,
 } from "../bridge.ts";
@@ -29,7 +30,7 @@ const url = searchUrl("instamart", "milk");
 const source = (name: string) =>
   readFileSync(new URL(`../${name}.tsx`, import.meta.url), "utf8");
 
-test("Swiggy sign-in stays inside the Instamart connection WebView only", () => {
+test("Swiggy's own pages stay inside Instamart's visible pages only", () => {
   for (const path of [
     "/login",
     "/auth/login",
@@ -37,6 +38,12 @@ test("Swiggy sign-in stays inside the Instamart connection WebView only", () => 
     "/my-account/profile",
     "/profile",
     "/sign-in?returnTo=%2Finstamart",
+    // Its sign-in, its account and what comes after them, as Swiggy's own page names them.
+    "/auth",
+    "/my-account/orders",
+    "/cart",
+    "/restaurants",
+    "/",
   ]) {
     for (const host of [
       "www.swiggy.com",
@@ -47,7 +54,10 @@ test("Swiggy sign-in stays inside the Instamart connection WebView only", () => 
       const href = `https://${host}${path}`;
       assert.equal(visibleDecision(href, true, "instamart"), "load", href);
       assert.equal(visibleDecision(href, undefined, "instamart"), "load");
-      assert.equal(visibleDecision(href, false, "instamart"), "block");
+      assert.equal(visibleDecision(href, false, "instamart"), "load");
+      // Buying and paying, too.
+      assert.equal(visibleDecision(href, true, "instamart", true), "load");
+      assert.equal(visibleDecision(href, true, "zepto", true), "external");
       assert.equal(visibleDecision(href, true, "bigbasket"), "external");
       assert.equal(visibleDecision(href, true), "external");
       assert.equal(canInspect(href), false);
@@ -64,20 +74,39 @@ test("Swiggy sign-in stays inside the Instamart connection WebView only", () => 
     "http://swiggy.com/login",
     "https://www.swiggy.com:444/auth",
     "https://user@swiggy.com/login",
-    "https://swiggy.com/authentic",
-    "https://swiggy.com/restaurants",
-    "https://swiggy.com/cart",
-    "https://www.swiggy.com/auth/../restaurants",
+    "https://notswiggy.com/auth",
+    "https://payments.swiggy.com/",
+    "https://api.razorpay.com/v1/checkout",
+    "intent://www.swiggy.com/auth#Intent;end",
+    "swiggy://auth",
+    "javascript:alert(1)",
     "https://swiggy.in.evil.example/",
     "https://auth.swiggy.in/",
     "https://blinkit.com/",
     "http://swiggy.in/",
-  ])
+  ]) {
     assert.notEqual(visibleDecision(href, true, "instamart"), "load", href);
-  assert.equal(
-    visibleDecision("https://swiggy.com/instamart", false, "instamart"),
-    "block",
-  );
+    // Buying and paying keep their rule for everybody else's address.
+    assert.equal(
+      visibleDecision(href, true, "instamart", true),
+      visibleDecision(href, true),
+      href,
+    );
+  }
+  // In a frame only https loads there.
+  for (const href of [
+    "http://www.swiggy.com/auth",
+    "http://example.org/",
+    "tel:100",
+    "mailto:a@example.org",
+    "about:srcdoc",
+    "intent://www.swiggy.com/auth#Intent;end",
+    "swiggy://auth",
+    "javascript:alert(1)",
+    "https://user@www.google.com/recaptcha/",
+  ])
+    assert.equal(visibleDecision(href, false, "instamart"), "block", href);
+  assert.equal(visibleDecision("about:blank", false, "instamart"), "load");
 });
 
 test("only BigBasket's own basket login redirect counts as BigBasket sign-in", () => {
@@ -158,6 +187,36 @@ test("H4: Android origin-only and iOS full URL require a verified top-level comm
   }
   assert.equal(bridge("x", url).commit("https://www.swiggy.com"), false);
 });
+test("Android: only the store's own origin can say which document a page is", () => {
+  const says = (sender: string) => {
+    let same: boolean | undefined;
+    const page = pageDocument(() => "id");
+    page.ask(null, url, undefined, (is) => {
+      same = is;
+    });
+    assert.equal(page.heard(sender, "thriftto-document:id:id"), same === true);
+    return same;
+  };
+  // An old Android System WebView names the full address, a newer one only the origin.
+  for (const sender of ["https://www.swiggy.com", url])
+    assert.equal(says(sender), true, sender);
+  for (const sender of [
+    "https://www.swiggy.com.other.example/instamart",
+    "https://www.swiggy.community",
+    "https://www.swiggy.com@other.example/instamart",
+    "https://www.swiggy.com:x@other.example/instamart",
+    "https://other.example/https://www.swiggy.com",
+    "https://swiggy.com",
+    "http://www.swiggy.com",
+    "https://www.swiggy.com:8443",
+    "www.swiggy.com",
+    "https://",
+    "about:blank",
+    "null",
+    "",
+  ])
+    assert.equal(says(sender), undefined, sender);
+});
 test("H3/H6: injection is main-frame only and bound to the committed URL", () => {
   const op = bridge("run", url);
   assert.ok(op.commit(url));
@@ -210,6 +269,9 @@ test("visible store sheets load third-party frames such as reCAPTCHA but not new
     assert.equal(visibleDecision(href, false), "load", href);
     assert.equal(visibleDecision(href, false, "bigbasket"), "load", href);
     assert.equal(visibleDecision(href, true, "bigbasket"), "external", href);
+    assert.equal(visibleDecision(href, false, "instamart"), "load", href);
+    // A frame that moves the whole page asks like any other move.
+    assert.equal(visibleDecision(href, true, "instamart"), "external", href);
     assert.equal(canInspect(href), false);
   }
   assert.equal(
@@ -220,4 +282,17 @@ test("visible store sheets load third-party frames such as reCAPTCHA but not new
     source("Stores"),
     /if \(request\.isTopFrame === false\) return false;/,
   );
+});
+
+// On iPhone the copying wrote the app's own, older list over the browser's: a renewed sign-in fell back, an ended one returned.
+test("no page copies the app's cookie list into the browser's", () => {
+  const app = new URL("../", import.meta.url);
+  const files = readdirSync(app).filter((name) => /\.tsx?$/.test(name));
+  assert.ok(files.includes("Stores.tsx") && files.includes("Shop.tsx"));
+  for (const name of files)
+    assert.doesNotMatch(
+      readFileSync(new URL(name, app), "utf8"),
+      /sharedCookiesEnabled(?!\?: boolean;|: false\b)/,
+      name,
+    );
 });
