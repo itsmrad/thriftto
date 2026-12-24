@@ -33,6 +33,7 @@ import { useBack } from "./back";
 import { CartSheet, checkoutPage, useCart } from "./Cart.tsx";
 import { PROVIDERS, type Provider, type ReviewItem, STORES } from "./capture";
 import {
+  type CartItem,
   type Drops,
   dropped,
   needsReview,
@@ -43,7 +44,14 @@ import {
 } from "./cart";
 import { type Header, hasCity, placeOf, withCity } from "./confirm-area";
 import type { TestAdd } from "./dev-e2e";
-import { brands, byBrand, type Sort, sortProducts, suggest } from "./grid";
+import {
+  brands,
+  byBrand,
+  keepPlaces,
+  type Sort,
+  sortProducts,
+  suggest,
+} from "./grid";
 import { Home } from "./Home";
 import { selection } from "./list";
 import {
@@ -110,6 +118,7 @@ import {
   startSearch,
   stopped,
 } from "./search";
+import { type GroceryTab, Tabs, tabbed } from "./shell/Tabs";
 import {
   addError,
   addSelection,
@@ -492,7 +501,13 @@ const STORE_REST_MS = 60_000;
 /** `stores`: only these are missing from the search on screen. */
 type Unanswered = { text: string; asked: boolean; stores?: Provider[] };
 
-function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
+function Compare({
+  watch,
+  tab,
+}: {
+  watch: RefObject<PlaceWatch | undefined>;
+  tab?: GroceryTab;
+}) {
   const [area, setArea] = useState<Area>();
   const [switchTo, setSwitchTo] = useState<Area>();
   const [pendingQuery, setPendingQuery] = useState<string>();
@@ -605,7 +620,12 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
   const [typing, setTyping] = useState(false);
   const leaving = useRef<ReturnType<typeof setTimeout>>(undefined);
   const [shop, setShop] = useState(false);
-  const [sort, setSort] = useState<Sort>("Relevance");
+  /** A new object with each tap, so the chosen sort tapped again also sorts again. */
+  const [sort, setSort] = useState<{ by: Sort }>({ by: "Relevance" });
+  /** The cards on the screen in their order, and the sort they were put in. A search empties it with the results. */
+  const placed = useRef<{ sort?: typeof sort; cards: ProductPacks[] }>({
+    cards: [],
+  });
   const [addFor, setAddFor] = useState<ProductPacks>();
   const [details, setDetails] = useState<ProductPacks>();
   const { width, fontScale } = useWindowDimensions();
@@ -701,6 +721,9 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
       !queue.includes(provider) &&
       !stops[provider],
   );
+  const shopVisit = tab?.visit;
+  // Read now, it could be the place from before the user changes it on the shop's page.
+  const held = tab?.active ? undefined : shopVisit?.provider;
   /**
    * A sync waits for a search, the cart and a store's own page, so that no store has two pages at work.
    * The stores it was busy with start again after that.
@@ -711,7 +734,9 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
     ...queue.filter((store) => !cartOpen || placing.includes(store)),
   ].filter(
     // They wait for the late page, not for a place: JioMart's setup stays alone, also beside it.
-    (store) => !lateStore || (store !== lateStore && store !== "jiomart"),
+    (store) =>
+      store !== held &&
+      (!lateStore || (store !== lateStore && store !== "jiomart")),
   );
   const activeSync =
     working || listSearching || (cartOpen && cartWorking) || page
@@ -838,10 +863,34 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
     working ? undefined : ask,
     query,
   );
-  const products = showing && searched ? matches.products : [];
+  const cards = keepPlaces(
+    sortProducts(matches.products, sort.by, now, unshown),
+    placed.current.sort === sort ? placed.current.cards : [],
+    query,
+    cart,
+  );
+  useLayoutEffect(() => {
+    placed.current = { sort, cards };
+  });
+  const products = showing && searched ? cards : [];
   /** An open sheet shows the current offers, so a store that answers late counts. */
   const latest = (opened: ProductPacks) =>
-    matches.products.find((product) => product.key === opened.key) ?? opened;
+    cards.find((product) => product.key === opened.key) ?? opened;
+  /** For the product's page: once a store has answered, its offers from before are gone. */
+  const latestOffers = (opened: ProductPacks) => {
+    const product = latest(opened);
+    if (product !== opened) return product;
+    const packs = opened.packs
+      .map((pack) => ({
+        ...pack,
+        items: pack.items.filter(
+          (item) =>
+            counted.includes(item) || answers[item.provider] === "loading",
+        ),
+      }))
+      .filter((pack) => pack.items.length);
+    return { ...opened, packs };
+  };
   /** Also the stores whose dropped price a sheet still shows. */
   const unsureOn = (product: ProductPacks) => [
     ...unshown,
@@ -856,14 +905,9 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
     ),
   ];
   const brandList = brands(products);
-  const sorted = sortProducts(
-    byBrand(
-      products,
-      brand && brandList.some((b) => b.name === brand) ? brand : undefined,
-    ),
-    sort,
-    now,
-    unshown,
+  const filtered = byBrand(
+    products,
+    brand && brandList.some((b) => b.name === brand) ? brand : undefined,
   );
   const hints = browsing
     ? suggest(draft, recent, groceries, [
@@ -1046,6 +1090,12 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
   useEffect(() => {
     if (visiting) visit(visiting);
   }, [visiting]);
+  useEffect(() => {
+    if (shopVisit) visit(shopVisit.provider);
+  }, [shopVisit]);
+  const busy = tab?.busy;
+  const searchingStores = working || listSearching;
+  useEffect(() => busy?.(searchingStores), [busy, searchingStores]);
 
   function searchStores(
     next: string,
@@ -1585,8 +1635,15 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
     const error = found.includes(item)
       ? addError(cart, item, area?.pin, new Date())
       : "That price has expired. Search again to add this item.";
-    if (error) return Alert.alert("Couldn’t add item", error);
+    if (error) {
+      Alert.alert("Couldn’t add item", error);
+      return false;
+    }
     void addItem(item, quantity, pinned);
+    return true;
+  }
+  function stepLine(line: CartItem, quantity: number) {
+    void updateCart((current) => setQuantity(current, line.key, quantity));
   }
   const [testAdd, setTestAdd] = useState<TestAdd>();
   const adding = useRef(false);
@@ -1888,7 +1945,7 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
       </View>
       <FlatList
         key={columns}
-        data={sorted}
+        data={filtered}
         numColumns={columns}
         columnWrapperStyle={s.gridRow}
         keyExtractor={(product) => product.key}
@@ -1910,11 +1967,7 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
             }}
             details={() => setDetails(product)}
             refresh={() => submit(query)}
-            step={(line, quantity) =>
-              void updateCart((current) =>
-                setQuantity(current, line.key, quantity),
-              )
-            }
+            step={stepLine}
           />
         )}
         ref={scroll}
@@ -2006,8 +2059,8 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
             )}
             {showing && searched && products.length > 0 && (
               <FilterBar
-                sort={sort}
-                setSort={setSort}
+                sort={sort.by}
+                setSort={(by) => setSort({ by })}
                 brand={brand}
                 openBrands={
                   brandList.length > 1 ? () => setBrandsOpen(true) : undefined
@@ -2202,6 +2255,10 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
           product={latest(addFor)}
           unconfirmed={unsureOn(latest(addFor))}
           missing={missing}
+          results={answers}
+          counts={(item) =>
+            counted.includes(item) && answers[item.provider] !== "loading"
+          }
           cart={cart}
           connected={connected}
           elsewhere={elsewhere}
@@ -2222,12 +2279,12 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
       )}
       {details && (
         <ProductSheet
-          product={latest(details)}
-          unconfirmed={unsureOn(latest(details))}
+          product={latestOffers(details)}
+          unconfirmed={unsureOn(latestOffers(details))}
+          results={answers}
           connected={connected}
           elsewhere={elsewhere}
           missing={missing}
-          initial={0}
           now={now}
           cart={cart}
           reduced={reduced}
@@ -2241,6 +2298,7 @@ function Compare({ watch }: { watch: RefObject<PlaceWatch | undefined> }) {
             })
           }
           add={(item, quantity) => addFound(item, quantity, true)}
+          step={stepLine}
         />
       )}
       {area?.locality &&
@@ -2698,7 +2756,11 @@ export default function App() {
   return (
     <SafeAreaProvider>
       <PlaceWatchContext value={watch}>
-        <Compare watch={watch} />
+        {tabbed ? (
+          <Tabs grocery={(tab) => <Compare watch={watch} tab={tab} />} />
+        ) : (
+          <Compare watch={watch} />
+        )}
       </PlaceWatchContext>
     </SafeAreaProvider>
   );

@@ -3680,6 +3680,121 @@ test("Back goes from the results to home, and only home leaves the app", () => {
   act(() => app.renderer.unmount());
 });
 
+test("a shown card keeps its place while stores still answer; a new search or sort orders all of them", () => {
+  let search!: Parameters<typeof startSearch>[0];
+  const connected = ["blinkit", "zepto", "jiomart"];
+  const savedArea = { pin: "110001", locality: "Sample Area" };
+  const app = renderScreen(
+    "App",
+    {},
+    {
+      "./search": {
+        ...require("../search.ts"),
+        startSearch: (options: typeof search) => {
+          search = options;
+          return { cancel() {} };
+        },
+      },
+      "./Cart.tsx": {
+        useCart: () => ({ cart: [], ready: true, savedArea, update() {} }),
+        CartSheet: "Cart",
+      },
+      "./Stores": {
+        useConnected: () => ({ connected, states: {}, record() {} }),
+        HiddenPages: "jobs",
+        Results: "results",
+      },
+      "./useAssistant": {
+        useAssistant: () => ({}),
+        useProducts: (
+          items: ReviewItem[],
+          connected: Provider[],
+          unconfirmed: Provider[],
+          _ask: unknown,
+          query: string,
+        ) => ({
+          products: shopping.productsByName(
+            items,
+            connected,
+            unconfirmed,
+            query,
+          ),
+        }),
+      },
+    },
+  );
+  const cards = () => {
+    const { count, tile } = app.find("list").props;
+    return Array.from({ length: count }, (_, index) => {
+      const [pack] = tile(index).props.product.packs;
+      return `${pack.items[0].label} ${pack.items[0].priceInr}`;
+    });
+  };
+  const answer = (provider: Provider, ...goods: [string, string][]) =>
+    act(() =>
+      search.update(provider, {
+        status: "found",
+        items: goods.map(([label, priceInr]) => ({
+          ...offer,
+          id: `${provider}:${label}`,
+          provider,
+          label,
+          priceInr,
+        })),
+      }),
+    );
+  const answers = () => {
+    answer("blinkit", ["Farm Milk Rich Cream", "40"], ["Dairy Milk Two", "30"]);
+    const first = cards();
+    answer("zepto", ["Milk", "20"], ["Farm Milk Rich Cream", "10"]);
+    const second = cards();
+    answer("jiomart", ["Milk A", "5"]);
+    return [first, second, cards()];
+  };
+  act(() => app.find("TextInput").props.onChangeText("milk"));
+  app.press("Compare prices");
+  assert.deepEqual(answers(), [
+    ["Dairy Milk Two 30", "Farm Milk Rich Cream 40"],
+    ["Dairy Milk Two 30", "Farm Milk Rich Cream 10", "Milk 20"],
+    ["Dairy Milk Two 30", "Farm Milk Rich Cream 10", "Milk 20", "Milk A 5"],
+  ]);
+  const sort = (by: string) => act(() => app.find("filters").props.setSort(by));
+  const byPrice = [
+    "Milk A 5",
+    "Farm Milk Rich Cream 10",
+    "Milk 20",
+    "Dairy Milk Two 30",
+  ];
+  sort("Relevance");
+  assert.deepEqual(cards(), [
+    "Milk 20",
+    "Milk A 5",
+    "Dairy Milk Two 30",
+    "Farm Milk Rich Cream 10",
+  ]);
+  sort("Price");
+  assert.deepEqual(cards(), byPrice);
+  // The same words again are a new search, with the sort still on.
+  app.press("Compare prices");
+  assert.deepEqual(cards(), []);
+  assert.deepEqual(answers(), [
+    ["Dairy Milk Two 30", "Farm Milk Rich Cream 40"],
+    ["Dairy Milk Two 30", "Farm Milk Rich Cream 10", "Milk 20"],
+    ["Dairy Milk Two 30", "Farm Milk Rich Cream 10", "Milk 20", "Milk A 5"],
+  ]);
+  // Another tap on the chosen sort puts the late ones in order.
+  sort("Price");
+  assert.deepEqual(cards(), byPrice);
+  // A brand taken out and put back moves nothing.
+  answer("zepto", ["Dairy Milk Cheap", "1"]);
+  act(() => app.find("filters").props.openBrands());
+  act(() => app.find("brands").props.choose("Dairy"));
+  assert.deepEqual(cards(), ["Dairy Milk Two 30", "Dairy Milk Cheap 1"]);
+  act(() => app.find("brands").props.choose(undefined));
+  assert.deepEqual(cards(), [...byPrice, "Dairy Milk Cheap 1"]);
+  act(() => app.renderer.unmount());
+});
+
 test("a store that answers after Back doesn’t bring the results back", () => {
   const app = android();
   app.search("milk");
