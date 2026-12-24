@@ -37,6 +37,8 @@ export function observeSession(
   accountPage = false,
   /** Ask only the account control, where a sign-in beside a name proves neither. */
   controlOnly = false,
+  /** An element whose own mark as hidden says nothing: a store's whole page behind its open window. */
+  behind?: Element | null,
 ): Session | undefined {
   let signed = false;
   let guest = false;
@@ -68,8 +70,10 @@ export function observeSession(
     }
   }
   for (const el of candidates) {
+    const hidden = el.closest('[aria-hidden="true"]');
     if (
-      el.closest('footer,[hidden],[inert],[aria-hidden="true"]') ||
+      el.closest("footer,[hidden],[inert]") ||
+      (hidden && hidden !== behind) ||
       !el.getBoundingClientRect
     )
       continue;
