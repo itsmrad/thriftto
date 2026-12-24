@@ -257,7 +257,7 @@ function noteRefusal(provider: Provider, refused: boolean) {
   );
   return true;
 }
-/** When JioMart's last hidden page ended. */
+/** When the last page of ours that asked JioMart for the cart went. */
 let jiomartEnded = Number.NEGATIVE_INFINITY;
 /**
  * How long JioMart's cart still has to wait. In the logs JioMart's page mostly didn't ask for the cart when another one
@@ -1317,6 +1317,16 @@ export function StorePage({
     look();
     return () => clearTimeout(timer);
   }, [waiting]);
+  // A set-up, an add page and the cart itself ask for it, too. A cart closed while it waits never did.
+  const unasked = useRef(waiting);
+  unasked.current = waiting;
+  useEffect(
+    () => () => {
+      if (page.provider === "jiomart" && !unasked.current)
+        jiomartEnded = Date.now();
+    },
+    [page.provider],
+  );
   /** Loads the store's page once more, from the start. */
   function reload() {
     setWaiting(waits && jiomartCartWait() > 0);
@@ -2591,7 +2601,7 @@ export function StorePage({
     !busy &&
     !waiting;
   const hint: Notice =
-    page.mode === "session" || page.mode === "buy" || paid
+    page.mode === "session" || page.mode === "buy" || paid || waiting
       ? QUIET
       : page.mode === "checkout"
         ? checkoutLogin
