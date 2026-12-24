@@ -11539,6 +11539,51 @@ test("without our PIN on Now's own page a signed-in user is told to choose an ad
   }
 });
 
+test("the PIN a signed-in user sets by hand counts for nothing while Now's own page shows another place, or none", () => {
+  // Another PIN there, no readable place, no answer of the page at all.
+  for (const state of ["manual", "unknown", ""]) {
+    const now = nowSetup({ background: false });
+    now.load(nowHomePage);
+    now.say("no-control");
+    now.load(amazonIn);
+    now.say("session:signed-in");
+    // thriftto pressed nothing there.
+    now.say("manual");
+    assert.match(
+      JSON.stringify(now.renderer.toJSON()),
+      new RegExp(`Set PIN ${offer.pin} as your delivery location on Amazon`),
+    );
+    // The slow look sees the PIN in amazon.in's header.
+    now.say("synced");
+    assert.equal(now.web().source.uri, nowHomePage);
+    now.load(nowHomePage);
+    if (state) now.say(state);
+    assert.equal(now.searches.length, 0, state);
+    assert.equal(now.done.mock.callCount(), 0, state);
+    if (state) {
+      now.tap(/^Done with Amazon Now/);
+      now.say(state);
+      now.price();
+      assert.equal(now.done.mock.calls[0]?.arguments[0], true, state);
+    }
+    act(() => now.renderer.unmount());
+  }
+});
+
+test("on Now's own page, which stays open for a saved address, the user is told to choose one, not to set a PIN", () => {
+  const now = nowSetup({ background: false });
+  now.load(nowHomePage);
+  now.say("manual");
+  assert.equal(now.web().source.uri, nowHomePage);
+  const shown = JSON.stringify(now.renderer.toJSON());
+  assert.match(
+    shown,
+    new RegExp(`Choose an address with PIN ${offer.pin} here, then tap Done`),
+  );
+  assert.doesNotMatch(shown, /Set PIN/);
+  act(() => now.renderer.unmount());
+});
+
 /** One run of a script the app put into amazon.in, on a page of ours: what it says, and what it taps. */
 function runOnAmazon(script: string, html: string) {
   const { parseHTML } = createRequire(import.meta.url)(
@@ -11584,7 +11629,7 @@ function runOnAmazon(script: string, html: string) {
   return { tapped, said };
 }
 
-test("after Now's home asked for a sign-in amazon.in sets the PIN only for whom it knows", () => {
+test("after Now's home asked for a sign-in amazon.in sets the PIN only for a guest", () => {
   const page = (who: string) =>
     `<a id="nav-link-accountList">${who}</a><div id="glow-ingress-block">Deliver to 400001</div>
     <div id="GLUXZipUpdate"><input type="text" id="GLUXZipUpdateInput"><input type="submit" id="apply" value="Apply"></div>`;
@@ -11603,7 +11648,7 @@ test("after Now's home asked for a sign-in amazon.in sets the PIN only for whom 
   assert.deepEqual(run("Account").tapped, []);
   const own = run("Hello, Zorblax");
   assert.match(own.said, /session:signed-in/);
-  assert.deepEqual(own.tapped, ["apply"]);
+  assert.deepEqual(own.tapped, []);
 });
 
 test("the open page of a signed-in user stays when they choose themselves, and their Done goes on", () => {

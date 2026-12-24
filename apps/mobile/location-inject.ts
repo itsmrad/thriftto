@@ -3160,9 +3160,14 @@ export function sync() {
       unread = false;
       // Told now: at the end a window may hide the account control.
       reportSession();
-      if (who === "signed-in" && (target.done || target.own))
-        theirs = target.check = true;
+      if (who === "signed-in" && (target.done || target.own)) theirs = true;
     }
+    // The place of an account is its owner's to set: at Amazon a signed-in user's page is only read.
+    if (
+      target.provider === "amazon-now" &&
+      observeSession(document, target.provider, false, true) === "signed-in"
+    )
+      target.check = true;
     // To a guest the store only offers a sign-in: nothing is chosen for them, the user picks.
     // (Instamart says the same beside its own "Share location", which is not a choice of an address.)
     if (

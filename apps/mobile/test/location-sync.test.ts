@@ -4916,8 +4916,6 @@ test("amazon.in is touched only after its account control says who is there", ()
     onAmazon(signIn),
     // A control that comes late.
     onAmazon("", { later: signIn }),
-    onAmazon(account("Hello, Zorblax")),
-    onAmazon(account("Zorblax ›")),
   ])
     assert.deepEqual([...new Set(known.tapped)], [link], known.said.join());
   for (const [page, word] of [
@@ -5034,25 +5032,49 @@ function amazonWindow(who: string, more = {}, applies = area.pin) {
     },
   );
 }
-test("signed in on amazon.in only the PIN link, the PIN and Apply are used, and the header has to show it", () => {
+test("for a guest on amazon.in only the PIN link, the PIN and Apply are used, and the header has to show it", () => {
   const steps = ["glow-ingress-block", "pin-link", "apply"];
-  for (const who of [signIn, account("Hello, Zorblax"), account("Zorblax ›")]) {
-    const set = amazonWindow(who);
-    assert.deepEqual([set.tapped, set.last], [steps, "synced"], who);
-    assert.doesNotMatch(set.said.join(), /zorblax|quibble/i);
-    // Amazon keeps a PIN of its own.
-    const kept = amazonWindow(who, {}, "110001");
-    assert.notEqual(kept.last, "synced", who);
-    assert.ok(kept.tapped.every((id) => steps.includes(id)));
-  }
+  const set = amazonWindow(signIn);
+  assert.deepEqual([set.tapped, set.last], [steps, "synced"]);
+  assert.doesNotMatch(set.said.join(), /zorblax|quibble/i);
+  // Amazon keeps a PIN of its own.
+  const kept = amazonWindow(signIn, {}, "110001");
+  assert.notEqual(kept.last, "synced");
+  assert.ok(kept.tapped.every((id) => steps.includes(id)));
   for (const [who, session] of [
     [account("Zorblax ›"), "session:signed-in"],
     [signIn, "session:guest"],
   ] as const) {
     const { said } = amazonWindow(who);
-    assert.deepEqual(said.slice(-2), [session, "synced"]);
+    assert.equal(said.at(-2), session);
     // Told before anything is pressed, as a window may hide the account control later.
     assert.deepEqual(said.slice(0, 2), [session, session]);
+  }
+});
+test("a signed-in user gets no press from thriftto, on amazon.in or on Now's home: the PIN is theirs to set", () => {
+  const block = (pin: string) =>
+    `<div id="glow-ingress-block">Deliver to Sample City ${pin}</div>`;
+  for (const who of [account("Hello, Zorblax"), account("Zorblax ›")]) {
+    // Another PIN stands there. Also where the user went by a link of the page.
+    for (const asks of [true, false]) {
+      const { tapped, last, said } = amazonWindow(who, { asks });
+      assert.deepEqual([tapped, last], [[], "manual"], `${who} ${asks}`);
+      assert.doesNotMatch(said.join(), /zorblax|quibble/i);
+    }
+    // Ours is only read, and a page with none names no place.
+    const right = onAmazon(`${who}${block(area.pin)}`);
+    assert.deepEqual([right.tapped, right.last], [[], "synced"], who);
+    // Also where the account line comes late.
+    for (const none of [onAmazon(who), onAmazon("", { later: who })])
+      assert.deepEqual([none.tapped, none.last], [[], "unknown"], who);
+    for (const page of [
+      block("110001"),
+      "<button>Select location</button>",
+      '<div id="glow-ingress-block">Delivery to somewhere</div>',
+    ]) {
+      const home = onAmazon(`${who}${page}`, { url: nowHome });
+      assert.deepEqual([home.tapped, home.last], [[], "no-control"], page);
+    }
   }
 });
 test("beside a name another sign-in on amazon.in makes nobody a guest, asked for or not", () => {

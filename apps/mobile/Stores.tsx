@@ -999,7 +999,7 @@ export function StorePage({
     return sent;
   }
   const pressed = useRef<string>(undefined);
-  /** Amazon Now's way to amazon.in: it is always asked who is there before the PIN is set. */
+  /** Amazon Now's way to amazon.in: it is always asked who is there first, as only a guest's PIN is set. */
   const askAccount = useRef(false);
   /** amazon.in's account control said that nobody is signed in. Not known is no guest. */
   const guestHeader = useRef(false);
@@ -2059,6 +2059,8 @@ export function StorePage({
                 );
               }
               fallback(state === "login" ? "login" : "address", false, true);
+              // We know no field for a PIN there.
+              const onNowHome = amazonPlacePage(activeUrl.current) === "home";
               if (!background)
                 setNotice(
                   state === "login"
@@ -2068,10 +2070,13 @@ export function StorePage({
                           // Amazon takes a PIN, no name of an area. With that done, only an address on Now's own page helps.
                           text: homeAgain.current
                             ? `${name} doesn’t show PIN ${pin} yet. Choose an address with that PIN here, then tap Done.`
-                            : `Finish location on ${name}. Set PIN ${pin} as your delivery location on Amazon, then tap Done.`,
-                          short: homeAgain.current
-                            ? `Choose an address in ${pin}, then Done`
-                            : `Set PIN ${pin}, then tap Done`,
+                            : onNowHome
+                              ? `Finish location on ${name}. Choose an address with PIN ${pin} here, then tap Done.`
+                              : `Finish location on ${name}. Set PIN ${pin} as your delivery location on Amazon, then tap Done.`,
+                          short:
+                            homeAgain.current || onNowHome
+                              ? `Choose an address in ${pin}, then Done`
+                              : `Set PIN ${pin}, then tap Done`,
                         }
                       : state === "tap-share"
                         ? {

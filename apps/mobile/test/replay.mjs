@@ -1183,17 +1183,17 @@ for (const engine of [chromium, webkit]) {
       ["location", false, []],
     );
   });
-  test(`${engine.name()}: signed in on amazon.in only the PIN link, the PIN and Apply are used`, async (t) => {
+  test(`${engine.name()}: on amazon.in only the PIN link, the PIN and Apply are used, and for a signed-in user nothing`, async (t) => {
     const page = await (await open(t)).newPage();
     await page.setViewportSize({ width: 390, height: 800 });
     const url = "https://www.amazon.in/";
     // Built from what a tester read there on a phone, with made-up addresses. `then`: what the page does on Apply.
-    const run = async (then) => {
+    const run = async (then, who = "Sign in ›") => {
       await load(
         page,
         url,
         `<style>[hidden]{display:none!important}#core{position:fixed;inset:auto 0 0;height:420px;background:#fff}</style>
-        <a id="nav-logobar-greeting" href="/gp/css/homepage.html">Zorblax ›</a>
+        <a id="nav-logobar-greeting" href="/gp/css/homepage.html">${who}</a>
         <div id="glow-ingress-block" role="button">Deliver to Sample City 110001</div><main>Milk ₹21</main>
         <div id="core" role="dialog" hidden><h4>Choose your location</h4>
         <div id="GLUXAddressList"><div id="GLUXAddressBlock-0" data-address-id="a" role="button">Zorblax, 1 Quibble Street, Sample Area, Sample City 560038</div></div>
@@ -1251,6 +1251,7 @@ for (const engine of [chromium, webkit]) {
       "GLUXZipUpdate",
     ];
     assert.deepEqual(await run("takes"), ["synced", steps]);
+    assert.deepEqual(await run("takes", "Zorblax ›"), ["manual", []]);
     // A question after Apply is the user's.
     assert.deepEqual(await run("asks"), ["manual", steps]);
     // Amazon keeps the PIN it had.
