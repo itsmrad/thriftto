@@ -255,6 +255,17 @@ function noteRefusal(provider: Provider, refused: boolean) {
   );
   return true;
 }
+/** When JioMart's last hidden page ended. */
+let jiomartEnded = Number.NEGATIVE_INFINITY;
+/**
+ * How long JioMart's cart still has to wait. In the logs JioMart's page mostly didn't ask for the cart when another one
+ * had been answered less than about 30 s before, and both carts opened that soon stayed empty.
+ */
+function jiomartCartWait() {
+  const wait = 33_000;
+  // Never longer than that, even if the phone's clock was set back.
+  return Math.min(wait, jiomartEnded + wait - Date.now());
+}
 const EMPTY = "about:blank";
 /**
  * An address that is no web page, such as `intent:` or `data:`. Android doesn't say when a frame asks for it, and
@@ -1260,8 +1271,24 @@ export function StorePage({
   }, [loaded, loading, sync, signsIn, attempt, page.provider]);
   /** The page itself was refused or showed a check. */
   const halted = useRef(false);
+  const waits = page.mode === "checkout" && page.provider === "jiomart";
+  /** JioMart's cart isn't loaded yet, as that would be too soon. */
+  const [waiting, setWaiting] = useState(() => waits && jiomartCartWait() > 0);
+  useEffect(() => {
+    if (!waiting) return;
+    let timer: ReturnType<typeof setTimeout>;
+    // Another hidden page may have ended meanwhile.
+    const look = () => {
+      const left = jiomartCartWait();
+      if (left > 0) timer = setTimeout(look, left);
+      else setWaiting(false);
+    };
+    look();
+    return () => clearTimeout(timer);
+  }, [waiting]);
   /** Loads the store's page once more, from the start. */
   function reload() {
+    setWaiting(waits && jiomartCartWait() > 0);
     halted.current = false;
     askAccount.current = guestHeader.current = false;
     homeAgain.current = ownChoice.current = doneThere.current = false;
@@ -2499,7 +2526,7 @@ export function StorePage({
   );
   const locating = lookup && point === undefined;
   // The page the user asked for starts to load, which a pause or a lookup holds back.
-  const starts = !background && !busy && !locating;
+  const starts = !background && !busy && !locating && !waiting;
   const started = useEffectEvent(() => tried?.());
   // biome-ignore lint/correctness/useExhaustiveDependencies: a new attempt is a new load.
   useEffect(() => {
@@ -2829,10 +2856,10 @@ export function StorePage({
             </Text>
             <OpenOutside />
           </View>
-        ) : locating ? (
+        ) : locating || waiting ? (
           <View style={[s.grow, s.instructions]}>
             <Text accessibilityLiveRegion="polite" style={s.note}>
-              Checking…
+              {waiting ? "Opening JioMart’s cart…" : "Checking…"}
             </Text>
           </View>
         ) : (
@@ -3120,6 +3147,12 @@ function JobPage({
     });
   }
   useEffect(() => () => channel.invalidate(), [channel]);
+  useEffect(
+    () => () => {
+      if (job.provider === "jiomart") jiomartEnded = Date.now();
+    },
+    [job.provider],
+  );
   function inject(url: string) {
     if (identity.wait(() => inject(url))) return;
     if (atDocumentEnd || (injectedCart.current && url === job.url)) return;
