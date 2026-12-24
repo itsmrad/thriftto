@@ -266,6 +266,34 @@ const noPage = (url: string) =>
   !design.ios &&
   /^[a-z][a-z\d+.-]*:/i.test(url) &&
   !/^(?:https?|about):/i.test(url);
+/**
+ * Android ends a load only once every picture and frame is there, and its web view tells nothing before that. So the
+ * page is asked, after each "load started", to say when it is drawn. Who answers is known by a one-time code and by
+ * the page's own mark from `pageDocument`. Without an answer all waits for the end of the load.
+ */
+function drawnPage() {
+  let code = "";
+  return {
+    /** Right after `identity.ask`, which marks the page. A page of another address has no mark, and says nothing. */
+    ask(web: { injectJavaScript: (code: string) => void } | null) {
+      code = randomUUID();
+      web?.injectJavaScript(`(()=>{if(window!==top||!("__thrifttoDocument" in window))return;
+        const say=()=>window.ReactNativeWebView.postMessage("thriftto-drawn:${code}:"+JSON.stringify([String(window.__thrifttoDocument),location.href]));
+        if(document.readyState==="complete"||window.performance?.timing?.domContentLoadedEventStart)say();
+        else window.addEventListener?.("DOMContentLoaded",say,{once:true});
+      })();true;`);
+    },
+    /** The document that says so, and its address. */
+    heard(data: string) {
+      const prefix = `thriftto-drawn:${code}:`;
+      if (!code || !data.startsWith(prefix)) return;
+      try {
+        const [page, url] = JSON.parse(data.slice(prefix.length));
+        return { page: String(page), url: String(url) };
+      } catch {}
+    },
+  };
+}
 /** What a page's HTTP status alone says: a refusal, or a check, which Instamart shows with a 405. */
 function stopStatus(status: number): "blocked" | "captcha" | undefined {
   if (status === 405) return "captcha";
@@ -3087,6 +3115,9 @@ function JobPage({
   const started = useRef<string | undefined>(undefined);
   const injectedCart = useRef(false);
   const [identity] = useState(() => pageDocument(randomUUID));
+  const [drawn] = useState(drawnPage);
+  /** Android: the page that got the early reader when it was drawn. */
+  const early = useRef<{ page: string; url: string }>(undefined);
   const injected = useRef<typeof channel>(undefined);
   const reloaded = useRef(false);
   const canReload = (url: string) =>
@@ -3142,7 +3173,12 @@ function JobPage({
     if (atDocumentEnd || (injectedCart.current && url === job.url)) return;
     // Android: this document already has the script.
     if (!design.ios && injected.current === channel) return;
-    if (!started.current || !channel.commit(url)) return reject(url);
+    // Android: a page was left for this search's next one before its load had ended.
+    if (early.current && started.current !== url) return;
+    // The early reader's page is committed already. Closed: its prices were the answer.
+    if (early.current) {
+      if (!channel.script("")) return;
+    } else if (!started.current || !channel.commit(url)) return reject(url);
     const code =
       job.kind === "cart"
         ? `window.__thrifttoCart=${JSON.stringify(job)};window.__thrifttoConfirmed=()=>window.ReactNativeWebView.postMessage(${JSON.stringify(receipt)});window.__thrifttoUntapped=${JSON.stringify(beforeTap)};${diagnostic && cartDebugScript ? cartDebugScript : cartScript}`
@@ -3158,7 +3194,33 @@ function JobPage({
         alive: true,
       });
     web.current?.injectJavaScript(
-      channel.script(placed(job.provider, area, code, yes)),
+      // The early reader stops for the usual one.
+      (early.current ? "window.__thrifttoLoaded=true;" : "") +
+        channel.script(placed(job.provider, area, code, yes)),
+    );
+  }
+  /**
+   * Android: a reader that only looks, and answers with prices or not at all. It has no time limit and presses
+   * nothing. At the end of the load the usual script takes its place, with its whole time, as if this one never was.
+   */
+  function readEarly(ready: { page: string; url: string }) {
+    if (
+      job.kind !== "search" ||
+      injected.current === channel ||
+      early.current?.page === ready.page ||
+      started.current !== ready.url ||
+      // An add goes into Instamart's kept results page, and must find it loaded.
+      job.provider === "instamart" ||
+      // Amazon's home shows no prices: there the search is typed, and only into a page that has loaded.
+      (job.provider === "amazon-now" &&
+        !URL.parse(ready.url)?.searchParams.has("searchKeyword")) ||
+      // As on an iPhone, for every address of this search.
+      (!channel.script("") && !channel.commit(job.url))
+    )
+      return;
+    early.current = ready;
+    web.current?.injectJavaScript(
+      `if(String(window.__thrifttoDocument)===${JSON.stringify(ready.page)})${channel.script(placed(job.provider, area, `window.__thrifttoEarly=true;${searchScript(job)}`, yes))}`,
     );
   }
   const injectListing = useEffectEvent(() => inject(job.url));
@@ -3223,6 +3285,7 @@ function JobPage({
           : undefined;
         const code = channel.renew(randomUUID());
         identity.ask(web.current, job.url, code, decided);
+        if (job.kind === "search") drawn.ask(web.current);
         if (decided) return;
       }
       if (canReload(nativeEvent.url) && channel.allows(nativeEvent.url)) {
@@ -3273,6 +3336,8 @@ function JobPage({
     },
     onMessage: ({ nativeEvent }) => {
       if (identity.heard(nativeEvent.url, nativeEvent.data)) return;
+      const ready = drawn.heard(nativeEvent.data);
+      if (ready) return readEarly(ready);
       if (!started.current) return;
       if (nativeEvent.data === ALIVE) {
         const origin = URL.parse(job.url)?.origin;
