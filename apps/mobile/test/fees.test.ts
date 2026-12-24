@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import "./some-known-fees.ts";
 import test from "node:test";
 import {
   type CartBill,

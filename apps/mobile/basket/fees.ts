@@ -1,7 +1,5 @@
 import { PROVIDERS, type Provider } from "../capture.ts";
 
-export const FEE_NOTICE = "Estimated, the store shows the final amount.";
-
 export const rupees = (paise: number) =>
   `₹${(paise / 100).toFixed(paise % 100 ? 2 : 0)}`;
 
@@ -29,9 +27,6 @@ export type CartBill = {
 };
 
 export type StoreFees = {
-  estimated: true;
-  asOf: string;
-  source: string;
   deliveryPaise: number | null;
   freeAtPaise: number | null;
   handlingPaise: number | null;
@@ -43,27 +38,7 @@ export type StoreFees = {
   bill?: CartBill | undefined;
 };
 
-function estimate(
-  guide: string,
-  deliveryPaise: number,
-  freeAtPaise: number,
-  handlingPaise: number,
-  smallCartPaise: number,
-): StoreFees {
-  return {
-    estimated: true,
-    asOf: "2026-12-16",
-    source: `https://rozmo.in/delivery-charges/${guide}/`,
-    deliveryPaise,
-    freeAtPaise,
-    handlingPaise,
-    smallCartPaise,
-    smallBelowPaise: smallCartPaise ? 9900 : 0,
-  };
-}
-
-const unknownFees = (guide: string): StoreFees => ({
-  ...estimate(guide, 0, 0, 0, 0),
+const unknownFees = (): StoreFees => ({
   deliveryPaise: null,
   freeAtPaise: null,
   handlingPaise: null,
@@ -71,21 +46,18 @@ const unknownFees = (guide: string): StoreFees => ({
   smallBelowPaise: null,
 });
 
+/** No store's fees are known. A price guide's were wrong in the real carts, and one cart shows them for its own total only. */
 export const FEE_CONFIG = {
   version: 1,
   stores: {
-    // Their real carts showed other fees than the guide, so they stay unknown until they are read from the store.
-    blinkit: unknownFees("blinkit"),
-    zepto: unknownFees("zepto"),
-    instamart: estimate("swiggy-instamart", 3540, 14900, 1416, 2360),
-    bigbasket: {
-      ...estimate("bigbasket", 900, 19900, 800, 1500),
-      smallDeliveryPaise: 2500,
-    },
-    "amazon-now": estimate("amazon-now", 3000, 14900, 0, 0),
-    "flipkart-minutes": estimate("flipkart-minutes", 3000, 9900, 0, 0),
+    blinkit: unknownFees(),
+    zepto: unknownFees(),
+    instamart: unknownFees(),
+    bigbasket: unknownFees(),
+    "amazon-now": unknownFees(),
+    "flipkart-minutes": unknownFees(),
     jiomart: {
-      ...estimate("jiomart-quick", 3000, 19900, 0, 0),
+      ...unknownFees(),
       // Seen in JioMart's own cart. Whether it refuses a smaller order is not known.
       minimum: {
         state: "unclear",
@@ -214,8 +186,6 @@ export function minimumNote(name: string, rule: StoreFees, subtotal: number) {
 }
 
 export function feeNote(lines: readonly FeeLine[]) {
-  if (lines.some((line) => line.state === "estimated"))
-    return `Nov 2026 fee estimates; other fees unknown. ${FEE_NOTICE}`;
   return lines.every((line) => line.state === "read")
     ? "Fees read from your store cart. The store shows the final amount."
     : "The store shows its fees and the final amount.";

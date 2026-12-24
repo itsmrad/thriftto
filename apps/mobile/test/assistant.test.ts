@@ -6,6 +6,7 @@ import { compileFunction } from "node:vm";
 import { transformSync } from "esbuild";
 import { parseHTML } from "linkedom";
 import type { ReactNode } from "react";
+import { FEE_CONFIG } from "../basket/fees.ts";
 import type { Provider } from "../capture.ts";
 import type { Job, JobEvent } from "../search.ts";
 import { NONE_CONFIRMED } from "../shopping.ts";
@@ -387,6 +388,14 @@ test("an unreadable store is named when the plan has no total", (t) => {
 });
 
 test("beside a plan card an unreadable store is named once", (t) => {
+  const { jiomart: rule } = FEE_CONFIG.stores;
+  const real = { ...rule };
+  t.after(() => Object.assign(rule, real));
+  Object.assign(rule, {
+    deliveryPaise: 0,
+    handlingPaise: 0,
+    smallCartPaise: 0,
+  });
   const ui = preview(t);
   ui.render("560001", ["blinkit", "jiomart"]);
   ui.list("milk 500 ml");

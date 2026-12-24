@@ -38,13 +38,10 @@ function line(o: ReviewItem, quantity = 1): CartItem {
   return { ...o, key: o.id, quantity, added: 0 };
 }
 
-test("all fee estimates cite the store guide; tiers are inclusive at the threshold", () => {
+test("fee tiers are inclusive at the threshold", () => {
   const { stores } = FEE_CONFIG;
   for (const store of PROVIDERS) {
     const rule = stores[store];
-    assert.ok(
-      rule.estimated && rule.source.startsWith("https://") && rule.asOf,
-    );
     assert.equal(feesFor(rule, rule.freeAtPaise as number), rule.handlingPaise);
   }
   assert.equal(feesFor(stores.bigbasket, 9899), 4800);
@@ -637,14 +634,10 @@ test("a cart line with an old price stops the plan and is named", () => {
   assert.deepEqual([best, lowest, stale], [null, undefined, ["zepto:Milk"]]);
 });
 
-test("the note under a total says whether its fees were read, estimated or are left to the store", () => {
+test("the note under a total says whether its fees were read or are left to the store", () => {
   const read = { state: "read", paise: 900, observedAt: "" } as const;
   const unknown = { state: "unknown", paise: null } as const;
   assert.match(feeNote([read, read]), /^Fees read from your store cart/);
-  assert.match(
-    feeNote([read, unknown, { state: "estimated", paise: 900 }]),
-    /fee estimates; other fees unknown/,
-  );
   assert.equal(
     feeNote([read, unknown]),
     "The store shows its fees and the final amount.",

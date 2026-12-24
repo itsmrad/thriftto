@@ -1007,7 +1007,7 @@ test("no screen claims a lowest price or a saving without its limit", async (t) 
 });
 test("the cart counts the stores it compared and gives the reason for each other one", async (t) => {
   const five = ["blinkit", "zepto", "bigbasket", "flipkart-minutes", "jiomart"];
-  const ui = await launch(t, false, five, undefined, null);
+  const ui = await launch(t, false, five, undefined, "some-known-fees");
   await ui.search();
   await ui.capture("blinkit", [milk("blinkit", 0, 29)]);
   await ui.capture("zepto", [milk("zepto", 0, 30)]);
@@ -1078,6 +1078,28 @@ for (const [store, price] of [
     );
     assert.ok(!ui.labels().some((label) => /^Apply suggestion/.test(label)));
   });
+test("with the real fee settings no basket is suggested, whatever the other stores ask", async (t) => {
+  const two = ["blinkit", "jiomart"];
+  const ui = await launch(t, false, two, undefined, null);
+  await ui.search();
+  await ui.capture("blinkit", [milk("blinkit", 0, 29)]);
+  await ui.capture("jiomart", [sampleMilk("jiomart", "60")]);
+  await ui.press(/^Add Amul/);
+  await ui.press(/^JioMart, ₹60/);
+  await ui.press(/^Add 1 Amul/);
+  await ui.press(/^View cart/);
+  const text = ui.text();
+  assert.match(
+    text,
+    /Incomplete total \| From ₹60 \| ₹60 items · fees not known/,
+  );
+  assert.match(text, /JioMart mentions a minimum order of ₹199/);
+  assert.doesNotMatch(
+    text,
+    /Your plan|All from|less than|stimated|2026|₹30|free delivery/,
+  );
+  assert.ok(!ui.labels().some((label) => /^Apply suggestion/.test(label)));
+});
 test("location change invalidates results and session evidence before resync", async (t) => {
   const ui = await results(t);
   await ui.press(/^Connect your stores/);

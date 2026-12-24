@@ -477,8 +477,7 @@ export function Assistant({
                   <Text style={s.title}>Complete baskets</Text>
                   <Text style={s.note}>
                     Choose a product and check the actual pack for each line.
-                    Totals use the packs you choose and include estimated fees,
-                    before unknown charges. The store confirms the final price.
+                    The store shows its fees and the final price.
                   </Text>
                   {partial === 0 && current.every((line) => line.items) && (
                     <Text style={s.note}>
