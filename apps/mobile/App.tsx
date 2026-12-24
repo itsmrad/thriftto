@@ -917,19 +917,14 @@ function Compare({
       ])
     : [];
   const atHome = !searched && !(browsing && hints.length);
-  useBack(
-    atHome,
-    queue.length > 0,
-    () => {
-      Keyboard.dismiss();
-      changeDraft("");
-      setQuery("");
-      setResult(undefined);
-      setBrowsing(false);
-      scroll.current?.scrollToOffset({ offset: 0, animated: false });
-    },
-    tab?.active === false,
-  );
+  useBack(atHome, queue.length > 0, () => {
+    Keyboard.dismiss();
+    changeDraft("");
+    setQuery("");
+    setResult(undefined);
+    setBrowsing(false);
+    scroll.current?.scrollToOffset({ offset: 0, animated: false });
+  });
   const loading = Object.values(answers).includes("loading");
   const refused =
     !!refusal || instamartRefused("instamart", storeResults.instamart);

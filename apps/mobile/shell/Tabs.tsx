@@ -20,7 +20,7 @@ export const tabbed = shoppingOn || ridesOn;
 
 /** What the Grocery tab hears from the tabs around it, and tells them. */
 export type GroceryTab = {
-  /** It is in front. Behind another tab its pages go on, but Android's Back is not its own. */
+  /** It is in front. Behind another tab its pages go on. */
   active: boolean;
   /** Whether a grocery search runs. */
   busy: (on: boolean) => void;

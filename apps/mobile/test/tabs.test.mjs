@@ -157,23 +157,43 @@ test("Android's Back belongs to the tab in front", async (t) => {
   assert.equal(await ui.back(), false);
 });
 
-test("Amazon's own page puts Amazon Now's place in doubt; it is read once Grocery is in front", async (t) => {
-  const ui = await open(t, { stores: ["blinkit", "amazon-now"] });
-  const reads = () => ui.loads.filter((uri) => uri.includes("amazon")).length;
+test("Amazon's own page puts Amazon Now's place in doubt until it is read with Grocery in front", async (t) => {
+  const ui = await open(t, { stores: ["amazon-now"] });
+  const inDoubt = async () =>
+    JSON.parse(
+      await ui.storage.getItem("thriftto.storeAccess"),
+    ).unshown.includes("amazon-now");
+  const syncing = () =>
+    ui.webs().filter((w) => w.injectedJavaScript?.includes("location-ready"));
+  const proven = async () => {
+    const [page] = syncing();
+    const script = await ui.load(page);
+    const { token } = JSON.parse(/const target=(.*?);/.exec(script)[1]);
+    await ui.send(page, `thriftto-location:${token}:synced`);
+  };
   await ui.go("Shop");
   await act(async () => ui.mode("shop").onVisit("another-shop"));
-  const before = reads();
+  assert.equal(await inDoubt(), false);
   await act(async () => ui.mode("shop").onVisit("amazon"));
+  assert.equal(await inDoubt(), true);
+  // The user may only now change the place there.
   await ui.tick(1000);
-  assert.equal(reads(), before);
+  assert.equal(syncing().length, 0);
   await ui.go("Grocery");
-  await ui.tick(1000);
-  assert.equal(reads(), before + 1);
-  // That page can still be open in Shop, so each way back reads the place anew.
+  assert.equal(syncing().length, 1);
+  await proven();
+  assert.equal(await inDoubt(), false);
+  // That page can still be open in Shop, and the place change after all.
   await ui.go("Shop");
   await ui.go("Grocery");
-  await ui.tick(1000);
-  assert.equal(reads(), before + 2);
+  assert.equal(await inDoubt(), true);
+  await proven();
+  assert.equal(await inDoubt(), false);
+  // Shopping can say it any number of times.
+  await ui.go("Shop");
+  await act(async () => ui.mode("shop").onVisit("amazon"));
+  await act(async () => ui.mode("shop").onVisit("amazon"));
+  assert.equal(await inDoubt(), true);
 });
 
 test("the bar grows with the text, up to twice the size", async (t) => {
