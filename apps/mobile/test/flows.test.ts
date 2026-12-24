@@ -2918,12 +2918,20 @@ test("the synced count names a store that was set up without its place, not one 
       says(six, { jiomart: state }),
       "Location synced on 6 of 7 stores. Not synced: JioMart",
     );
-  assert.equal(says(six, {}), "Location synced on 6 of 6 stores");
-  assert.equal(says([...PROVIDERS], {}), "Location synced on 7 of 7 stores");
+  assert.equal(says(six, {}), "Location synced on 6 of 6 connected stores");
+  // A first set-up that was cut short: the others were never tried.
+  assert.equal(
+    says(["blinkit"], {}),
+    "Location synced on 1 of 1 connected stores",
+  );
+  assert.equal(
+    says([...PROVIDERS], {}),
+    "Location synced on 7 of 7 connected stores",
+  );
   const open = PROVIDERS.filter((provider) => provider !== "flipkart-minutes");
   assert.equal(
     says(open, { "flipkart-minutes": { opens: "6 AM" } }),
-    "Location synced on 6 of 6 stores",
+    "Location synced on 6 of 6 connected stores",
   );
 });
 

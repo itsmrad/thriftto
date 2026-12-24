@@ -13,7 +13,7 @@ appId: host.exp.Exponent
       - waitForAnimationToEnd:
           timeout: 10000
 - extendedWaitUntil:
-    visible: "Location synced on 7 of 7 stores"
+    visible: "Location synced on 7 of 7 connected stores"
     timeout: 30000
 - scrollUntilVisible:
     element: "Instamart, Connected.*"

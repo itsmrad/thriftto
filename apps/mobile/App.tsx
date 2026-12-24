@@ -998,6 +998,7 @@ function Compare({
   /** From here on the store's prices count nowhere, old or new, until its place is confirmed again. */
   function doubt(provider: Provider) {
     keepPlace(provider);
+    unmarkSynced(provider);
     // Its place changes a second time, so what was read after the first change can't be confirmed any more.
     if (doubted.includes(provider) && readInDoubt.current.has(provider))
       dropPrices(provider);
@@ -1022,6 +1023,7 @@ function Compare({
       area: savedArea,
       away: (provider) => {
         keepPlace(provider);
+        unmarkSynced(provider);
         away(provider);
       },
     };
@@ -1507,6 +1509,9 @@ function Compare({
       previous.includes(provider) ? previous : [...previous, provider],
     );
   }
+  function unmarkSynced(provider: Provider) {
+    setSynced((previous) => previous.filter((store) => store !== provider));
+  }
   /** A typed area's map point is looked up before the page of a store that needs it asks. */
   function lookUp(ask: "setup" | "retry", next = area) {
     if (next) void storePoint(next, Location, ask);
@@ -1589,7 +1594,7 @@ function Compare({
     disconnect(provider);
     clearStops([provider]);
     if (provider === "instamart") setRefusal(undefined);
-    setSynced((previous) => previous.filter((store) => store !== provider));
+    unmarkSynced(provider);
     setFound([]);
     setStoreResults({});
     dropOffers(provider);
@@ -2376,6 +2381,7 @@ function Compare({
               done={(missing, moved, late) => {
                 if (syncRun.current !== runId) return;
                 if (recheck) {
+                  if (!missing) markSynced(provider);
                   if (!missing && asked.current.has(provider))
                     connectStore(provider);
                   else if (!missing) {
@@ -2481,6 +2487,7 @@ function Compare({
           confirmArea={(provider) => void confirmArea(provider)}
           takeBack={takeBack}
           synced={synced}
+          off={off}
           area={area}
           editLocation={() => setPicker(true)}
           after={lastStore}
@@ -2632,10 +2639,7 @@ function Compare({
             if (instamartRefused(page.provider, outcome))
               return setRefusal(outcome);
             if (page.provider === "instamart") setRefusal(undefined);
-            if (state === "address")
-              setSynced((previous) =>
-                previous.filter((store) => store !== page.provider),
-              );
+            if (state === "address") unmarkSynced(page.provider);
             // A failed check says nothing about prices read before it, unless the store asks for its place.
             if (
               connected.includes(page.provider) &&

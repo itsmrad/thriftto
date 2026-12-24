@@ -2829,6 +2829,7 @@ export function ConnectStores({
   confirmArea,
   takeBack,
   synced = [],
+  off = [],
   area,
   editLocation,
   after,
@@ -2859,7 +2860,10 @@ export function ConnectStores({
   look: (provider: Provider) => void;
   confirmArea: (provider: Provider) => void;
   takeBack: (provider: Provider) => void;
+  /** Their place was confirmed since the last sync, and nothing spoke against it. */
   synced?: readonly Provider[];
+  /** The user disconnected them. */
+  off?: readonly Provider[];
   area?: Area | undefined;
   editLocation: () => void;
   after?: Provider | undefined;
@@ -2881,16 +2885,24 @@ export function ConnectStores({
     (provider) =>
       !connected.includes(provider) && typeof states[provider] !== "object",
   );
-  const verified = connected.filter(
-    (provider) => !uncounted.includes(provider) && !byYou.includes(provider),
-  );
-  // A setup that failed leaves a state, or only a refusal. A store the user disconnected has neither.
+  /** Its place is confirmed. A failed price check, or a check at a later search, takes nothing from that. */
+  const isSynced = (provider: Provider) =>
+    connected.includes(provider)
+      ? !uncounted.includes(provider) &&
+        (!byYou.includes(provider) || byMap.includes(provider))
+      : synced.includes(provider) &&
+        (states[provider] === "retry" || sessions[provider] === "price-gate");
+  const verified = PROVIDERS.filter(isSynced);
+  // A set-up that failed leaves a state, and Instamart's refusal only a result. What a store's own page said is no set-up.
   const unsynced = PROVIDERS.filter(
     (provider) =>
       !verified.includes(provider) &&
       typeof states[provider] !== "object" &&
-      (states[provider] || typeof results[provider] === "object"),
+      (states[provider] ||
+        (!off.includes(provider) &&
+          instamartRefused(provider, results[provider]))),
   );
+  const tried = verified.length + unsynced.length;
   // Not read yet since the start: no claim about the place, and no warning either.
   const unshown = uncounted.filter((provider) => !waking.includes(provider));
   const [asking, setAsking] = useState<Provider>();
@@ -2983,7 +2995,7 @@ export function ConnectStores({
         {pending.length
           ? `Syncing locations · ${PROVIDERS.length - pending.length} of ${PROVIDERS.length}`
           : area?.locality && !waking.length
-            ? `Location synced on ${verified.length} of ${verified.length + unsynced.length} stores${unsynced.length ? `. Not synced: ${unsynced.map((provider) => STORES[provider].name).join(", ")}` : ""}`
+            ? `Location synced on ${verified.length} of ${tried} ${unsynced.length || tried > connected.length ? "stores" : "connected stores"}${unsynced.length ? `. Not synced: ${unsynced.map((provider) => STORES[provider].name).join(", ")}` : ""}`
             : `${connected.length} of ${openStoreCount(states)} connected`}
       </Text>
       <Button
@@ -3110,10 +3122,7 @@ export function ConnectStores({
                         ? INSTAMART_BUSY
                         : on && unshown.includes(provider)
                           ? UNCONFIRMED
-                          : on ||
-                              (synced.includes(provider) &&
-                                (access === "retry" ||
-                                  session === "price-gate"))
+                          : isSynced(provider)
                             ? `Location synced · ${area.locality}`
                             : session === "price-gate"
                               ? UNCONFIRMED

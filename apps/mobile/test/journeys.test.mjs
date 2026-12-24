@@ -2995,7 +2995,7 @@ test("the store's own proof replaces a yes", async (t) => {
   await sayYes(ui);
   await visitZepto(ui);
   await reread(ui, "zepto");
-  assert.match(ui.text(), /Location synced on 2 of 2 stores/);
+  assert.match(ui.text(), /Location synced on 2 of 2 connected stores/);
   assert.equal(JSON.parse(ui.saved.get(access)).byYou, undefined);
 });
 
@@ -6732,6 +6732,132 @@ test("the user's own tap on a resting store opens it, and it joins the next sync
   assert.equal(loadsByStore(ui).zepto, loads.zepto);
 });
 
+/** Any store's search page answers with a price. */
+const milkPrice = (ui, web) => {
+  const store = PROVIDERS.find((provider) =>
+    hostOf(web).endsWith(domains[provider]),
+  );
+  return ui.capture(domains[store].replace("amazon.in", "amazon"), [
+    { ...eggs(store), label: "Sample Milk" },
+  ]);
+};
+const zeptoSays = (answer) => (ui, web) =>
+  (hostOf(web).includes("zepto") ? answer : milkPrice)(ui, web);
+/** The store list's own line about all stores. */
+const headline = (ui) => /Location synced on [^|]*(?= \|)/.exec(ui.text())?.[0];
+const refuses = (_, web) =>
+  act(async () =>
+    web.onHttpError({ nativeEvent: { url: web.source.uri, statusCode: 429 } }),
+  );
+const ownPage = async (ui, store, meet) => {
+  await ui.press(
+    new RegExp(`^(Check sign-in on ${store}|Open ${store}’s page)$`),
+  );
+  await meet?.(ui, ui.webs()[0]);
+  await ui.press(`Close ${store}`);
+};
+
+for (const [what, answer] of [
+  ["wants a sign-in", priced("login")],
+  ["shows a check", redirect("/challenge")],
+  ["never loads", failed],
+])
+  test(`a store whose place was confirmed counts as synced in its row and above, also if its price check ${what}`, async (t) => {
+    const ui = await syncEvery(t, placed, zeptoSays(answer));
+    ui.label(/^Zepto, (?!Connected)/);
+    assert.equal(ui.text().match(/Location synced · /g).length, 7);
+    assert.equal(headline(ui), "Location synced on 7 of 7 stores");
+  });
+test("a store's place stays confirmed when a later search meets a check, until its page was open again", async (t) => {
+  const ui = await syncEvery(t, placed, milkPrice);
+  assert.equal(headline(ui), "Location synced on 7 of 7 connected stores");
+  await ui.press("Close store list");
+  await ui.change("Search groceries", "milk");
+  await ui.press("Compare prices");
+  await runSetup(ui, undefined, zeptoSays(redirect("/challenge")));
+  await openStores(ui);
+  ui.label(new RegExp(`^Zepto, ${check}`));
+  assert.equal(headline(ui), "Location synced on 7 of 7 stores");
+  await ownPage(ui, "Zepto");
+  await runSetup(ui, placed);
+  assert.equal(
+    headline(ui),
+    "Location synced on 6 of 7 stores. Not synced: Zepto",
+  );
+  assert.equal(ui.text().match(/Location synced · /g).length, 6);
+});
+test("a place read again after a visit counts, also when a later search meets a check", async (t) => {
+  const ui = await syncEvery(t, placed, milkPrice);
+  await ownPage(ui, "Zepto");
+  await runSetup(ui, placed);
+  assert.equal(headline(ui), "Location synced on 7 of 7 connected stores");
+  await ui.press("Close store list");
+  await ui.change("Search groceries", "milk");
+  await ui.press("Compare prices");
+  await runSetup(ui, undefined, zeptoSays(redirect("/challenge")));
+  await openStores(ui);
+  assert.equal(headline(ui), "Location synced on 7 of 7 stores");
+});
+test("a store whose price check shows another place and a check isn't synced", async (t) => {
+  const ui = await syncEvery(
+    t,
+    placed,
+    zeptoSays(async (ui) =>
+      ui.capture(
+        "zepto",
+        fromElsewhere({
+          type: "thriftto-capture",
+          page: "captcha",
+          candidates: [],
+        }),
+      ),
+    ),
+  );
+  ui.label(new RegExp(`^Zepto, ${check}`));
+  assert.equal(
+    headline(ui),
+    "Location synced on 6 of 7 stores. Not synced: Zepto",
+  );
+  assert.equal(ui.text().match(/Location synced · /g).length, 6);
+});
+test("a store the user disconnected isn't named as not synced, also if it delivers later only", async (t) => {
+  const late = await syncEvery(t, placed, (ui, web) =>
+    hostOf(web).includes("jiomart")
+      ? ui.capture("jiomart", priceCheck("quickServiceUnknown"))
+      : milkPrice(ui, web),
+  );
+  late.label(/^JioMart, Couldn’t confirm quick delivery/);
+  await late.press("Disconnect JioMart");
+  await answer(late, "Disconnect");
+  assert.equal(headline(late), "Location synced on 6 of 6 connected stores");
+});
+for (const store of ["Blinkit", "Instamart"])
+  test(`${store}, disconnected and then refusing its own page, isn't named as not synced`, async (t) => {
+    const ui = await launch(t, false, all);
+    await openStores(ui);
+    await ui.press(`Disconnect ${store}`);
+    await answer(ui, `Disconnect and open ${store}`);
+    await refuses(ui, ui.webs()[0]);
+    await ui.press(`Close ${store}`);
+    assert.equal(headline(ui), "Location synced on 6 of 6 connected stores");
+  });
+test("a store that was never set up isn't named as not synced when its own page refuses", async (t) => {
+  const ui = await launch(t, false, ["blinkit"]);
+  await openStores(ui);
+  await ownPage(ui, "Zepto", refuses);
+  ui.label(new RegExp(`^Zepto, ${refusal}`));
+  assert.equal(headline(ui), "Location synced on 1 of 1 connected stores");
+});
+test("a place that Zepto's map window proved counts as synced", async (t) => {
+  t.mock.method(globalThis, "fetch", async () =>
+    Response.json(null, { status: 404 }),
+  );
+  const ui = await mappedZepto(t);
+  await runSetup(ui, placed, milkPrice);
+  ui.label(byMap);
+  assert.equal(headline(ui), "Location synced on 7 of 7 connected stores");
+});
+
 for (const [end, fails] of [
   ["stays at the old place", (ui, web) => placed(ui, web, "address")],
   ["asks for a hand", (ui, web) => placed(ui, web, "manual")],
@@ -6746,14 +6872,6 @@ for (const [end, fails] of [
       );
       const place = (ui, web) =>
         (hostOf(web).includes("swiggy") ? fails : placed)(ui, web);
-      const price = (ui, web) => {
-        const store = PROVIDERS.find((provider) =>
-          hostOf(web).endsWith(domains[provider]),
-        );
-        return ui.capture(domains[store].replace("amazon.in", "amazon"), [
-          { ...eggs(store), label: "Sample Milk" },
-        ]);
-      };
       const moves = start === "change of place";
       const ui = await launch(t, false, moves ? all : []);
       if (moves) {
@@ -6763,13 +6881,13 @@ for (const [end, fails] of [
         await openStores(ui);
         await ui.press("Sync location to all stores");
       }
-      await runSetup(ui, place, price);
+      await runSetup(ui, place, milkPrice);
       const named =
         /Location synced on 6 of 7 stores\. Not synced: Instamart \|/;
       ui.label("Connect next: Instamart");
       assert.match(ui.text(), named);
       await ui.press("Sync location to all stores");
-      await runSetup(ui, place, price);
+      await runSetup(ui, place, milkPrice);
       assert.match(ui.text(), named);
     });
 
