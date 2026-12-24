@@ -770,9 +770,9 @@ function Compare({
   /** Its place is read, or about to be, since a trip to Shop. No search asks it before that. */
   const reread =
     area?.locality && rechecks.find((store) => store === afterShop);
-  const rereading = useRef(reread);
+  const inShop = useRef({ held, reread });
   useLayoutEffect(() => {
-    rereading.current = reread;
+    inShop.current = { held, reread };
   });
   /**
    * A sync waits for a search, the cart and a store's own page, so that no store has two pages at work.
@@ -1365,8 +1365,16 @@ function Compare({
         if (!open) mine.current = null;
         // Their prices wait only for their place, and a silent store's page may keep its slot for 90 s. Only here,
         // before the looks begin, and behind the one that goes on already: a page cut off is loaded once more.
+        // Shop's open page and a late page hold two of them back: those go last, or they would cut one off later.
+        const { held, reread } = inShop.current;
         const turn = (store: Provider) =>
-          store === rereading.current ? 0 : answering.has(store) ? 1 : 2;
+          store === held || store === "jiomart"
+            ? 3
+            : store === reread
+              ? 0
+              : answering.has(store)
+                ? 1
+                : 2;
         if (!beside)
           setDoubted((stores) => [...stores].sort((a, b) => turn(a) - turn(b)));
         // Which stores are elsewhere may have changed since the search began.
