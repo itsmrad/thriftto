@@ -2187,6 +2187,46 @@ test("Order completed takes off what checkout was opened with, and never leaves 
   assert.ok(line && !("opened" in line));
 });
 
+test("an unlocked line keeps the mark for all that may be in the store's cart, and an unlocked or other line stays as it is", () => {
+  const [line] = addToCart([], review(pvid));
+  assert.ok(line);
+  for (const [change, opened] of [
+    [{ uncertain: true }, 1],
+    [{ added: 3 }, 3],
+    [{ quantity: 2, added: 1 }, 2],
+    [{ added: 1, opened: 4 }, 4],
+  ] as const)
+    assert.deepEqual(
+      reconcileStore([{ ...line, ...change }], "zepto", "unsure"),
+      [{ ...line, ...change, added: 0, opened }].map(
+        ({ uncertain: _, ...rest }: CartItem) => rest,
+      ),
+    );
+  const free = [line, { ...line, opened: 1 }];
+  assert.deepEqual(reconcileStore(free, "zepto", "unsure"), free);
+  const other = [{ ...line, added: 1 }];
+  assert.deepEqual(reconcileStore(other, "blinkit", "unsure"), other);
+});
+
+test("a saved line is unlocked only with its mark, and only if nothing was added since", () => {
+  const [line] = addToCart([], review(pvid));
+  assert.ok(line);
+  const read = (change: object) =>
+    parseCart(JSON.stringify([{ ...line, ...change }]))[0];
+  const released = { uncertain: true, released: true };
+  assert.deepEqual(read({ ...released, opened: 2 }), { ...line, opened: 2 });
+  // A mark that can't be read counts as the most there can be.
+  assert.equal(read({ ...released, opened: 0 })?.opened, MAX_QUANTITY);
+  assert.equal(read(released)?.uncertain, true);
+  assert.equal(read({ uncertain: true, opened: 1 })?.uncertain, true);
+  assert.equal(
+    read({ uncertain: true, opened: 1, released: 1 })?.uncertain,
+    true,
+  );
+  // An older build marked it as added.
+  assert.equal(read({ added: 1, opened: 1, released: true })?.added, 1);
+});
+
 test("a mark that can't be read keeps its line, asks, and counts all of it as ordered", () => {
   const [line] = setQuantity(
     addToCart([], review(pvid)),

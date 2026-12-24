@@ -2546,6 +2546,7 @@ export function StorePage({
           {reconcile && !foreign && (
             <Button
               accessibilityLabel={`I checked my cart on ${name}`}
+              accessibilityHint={loaded ? undefined : `${name} isn’t loaded`}
               disabled={!loaded}
               onPress={reconcile}
               style={[s.done, s.stripButton]}
@@ -2557,7 +2558,9 @@ export function StorePage({
                 maxFontSizeMultiplier={1.2}
                 style={s.doneLabel}
               >
-                I checked my cart on {name}
+                {loaded
+                  ? `I checked my cart on ${name}`
+                  : `${name} isn’t loaded`}
               </Text>
             </Button>
           )}

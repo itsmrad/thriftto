@@ -26,6 +26,10 @@ import {
   CHECKOUT_PAGES,
   cleanCartImage,
   clearStore,
+  type Decision,
+  keepMarks,
+  MARKS_KEY,
+  type Marks,
   maybeOrdered,
   needsReview,
   type Outcome,
@@ -33,9 +37,11 @@ import {
   PIN_KEY,
   paise,
   parseCart,
+  parseMarks,
   readWhole,
   reconcileStore,
   restoredPin,
+  savedCart,
   setPinned,
   setQuantity,
   startCheckout,
@@ -110,7 +116,7 @@ const fromPrice = (paise: number, state: keyof typeof TOTAL) =>
   `${state === "unknown" ? "From " : ""}${price(paise)}`;
 
 function persistCart(items: CartItem[]) {
-  return AsyncStorage.setItem(CART_KEY, JSON.stringify(items)).then(
+  return AsyncStorage.setItem(CART_KEY, savedCart(items)).then(
     () => true,
     () => false,
   );
@@ -179,6 +185,9 @@ export function useCart() {
   const [savedArea, setSavedArea] = useState<Area>();
   const [cart, setCart] = useState<CartItem[]>([]);
   const latest = useRef(cart);
+  const marks = useRef<Marks>({});
+  /** The marks as they were last saved. */
+  const marksKept = useRef("{}");
   const writes = useRef(Promise.resolve(true));
   /** What still can't be read. Without the cart, its PIN isn't known, so the address waits too. */
   const [unread, setUnread] = useState<"cart" | "area">();
@@ -186,11 +195,14 @@ export function useCart() {
   /** Reading the cart again, on request, failed too. */
   const [cartStuck, setCartStuck] = useState(false);
   /** Changes made before the saved cart was read. */
-  const held = useRef<((current: CartItem[]) => CartItem[])[] | undefined>([]);
+  const held = useRef<Parameters<typeof update>[] | undefined>([]);
   /** False when the saved cart couldn't be read, or not kept where a write would lose it. */
-  async function openCart(raw: string | null | undefined) {
+  async function openCart(
+    raw: string | null | undefined,
+    savedMarks: string | null | undefined,
+  ) {
     if (!held.current) return true;
-    if (raw === undefined) return false;
+    if (raw === undefined || savedMarks === undefined) return false;
     const items = parseCart(raw, (clean) => {
       writes.current = writes.current.then(() => persistCart(clean));
     });
@@ -212,16 +224,19 @@ export function useCart() {
     const waiting = held.current;
     held.current = undefined;
     latest.current = items;
+    marks.current = parseMarks(savedMarks);
+    marksKept.current = JSON.stringify(marks.current);
     setCart(items);
-    for (const change of waiting) void update(change);
+    for (const change of waiting) void update(...change);
     return true;
   }
   async function readSaved() {
-    const [raw, area] = await Promise.all([
+    const [raw, savedMarks, area] = await Promise.all([
       held.current ? readTwice(() => AsyncStorage.getItem(CART_KEY)) : null,
+      held.current ? readTwice(() => AsyncStorage.getItem(MARKS_KEY)) : null,
       readTwice(readArea),
     ]);
-    if (!(await openCart(raw))) {
+    if (!(await openCart(raw, savedMarks))) {
       setUnread("cart");
       setCartStuck(ready);
     } else if (area === undefined) setUnread("area");
@@ -242,18 +257,35 @@ export function useCart() {
   useEffect(() => {
     void start();
   }, []);
-  function update(change: (current: CartItem[]) => CartItem[]) {
+  /** `answered`: the stores of which the user has just said what became of their items. */
+  function update(
+    change: (current: CartItem[]) => CartItem[],
+    answered: readonly Provider[] = [],
+  ) {
     if (held.current) {
-      held.current.push(change);
+      held.current.push([change, answered]);
       return Promise.resolve(false);
     }
     const changed = change(latest.current);
     if (changed === latest.current) return writes.current;
-    const next = changed.map(cleanCartImage);
+    const kept = keepMarks(latest.current, changed, marks.current, answered);
+    const next = kept.cart.map(cleanCartImage);
     const emptied = latest.current.length > 0 && !next.length;
     latest.current = next;
+    marks.current = kept.marks;
     setCart(next);
-    writes.current = writes.current.then(() => persistCart(next));
+    writes.current = writes.current.then(async () => {
+      const text = JSON.stringify(kept.marks);
+      try {
+        // Before the cart: should only one be saved, a deleted line comes back with its own.
+        if (text !== marksKept.current)
+          await AsyncStorage.setItem(MARKS_KEY, text);
+        marksKept.current = text;
+      } catch {
+        return false;
+      }
+      return persistCart(next);
+    });
     if (emptied) {
       // Who empties the cart also means the part of it that couldn't be shown.
       setCartBroken(false);
@@ -354,23 +386,61 @@ export function checkoutPage(provider: Provider): Visible {
   return { provider, uri: CHECKOUT_PAGES[provider].url, mode: "checkout" };
 }
 
-export function askOrdered(
+function askUser(
+  title: string,
+  note: string,
+  stay: string,
+  answers: [main: AlertButton, other: AlertButton],
+) {
+  // Android gives the last button the main place, iOS the first.
+  if (Platform.OS === "android") answers.reverse();
+  Alert.alert(title, note, [{ text: stay, style: "cancel" }, ...answers]);
+}
+
+function askOrdered(
   provider: Provider,
   note: string,
   stay: string,
   finished: () => void,
   other: AlertButton,
 ) {
-  const answers: AlertButton[] = [
+  askUser(`Did you order on ${STORES[provider].name}?`, note, stay, [
     { text: "Order completed", onPress: finished },
     other,
-  ];
-  // Android gives the last button the main place, iOS the first.
-  if (Platform.OS === "android") answers.reverse();
-  Alert.alert(`Did you order on ${STORES[provider].name}?`, note, [
-    { text: stay, style: "cancel" },
-    ...answers,
   ]);
+}
+
+let lockAsked = 0;
+/** The way out of a store's lock. It needs no page of the store, only what the user knows. */
+export function askLocked(
+  provider: Provider,
+  resolve: (decision: Decision) => void,
+) {
+  // A tap twice brings one question.
+  if (Math.abs(Date.now() - lockAsked) < 1000) return;
+  lockAsked = Date.now();
+  const { name } = STORES[provider];
+  askOrdered(
+    provider,
+    `Your cart there is also empty after you pay. If you may have paid, first check your orders on ${name}, or your bank. If you're not sure, keep your items locked, so you don't pay twice.`,
+    "Keep locked",
+    () => resolve("finished"),
+    // Asked apart: an empty cart alone would be true for whoever paid too.
+    {
+      text: "Not ordered",
+      onPress: () =>
+        askUser(
+          `Are your items still in your ${name} cart?`,
+          "If they may be, thriftto won't add them again, so you don't buy them twice.",
+          "Keep locked",
+          [
+            // Where "Not ordered" stood, a second quick tap must hit the careful answer.
+            { text: "Not in cart", onPress: () => resolve("empty") },
+            { text: "In cart, or not sure", onPress: () => resolve("unsure") },
+          ],
+        ),
+    },
+  );
 }
 
 export function CartSheet({
@@ -427,7 +497,7 @@ export function CartSheet({
   asks?: Readonly<Record<string, Outcome>>;
   /** Puts the line last, or forgets it. */
   setAsks?: (item: CartItem, result: AddResult | undefined) => void;
-  update: (change: (current: CartItem[]) => CartItem[]) => Promise<boolean>;
+  update: ReturnType<typeof useCart>["update"];
   /** Without the stores of `elsewhere`: nothing is searched, planned or bought there. */
   connected: readonly Provider[];
   /** Their page showed another place, so their lines stay but count nowhere. */
@@ -535,6 +605,14 @@ export function CartSheet({
       ? `Order ${orders.index + 1} of ${orders.providers.length}: ${STORES[active].name}`
       : undefined;
   useEffect(() => () => run.current?.cancel(), []);
+  /** The cart is shut, perhaps for the store's page: a question it left open unlocks nothing there. */
+  const shut = useRef(false);
+  useEffect(() => {
+    shut.current = false;
+    return () => {
+      shut.current = true;
+    };
+  }, []);
   useEffect(() => working?.(busy), [busy, working]);
   useEffect(() => () => working?.(false), [working]);
   // A store was connected or its area confirmed meanwhile, so what this refresh has read may be for another area.
@@ -857,11 +935,26 @@ export function CartSheet({
   }
 
   function finish(provider: Provider) {
-    update((current) => reconcileStore(current, provider, "finished"));
+    update(
+      (current) => reconcileStore(current, provider, "finished"),
+      [provider],
+    );
     if (orders) {
       setMessage("");
       setOrders(following);
     }
+  }
+
+  function unlock(provider: Provider) {
+    askLocked(provider, (decision) => {
+      if (shut.current) return;
+      setReview(undefined);
+      if (decision === "finished") return finish(provider);
+      void update(
+        (current) => reconcileStore(current, provider, decision),
+        decision === "unsure" ? [] : [provider],
+      );
+    });
   }
 
   function askCheckout(provider: Provider) {
@@ -1643,12 +1736,25 @@ export function CartSheet({
                   <Text style={s.action}>Check cart on {name}</Text>
                 </Button>
               )}
+              {items.some(needsReview) && (
+                <Button
+                  accessibilityLabel={`Unlock items from ${name}`}
+                  disabled={busy}
+                  onPress={() => unlock(provider)}
+                  style={s.left}
+                >
+                  <Text style={s.action}>Unlock items</Text>
+                </Button>
+              )}
               {!out && !items.some(needsReview) && (
                 <Button
                   accessibilityLabel={`Mark ${name} order done and clear it`}
                   disabled={busy}
                   onPress={() => {
-                    update((current) => clearStore(current, provider));
+                    update(
+                      (current) => clearStore(current, provider),
+                      [provider],
+                    );
                     if (orders) {
                       setMessage("");
                       setOrders(following);
