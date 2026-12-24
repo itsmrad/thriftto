@@ -784,6 +784,8 @@ function withoutSaving(prices: HTMLElement[], old: HTMLElement[]) {
   const saving =
     paise(parseInr(text(pair.old)) ?? "") -
     paise(parseInr(text(pair.price)) ?? "");
+  // The badge can stand beside the struck price instead: then the "saving" is the price the user agreed to.
+  if (saving === paise(params?.priceInr ?? "")) return left;
   return left.filter(
     (el) => el === pair.price || paise(parseInr(text(el)) ?? "") !== saving,
   );
