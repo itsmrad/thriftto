@@ -268,7 +268,7 @@ export const byMapText = (provider: Provider) =>
   `${STORES[provider].name}’s map confirmed this area`;
 export const NONE_CONFIRMED = `${UNCONFIRMED} on any store. Prices may be for another area.`;
 
-/** No connected store has a confirmed area, so say it once instead of on every price. */
+/** No connected store has a confirmed area, so say it above their prices too. */
 export function noneConfirmed(
   connected: readonly Provider[],
   unconfirmed: readonly Provider[],

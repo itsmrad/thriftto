@@ -95,6 +95,7 @@ import {
   refreshPrices,
   relevance,
   totalNote,
+  UNCONFIRMED,
 } from "./shopping";
 import { numerals, radius, space, type } from "./tokens";
 import {
@@ -1507,6 +1508,10 @@ export function CartSheet({
                         : item.observedAt && !waking.includes(provider)
                           ? price(paise(item.priceInr))
                           : "Not confirmed"}
+                      {/* An outdated price has no total to say it at. */}
+                      {!out && outdated && doubtful.includes(provider)
+                        ? ` · ${UNCONFIRMED}`
+                        : ""}
                     </Text>
                     <Button
                       accessibilityLabel={
