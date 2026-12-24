@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { parseHTML } from "linkedom";
 import { readBlinkit, readInstamart, readZepto } from "../dist/index.js";
-import { availabilityFromText } from "../dist/parsers/common.js";
+import { availabilityFromText, domPdp } from "../dist/parsers/common.js";
 
 // Hand-written cards. The sentences are made up, none was recorded from a store.
 const SOLD_OUT = ["Not in stock", "Back in stock soon", "No longer in stock"];
@@ -78,4 +78,16 @@ test('other words around "in stock" are read as before', () => {
     ["Sample Milk 500 ml ₹30", undefined],
   ] as const)
     assert.equal(availabilityFromText(words), stock, words);
+});
+
+test("a product page's policy line or a neighbour's words don't make it out of stock", () => {
+  for (const words of [
+    "If an item is not in stock we refund you",
+    "Other Curd: Back in stock soon",
+  ])
+    assert.notEqual(
+      domPdp(page(`<h1>Sample Milk 500 ml</h1><p>₹30</p><p>${words}</p>`))
+        .available,
+      false,
+    );
 });

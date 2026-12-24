@@ -333,7 +333,11 @@ export function availabilityFromSchema(value: unknown): boolean | undefined {
 const NOT_IN_STOCK =
   /(?:\bnot|no\s+longer)\s+in\s+stock\b|back\s+in\s+stock\s+soon\b/g;
 
-export function availabilityFromText(text: string): boolean | undefined {
+/** `wholePage`: "not in stock" may be a policy line's or a neighbour's, so on its own it says nothing. */
+export function availabilityFromText(
+  text: string,
+  wholePage = false,
+): boolean | undefined {
   // Some stores' text comes glued: "500 mlNot in stock". A "Garlic Knot" is no "not".
   const lower = text.replace(/([a-z\d])Not\b/g, "$1 not").toLowerCase();
   const rest = lower.replace(NOT_IN_STOCK, " ");
@@ -342,7 +346,7 @@ export function availabilityFromText(text: string): boolean | undefined {
     /out of stock|sold out|currently unavailable|not available|unavailable|notify me when available/.test(
       lower,
     ) ||
-    (!inn && rest !== lower);
+    (!wholePage && !inn && rest !== lower);
   if (out === inn) return undefined;
   return !out;
 }
@@ -599,7 +603,7 @@ export function domPdp(doc: Document): DomPdp {
   const label = textField(h1?.textContent ?? "");
   const pack = packText(h1?.textContent ?? "") ?? packFromClass(doc);
   const { priceInr, ambiguous } = pickPrice(collectPrices(doc));
-  const available = availabilityFromText(visibleText(doc));
+  const available = availabilityFromText(visibleText(doc), true);
   const row: DomPdp = { ambiguous };
   if (label) row.label = label;
   if (pack) row.pack = pack;
