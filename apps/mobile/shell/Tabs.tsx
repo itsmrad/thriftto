@@ -68,10 +68,7 @@ const ICON = 24;
  * Android's keyboard focus would go into a tab behind another one: React Native can't forbid that for all it holds.
  * Our own view in modules/tab-focus does.
  */
-const TabFocus =
-  tabbed && Platform.OS === "android"
-    ? requireNativeView<ViewProps & { behind: boolean }>("TabFocus")
-    : undefined;
+const TabFocus = undefined;
 
 /**
  * Beside the bar a tab reaches less far down than the screen, so it measures its own safe area.
