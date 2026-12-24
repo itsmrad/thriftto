@@ -40,7 +40,7 @@ import {
   WORDS,
 } from "./fares.ts";
 import { rests } from "./loads.ts";
-import { loads } from "./memory.ts";
+import { loads, running } from "./memory.ts";
 import { placeLine } from "./places.ts";
 import { Web, webProps } from "./web.ts";
 import { useWindow } from "./window.ts";
@@ -57,10 +57,12 @@ const GROWS = 2;
 function Header({
   name,
   label,
+  trip,
   back,
 }: {
   name: string;
   label: string;
+  trip: RideTrip | undefined;
   back: () => void;
 }) {
   return (
@@ -77,7 +79,7 @@ function Header({
           {name}
         </Text>
         <Text maxFontSizeMultiplier={GROWS} style={s.detail}>
-          Its own page, with your trip
+          {trip ? "Its own page, with your trip" : "Its own page"}
         </Text>
       </View>
     </View>
@@ -97,7 +99,8 @@ export function CompanyPage({
   id: string;
   name: string;
   url: string;
-  trip: RideTrip;
+  /** Absent when the person comes back to a ride: `url` is then the company's start page. */
+  trip?: RideTrip | undefined;
   /** The fare the person tapped, if they came from one. */
   row?: Row | undefined;
   /** What the person opens the page for. The cover and its warnings are the same. */
@@ -115,7 +118,8 @@ export function CompanyPage({
   const [at, setAt] = useState(url);
   /** "first": the taps reached only the page's first address, where a move is mostly a sign-in. */
   const [ride, setRide] = useState<"none" | "first" | "maybe" | "said">(
-    opened.has(id) ? "maybe" : "none",
+    // The second also after the app was closed.
+    opened.has(id) || running.list().includes(id) ? "maybe" : "none",
   );
   const taken = useRef<ReturnType<typeof loads.take>>(undefined);
   /** When the cover last came back over the open page, or Back closed the question. */
@@ -155,6 +159,8 @@ export function CompanyPage({
   }, [there, load, id]);
   useEffect(() => {
     if (state.step === "lifting") {
+      // Begun before a tap can reach the page, and never waited for.
+      void running.note(id);
       const timer = setTimeout(() => dispatch({ type: "lifted" }), LIFT_MS);
       return () => clearTimeout(timer);
     }
@@ -165,7 +171,7 @@ export function CompanyPage({
         setArmed(false);
       };
     }
-  }, [state.step]);
+  }, [state.step, id]);
   useEffect(() => {
     if (state.step !== "open") return;
     opened.add(id);
@@ -209,7 +215,7 @@ export function CompanyPage({
     broken: `${name}'s page isn't working right now.`,
   };
   const words = { ...WORDS, ...failed, asking: covered, yes: covered };
-  const running = `Your ride may still be running. Check in ${name} before you book again.`;
+  const maybe = `Your ride may still be running. Check in ${name} before you book again.`;
   const again = ride !== "none";
   const purpose = `${why === "book" ? "Book" : "Sign in"} on ${name}'s page`;
   const asks =
@@ -225,6 +231,7 @@ export function CompanyPage({
     asked.current = Date.now();
     if (early) return;
     opened.delete(id);
+    void running.forget(id);
     setRide("none");
   }
   const keep = () => dispatch({ type: "cover" });
@@ -253,7 +260,7 @@ export function CompanyPage({
     return () => key.remove();
   }, [bare]);
   const backTo = {
-    covered: "Back to fares",
+    covered: trip ? "Back to fares" : "Back to Rides",
     asking: "Close the question",
     lifting: "Close the question",
     open: "Back to the covered page",
@@ -261,7 +268,7 @@ export function CompanyPage({
 
   return (
     <View style={s.fill}>
-      <Header name={name} label={backTo} back={back} />
+      <Header name={name} label={backTo} trip={trip} back={back} />
       {design.ios && (
         <TextInput
           ref={field}
@@ -322,7 +329,7 @@ export function CompanyPage({
           onRequestClose={back}
         >
           <SafeAreaView style={s.fill}>
-            <Header name={name} label={backTo} back={back} />
+            <Header name={name} label={backTo} trip={trip} back={back} />
             <View style={s.shade} />
             <View style={s.card}>
               {state.step === "asking" ? (
@@ -341,14 +348,25 @@ export function CompanyPage({
                       {name}'s own price, fees and rules apply. To cancel, use
                       its page.
                     </Text>
-                    {moved && (
+                    {/* A start page may have the person's last trip filled in. */}
+                    {(moved || !trip) && (
                       <Text style={s.warn}>
                         One tap on Book now requests a real ride.
                       </Text>
                     )}
-                    {again && <Text style={s.warn}>{running}</Text>}
-                    <Text style={s.body}>From {placeLine(trip.pickup)}</Text>
-                    <Text style={s.body}>To {placeLine(trip.drop)}</Text>
+                    {again && <Text style={s.warn}>{maybe}</Text>}
+                    <Text style={s.body}>
+                      thriftto can't tell you about your driver in the
+                      background. Keep it open, or look at the page again.
+                    </Text>
+                    {trip && (
+                      <>
+                        <Text style={s.body}>
+                          From {placeLine(trip.pickup)}
+                        </Text>
+                        <Text style={s.body}>To {placeLine(trip.drop)}</Text>
+                      </>
+                    )}
                     {row && (
                       <Text style={s.body}>
                         {[
@@ -392,6 +410,11 @@ export function CompanyPage({
               ) : (
                 <>
                   <ScrollView style={s.words} contentContainerStyle={s.lines}>
+                    {again && load === "yes" && (
+                      <Text style={s.body}>
+                        Your ride at {name} may still be running
+                      </Text>
+                    )}
                     {asks && (
                       <>
                         <Text accessibilityRole="header" style={s.title}>
@@ -413,7 +436,9 @@ export function CompanyPage({
                     )}
                     <Text style={s.body}>{words[load]}</Text>
                     {again && load !== "yes" && load !== "asking" && (
-                      <Text style={s.warn}>{running}</Text>
+                      <Text style={s.warn}>
+                        {maybe} Open {name}'s app to follow or cancel your ride.
+                      </Text>
                     )}
                     {!allowed && (
                       <Text style={s.detail}>
@@ -468,7 +493,7 @@ export function CompanyPage({
                   {allowed && load === "yes" && known && (
                     <Button
                       accessibilityLabel={
-                        again ? `${purpose}, open it again` : purpose
+                        again ? `${purpose}: open ${name}'s page` : purpose
                       }
                       onPress={() =>
                         dispatch({ type: "ask", at: Date.now(), allowed })
@@ -479,7 +504,7 @@ export function CompanyPage({
                         maxFontSizeMultiplier={GROWS}
                         style={asks ? s.quietText : s.primaryText}
                       >
-                        {again ? "Open it again" : purpose}
+                        {again ? `Open ${name}'s page` : purpose}
                       </Text>
                     </Button>
                   )}

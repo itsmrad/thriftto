@@ -5,10 +5,13 @@
  *
  * Its own button books the way a real page may: it opens a sheet, then signs in and moves on to
  * another address without a load, and there one tap on the same spot sends a made-up booking
- * BOOK_MS after the last tap, without a question.
+ * BOOK_MS after the last tap, without a question. FOUND_MS later the page says "Driver found". The
+ * server remembers the ride, so a fresh load of the page, with a trip or without, shows it again
+ * until "Cancel the ride".
  *
  *   node apps/mobile/rides/made-up/server.mjs [port]     (CERT and KEY serve it sealed)
- *   /ctl?company=birch&mode=refused    /ctl shows modes, loads, bookings and what reached the pages
+ *   /ctl?company=birch&mode=refused    /ctl shows modes, loads, bookings, cancels, rides that run
+ *                                     and what reached the pages
  *   /reset
  */
 import { readFileSync } from "node:fs";
@@ -24,6 +27,8 @@ import {
 /** The page signs in this long after "Verify", and books this long after the last tap on "Book". */
 export const SIGN_IN_MS = 300;
 export const BOOK_MS = 5000;
+/** A driver is found this long after the booking. */
+export const FOUND_MS = 4000;
 
 export const MODES = [
   "normal",
@@ -155,7 +160,8 @@ function drawn(mode) {
   return farePage(cards.join(""), "", "");
 }
 
-function page(company, mode) {
+/** `since`: how long the ride remembered here has run, if there is one. */
+function page(company, mode, since) {
   const { name } = COMPANIES[company];
   const after = mode === "slow" ? 7000 : mode === "too-slow" ? 90_000 : 300;
   const body = drawn(mode).match(/<body>([\s\S]*)<\/body>/)[1];
@@ -187,6 +193,7 @@ img{display:none}
 <button type="button" id="book">Continue to a made-up booking</button>
 <input aria-label="A field on the page" placeholder="A field on the page">
 <p id="booked"></p>
+<button type="button" id="cancel" hidden>Cancel the ride</button>
 <div id="own"></div>
 <div class="tall"></div>
 <button type="button">Bottom of the page</button>
@@ -214,6 +221,27 @@ const button = document.getElementById("book");
 const sheet = document.getElementById("sheet");
 let step = "fares";
 let sending;
+const ride = document.getElementById("booked");
+const cancel = document.getElementById("cancel");
+let finding;
+function runs(since) {
+  step = "ride";
+  button.textContent = "Your made-up ride is below";
+  cancel.hidden = false;
+  ride.textContent = "A made-up ride was requested. Looking for a driver.";
+  finding = setTimeout(() => {
+    ride.textContent = "Driver found (made up).";
+  }, Math.max(0, ${FOUND_MS} - since));
+}
+cancel.addEventListener("click", () => {
+  if (step !== "ride") return;
+  clearTimeout(finding);
+  navigator.sendBeacon("/cancelled?c=${company}");
+  step = "home";
+  cancel.hidden = true;
+  button.textContent = "Book";
+  ride.textContent = "The made-up ride was cancelled.";
+});
 button.addEventListener("click", () => {
   if (step === "fares") {
     step = "sheet";
@@ -231,10 +259,11 @@ button.addEventListener("click", () => {
     clearTimeout(sending);
     sending = setTimeout(() => {
       navigator.sendBeacon("/booked?c=${company}");
-      document.getElementById("booked").textContent = "A made-up ride was requested.";
+      runs(0);
     }, ${BOOK_MS});
   }
 });
+${since === undefined ? "" : `runs(${since});`}
 setTimeout(() => { ${post} }, ${after});
 </script></html>`;
 }
@@ -244,6 +273,9 @@ export function madeUpServer(options = {}) {
   let loads = {};
   let reached = [];
   let booked = {};
+  let cancelled = {};
+  /** When each company's running ride was booked. */
+  let rides = {};
   const handle = (request, response) => {
     const url = new URL(request.url, "http://made-up.invalid");
     const send = (status, type, body) => {
@@ -267,8 +299,18 @@ export function madeUpServer(options = {}) {
     }
     if (url.pathname === "/booked") {
       const company = url.searchParams.get("c");
-      if (Object.hasOwn(COMPANIES, company))
+      if (Object.hasOwn(COMPANIES, company)) {
         booked[company] = (booked[company] ?? 0) + 1;
+        rides[company] = Date.now();
+      }
+      return send(204, "text/plain", "");
+    }
+    if (url.pathname === "/cancelled") {
+      const company = url.searchParams.get("c");
+      if (Object.hasOwn(rides, company)) {
+        cancelled[company] = (cancelled[company] ?? 0) + 1;
+        delete rides[company];
+      }
       return send(204, "text/plain", "");
     }
     if (url.pathname === "/ctl") {
@@ -279,13 +321,22 @@ export function madeUpServer(options = {}) {
           return send(400, "text/plain", `modes: ${MODES.join(" ")}`);
         modes[company] = mode;
       }
-      return json({ modes, loads, reached, booked });
+      return json({
+        modes,
+        loads,
+        reached,
+        booked,
+        cancelled,
+        running: Object.keys(rides),
+      });
     }
     if (url.pathname === "/reset") {
       modes = {};
       loads = {};
       reached = [];
       booked = {};
+      cancelled = {};
+      rides = {};
       return json({ ok: true });
     }
     const company = url.pathname.match(/^\/c\/([a-z]+)$/)?.[1];
@@ -298,7 +349,10 @@ export function madeUpServer(options = {}) {
       return send(403, "text/html", "<!doctype html><p>Refused.</p>");
     if (mode === "down")
       return send(503, "text/html", "<!doctype html><p>Down.</p>");
-    return send(200, "text/html", page(company, mode));
+    const since = Object.hasOwn(rides, company)
+      ? Date.now() - rides[company]
+      : undefined;
+    return send(200, "text/html", page(company, mode, since));
   };
   return options.cert
     ? createSealed(options, handle)
