@@ -209,12 +209,12 @@ export function refreshPrices(
     (offer.provider !== item.provider ||
       offer.storeId ===
         (item.storeId ?? branches.get(item.provider) ?? offer.storeId));
-  const fresh = [...latestQuotes(results).values()].filter(
-    (offer) => !offer.later && cart.some((item) => same(offer, item)),
+  const fresh = [...latestQuotes(results).values()].filter((offer) =>
+    cart.some((item) => same(offer, item)),
   );
   const latest = latestQuotes([...offers, ...fresh]);
   const unavailable: string[] = [];
-  const next = cart.map((item) => {
+  const next = cart.map((item): CartItem => {
     const quote = fresh.find(
       (o) =>
         o.provider === item.provider &&
@@ -227,15 +227,16 @@ export function refreshPrices(
       Date.parse(quote.observedAt) < Date.parse(item.observedAt ?? "")
     )
       return item;
+    const { observedAt: _, later: __, ...line } = item;
     if (!quote.available) {
       unavailable.push(item.label);
-      const { observedAt: _, ...invalid } = item;
-      return invalid;
+      return line;
     }
+    if (quote.later) return { ...line, later: quote.later };
     if (!currentPrice(quote, item.pin, now)) return item;
     branches.set(quote.provider, quote.storeId);
     return {
-      ...item,
+      ...line,
       storeId: quote.storeId,
       variant: quote.variant,
       priceInr: quote.priceInr,
@@ -291,17 +292,27 @@ export const anotherPlace = (provider: Provider) =>
   `${STORES[provider].name} showed another place, not your area`;
 export const NO_PRICE = "No price for your area";
 
-/** Stands under a total that leaves these stores out. */
+/** Stands under a total that leaves these stores out, and the goods that come later. */
 export function notInTotal(
   cart: readonly CartItem[],
   elsewhere: readonly Provider[],
 ) {
   const items = cart.filter((item) => elsewhere.includes(item.provider));
   const names = [...new Set(items.map((item) => STORES[item.provider].name))];
-  const count = items.reduce((sum, item) => sum + item.quantity, 0);
-  return names.length
-    ? `Without ${names.join(", ").replace(/, (?=[^,]*$)/, " and ")}: ${count} ${count === 1 ? "item" : "items"} not counted`
-    : undefined;
+  const left = (lines: readonly CartItem[]) => {
+    const count = lines.reduce((sum, item) => sum + item.quantity, 0);
+    return `${count} ${count === 1 ? "item" : "items"} not counted`;
+  };
+  const late = cart.filter((item) => item.later && !items.includes(item));
+  return (
+    [
+      names.length &&
+        `Without ${names.join(", ").replace(/, (?=[^,]*$)/, " and ")}: ${left(items)}`,
+      late.length && `${left(late)}: no quick delivery now`,
+    ]
+      .filter(Boolean)
+      .join(". ") || undefined
+  );
 }
 
 /** Never leaves a store out silently: a sheet names them all, a tile names at most two and counts more. */

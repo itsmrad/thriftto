@@ -1068,11 +1068,11 @@ test("a later price has no part in what the user saves", () => {
 test("a card in the cart that comes later now takes no more of it, only less", () => {
   const connected = ["blinkit", "bigbasket"];
   const plus = /^Add one more Amul Taaza/;
-  const card = (items: ReviewItem[], line: ReviewItem) => {
+  const card = (items: ReviewItem[], line: ReviewItem, known = {}) => {
     const step = test.mock.fn();
     const { renderer, label, texts } = render("ProductTile", {
       product: product(items),
-      cart: cart.addToCart([], line),
+      cart: cart.addToCart([], line).map((row) => ({ ...row, ...known })),
       connected,
       now,
       width: 120,
@@ -1095,6 +1095,12 @@ test("a card in the cart that comes later now takes no more of it, only less", (
     );
     act(() => late.renderer.unmount());
   }
+  // Known from before, while this search has not heard from its store yet.
+  const waiting = card([quote("blinkit", "30")], quote("bigbasket", "20"), {
+    later: "later",
+  });
+  assert.equal(waiting.label(plus).props.disabled, true);
+  act(() => waiting.renderer.unmount());
   // The line of the store that does deliver quickly goes on as before.
   const quick = quote("blinkit", "30");
   const fine = card([slow("20"), quick], quick);

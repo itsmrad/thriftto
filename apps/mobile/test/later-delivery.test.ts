@@ -11,6 +11,7 @@ import {
   toJsonl,
   unsentObservations,
 } from "../capture.ts";
+import { noteLater, parseCart, unconfirmPrices } from "../cart.ts";
 import * as grid from "../grid.ts";
 import { compareList, type Line } from "../list.ts";
 import { alternative, rankedPacks } from "../quotes.ts";
@@ -28,6 +29,8 @@ import {
   addSelection,
   availableQuantity,
   basketAdvice,
+  currentPrice,
+  notInTotal,
   productsByName,
   refreshPrices,
   relevance,
@@ -443,11 +446,6 @@ test("no total ever holds a later price", () => {
     basketAdvice(cart, offers, connected, [], now).suggestion,
     undefined,
   );
-  // A cart line keeps its quick price when the store's newest one comes later.
-  const line = addSelection([], { ...slow, later: undefined } as never, 1);
-  assert.equal(line.length, 1);
-  const again = refreshPrices(line, [], [slowItem({ priceInr: "15" })], now);
-  assert.deepEqual(again.next, line);
   const lines: Line[] = [
     {
       id: "0",
@@ -467,6 +465,109 @@ test("no total ever holds a later price", () => {
       ["blinkit", 3000],
       ["bigbasket", null],
     ],
+  );
+});
+
+const before = new Date(now.getTime() - 10 * 60_000).toISOString();
+const wasQuick = (change: Partial<ReviewItem> = {}) => {
+  const { later: _, ...item } = slowItem({ observedAt: before, ...change });
+  return item;
+};
+
+test("a refresh that finds a price later takes its old quick one out of the comparison", () => {
+  const connected: Provider[] = ["blinkit", "bigbasket"];
+  const fast = quick("milk", "30");
+  const cart = addSelection([], fast, 1);
+  const offers = [fast, wasQuick()];
+  const advice = (from: readonly ReviewItem[]) =>
+    basketAdvice(cart, from, connected, [], now);
+  assert.equal(advice(offers).suggestion?.moves[0]?.to, "bigbasket");
+  const { next, offers: read } = refreshPrices(cart, offers, [slowItem()], now);
+  assert.deepEqual(next, cart);
+  assert.deepEqual(
+    read.map(({ provider, later }) => [provider, later]),
+    [
+      ["blinkit", undefined],
+      ["bigbasket", "in about 10 hours"],
+    ],
+  );
+  assert.equal(advice(read).suggestion, undefined);
+  assert.notEqual(advice(read).plan?.best.provider, "bigbasket");
+  assert.equal(
+    advice(read).plan?.left.find(({ provider }) => provider === "bigbasket")
+      ?.reason,
+    "later delivery",
+  );
+  // An older later reading takes nothing from a newer quick one.
+  const turned = refreshPrices(
+    cart,
+    [fast, wasQuick({ observedAt: now.toISOString() })],
+    [slowItem({ observedAt: before })],
+    now,
+  );
+  assert.equal(advice(turned.offers).suggestion?.moves[0]?.to, "bigbasket");
+});
+
+test("a cart line that comes later now says so, holds no price, and is quick again once its store says so", () => {
+  const cart = addSelection([], wasQuick(), 2);
+  assert.equal(cart.length, 1);
+  const refreshed = refreshPrices(cart, [], [slowItem()], now).next;
+  const searched = noteLater(cart, [slowItem()]);
+  for (const next of [refreshed, searched]) {
+    assert.deepEqual(
+      [next[0]?.later, next[0]?.quantity],
+      ["in about 10 hours", 2],
+    );
+    assert.equal(currentPrice(next[0] ?? {}, pin, now), false);
+    // It outlives a restart.
+    assert.deepEqual(parseCart(JSON.stringify(next)), next);
+    const fast = wasQuick({ observedAt: now.toISOString(), priceInr: "22" });
+    for (const again of [
+      refreshPrices(next, [], [fast], now).next,
+      addSelection(next, fast, 1),
+    ]) {
+      assert.equal(again[0]?.later, undefined);
+      assert.equal(again[0]?.priceInr, "22");
+      assert.ok(currentPrice(again[0] ?? {}, pin, now));
+    }
+    // A search says it is quick, but only a refresh or an add takes the new price.
+    const [heard] = noteLater(next, [fast]);
+    assert.equal(heard?.later, undefined);
+    assert.equal(currentPrice(heard ?? {}, pin, now), false);
+    // What a store said of one area says nothing of the next.
+    assert.equal(unconfirmPrices(next, { pin: "400001" })[0]?.later, undefined);
+  }
+  assert.deepEqual(
+    parseCart(JSON.stringify([{ ...searched[0], later: 5 }])),
+    [],
+  );
+  for (const other of [
+    slowItem({ pin: "400001" }),
+    slowItem({ storeId: "other-branch" }),
+    slowItem({ productId: "1" }),
+    quick("milk", "30"),
+  ])
+    assert.equal(noteLater(cart, [other]), cart);
+  assert.equal(noteLater(searched, [slowItem()]), searched);
+});
+
+test("the total says how many goods it leaves out because they come later", () => {
+  const line = addSelection([], wasQuick(), 1);
+  const late = noteLater(line, [slowItem()]);
+  const fast = addSelection([], quick("milk", "30"), 2);
+  assert.equal(notInTotal(line, []), undefined);
+  assert.equal(
+    notInTotal(late, []),
+    "1 item not counted: no quick delivery now",
+  );
+  assert.equal(
+    notInTotal([...fast, ...late], ["blinkit"]),
+    "Without Blinkit: 2 items not counted. 1 item not counted: no quick delivery now",
+  );
+  // Counted once, by the bigger reason.
+  assert.equal(
+    notInTotal(late, ["bigbasket"]),
+    "Without BigBasket: 1 item not counted",
   );
 });
 

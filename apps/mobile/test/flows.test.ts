@@ -8345,6 +8345,146 @@ test("dismissing a new query and opening the cart never leave unrelated results 
   act(() => renderer.unmount());
 });
 
+const milkLine = {
+  ...offer,
+  provider: "bigbasket" as const,
+  productId: "40175764",
+  productUrl: "https://www.bigbasket.com/pd/40175764/milk",
+  priceInr: "20",
+};
+const milkLate = { ...milkLine, later: "in about 10 hours" };
+
+test("a cart line that comes later now says when, can't grow and stays out of the total", () => {
+  const [blinkit] = lines;
+  assert.ok(blinkit);
+  const quick = cart.addToCart([blinkit], milkLine);
+  let current = quick;
+  let refreshed!: (items: ReviewItem[]) => void;
+  const saved = test.mock.fn();
+  const props = {
+    cart: current,
+    offers: [offer, milkLine],
+    connected: ["blinkit", "bigbasket"],
+    update: (change: (items: typeof lines) => typeof lines) => {
+      current = change(current);
+    },
+    setOffers: saved,
+  };
+  const { renderer, find, press } = renderScreen("Cart", props, {
+    "./products": { price: (p: number) => `₹${p / 100}` },
+    "./basket": {
+      ...basket,
+      startRecheck: ({ done }: { done: typeof refreshed }) => {
+        refreshed = done;
+        return { cancel() {} };
+      },
+    },
+  });
+  const words = () =>
+    renderer.root
+      .findAll((node) => String(node.type) === "Text")
+      .map((node) => [node.props.children].flat(9).join(""));
+  const button = (accessibilityLabel: string) =>
+    renderer.root.findByProps({ accessibilityLabel }).props;
+  const show = (next: typeof lines) =>
+    act(() =>
+      renderer.update(
+        createElement(renderer.root.type, {
+          ...renderer.root.props,
+          cart: next,
+        }),
+      ),
+    );
+  const both = Number(blinkit.priceInr) + 20;
+  assert.ok(words().includes(`From ₹${both}`), words().join("\n"));
+  press("Refresh cart prices");
+  act(() => find("approval").props.onConfirm());
+  const at = new Date().toISOString();
+  act(() =>
+    refreshed([
+      { ...offer, observedAt: at },
+      { ...milkLate, observedAt: at },
+    ]),
+  );
+  show(current);
+  assert.ok(words().includes("500 ml · Comes in about 10 hours"));
+  assert.ok(words().includes(`From ₹${blinkit.priceInr}`), words().join("\n"));
+  assert.ok(words().includes("1 item not counted: no quick delivery now"));
+  assert.doesNotMatch(words().join("\n"), /Couldn’t confirm|₹20/);
+  assert.equal(button("Add one Milk, 500 ml, BigBasket").disabled, true);
+  assert.ok(!button("Remove one Milk, 500 ml, BigBasket").disabled);
+  assert.ok(!button("Add one Milk, 500 ml, Blinkit").disabled);
+  assert.equal(button("Checkout on BigBasket").disabled, true);
+  assert.ok(!button("Checkout on Blinkit").disabled);
+  // Alone it leaves no total, no word about the area, and it can still be asked again.
+  show(current.filter((line) => line.provider === "bigbasket"));
+  assert.ok(words().includes("No total yet"));
+  assert.ok(words().includes("1 item not counted: no quick delivery now"));
+  assert.doesNotMatch(words().join("\n"), /for your area/);
+  assert.ok(!button("Refresh cart prices").disabled);
+  press("Remove one Milk, 500 ml, BigBasket");
+  assert.deepEqual(
+    current.map((line) => line.provider),
+    ["blinkit"],
+  );
+  act(() => renderer.unmount());
+});
+
+test("a search that finds a cart line later tells the cart and its offers", () => {
+  let search!: Parameters<typeof startSearch>[0];
+  let current = cart.addToCart([], milkLine);
+  const earlier = new Date(Date.now() - 60_000).toISOString();
+  const { renderer, find, press } = renderScreen(
+    "App",
+    {},
+    {
+      "./Cart.tsx": {
+        useCart: () => ({
+          cart: current,
+          ready: true,
+          update: (change: (items: typeof lines) => typeof lines) => {
+            current = change(current);
+          },
+        }),
+        CartSheet: "Cart",
+      },
+      "./search": {
+        ...require("../search.ts"),
+        startSearch: (options: typeof search) => {
+          search = options;
+          return { cancel() {} };
+        },
+      },
+    },
+  );
+  act(() => find("TextInput").props.onChangeText("milk"));
+  press("Compare prices");
+  act(() => search.update("bigbasket", { status: "found", items: [milkLate] }));
+  assert.equal(current[0]?.later, "in about 10 hours");
+  // The quick price an earlier search left with the cart is replaced, too.
+  press("View cart, 1 items");
+  const { offers, setOffers, close } = find("Cart").props;
+  assert.deepEqual([...offers], []);
+  act(() => {
+    setOffers([offer, { ...milkLine, observedAt: earlier }]);
+    close();
+  });
+  press("Compare prices");
+  act(() => search.update("bigbasket", { status: "found", items: [milkLate] }));
+  press("View cart, 1 items");
+  assert.deepEqual(
+    [...find("Cart").props.offers].map(({ provider, later }) => [
+      provider,
+      later,
+    ]),
+    [
+      ["blinkit", undefined],
+      ["bigbasket", "in about 10 hours"],
+    ],
+  );
+  act(() => renderer.unmount());
+});
+
 test("refresh refuses an otherwise identical price from another branch or variant", () => {
   for (const change of [{ storeId: "branch-b" }, { variant: "Whole" }]) {
     let updated = false;

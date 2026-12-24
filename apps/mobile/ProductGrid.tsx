@@ -277,9 +277,12 @@ export function ProductTile({
   const lines = cartLines(cart, first, pack.pack);
   const last = lines.at(-1);
   /** Its store brings it later now: no more of it at the old quick price. */
-  const lastSlow = pack.items.some(
-    (item) => item.later && `${item.provider}:${item.productId}` === last?.key,
-  );
+  const lastSlow =
+    !!last?.later ||
+    pack.items.some(
+      (item) =>
+        item.later && `${item.provider}:${item.productId}` === last?.key,
+    );
   const count = lines.reduce((sum, line) => sum + line.quantity, 0);
   // With ADD, the card says so if another pack of it is in the cart.
   const otherLines = count ? [] : productLines(cart, product);

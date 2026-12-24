@@ -2,6 +2,7 @@ import { searchIdentity } from "@thriftto/capture";
 import { asAddress, NOW_HOME, nowListing } from "./bridge.ts";
 import {
   confirmPin,
+  LATER,
   mediaUrl,
   navigationDecision,
   PROVIDERS,
@@ -123,6 +124,8 @@ export type CartItem = {
   imageUrl?: string;
   /** Fixed to this store. Unpinned lines (and carts saved before pinning existed) are auto-adjusted, only when the user applies a plan. */
   pinned?: true;
+  /** Its store's newest word: it comes later, in the store's own time. Such a line has no `observedAt`, as its price was the quick one. */
+  later?: string;
 };
 
 const PRICE = /^(?:0|[1-9]\d{0,6})(?:\.\d{1,2})?$/;
@@ -232,6 +235,8 @@ function validItem(value: unknown): value is CartItem {
     (row.uncertain === undefined || row.uncertain === true) &&
     (row.opened === undefined || count(row.opened, 1)) &&
     (row.pinned === undefined || row.pinned === true) &&
+    (row.later === undefined ||
+      (typeof row.later === "string" && LATER.test(row.later))) &&
     (row.imageUrl === undefined ||
       (text(row.imageUrl) && /^https:\/\//i.test(row.imageUrl as string)))
   );
@@ -303,17 +308,17 @@ export function addToCart(cart: readonly CartItem[], item: ReviewItem) {
   if (cart.some((entry) => entry.key === key))
     return setQuantity(
       item.pin
-        ? cart.map((entry) =>
-            entry.key === key
-              ? {
-                  ...entry,
-                  storeId: item.storeId,
-                  variant: item.variant,
-                  priceInr: item.priceInr,
-                  observedAt: item.observedAt,
-                }
-              : entry,
-          )
+        ? cart.map((entry) => {
+            if (entry.key !== key) return entry;
+            const { later: _, ...line } = entry;
+            return {
+              ...line,
+              storeId: item.storeId,
+              variant: item.variant,
+              priceInr: item.priceInr,
+              observedAt: item.observedAt,
+            };
+          })
         : cart,
       key,
       (cart.find((entry) => entry.key === key)?.quantity ?? 0) + 1,
@@ -344,9 +349,28 @@ export function unconfirmPrices(
 ): CartItem[] {
   return cart.map((entry) => {
     if (change.provider && entry.provider !== change.provider) return entry;
-    const { observedAt: _, storeId: __, ...line } = entry;
+    const { observedAt: _, storeId: __, later: ___, ...line } = entry;
     return change.pin ? { ...line, pin: change.pin } : line;
   });
+}
+
+/** What a search says of the lines: later now, or quick again. Either way the old price no longer counts until a refresh. */
+export function noteLater(
+  cart: CartItem[],
+  items: readonly ReviewItem[],
+): CartItem[] {
+  const next = cart.map((line): CartItem => {
+    const offer = items.find(
+      (item) =>
+        `${item.provider}:${item.productId}` === line.key &&
+        item.pin === line.pin &&
+        (!line.storeId || item.storeId === line.storeId),
+    );
+    if (!offer || offer.later === line.later) return line;
+    const { observedAt: _, later: __, ...rest } = line;
+    return offer.later ? { ...rest, later: offer.later } : rest;
+  });
+  return next.some((line, i) => line !== cart[i]) ? next : cart;
 }
 
 export function setQuantity(

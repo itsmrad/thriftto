@@ -81,6 +81,7 @@ import {
   answeredAll,
   basketAdvice,
   cartSummary,
+  comes,
   currentPrice,
   feesKnown,
   type Hear,
@@ -567,14 +568,16 @@ export function CartSheet({
     waits?.(!!waiting);
     return () => waits?.(false);
   }, [waiting, waits]);
-  const counted = cart.filter((item) => !elsewhere.includes(item.provider));
+  const here = cart.filter((item) => !elsewhere.includes(item.provider));
+  // What comes later has no part in a total, but a refresh asks for it again.
+  const counted = here.filter((item) => !item.later);
   // A store may turn out to be elsewhere while the question is open: nothing is loaded there, or for its lines.
   const refreshable =
     opened && "refresh" in opened
       ? opened.refresh.filter(
           (job) =>
             !elsewhere.includes(job.provider) &&
-            counted.some((item) => job.keys.includes(item.key)),
+            here.some((item) => job.keys.includes(item.key)),
         )
       : undefined;
   const approval = !refreshable
@@ -1211,7 +1214,7 @@ export function CartSheet({
           </Button>
         </View>
       )}
-      {pin && counted.length > 0 && !running && (
+      {pin && here.length > 0 && !running && (
         <View style={s.fresh}>
           <Text
             accessibilityLiveRegion="polite"
@@ -1263,7 +1266,7 @@ export function CartSheet({
                   setReview(undefined);
                   setApproval({
                     refresh:
-                      remaining ?? recheckQueue(counted, connected, new Date()),
+                      remaining ?? recheckQueue(here, connected, new Date()),
                   });
                 }}
                 style={s.left}
@@ -1329,7 +1332,11 @@ export function CartSheet({
         !counted.length && (
           <View style={s.panel}>
             <Text style={s.name}>No total yet</Text>
-            <Text style={s.note}>None of these prices are for your area.</Text>
+            <Text style={s.note}>
+              {here.length
+                ? without
+                : "None of these prices are for your area."}
+            </Text>
           </View>
         )}
       {pin && plan && (
@@ -1455,15 +1462,18 @@ export function CartSheet({
       )}
       {cartSummary(cart)
         .stores.filter((store) => !active || active === store.provider)
-        .map((store) => {
-          const { provider, items, subtotalPaise, lines } = store;
+        .map((all) => {
+          const { provider, items } = all;
+          const store = stores.find((s) => s.provider === provider) ?? all;
+          const { subtotalPaise, lines } = store;
           const read = Object.values(lines).find((fee) => fee.state === "read");
           const name = STORES[provider].name;
           const out = elsewhere.includes(provider);
           const pending = items.filter((item) => !needsReview(item));
           const locked = !pending.length;
           const ready = pending.some((item) => isCurrent(item));
-          const outdated = items.some((item) => !isCurrent(item));
+          const quick = items.filter((item) => !item.later);
+          const outdated = !quick.length || !quick.every((i) => isCurrent(i));
           const solo = (stores.length === 1 || !!orders) && !suggestion;
           return (
             <View key={provider} style={s.card}>
@@ -1504,9 +1514,10 @@ export function CartSheet({
                       {item.pack} ·{" "}
                       {out
                         ? NO_PRICE
-                        : item.observedAt && !waking.includes(provider)
-                          ? price(paise(item.priceInr))
-                          : "Not confirmed"}
+                        : (comes(item) ??
+                          (item.observedAt && !waking.includes(provider)
+                            ? price(paise(item.priceInr))
+                            : "Not confirmed"))}
                     </Text>
                     <Button
                       accessibilityLabel={
@@ -1554,7 +1565,10 @@ export function CartSheet({
                     <Button
                       accessibilityLabel={`Add one ${item.label}, ${item.pack}, ${name}`}
                       disabled={
-                        busy || needsReview(item) || item.quantity >= 10
+                        busy ||
+                        needsReview(item) ||
+                        !!item.later ||
+                        item.quantity >= 10
                       }
                       onPress={() =>
                         update((current) =>

@@ -30,6 +30,7 @@ import {
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { Assistant } from "./Assistant";
 import { useBack } from "./back";
+import { latestQuotes } from "./basket";
 import { askLocked, CartSheet, checkoutPage, useCart } from "./Cart.tsx";
 import { PROVIDERS, type Provider, type ReviewItem, STORES } from "./capture";
 import {
@@ -37,6 +38,7 @@ import {
   type Drops,
   dropped,
   maybeOrdered,
+  noteLater,
   type Outcome,
   reconcileStore,
   setPinned,
@@ -1314,6 +1316,7 @@ function Compare({
           if (!verify && provider === "zepto")
             items.sort((a, b) => score(b) - score(a));
           setFound((previous) => [...previous, ...items]);
+          noteWhen(items);
         }
         noteStop(provider, result);
         // What the set-up said of its delivery no longer holds.
@@ -1784,6 +1787,25 @@ function Compare({
     setFound([]);
     setStoreResults({});
     dropOffers(provider);
+  }
+  /** What the cart holds of a product, and compares it with, follows the store's newest word on when it comes. */
+  function noteWhen(items: readonly ReviewItem[]) {
+    if ([...items, ...cart].some((item) => item.later))
+      void updateCart((current) => noteLater(current, items));
+    setBasketOffers((previous) => {
+      const late = items.filter(
+        (item) =>
+          item.later &&
+          previous.some(
+            (offer) =>
+              offer.provider === item.provider &&
+              offer.productId === item.productId,
+          ),
+      );
+      return late.length
+        ? [...latestQuotes([...previous, ...late]).values()]
+        : previous;
+    });
   }
   function addItem(item: ReviewItem, quantity: number, pinned = false) {
     setBasketOffers((previous) => {

@@ -161,7 +161,8 @@ function parserDiagnostic(value: unknown): ParserDiagnostic | undefined {
       ...(facts && { facts }),
     };
 }
-const LATER = /^(?:later|in about [1-9]\d? hours?|in [1-9]\d? days or more)$/;
+export const LATER =
+  /^(?:later|in about [1-9]\d? hours?|in [1-9]\d? days or more)$/;
 const PRICE = /^(0|[1-9]\d{0,13})(\.\d{1,2})?$/;
 const PIN = /^[1-9][0-9]{5}$/;
 const CONTROL = /[\p{Cc}\p{Bidi_Control}]/u;
