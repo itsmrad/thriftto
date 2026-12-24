@@ -4523,6 +4523,22 @@ test("no question before leaving a page that didn't load, or the store's own aft
   }
 });
 
+test("on iPhone a new load of a page that didn't load brings the question back, a mere end doesn't", () => {
+  for (const [then, asks] of [
+    ["starts", 1],
+    ["loads", 0],
+  ] as const) {
+    const ui = checkout(true);
+    ui.at(ui.uri);
+    ui.at(GATEWAY);
+    act(() => ui.web().onError({ nativeEvent: { url: GATEWAY } }));
+    ui[then](GATEWAY);
+    ui.back();
+    assert.equal(ui.asked.length, asks, then);
+    act(() => ui.renderer.unmount());
+  }
+});
+
 test("on Android the late start of a page that didn't load brings no question back, and every real load does", () => {
   const DEAD = "https://dead.example/pay";
   for (const [then, next, asks] of [
@@ -5240,7 +5256,7 @@ test("JioMart's cart says one clear line about signing in, whatever way JioMart 
   shows(uri, /If JioMart asks you to sign in, do that first\./);
   // Seen on the real page: its cart stayed empty at the first opening and was there at the second.
   shows(uri, /If the page stays empty, close it and open it again\./);
-  shows(uri, /"Page stays empty\? Open it again"/);
+  shows(uri, /"Page blank\? Reopen it"/);
   shows("https://www.jiomart.com/login", /You'll sign in on JioMart/);
   act(() => renderer.unmount());
 });

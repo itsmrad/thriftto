@@ -2093,7 +2093,7 @@ export function StorePage({
               return false;
             }
             // iOS asks before it sends a form once more, whether the user or the page goes back. Android never sends it
-            // on the way back, but does when a payment page loads itself again, and doesn't ask us.
+            // on the way back. A known limit: it does when a payment page loads itself again, and doesn't ask us.
             if (paying && request.navigationType === "formresubmit") {
               warn(
                 "Going back could send your payment again, so it was stopped.",
@@ -2150,7 +2150,7 @@ export function StorePage({
                 page.provider === "blinkit" || page.provider === "amazon-now"
                   ? "Cart closed? Tap the cart button"
                   : page.provider === "jiomart"
-                    ? "Page stays empty? Open it again"
+                    ? "Page blank? Reopen it"
                     : "Check your cart, then pay",
             }
         : chooseAddress
