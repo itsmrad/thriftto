@@ -2554,6 +2554,9 @@ function Compare({
               const rest = current.filter((store) => store !== provider);
               return again ? [...rest, provider] : rest;
             });
+            // Each set-up proves its place itself. Only Instamart's second round goes on from the first.
+            if (!again || provider !== "instamart")
+              located.current.delete(`${runId}:${provider}`);
           };
           /** The look is over, without proof of the place. */
           const looked = async (answered: boolean) => {
@@ -2636,14 +2639,26 @@ function Compare({
                   : undefined
               }
               unverified={(state, outcome, answer) => {
-                const ended = () => {
+                // Only a store that never answered gets a second round: the same answer isn't loaded twice.
+                const silent =
+                  outcome?.status === "timed_out" ||
+                  (outcome?.status === "attention" &&
+                    outcome.reason === "error" &&
+                    !outcome.busy);
+                /** What the set-up read of its place, before it looked for prices: false if that proved it. */
+                const missing = located.current.get(`${runId}:${provider}`);
+                const stays = (byYes: boolean) => {
+                  answered(provider);
+                  connectStore(provider, byYes);
+                  // Only its prices are missing. The next search asks for them.
+                  if (silent && outcome) {
+                    noteLate(provider, outcome);
+                    setStoreResults((all) => ({ ...all, [provider]: outcome }));
+                  }
+                  complete();
+                };
+                const ended = (byYes = false) => {
                   if (syncRun.current !== runId) return;
-                  // Only a store that never answered gets a second round: the same answer isn't loaded twice.
-                  const silent =
-                    outcome?.status === "timed_out" ||
-                    (outcome?.status === "attention" &&
-                      outcome.reason === "error" &&
-                      !outcome.busy);
                   // The phone may have stopped the page, so its silence says nothing: it gets its new try on return.
                   const again = placing.includes(provider);
                   if (silent && gone()) return;
@@ -2668,6 +2683,8 @@ function Compare({
                         !outcome.share,
                     );
                   }
+                  if (silent && (byYes || missing === false))
+                    return stays(byYes);
                   // A renamed area cannot prove itself twice: its header no longer changes.
                   const keep =
                     !again &&
@@ -2694,17 +2711,19 @@ function Compare({
                 // It read a header at its end: is that exactly the one of the user's yes? Then nothing else is wrong.
                 const same =
                   !recheck &&
-                  answer &&
-                  state === "address" &&
-                  saidYes.includes(provider) &&
+                  // Its map may have said yes in this very set-up, which `saidYes` doesn't know yet.
+                  (silent
+                    ? missing
+                    : answer &&
+                      state === "address" &&
+                      saidYes.includes(provider)) &&
                   latestPlaces.current[provider] &&
                   sameAsYes.current[provider];
                 if (!same) return ended();
                 void same.then((it) => {
-                  if (!it || syncRun.current !== runId) return ended();
-                  answered(provider);
-                  connectStore(provider, true);
-                  complete();
+                  if (silent || !it || syncRun.current !== runId)
+                    return ended(it);
+                  stays(true);
                 });
               }}
             />

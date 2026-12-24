@@ -7732,7 +7732,11 @@ for (const [what, answer] of [
     const ui = await syncEvery(t, placed, zeptoSays(answer));
     ui.label(/^Zepto, (?!Connected)/);
     assert.equal(ui.text().match(/Location synced · /g).length, 7);
-    assert.equal(headline(ui), "Location synced on 7 of 7 stores");
+    // A page that never answered leaves the store connected.
+    assert.match(
+      headline(ui),
+      /^Location synced on 7 of 7 (connected )?stores$/,
+    );
   });
 test("a store's place stays confirmed when a later search meets a check, until its page was open again", async (t) => {
   const ui = await syncEvery(t, placed, milkPrice);
@@ -7883,20 +7887,30 @@ for (const [ends, synced] of [
   [["mapped", "mapped"], true],
   [["synced", "synced"], true],
   [["unknown", "mapped"], true],
-  [["mapped", "unknown"], false],
+  // The very header its map said yes to.
+  [["mapped", "unknown"], true],
   [["synced", "unknown"], false],
   [["unknown", "unknown"], false],
 ])
   test(`a place read as "${ends.join('", then "')}" ${synced ? "counts" : "doesn't count"} as synced when the price check fails both times`, async (t) => {
-    const ui = await syncEvery(t, zeptoRounds(...ends), zeptoSays(failed));
-    ui.label(/^Zepto, Retry/);
-    assert.equal(
+    const later = async (ui, web) => {
+      await ui.tick(0);
+      await failed(ui, web);
+    };
+    const ui = await syncEvery(t, zeptoRounds(...ends), zeptoSays(later));
+    // Only its prices are missing where its area is proven.
+    ui.label(synced ? /^Zepto, The store page didn’t load/ : /^Zepto, Retry/);
+    assert.match(
       headline(ui),
       synced
-        ? "Location synced on 7 of 7 stores"
-        : "Location synced on 6 of 7 stores. Not synced: Zepto",
+        ? /^Location synced on 7 of 7 connected stores$/
+        : /^Location synced on 6 of 7 stores\. Not synced: Zepto$/,
     );
-    assert.equal(ui.text().match(/Location synced · /g).length, synced ? 7 : 6);
+    // The row of a place its map proved says that instead.
+    assert.equal(
+      ui.text().match(/Location synced · /g).length,
+      ends[1] === "synced" ? 7 : 6,
+    );
   });
 for (const last of ["Done again, which proves nothing", "closing it"])
   test(`a place confirmed on the open page isn't synced after a failed price check and ${last}`, async (t) => {
