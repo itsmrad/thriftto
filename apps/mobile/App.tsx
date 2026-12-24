@@ -770,6 +770,10 @@ function Compare({
   /** Its place is read, or about to be, since a trip to Shop. No search asks it before that. */
   const reread =
     area?.locality && rechecks.find((store) => store === afterShop);
+  const inShop = useRef({ held, reread });
+  useLayoutEffect(() => {
+    inShop.current = { held, reread };
+  });
   /**
    * A sync waits for a search, the cart and a store's own page, so that no store has two pages at work.
    * The stores it was busy with start again after that.
@@ -1302,6 +1306,7 @@ function Compare({
     const mine = beside ? extraRun : run;
     let open = 0;
     let settled = false;
+    const answering = new Set<Provider>();
     const current = startSearch({
       // The other page is the one that reads the place, and after it that store's own search.
       parallel: PRODUCTION_PARALLEL - Number(!!reread && !beside),
@@ -1325,6 +1330,7 @@ function Compare({
       moved: doubt,
       update: (provider, outcome) => {
         noteRead(provider, outcome);
+        if (replied(outcome)) answering.add(provider);
         const state = connectionState(outcome);
         observe?.(provider, state === "login" ? "price-gate" : outcome.session);
         if (!verify && lostPlace(provider, state, outcome)) return;
@@ -1357,6 +1363,20 @@ function Compare({
         if (mine.current !== current) return;
         settled = true;
         if (!open) mine.current = null;
+        // Their prices wait only for their place, and a silent store's page may keep its slot for 90 s. Only here,
+        // before the looks begin, and behind the one that goes on already: a page cut off is loaded once more.
+        // Shop's open page and a late page hold two of them back: those go last, or they would cut one off later.
+        const { held, reread } = inShop.current;
+        const turn = (store: Provider) =>
+          store === held || store === "jiomart"
+            ? 3
+            : store === reread
+              ? 0
+              : answering.has(store)
+                ? 1
+                : 2;
+        if (!beside)
+          setDoubted((stores) => [...stores].sort((a, b) => turn(a) - turn(b)));
         // Which stores are elsewhere may have changed since the search began.
         const count = items.filter(
           (item) =>
