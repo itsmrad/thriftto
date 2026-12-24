@@ -3,6 +3,7 @@ import { test } from "node:test";
 import {
   type BasketPage,
   basketPageSchema,
+  type Charge,
   type FinalTotal,
   type Meal,
   mealSchema,
@@ -196,7 +197,7 @@ test("the page's reason for not ordering, then the lines, then the bill", () => 
   );
 });
 
-test("a line we missed is no total; what we can't judge goes to the bill", () => {
+test("a line we missed is no total, nor is a basket nothing vouches for", () => {
   assert.equal(total(basket({ bill: MISSED })), "does-not-add-up");
   for (const cardsSeen of [1, 3]) {
     for (const change of [{}, { bill: null }, { lines: UNPRICED }]) {
@@ -204,8 +205,13 @@ test("a line we missed is no total; what we can't judge goes to the bill", () =>
       assert.equal(total(page), "does-not-add-up");
     }
   }
+  // The count or the prices: either one is enough.
   assert.equal(total(basket({ cardsSeen: null })), 33500);
-  assert.equal(total(basket({ cardsSeen: null, lines: UNPRICED })), 33500);
+  assert.equal(total(basket({ lines: UNPRICED })), 33500);
+  for (const change of [{}, { bill: MISSED }]) {
+    const page = basket({ ...change, cardsSeen: null, lines: UNPRICED });
+    assert.equal(total(page), "fees-not-read");
+  }
 });
 
 test("fill only an empty basket, never over a press that may still land", () => {
@@ -490,8 +496,8 @@ test("a total read on another service isn't counted", () => {
 });
 
 test("a bill with a tip or donation isn't compared", () => {
-  const checked = (paise: number) => {
-    const tip = { covers: ["optional" as const], text: "Tip", paise };
+  const checked = (paise: number, covers: Charge["covers"] = ["optional"]) => {
+    const tip = { covers, text: "Tip", paise };
     const bill = { ...MADE_UP_BILL, charges: [...MADE_UP_CHARGES, tip] };
     const total = totalOf("zomato", bill, ago(MINUTE));
     assert.ok(typeof total !== "string", String(total));
@@ -500,4 +506,7 @@ test("a bill with a tip or donation isn't compared", () => {
   };
   assert.equal(checked(0), 2);
   assert.equal(checked(1), undefined);
+  // A merged line that names it counts too.
+  assert.equal(checked(0, ["other", "optional"]), 2);
+  assert.equal(checked(1, ["other", "optional"]), undefined);
 });

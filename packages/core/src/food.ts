@@ -196,7 +196,8 @@ export const basketPageSchema = z.strictObject({
         /** []: the page shows none. Null: it says there is a choice, but not
          *  which. */
         options: z.array(text(200)).nullable(),
-        /** The whole line. */
+        /** The whole line, on the same basis as `itemsPaise` (both before or
+         *  both after a discount), else null. */
         paise: positivePaiseSchema.nullable(),
       }),
     )

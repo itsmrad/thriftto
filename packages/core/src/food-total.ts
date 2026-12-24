@@ -87,6 +87,10 @@ export function mealTotal(
   }
   if (basket.stopText !== null) return "cannot-order";
   if (readWhole(basket) === "no") return "does-not-add-up";
+  // Neither a count nor every price: nothing shows that we read every line.
+  if (basket.cardsSeen === null && basket.lines.some((l) => l.paise === null)) {
+    return "fees-not-read";
+  }
   return totalOf(meal.service, basket.bill, at);
 }
 
@@ -194,8 +198,12 @@ export function afterAdd(
     : "uncertain";
 }
 
-/** Only "remove" allows a press. `agreed`: the lines the button named when the
- *  user tapped; null without a tap. */
+/** Only "remove" allows a press: minus, on the basket lines of this read, at
+ *  most the quantity read. Never a clear-basket button or a menu card, as a
+ *  line we missed may be the user's own. One "remove" covers all the presses of
+ *  that removal; if it is cut off, read again and ask here again.
+ *  `agreed`: the lines the button named when the user tapped, null without a
+ *  tap. Only for the removal that tap started: never stored or used again. */
 export function mayRemove(
   basket: BasketPage | "empty",
   ours: OurBasket,

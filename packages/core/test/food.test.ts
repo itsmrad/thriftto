@@ -264,9 +264,15 @@ test("a good bill gives the page's own total, when it was read, and what it incl
 
 test("without a line for each fee the service must show, there is no total", () => {
   const all: readonly Charge[] = MADE_UP_CHARGES;
+  // Written out here: read from the types, an emptied list would fail nothing.
+  const fees = {
+    swiggy: ["delivery", "tax", "platform"],
+    zomato: ["delivery", "tax", "platform"],
+    bistro: ["delivery"],
+  } as const;
   for (const service of webFoodServiceSchema.options) {
     assert.equal(paise(total({}, service)), 33500, service);
-    for (const kind of FOOD_SERVICES[service].billMustShow) {
+    for (const kind of fees[service]) {
       const charges = all.filter((c) => !c.covers.includes(kind));
       const totalPaise = charges.reduce((n, c) => n + (c.paise ?? 0), 28000);
       assert.equal(
