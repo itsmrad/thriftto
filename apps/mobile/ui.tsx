@@ -28,6 +28,7 @@ import {
   type ViewStyle,
 } from "react-native";
 import {
+  initialWindowMetrics,
   SafeAreaView,
   useSafeAreaInsets,
 } from "react-native-safe-area-context";
@@ -152,7 +153,14 @@ export function Sheet({
 }) {
   const { height } = useWindowDimensions();
   const { bottom } = useSafeAreaInsets();
-  const end = { paddingBottom: Math.max(bottom, space.l) };
+  // The sheet covers the whole window, but in a tab `bottom` ends above the tab bar.
+  const end = {
+    paddingBottom: Math.max(
+      bottom,
+      initialWindowMetrics?.insets.bottom ?? 0,
+      space.l,
+    ),
+  };
   const below = useRef(new Animated.Value(reduced ? 0 : 1)).current;
   // The phone's own fade takes the whole window and shows the page through the rising sheet. An iPhone can use it for closing only; Android would build the window again.
   const [fades, setFades] = useState(reduced || !ios);
@@ -397,7 +405,7 @@ export function Button({
     if (ios && !ownPress)
       Animated.timing(press, {
         toValue,
-        duration: 120,
+        duration: motion.press,
         easing: easeOut,
         useNativeDriver: true,
       }).start();

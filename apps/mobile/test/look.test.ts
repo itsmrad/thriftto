@@ -123,6 +123,7 @@ function loadParts(
   scheme: string,
   fontScale: number,
   still = false,
+  insets = { page: 34, window: 34 },
 ) {
   const native = {
     Animated,
@@ -169,7 +170,13 @@ function loadParts(
     "react-native": native,
     "react-native-safe-area-context": {
       SafeAreaView: "SafeArea",
-      useSafeAreaInsets: () => ({ top: 47, bottom: 34, left: 0, right: 0 }),
+      initialWindowMetrics: { insets: { bottom: insets.window } },
+      useSafeAreaInsets: () => ({
+        top: 47,
+        bottom: insets.page,
+        left: 0,
+        right: 0,
+      }),
     },
     "react-native-svg": { __esModule: true, default: "Svg", Path: "Path" },
     "expo-glass-effect": {},
@@ -189,12 +196,21 @@ function loadParts(
 function show(
   name: keyof ReturnType<typeof loadParts>,
   props: Record<string, unknown>,
-  { os = "ios", scheme = "light", fontScale = 1, still = false } = {},
+  {
+    os = "ios",
+    scheme = "light",
+    fontScale = 1,
+    still = false,
+    insets = { page: 34, window: 34 },
+  } = {},
 ) {
   let tree!: ReactTestRenderer;
   act(() => {
     tree = create(
-      createElement(loadParts(os, scheme, fontScale, still)[name], props),
+      createElement(
+        loadParts(os, scheme, fontScale, still, insets)[name],
+        props,
+      ),
     );
   });
   return tree.root;
@@ -381,6 +397,25 @@ test("large text puts a tile's words beside the square and a row's end under its
   assert.equal(beside(1.4), false);
 });
 
+test("a long tag at a row's end wraps and leaves the title its width", () => {
+  const { Row, Tag } = loadParts("ios", "light", 1);
+  let tree!: ReactTestRenderer;
+  act(() => {
+    tree = create(
+      createElement(Row, {
+        title: "Milk",
+        end: createElement(Tag, {
+          label: "Lowest of the 6 stores checked",
+          kind: "low",
+        }),
+      }),
+    );
+  });
+  const [, words, tag] = all(tree.root, "View").map(styleOf);
+  assert.equal(words?.minWidth, "40%");
+  assert.equal(tag?.flexShrink, 1);
+});
+
 test("a row to press is one button that leaves its words to the screen reader; the last row has no line", () => {
   const button = only(
     show("Row", { title: "Milk", onPress: nothing }),
@@ -498,4 +533,27 @@ test("a sheet stands on the page's own ground, comes up from below, and only fad
   const still = sheet(true).root;
   assert.equal(timings.length, 0);
   assert.equal(only(still, "Modal").props.animationType, "fade");
+});
+
+test("a sheet's end clears the home bar, also in a tab whose page ends above the tab bar", () => {
+  for (const [page, window, room] of [
+    [0, 34, 34],
+    [34, 0, 34],
+    [0, 0, tokens.space.l],
+  ] as const)
+    for (const footer of [undefined, createElement("Footer")]) {
+      const root = show(
+        "Sheet",
+        { title: "Brand", closeLabel: "Close", close: nothing, footer },
+        { insets: { page, window } },
+      );
+      const sheet = root.find(({ props }) => props.accessibilityViewIsModal);
+      const content = only(sheet, "ScrollView").props.contentContainerStyle;
+      const at = `${page} ${window} ${footer ? "footer" : "no footer"}`;
+      assert.equal(
+        (footer ? styleOf(sheet) : flatten(content)).paddingBottom,
+        room,
+        at,
+      );
+    }
 });
