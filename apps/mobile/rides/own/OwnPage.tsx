@@ -1,7 +1,9 @@
 /**
  * A ride company's own website inside thriftto, for the person's own account and own taps, and the
- * row that opens it. It works as in a browser: thriftto runs nothing in it, reads nothing on it and
- * changes nothing. It has no fare of theirs, so nothing here is ever compared.
+ * row that opens it. It works as in a browser: thriftto adds no script to it, reads nothing on it
+ * and changes nothing. On an iPhone the web view library has a script of its own there, which
+ * reports the page's address changes and reads no content. It has no fare of theirs, so nothing
+ * here is ever compared.
  *
  * The page is made only after the tap on the row and the warning. It is never made hidden, by
  * itself, loaded again or sent again.
