@@ -10861,18 +10861,60 @@ test("after a refusal or a 503 nothing is pressed on a page the user opened", ()
   }
 });
 
-test("signed in on amazon.in goes on as before, and confirms no place", () => {
-  const now = nowSetup();
+/** A signed-in user's PIN is set on amazon.in, and the app is back on Now's home to read it there. */
+function signedInHome(props = {}) {
+  const now = nowSetup(props);
   now.load(nowHomePage);
   now.say("no-control");
   now.load(amazonIn);
-  now.say("signed-in");
-  assert.equal(now.searches.length, 1);
-  // The price check starts where it always did, not on the guest's public listing.
-  assert.equal(now.guestNow(), false);
-  now.price();
-  assert.equal(now.done.mock.calls[0]?.arguments[0], true);
-  act(() => now.renderer.unmount());
+  now.say("session:signed-in");
+  now.say("synced");
+  // Now may keep an address of the account, so amazon.in's header alone proves nothing.
+  assert.equal(now.searches.length, 0);
+  assert.equal(now.web().source.uri, nowHomePage);
+  now.event("onLoadStart", nowHomePage);
+  now.load(nowHomePage);
+  // Only read, nothing pressed.
+  assert.match(now.scripts.at(-1) ?? "", /"check":true,"waits":true/);
+  return now;
+}
+test("a signed-in user's place counts once Now's own page shows the PIN, too", () => {
+  for (const background of [true, false]) {
+    const now = signedInHome({ background });
+    now.say("synced");
+    assert.equal(now.searches.length, 1);
+    // The price check starts where it always did, not on the guest's public listing.
+    assert.equal(now.guestNow(), false);
+    now.price();
+    assert.equal(now.done.mock.calls[0]?.arguments[0], false);
+    act(() => now.renderer.unmount());
+  }
+});
+test("without our PIN on Now's own page a signed-in user is told what to do at Amazon, and amazon.in isn't opened again", () => {
+  for (const state of ["manual", "unknown", "no-control", "unclear"]) {
+    const now = signedInHome();
+    now.say(state);
+    assert.equal(now.unverified.mock.calls[0]?.arguments[0], "address", state);
+    assert.equal(now.searches.length, 0);
+    act(() => now.renderer.unmount());
+    const open = signedInHome({ background: false });
+    open.say(state);
+    assert.match(
+      JSON.stringify(open.renderer.toJSON()),
+      new RegExp(
+        `Set PIN ${offer.pin} as your delivery location on Amazon, then tap Done`,
+      ),
+      state,
+    );
+    open.bounce();
+    assert.equal(open.web().source.uri, nowHomePage);
+    // Their Done goes on, with the place unconfirmed.
+    open.tap(/^Done with Amazon Now/);
+    open.say("unknown");
+    open.price();
+    assert.equal(open.done.mock.calls[0]?.arguments[0], true);
+    act(() => open.renderer.unmount());
+  }
 });
 
 /** One run of a script the app put into amazon.in, on a page of ours: what it says, and what it taps. */
@@ -10920,7 +10962,7 @@ function runOnAmazon(script: string, html: string) {
   return { tapped, said };
 }
 
-test("Now's home asking a signed-in user for the password again never leads to a PIN typed on their amazon.in", () => {
+test("after Now's home asked for a sign-in amazon.in sets the PIN only for whom it knows", () => {
   const page = (who: string) =>
     `<a id="nav-link-accountList">${who}</a><div id="glow-ingress-block">Deliver to 400001</div>
     <div id="GLUXZipUpdate"><input type="text" id="GLUXZipUpdateInput"><input type="submit" id="apply" value="Apply"></div>`;
@@ -10939,16 +10981,16 @@ test("Now's home asking a signed-in user for the password again never leads to a
   assert.deepEqual(run("Account").tapped, []);
   const own = run("Hello, Zorblax");
   assert.match(own.said, /session:signed-in/);
-  assert.deepEqual(own.tapped, []);
+  assert.deepEqual(own.tapped, ["apply"]);
 });
 
-test("the open page of a signed-in user stays for them to set the place, and doesn't close by itself", () => {
+test("the open page of a signed-in user stays when they choose themselves, and their Done goes on", () => {
   const now = nowSetup({ background: false });
   now.load(nowHomePage);
-  assert.match(now.scripts.at(-1) ?? "", /"userOpened":true/);
   now.say("no-control");
   now.load(amazonIn);
-  now.say("signed-in");
+  now.say("session:signed-in");
+  now.say("manual");
   if (now.searches.length) now.price();
   // Nothing has set or proven a place, and the user has not said Done.
   assert.equal(now.done.mock.callCount(), 0);
@@ -10957,6 +10999,20 @@ test("the open page of a signed-in user stays for them to set the place, and doe
   // Their Done goes on, with the place unconfirmed.
   now.tap(/^Done with Amazon Now/);
   assert.match(now.scripts.at(-1) ?? "", /"check":true/);
+  now.say("signed-in");
+  now.price();
+  assert.equal(now.done.mock.calls[0]?.arguments[0], true);
+  act(() => now.renderer.unmount());
+});
+
+test("what the user chose on Now's home before Done is left alone on amazon.in", () => {
+  const now = nowSetup({ background: false });
+  now.load(nowHomePage);
+  now.say("manual");
+  now.tap(/^Done with Amazon Now/);
+  now.say("no-control");
+  now.load(amazonIn);
+  assert.match(now.scripts.at(-1) ?? "", /"own":true/);
   now.say("signed-in");
   now.price();
   assert.equal(now.done.mock.calls[0]?.arguments[0], true);
@@ -11117,7 +11173,10 @@ test("on the open page a stop keeps Amazon Now off amazon.in, until the user's o
   };
   goOn();
   // The price check of a signed-in user starts on the store's own home page ...
-  now.say("signed-in");
+  now.say("session:signed-in");
+  now.say("synced");
+  now.load(nowHomePage);
+  now.say("synced");
   assert.equal(now.guestNow(), false);
   now.refuse(403);
   retry(/^Retry Amazon Now/);

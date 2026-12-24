@@ -72,8 +72,8 @@ type Target = {
   /** The user says the place is set. */
   done?: boolean;
   askAccount?: boolean;
-  /** Amazon Now: the user opened this page to set the place. */
-  userOpened?: boolean;
+  /** Amazon Now: the user said "Done" on its home before the app came to amazon.in. */
+  own?: boolean;
   /** The set-up that follows the user's own choice of a place. */
   placed?: boolean;
   /** A test's way past the permission switch. */
@@ -2776,8 +2776,10 @@ export function sync() {
   /** Minutes: a line named our place that may not be the header. */
   let doubted = false;
   let interrupted = false;
-  // amazon.in after Now's home had no place control: nothing is touched before it says guest.
+  // amazon.in after Now's home had no place control: nothing is touched before it says who is there.
   let unread = !!target.askAccount;
+  /** A signed-in user has set the place there themselves, so it is only read. */
+  let theirs = false;
   const nowHome = amazonPlacePage(target.url) === "home";
   document.addEventListener(
     "pointerdown",
@@ -2814,7 +2816,7 @@ export function sync() {
       document,
       target.provider,
       accountPage,
-      unread,
+      !!target.askAccount,
     );
     // A page that changes its address while it loads may still draw what was there: two looks in a row must agree. That only shortens the risk.
     if (
@@ -2892,6 +2894,7 @@ export function sync() {
       const rule = whyNoShare();
       if (rule) trace(`no share, ${rule}`);
     }
+    if (theirs && /^(?:manual|unknown)$/.test(state)) state = "signed-in";
     if (__DEV__) trace(state);
     reportSession();
     const place = shown && state !== "synced" ? wholeHeader(shown) : "";
@@ -3094,18 +3097,22 @@ export function sync() {
     }
     if (unread) {
       const who = observeSession(document, target.provider, false, true);
-      if (who === "signed-in") return finish("signed-in");
       // A control may come late. The PIN step then gets only what is left of the time.
-      if (who !== "guest")
+      if (who !== "guest" && who !== "signed-in")
         return ticks > 32 ? finish("unclear") : setTimeout(step, 300);
       unread = false;
+      if (who === "signed-in") {
+        // Told now: at the end a window may hide the account control.
+        reportSession();
+        if (target.done || target.own) theirs = target.check = true;
+      }
     }
     // To a guest the store only offers a sign-in: nothing is chosen for them, the user picks.
     // (Instamart says the same beside its own "Share location", which is not a choice of an address.)
     if (
       saved &&
       !guestPin &&
-      // Now's home sends a guest on to amazon.in, where the PIN needs no account.
+      // Now's home sends everyone on to amazon.in, where the PIN needs no account.
       !nowHome &&
       !target.check &&
       guestCue.test(document.body?.textContent ?? "") &&
@@ -3341,21 +3348,12 @@ export function sync() {
       );
     });
     const field = fields[0] as HTMLInputElement | undefined;
-    // Amazon Now lists the user's own addresses. They are never pressed: such a list only says who is signed in.
+    // Amazon Now lists the user's own addresses. They are never pressed.
     const savedShown =
       target.provider === "amazon-now" &&
-      (visible(
+      visible(
         '[data-testid="saved-address"],[data-testid="saved-address-option"],[role=dialog] [role=radio],#GLUXAddressList [data-address-id],[id^="GLUXAddressBlock-"],[data-testid="address-bottom-sheet"] [role=option],[data-testid="address-bottom-sheet"] [role=button]',
-      ).length > 0 ||
-        // Without a mark we know: a house number, more after a comma, then a PIN. A guest's numbered area reads the
-        // same, so only on the page the user opened: from a hidden one amazon.in is asked who is there.
-        (nowHome &&
-          target.userOpened &&
-          dialogs.some((sheet) =>
-            visible("li,label,button,[role=button]", sheet).some((row) =>
-              /\d.*,.*\b[1-9]\d{5}\b/.test(label(row)),
-            ),
-          )));
+      ).length > 0;
     // A password or a one-time code has ended the step above. A phone field can stand beside an address: only a
     // page with nothing else to use asks for a sign-in with it.
     const phones = visible("input[type=tel]").length;
@@ -3381,9 +3379,8 @@ export function sync() {
       const line = otherBar(12);
       shown = line && leads(line) ? line : undefined;
     }
-    // Now's home couldn't set the place and offers no saved one: a guest would never
-    // get a PIN there, so the app goes on to amazon.in. A connected store that is only
-    // read again stays where it is.
+    // Now's home couldn't set the place, and a saved address is the user's to press: the app goes on to amazon.in,
+    // which takes a PIN. A connected store that is only read again stays, and so does what a user has just chosen.
     const give = (state: string) => {
       // Without the area and city in the store's own header "Confirm" proved nothing. The user's "Done" ends it, unconfirmed.
       if (target.confirmed && !target.done) return verdict("manual");
@@ -3391,8 +3388,10 @@ export function sync() {
         !nowHome ||
         target.waits ||
         selected ||
-        savedShown ||
-        observeSession(document, target.provider, false, true) === "signed-in"
+        (target.done &&
+          (savedShown ||
+            observeSession(document, target.provider, false, true) ===
+              "signed-in"))
       )
         return verdict(state);
       // The header of a page the app leaves is not the user's to judge.
