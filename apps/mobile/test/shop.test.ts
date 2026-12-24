@@ -1211,6 +1211,32 @@ test("one tap costs three loads at most, however often the groceries search", as
   assert.match(s.text(), /4 results at Amazon/);
 });
 
+test("a read still waiting for a place loses no load to a grocery search", async (t) => {
+  const s = await screen(t, undefined, []);
+  // The search holds Amazon's one place, so the product waits.
+  await s.search();
+  let read: ShopRead | undefined;
+  const key = { store: "amazon", storeProductId: "B0G2B1S4YL" };
+  await act(async () => {
+    void s.run.readProduct(key as never).then((r) => {
+      read = r;
+    });
+  });
+  const groceries = async () => {
+    await s.tell({ groceriesBusy: true });
+    await s.tell({ groceriesBusy: false });
+  };
+  // The two take turns: five grocery searches end the search three times,
+  // and the product, which waited through three of them, only twice.
+  for (let i = 0; i < 5; i++) await groceries();
+  assert.match(s.text(), /Amazon was not read/);
+  assert.equal(read, undefined);
+  assert.equal(s.web().source.uri, PHONE);
+  await s.answer({ url: PHONE, name: "product" });
+  assert.equal((read as ShopRead | undefined)?.state, "ok");
+  assert.equal(s.loads(), 6);
+});
+
 test("a read that was ended before it began answers and loads nothing", async (t) => {
   const s = await screen(t);
   const key = { store: "amazon", storeProductId: "B0G2B1S4YL" };
