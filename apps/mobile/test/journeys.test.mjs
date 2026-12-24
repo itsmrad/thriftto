@@ -1013,15 +1013,16 @@ test("the cart counts the stores it compared and gives the reason for each other
   await ui.capture("zepto", [milk("zepto", 0, 30)]);
   await ui.capture("bigbasket", []);
   await ui.capture("flipkart", [], "blocked");
+  await ui.capture("jiomart", [sampleMilk("jiomart", "30")]);
   await ui.press(/^Add Amul/);
-  await ui.press(/^Zepto, ₹30/);
+  await ui.press(/^JioMart, ₹30/);
   await ui.press(/^Add 1 Amul/);
   await ui.press(/^View cart/);
   await ui.press(/^Amul .*Switch to auto-adjust/);
   const reasons =
-    /Left out: Blinkit \(fees not known\), BigBasket \(0 of 1 item\)\. Not compared: Instamart, Amazon Now, Flipkart Minutes, JioMart\./;
+    /Left out: Blinkit \(fees not known\), Zepto \(fees not known\), BigBasket \(0 of 1 item\)\. Not compared: Instamart, Amazon Now, Flipkart Minutes\./;
   assert.match(ui.text(), reasons);
-  // Only Zepto could be compared, so nothing is said to be the lowest.
+  // Only JioMart could be compared, so nothing is said to be the lowest.
   assert.match(ui.text(), /Your plan/);
   assert.doesNotMatch(ui.text(), /Lowest[^|]* on items/);
 });
@@ -1050,23 +1051,33 @@ test("a store that timed out on one item's search is not compared, whatever it s
   }
   assert.match(ui.text(), /Left out: Zepto \(1 of 2 items\)\. Not compared/);
 });
-test("with the real fee settings a Blinkit cart shows no full total, saving or plan", async (t) => {
-  const ui = await results(t, null);
-  await ui.press(/^Add Nandini/);
-  await ui.press(/^Blinkit, ₹45/);
-  await ui.press(/^Add 1 Nandini/);
-  await ui.press(/^View cart/);
-  const text = ui.text();
-  assert.match(
-    text,
-    /Incomplete total \| From ₹45 \| ₹45 items · fees not known/,
-  );
-  assert.match(text, /Store total \| From ₹45 · fees not known/);
-  assert.match(text, /Delivery \| Unknown, shown at store/);
-  // Zepto sells the same milk for ₹32, but nobody knows what Blinkit adds to its ₹45.
-  assert.doesNotMatch(text, /Save |save |cheaper|estimated|Estimated|₹0/);
-  assert.ok(!ui.labels().some((label) => /^Apply suggestion/.test(label)));
-});
+for (const [store, price] of [
+  ["Blinkit", 45],
+  ["Zepto", 32],
+])
+  test(`with the real fee settings a ${store} cart shows no full total, saving or plan`, async (t) => {
+    const ui = await results(t, null);
+    await ui.press(/^Add Nandini/);
+    await ui.press(new RegExp(`^${store}, ₹${price}`));
+    await ui.press(/^Add 1 Nandini/);
+    await ui.press(/^View cart/);
+    const text = ui.text();
+    const from = `From ₹${price}`;
+    assert.ok(
+      text.includes(
+        `Incomplete total | ${from} | ₹${price} items · fees not known`,
+      ),
+    );
+    assert.ok(text.includes(`Store total | ${from} · fees not known`));
+    assert.match(text, /Delivery \| Unknown, shown at store/);
+    assert.match(text, /The store shows its fees and the final amount/);
+    // The same milk is ₹45 at Blinkit and ₹32 at Zepto, but nobody knows what either adds.
+    assert.doesNotMatch(
+      text,
+      /Save |save |cheaper|estimated|Estimated|fee estimates|₹0|Lowest[^|]* on items/,
+    );
+    assert.ok(!ui.labels().some((label) => /^Apply suggestion/.test(label)));
+  });
 test("location change invalidates results and session evidence before resync", async (t) => {
   const ui = await results(t);
   await ui.press(/^Connect your stores/);

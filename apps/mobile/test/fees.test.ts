@@ -47,34 +47,35 @@ const line = (item: ReviewItem) => ({
   added: 0,
 });
 
-test("unknown Blinkit fees never count as nothing: it wins no plan and has no total", () => {
-  for (const amount of [100, 9900, 1_000_000])
-    assert.equal(feesFor(FEE_CONFIG.stores.blinkit, amount), null);
-  const blinkit = at("blinkit", "1");
-  const zepto = at("zepto", "60");
-  const offers = [blinkit, zepto];
-  const connected = ["blinkit", "zepto"] as const;
-  const fromZepto = [line(zepto)];
-  const { best, savingsPaise } = optimizeBasket({
-    cart: fromZepto,
-    offers,
-    connected,
-    unconfirmed: [],
-    now,
+for (const store of ["blinkit", "zepto"] as const)
+  test(`unknown ${store} fees never count as nothing: it wins no plan and has no total`, () => {
+    for (const amount of [100, 9900, 1_000_000])
+      assert.equal(feesFor(FEE_CONFIG.stores[store], amount), null);
+    const unknown = at(store, "1");
+    const known = at("amazon-now", "60");
+    const offers = [unknown, known];
+    const connected = [store, "amazon-now"] as const;
+    const fromKnown = [line(known)];
+    const { best, savingsPaise } = optimizeBasket({
+      cart: fromKnown,
+      offers,
+      connected,
+      unconfirmed: [],
+      now,
+    });
+    assert.equal(best?.orders[0]?.provider, "amazon-now");
+    assert.equal(savingsPaise, 0);
+    assert.equal(
+      autoAdjust(fromKnown, offers, connected, [], now).single?.provider,
+      "amazon-now",
+    );
+    const fromUnknown = [line(unknown)];
+    const summary = cartSummary(fromUnknown);
+    assert.deepEqual([summary.fees, summary.total], [null, null]);
+    const advice = basketAdvice(fromUnknown, offers, connected, [], now);
+    assert.equal(advice.suggestion, undefined);
+    assert.equal(advice.plan, undefined);
   });
-  assert.equal(best?.orders[0]?.provider, "zepto");
-  assert.equal(savingsPaise, 0);
-  assert.equal(
-    autoAdjust(fromZepto, offers, connected, [], now).single?.provider,
-    "zepto",
-  );
-  const fromBlinkit = [line(blinkit)];
-  const summary = cartSummary(fromBlinkit);
-  assert.deepEqual([summary.fees, summary.total], [null, null]);
-  const advice = basketAdvice(fromBlinkit, offers, connected, [], now);
-  assert.equal(advice.suggestion, undefined);
-  assert.equal(advice.plan, undefined);
-});
 
 /** Constructed from the labels of one real cart: items ₹86, delivery ₹25, handling ₹2, grand total ₹113. */
 const bill = (change: Partial<CartBill> = {}): CartBill => ({
@@ -123,8 +124,8 @@ test("constructed JioMart cart: the estimate stays, and a total of read and esti
 
 test("constructed JioMart cart: only a minimum known to stop the order keeps a plan from winning", () => {
   const jiomart = at("jiomart", "36");
-  const zepto = at("zepto", "60");
-  const best = (minimum: Minimum, from = zepto) => {
+  const amazonNow = at("amazon-now", "60");
+  const best = (minimum: Minimum, from = amazonNow) => {
     const read = bill({
       itemsPaise: null,
       fees: { delivery: null, handling: null, smallCart: null, other: null },
@@ -132,8 +133,8 @@ test("constructed JioMart cart: only a minimum known to stop the order keeps a p
     });
     const result = optimizeBasket({
       cart: [line(from)],
-      offers: [jiomart, zepto],
-      connected: ["jiomart", "zepto"],
+      offers: [jiomart, amazonNow],
+      connected: ["jiomart", "amazon-now"],
       unconfirmed: [],
       now,
       fees: rules("jiomart", read),
@@ -146,10 +147,10 @@ test("constructed JioMart cart: only a minimum known to stop the order keeps a p
   assert.deepEqual(best({ state: "unclear", paise: 19900 }), wins);
   assert.deepEqual(best({ state: "unknown" }), wins);
   const known = { state: "known", paise: 19900 } as const;
-  assert.deepEqual(best(known), ["zepto", 9000, 0]);
+  assert.deepEqual(best(known), ["amazon-now", 9000, 0]);
   assert.deepEqual(best({ ...known, paise: 3600 }), wins);
   // A cart the store would refuse has no total to save on.
-  assert.deepEqual(best(known, jiomart), ["zepto", 9000, null]);
+  assert.deepEqual(best(known, jiomart), ["amazon-now", 9000, null]);
 });
 
 test("a read bill replaces the guide's free-delivery limit", () => {
@@ -160,10 +161,10 @@ test("a read bill replaces the guide's free-delivery limit", () => {
 
 test("a store with read fees can win a plan, and loses it without its bill", () => {
   const blinkit = at("blinkit", "86");
-  const zepto = at("zepto", "100");
-  const cart = [line(zepto)];
-  const offers = [blinkit, zepto];
-  const connected = ["blinkit", "zepto"] as const;
+  const amazonNow = at("amazon-now", "100");
+  const cart = [line(amazonNow)];
+  const offers = [blinkit, amazonNow];
+  const connected = ["blinkit", "amazon-now"] as const;
   const advice = (read: CartBill) =>
     basketAdvice(cart, offers, connected, [], now, rules("blinkit", read));
   const { suggestion, plan } = advice(bill());
@@ -172,7 +173,7 @@ test("a store with read fees can win a plan, and loses it without its bill", () 
   assert.equal(plan?.split?.totalPaise, 11300);
   const without = advice(bill({ itemsPaise: null }));
   assert.equal(without.suggestion, undefined);
-  assert.equal(without.plan?.split?.orders[0]?.provider, "zepto");
+  assert.equal(without.plan?.split?.orders[0]?.provider, "amazon-now");
 });
 
 test("a comparison names its limit unless every fee was read, and an unknown fee says nothing", () => {
@@ -200,12 +201,12 @@ test("a comparison names its limit unless every fee was read, and an unknown fee
 
 test("a saving and the lowest plan from guide fees name their limit, against the cart and against one store", () => {
   const jiomart = at("jiomart", "60");
-  const zepto = at("zepto", "36");
-  const connected = ["jiomart", "zepto"] as const;
+  const amazonNow = at("amazon-now", "36");
+  const connected = ["jiomart", "amazon-now"] as const;
   const limit = "on items and estimated fees. Other charges not known.";
   const { difference, actions, lowest } = optimizeBasket({
     cart: [line(jiomart)],
-    offers: [jiomart, zepto],
+    offers: [jiomart, amazonNow],
     connected,
     unconfirmed: [],
     now,
@@ -215,14 +216,14 @@ test("a saving and the lowest plan from guide fees name their limit, against the
   assert.equal(lowest, `Lowest of the 2 stores checked, ${limit}`);
   const pinned = basketAdvice(
     [{ ...line(jiomart), pinned: true }],
-    [jiomart, zepto],
+    [jiomart, amazonNow],
     connected,
     [],
     now,
   );
   assert.equal(
     pinned.plan?.pinned,
-    `Pinned items cost ₹24 more than all from Zepto ${limit}`,
+    `Pinned items cost ₹24 more than all from Amazon Now ${limit}`,
   );
   assert.equal(pinned.plan?.single?.feeState, "estimated");
 });
@@ -239,7 +240,7 @@ const everywhere = PROVIDERS.map((p, i) => at(p, String(60 + i)));
 function verdict(
   offers: ReviewItem[],
   {
-    cart = [line(at("zepto", "61"))],
+    cart = [line(at("amazon-now", "64"))],
     answered = [],
     ...options
   }: Partial<Parameters<typeof optimizeBasket>[0]> & {
@@ -262,19 +263,20 @@ test("a basket is plainly the lowest only when all seven stores were compared", 
   const fees = {
     ...FEE_CONFIG.stores,
     blinkit: FEE_CONFIG.stores.jiomart,
+    zepto: FEE_CONFIG.stores.jiomart,
   };
   assert.deepEqual(verdict(everywhere, { fees }), [`Lowest ${LIMIT}`, ""]);
 });
 
-test("Blinkit's unknown fees leave it out of the number, with the reason, even where its items cost least", () => {
+test("the unknown fees of Blinkit and Zepto leave them out of the number, with the reason, even where their items cost least", () => {
   assert.deepEqual(verdict(everywhere), [
-    `Lowest of the 6 stores checked, ${LIMIT}`,
-    "Left out: Blinkit (fees not known).",
+    `Lowest of the 5 stores checked, ${LIMIT}`,
+    "Left out: Blinkit (fees not known), Zepto (fees not known).",
   ]);
 });
 
 test("a store without every item is left out of the number and says how many it has", () => {
-  const cart = [line(at("zepto", "61")), line(bread("zepto", "300"))];
+  const cart = [line(at("amazon-now", "64")), line(bread("amazon-now", "300"))];
   const breads = everywhere
     .filter(({ provider }) => provider !== "jiomart")
     .map(({ provider }) => bread(provider, "300"));
@@ -284,18 +286,18 @@ test("a store without every item is left out of the number and says how many it 
     ...breads.filter(({ provider }) => provider !== "bigbasket"),
     out,
   ];
-  const claimed = `Lowest of the 4 stores checked, ${LIMIT}`;
+  const claimed = `Lowest of the 3 stores checked, ${LIMIT}`;
   assert.deepEqual(
     verdict(offers, { cart, answered: ["bigbasket", "jiomart"] }),
     [
       claimed,
-      "Left out: Blinkit (fees not known), BigBasket (1 of 2 items), JioMart (1 of 2 items).",
+      "Left out: Blinkit (fees not known), Zepto (fees not known), BigBasket (1 of 2 items), JioMart (1 of 2 items).",
     ],
   );
   // JioMart gave a price for the milk, but no answer about the bread: that is no missing item.
   assert.deepEqual(verdict(offers, { cart, answered: ["bigbasket"] }), [
     claimed,
-    "Left out: Blinkit (fees not known), BigBasket (1 of 2 items). Not compared: JioMart.",
+    "Left out: Blinkit (fees not known), Zepto (fees not known), BigBasket (1 of 2 items). Not compared: JioMart.",
   ]);
 });
 
@@ -306,55 +308,61 @@ test("an unconfirmed area, old prices and two branches each leave a store out fo
   );
   offers.push({ ...at("bigbasket", "50"), storeId: "other" });
   assert.deepEqual(verdict(offers, { unconfirmed: ["instamart"] }), [
-    `Lowest of the 3 stores checked, ${LIMIT}`,
-    "Left out: Blinkit (fees not known), Instamart (location not confirmed), BigBasket (prices from two branches), JioMart (prices out of date).",
+    `Lowest of the 2 stores checked, ${LIMIT}`,
+    "Left out: Blinkit (fees not known), Zepto (fees not known), Instamart (location not confirmed), BigBasket (prices from two branches), JioMart (prices out of date).",
   ]);
 });
 
 test("a store is not compared only if it gave no answer; one that answered without the item has 0 of 1", () => {
   const offers = everywhere.filter(({ provider }) =>
-    ["zepto", "instamart", "amazon-now"].includes(provider),
+    ["instamart", "amazon-now", "jiomart"].includes(provider),
   );
   const claimed = `Lowest of the 3 stores checked, ${LIMIT}`;
   assert.deepEqual(verdict(offers, { answered: ["bigbasket"] }), [
     claimed,
-    "Left out: BigBasket (0 of 1 item). Not compared: Blinkit, Flipkart Minutes, JioMart.",
+    "Left out: BigBasket (0 of 1 item). Not compared: Blinkit, Zepto, Flipkart Minutes.",
   ]);
   // A store that was disconnected gives no answer, whatever it showed before.
   assert.deepEqual(
-    verdict(everywhere, { connected: ["zepto", "instamart", "amazon-now"] }),
-    [claimed, "Not compared: Blinkit, BigBasket, Flipkart Minutes, JioMart."],
+    verdict(everywhere, { connected: ["instamart", "amazon-now", "jiomart"] }),
+    [claimed, "Not compared: Blinkit, Zepto, BigBasket, Flipkart Minutes."],
   );
 });
 
 test("with fewer than two stores compared there is no lowest claim", () => {
-  const offers = [at("zepto", "61"), at("blinkit", "60")];
+  const offers = [at("amazon-now", "64"), at("blinkit", "60")];
   assert.deepEqual(verdict(offers), [
     undefined,
-    "Left out: Blinkit (fees not known). Not compared: Instamart, BigBasket, Amazon Now, Flipkart Minutes, JioMart.",
+    "Left out: Blinkit (fees not known). Not compared: Zepto, Instamart, BigBasket, Flipkart Minutes, JioMart.",
   ]);
 });
 
 test("a plan split over two stores, or held by a pin, is never called the lowest", () => {
-  const cart = [line(at("zepto", "300")), line(bread("zepto", "400"))];
+  const cart = [
+    line(at("amazon-now", "300")),
+    line(bread("amazon-now", "400")),
+  ];
   const offers = [
-    at("zepto", "300"),
-    bread("zepto", "400"),
+    at("amazon-now", "300"),
+    bread("amazon-now", "400"),
     at("jiomart", "400"),
     bread("jiomart", "300"),
   ];
   assert.equal(verdict(offers, { cart })[0], undefined);
-  const pinned = [{ ...line(at("zepto", "61")), pinned: true as const }];
+  const pinned = [{ ...line(at("amazon-now", "64")), pinned: true as const }];
   const [claimed, left] = verdict(everywhere, { cart: pinned });
   assert.equal(claimed, undefined);
-  assert.equal(left, "Left out: Blinkit (fees not known).");
+  assert.equal(
+    left,
+    "Left out: Blinkit (fees not known), Zepto (fees not known).",
+  );
 });
 
 test("a plan is not called the lowest while the item's own store lists the same thing for less", () => {
-  const zepto = at("zepto", "60");
-  const twin = { ...at("zepto", "20"), id: "zepto:9", productId: "9" };
-  const offers = [zepto, twin, at("jiomart", "66")];
-  const cart = [line(zepto)];
+  const amazonNow = at("amazon-now", "60");
+  const twin = { ...at("amazon-now", "20"), id: "amazon-now:9", productId: "9" };
+  const offers = [amazonNow, twin, at("jiomart", "66")];
+  const cart = [line(amazonNow)];
   assert.equal(verdict(offers, { cart })[0], undefined);
   const { plan } = basketAdvice(cart, offers, PROVIDERS, [], now);
   // The plan keeps the chosen product, as before.
@@ -373,8 +381,8 @@ test("a store that refuses so small an order is left out of the number", () => {
     bill({ itemsPaise: null, minimum: { state: "known", paise: 19900 } }),
   );
   assert.deepEqual(verdict(everywhere, { fees }), [
-    `Lowest of the 5 stores checked, ${LIMIT}`,
-    "Left out: Blinkit (fees not known), JioMart (order too small).",
+    `Lowest of the 4 stores checked, ${LIMIT}`,
+    "Left out: Blinkit (fees not known), Zepto (fees not known), JioMart (order too small).",
   ]);
 });
 
@@ -426,13 +434,13 @@ test("JioMart's cart says the minimum the store names, below ₹199 only", () =>
 
 test("JioMart below the minimum it names still has a total, and still competes", () => {
   const jiomart = at("jiomart", "36");
-  const zepto = at("zepto", "60");
+  const amazonNow = at("amazon-now", "60");
   const { short, total } = cartSummary([line(jiomart)]);
   assert.deepEqual([short, total], [false, 6600]);
   const { best, savingsPaise, left } = optimizeBasket({
-    cart: [line(zepto)],
-    offers: [jiomart, zepto],
-    connected: ["jiomart", "zepto"],
+    cart: [line(amazonNow)],
+    offers: [jiomart, amazonNow],
+    connected: ["jiomart", "amazon-now"],
     unconfirmed: [],
     now,
   });
@@ -463,8 +471,8 @@ test("the line under the cart's total says which fees are known and which are es
   );
   // A guide's free delivery is still only our estimate.
   assert.equal(
-    said([blinkit, at("zepto", "300")]),
-    "₹386 items · ₹0 estimated fees at Zepto · fees not known at Blinkit",
+    said([blinkit, at("amazon-now", "300")]),
+    "₹386 items · ₹0 estimated fees at Amazon Now · fees not known at Blinkit",
   );
   const partly = bill({
     itemsPaise: 3600,

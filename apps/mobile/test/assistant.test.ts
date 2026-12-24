@@ -388,10 +388,17 @@ test("an unreadable store is named when the plan has no total", (t) => {
 
 test("beside a plan card an unreadable store is named once", (t) => {
   const ui = preview(t);
+  ui.render("560001", ["blinkit", "jiomart"]);
   ui.list("milk 500 ml");
   ui.press(searchMilk);
-  ui.finish((p) => (p === "zepto" ? milk(p) : undefined));
-  ui.pressStarting("Toned Milk · 500 ml · Zepto");
+  const jiomart = {
+    ...found("jiomart", "Toned Milk", "500 ml"),
+    productId: "999",
+    productUrl: "https://www.jiomart.com/product/sample-milk-abc123-999",
+    quickService: true,
+  };
+  ui.finish((p) => (p === "jiomart" ? [jiomart] : undefined));
+  ui.pressStarting("Toned Milk · 500 ml · JioMart");
   assert.match(ui.text(), /Possible plan/);
   assert.equal(notCompared(ui).length, 1);
   assert.match(notCompared(ui).join(), /Blinkit/);

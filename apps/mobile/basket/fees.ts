@@ -62,19 +62,21 @@ function estimate(
   };
 }
 
+const unknownFees = (guide: string): StoreFees => ({
+  ...estimate(guide, 0, 0, 0, 0),
+  deliveryPaise: null,
+  freeAtPaise: null,
+  handlingPaise: null,
+  smallCartPaise: null,
+  smallBelowPaise: null,
+});
+
 export const FEE_CONFIG = {
   version: 1,
   stores: {
-    // A real cart showed other fees than the guide, so they stay unknown until they are read from the store.
-    blinkit: {
-      ...estimate("blinkit", 0, 0, 0, 0),
-      deliveryPaise: null,
-      freeAtPaise: null,
-      handlingPaise: null,
-      smallCartPaise: null,
-      smallBelowPaise: null,
-    },
-    zepto: estimate("zepto", 3000, 19900, 0, 0),
+    // Their real carts showed other fees than the guide, so they stay unknown until they are read from the store.
+    blinkit: unknownFees("blinkit"),
+    zepto: unknownFees("zepto"),
     instamart: estimate("swiggy-instamart", 3540, 14900, 1416, 2360),
     bigbasket: {
       ...estimate("bigbasket", 900, 19900, 800, 1500),
