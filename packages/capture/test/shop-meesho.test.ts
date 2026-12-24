@@ -132,6 +132,60 @@ test("a second amount leaves no price; an offer's own goes beside it", () => {
   assert.deepEqual([only?.pricePaise, only?.withOffers?.paise], [null, 30000]);
 });
 
+test("the words best price, wherever they stand, leave no price", () => {
+  for (const inside of [
+    "<span>Best price</span><h5>₹280</h5>",
+    "<span>Best price <b>₹280</b></span>",
+    "<div><h5>₹280</h5></div><p>BEST  PRICE</p>",
+    "<h5>₹280</h5><span><b>Best</b> <b>price</b></span>",
+    "<h5>₹280</h5><span>Best<!--$--> price</span>",
+  ]) {
+    const [, row] = offersOf(search(good + card("test01", inside)));
+    assert.deepEqual(
+      [row?.pricePaise, row?.withOffers?.paise],
+      [null, 28000],
+      inside,
+    );
+  }
+  // Inside the price block, and drawn between the heading and it.
+  for (const from of ["<h4>₹123</h4>", "</h1>"]) {
+    const [offer] = offersOf(
+      product(
+        file("product").replace(
+          from,
+          from === "</h1>"
+            ? `${from}<span>Best price</span>`
+            : `<span>Best price</span>${from}`,
+        ),
+      ),
+    );
+    assert.deepEqual(
+      [offer?.pricePaise, offer?.withOffers?.paise],
+      [null, 12300],
+      from,
+    );
+  }
+});
+
+test("a qualified amount is never the price with an offer", () => {
+  for (const inside of [
+    "<span>From</span><h5>₹123</h5><p>with 1 Special Offer</p>",
+    "<span>From</span><h5>₹123</h5><p>Best price</p>",
+    "<div><h5>₹123</h5><span>onwards</span></div><p>with 1 Special Offer</p>",
+    "<span>Starting</span> <span>at</span><h5>₹123</h5><p>Best price</p>",
+    "<span>From</span><!--$--><h5>₹123</h5><p>with 1 Special Offer</p>",
+  ]) {
+    const [, row] = offersOf(search(good + card("test01", inside)));
+    assert.equal(row?.withOffers, null, inside);
+  }
+  const from = file("product").replace(
+    "<h4>₹123</h4></div>",
+    "<span>From</span><h4>₹123</h4></div><span>with 1 Special Offer</span>",
+  );
+  const [offer] = offersOf(product(from));
+  assert.deepEqual([offer?.pricePaise, offer?.withOffers], [null, null]);
+});
+
 test("a rating needs the product's star and its reviews, never the supplier's", () => {
   const badge = (label: string, star: string, after: string) =>
     `<div><span label="${label}"><img alt="Star" src="/assets/svgicons/${star}"></span><span>${after}</span></div>`;
@@ -414,10 +468,11 @@ test("offer words anywhere on a card or in the price block leave no price", () =
     [page("20% off")?.pricePaise, page("20% off")?.withOffers],
     [null, null],
   );
-  assert.deepEqual(page("with 1 Special Offer")?.withOffers, {
-    paise: 12300,
-    text: "₹123 with 1 Special Offer",
-  });
+  for (const words of ["with 1 Special Offer", "with 2 Offers"]) {
+    const row = page(words);
+    assert.equal(row?.pricePaise, null, words);
+    assert.equal(row?.withOffers?.paise, 12300, words);
+  }
   assert.equal(page("Free Delivery")?.pricePaise, 12300);
 });
 
@@ -426,12 +481,17 @@ test("an amount cut off by the next element's digits is no price", () => {
     "<h5><span>₹1</span><span>23</span></h5>",
     "<h5><span>₹1</span><!-- --><span>,234</span></h5>",
     "<h5>₹1</h5><span>.50</span>",
+    "<h5><span>₹1</span>23</h5>",
+    "<h5><span><span>₹1</span></span><span>23</span></h5>",
+    "<h5><span>₹1</span> <span>23</span></h5>",
+    "<h5><b><span>₹</span><span>1</span></b><!-- --><b></b> 23</h5>",
   ]) {
-    assert.deepEqual(
-      pricesOf(good + card("test01", inside))[1],
-      ["test01", null],
-      inside,
-    );
+    const [, row] = offersOf(search(good + card("test01", inside)));
+    assert.equal(row?.pricePaise, null, inside);
+    const offered = offersOf(
+      search(good + card("test01", `${inside}<p>with 1 Special Offer</p>`)),
+    )[1];
+    assert.equal(offered?.withOffers, null, inside);
   }
   // A rating in the next row is no part of the price.
   assert.deepEqual(

@@ -147,23 +147,36 @@ function rupeeLines(card: Element): Element[] {
   return [...lines];
 }
 
-/** A line's text, or nothing when its number goes on in the next element. */
-function amountText(line: Element) {
-  const next = line.nextElementSibling;
-  // A block starts a line of its own, such as the rating under the price.
-  return next &&
-    !next.matches("div,p") &&
-    /^[\d,.]/.test(next.textContent ?? "")
-    ? ""
-    : (clean(line.textContent) ?? "");
+const isRow = (node: Node) => (node as Partial<Element>).matches?.("div,p");
+
+/** A line's text, or nothing when its number goes on past it on the same row. */
+function amountText(line: Element, stop: Element | null) {
+  const said = clean(line.textContent) ?? "";
+  for (let box: Node | null = line; box && box !== stop; box = box.parentNode) {
+    let next = box.nextSibling;
+    while (
+      next &&
+      !isRow(next) &&
+      (next.nodeType === 8 || !next.textContent?.trim())
+    )
+      next = next.nextSibling;
+    if (next)
+      return !isRow(next) && /^\s*[\d,.]/.test(next.textContent ?? "")
+        ? ""
+        : said;
+    if (isRow(box)) break;
+  }
+  return said;
 }
 
-/** Words that make the amount something other than the plain price. */
-function qualified(line: Element, card: Element): boolean {
+/**
+ * Words that make the amount something other than the plain price.
+ * "bound" ones, such as "From", make it no price at all, offer or not.
+ */
+function qualified(line: Element, card: Element): boolean | "bound" {
   // The rest of its own row: "20% off", "with 1 offer".
   const row = line === card ? card : (line.parentElement ?? card);
   const rest = (row.textContent ?? "").replace(line.textContent ?? "", " ");
-  if (/%|\boff\b|\bwith\b|\boffers?\b/i.test(rest)) return true;
   // The words just before and after, past wrappers that hold nothing else.
   let box = line;
   while (
@@ -173,16 +186,23 @@ function qualified(line: Element, card: Element): boolean {
     clean(box.parentElement.textContent) === clean(box.textContent)
   )
     box = box.parentElement;
+  // All of one side: "Starting at" may be two elements.
   const beside = (step: "previousSibling" | "nextSibling") => {
-    let node = box[step];
-    while (node && !node.textContent?.trim()) node = node[step];
-    return node?.textContent?.trim() ?? "";
+    const said: string[] = [];
+    for (let node = box[step]; node; node = node[step])
+      said.push(allText(node));
+    if (step === "previousSibling") said.reverse();
+    return clean(said.join(" ")) ?? "";
   };
-  return (
+  const after = beside("nextSibling");
+  if (
     /(?:\bfrom|\bstarting(?: at| from)?|\bup ?to|\bsave)$/i.test(
       beside("previousSibling"),
-    ) || /^(?:onwards|with\b|off\b|lakh)/i.test(beside("nextSibling"))
-  );
+    ) ||
+    /^(?:onwards|off\b|lakh)/i.test(after)
+  )
+    return "bound";
+  return /%|\boff\b|\bwith\b|\boffers?\b/i.test(rest) || /^with\b/i.test(after);
 }
 
 const leaves = (root: Element) =>
@@ -222,7 +242,7 @@ function parts(card: Element) {
       picture(image?.getAttribute("src")) ??
       picture(image?.getAttribute("data-src")),
     money: rupeeLines(card).map((line) => ({
-      text: amountText(line),
+      text: amountText(line, card),
       qualified: qualified(line, card),
     })),
     rating: ownRating(card),
@@ -240,11 +260,11 @@ const OFFER_LINE =
   /^(?:best price:? ?₹ ?([\d,.]+)|₹ ?([\d,.]+) with\b.*\b(?:offers?|coupons?)\b.*)$/i;
 // Anywhere near a price, these mean it is not proven plain. Free delivery is none.
 const OFFER_WORDS =
-  /\bwith\b.*\boffers?\b|\bspecial offers?\b|\boff\b|\bcoupons?\b/i;
+  /\bwith\b.*\boffers?\b|\bspecial offers?\b|\boff\b|\bcoupons?\b|\bbest price\b/i;
 
-/** All text under a node, elements kept apart, `skip` (the card's name) left out. */
+/** Text under a node, elements kept apart; no comments, nor `skip` (the card's name). */
 const allText = (node: Node, skip?: string): string =>
-  skip && clean(node.textContent) === skip
+  node.nodeType === 8 || (skip && clean(node.textContent) === skip)
     ? ""
     : node.firstChild
       ? [...node.childNodes].map((child) => allText(child, skip)).join(" ")
@@ -256,9 +276,11 @@ function withOffer(lines: string[], all: string): Offer["withOffers"] {
     all,
   )?.[0];
   const named = lines.filter((line) => OFFER_LINE.test(line));
-  const text = named.length
-    ? only(named)
-    : claim && lines.length === 1 && `${lines[0]} ${claim}`;
+  let text = only(named);
+  if (!named.length && lines.length === 1) {
+    if (claim) text = `${lines[0]} ${claim}`;
+    else if (/\bbest price\b/i.test(all)) text = `Best price ${lines[0]}`;
+  }
   const found = OFFER_LINE.exec(text || "");
   const less = paise(found?.[1] ?? found?.[2]);
   return text && less ? { paise: less, text: cut(text) ?? "" } : null;
@@ -285,7 +307,7 @@ function card(code: string, node: Element, at: IsoTime) {
     withOffers: gone
       ? null
       : withOffer(
-          money.map((line) => line.text),
+          money.map((line) => (line.qualified === "bound" ? "" : line.text)),
           all,
         ),
   });
@@ -410,19 +432,30 @@ function dataPaise(offer: unknown): number | null {
 /** The one amount drawn right after the product's heading. */
 function drawnPrice(doc: Document) {
   let node = doc.querySelector("h1")?.nextElementSibling;
-  while (node && !node.textContent?.includes("₹"))
+  // Words drawn between the heading and the price count too.
+  let before = "";
+  while (node && !node.textContent?.includes("₹")) {
+    before += ` ${allText(node)}`;
     node = node.nextElementSibling;
+  }
   const lines = node ? rupeeLines(node) : [];
-  const all = node ? (clean(allText(node)) ?? "") : "";
+  const all = node ? (clean(`${before} ${allText(node)}`) ?? "") : "";
   const offering = OFFER_WORDS.test(all);
   const [line, ...more] = lines;
   return {
     paise:
       node && line && !offering && !more.length && !qualified(line, node)
-        ? paise(/^₹ ?(.+)$/.exec(amountText(line))?.[1])
+        ? paise(/^₹ ?(.+)$/.exec(amountText(line, node.parentElement))?.[1])
         : null,
     offering,
-    withOffers: withOffer(lines.map(amountText), all),
+    withOffers: withOffer(
+      lines.map((l) =>
+        qualified(l, node as Element) === "bound"
+          ? ""
+          : amountText(l, (node as Element).parentElement),
+      ),
+      all,
+    ),
   };
 }
 
