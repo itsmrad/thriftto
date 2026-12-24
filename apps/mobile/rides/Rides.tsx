@@ -91,7 +91,7 @@ export function Rides({ active }: { active: boolean }) {
   const { title, button } = screenWords(all);
   const same = !!pickup && !!drop && placeLine(pickup) === placeLine(drop);
 
-  /** A new trip or a new search starts at the top. */
+  /** A new search, so also a new trip, starts at the top. */
   function top() {
     at.current = 0;
     setFrom(0);
@@ -106,7 +106,6 @@ export function Rides({ active }: { active: boolean }) {
   /** Another pickup or drop: what was read is for another trip. */
   function change(set: typeof setPickup, place: RidePlace | undefined) {
     set(place);
-    top();
     setSearch(undefined);
     setPage(undefined);
   }
