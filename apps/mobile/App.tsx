@@ -1368,7 +1368,7 @@ function Compare({
         const turn = (store: Provider) =>
           store === rereading.current ? 0 : answering.has(store) ? 1 : 2;
         if (!beside)
-          setDoubted((stores) => stores.toSorted((a, b) => turn(a) - turn(b)));
+          setDoubted((stores) => [...stores].sort((a, b) => turn(a) - turn(b)));
         // Which stores are elsewhere may have changed since the search began.
         const count = items.filter(
           (item) =>
