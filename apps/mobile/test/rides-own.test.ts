@@ -186,6 +186,9 @@ function phone(t: TestContext, code = onBuild, ios = false) {
     phoneHas,
     questions,
     answer: (label: string) => act(async () => questions.at(-1)?.answer(label)),
+    /** The page opens a new window. */
+    window: (targetUrl?: string, which = 0) =>
+      self.tell("onOpenWindow", { nativeEvent: { targetUrl } }, which),
     /** The page wants to go somewhere: whether it may, by what the web view is told. */
     go: (url: string, isTopFrame?: boolean) =>
       self.tell("onShouldStartLoadWithRequest", { url, isTopFrame }),
@@ -229,10 +232,10 @@ function phone(t: TestContext, code = onBuild, ios = false) {
         for (const listener of [...background]) listener(state);
       }),
     /** Something the web view tells the app. */
-    async tell(name: string, event?: object) {
+    async tell(name: string, event?: object, which = 0) {
       let answer: unknown;
       await act(async () => {
-        answer = all("WebView")[0]?.props[name](event);
+        answer = all("WebView")[which]?.props[name](event);
       });
       return answer;
     },
@@ -249,12 +252,12 @@ function phone(t: TestContext, code = onBuild, ios = false) {
       self.reachable(true);
     },
     /** Whether a finger, a key or a screen reader gets to the page. */
-    reachable(yes: boolean) {
-      const holder = all("View").find(
+    reachable(yes: boolean, which = 0) {
+      const holder = all("View").filter(
         (view) =>
           view.props.pointerEvents &&
           view.findAll((node) => (node.type as unknown) === "WebView").length,
-      )?.props;
+      )[which]?.props;
       assert.ok(holder, "the page's holder");
       assert.equal(holder.pointerEvents, yes ? "auto" : "none");
       assert.equal(holder.accessibilityElementsHidden, !yes);
@@ -316,6 +319,7 @@ test("nothing of ours runs in the page and nothing is read from it", async (t) =
     "onError",
     "onLoad",
     "onLoadStart",
+    "onOpenWindow",
     "onRenderProcessGone",
     "onShouldStartLoadWithRequest",
     "originWhitelist",
@@ -680,7 +684,7 @@ test("a payment app and the phone get their plain address", () => {
     ],
   ] as [string, string, string?][])
     assert.deepEqual(opens(href, undefined, undefined), { pays, url });
-  for (const url of ["tel:000", "sms:000?body=x"])
+  for (const url of ["tel:000", "sms:000?body=x", "mailto:a@example.invalid"])
     assert.deepEqual(opens(url, true, undefined), { url });
 });
 
@@ -712,15 +716,12 @@ test("sign-in, check and bank pages come and go without a word or a cover", asyn
     ["about:srcdoc", false],
     ["https://bank.example/3ds", true],
     [START, true],
-    // A new window comes as the page's own next address.
-    ["https://help.example/", true],
   ] as const) {
     assert.equal(await app.go(url, top), true, url);
     if (top) await app.tell("onLoadStart", { nativeEvent: { url } });
     app.reachable(true);
     assert.equal(app.words(), before);
   }
-  assert.equal(app.all("WebView")[0]?.props.setSupportMultipleWindows, false);
   assert.equal(app.all("WebView")[0]?.props.geolocationEnabled, true);
   assert.equal(app.made.length, 1);
 });
@@ -771,10 +772,19 @@ test("a link to the company's app stays shut with a plain line", async (t) => {
       "olacabs://app/launch",
       "That opens Ola's app. thriftto stays on Ola's website.",
     ],
-    [
+    ...[
       "market://details?id=com.olacabs.customer",
-      "That opens Ola's app. thriftto stays on Ola's website.",
-    ],
+      "https://play.google.com/store/apps/details?id=com.olacabs.customer",
+      "https://apps.apple.com/in/app/ola-cabs/id1",
+      "https://olacabs.onelink.me/x/y",
+      "intent://open#Intent;scheme=olacabs;end",
+    ].map(
+      (url) =>
+        [
+          url,
+          "That opens Ola's app. thriftto stays on Ola's website.",
+        ] as const,
+    ),
     ["someapp://x", "That can't open here. thriftto stays on Ola's website."],
   ] as const) {
     assert.equal(await app.go(url), false);
@@ -784,6 +794,109 @@ test("a link to the company's app stays shut with a plain line", async (t) => {
     await app.tell("onLoadStart", { nativeEvent: { url: START } });
     assert.ok(!app.words().includes(line), "gone with the next page");
   }
+});
+
+test("a new window lies over the page, and closing it leaves the page as it was", async (t) => {
+  const app = phone(t);
+  await app.open();
+  const help = "https://help.example/ride";
+  await app.window(help);
+  assert.equal(app.pages(), 2);
+  assert.equal(app.all("WebView")[1]?.props.source.uri, help);
+  app.reachable(false, 0);
+  app.reachable(true, 1);
+  // The same rules and nothing of ours in it either.
+  const props = Object.keys(app.all("WebView")[1]?.props ?? {});
+  const page = Object.keys(app.all("WebView")[0]?.props ?? {});
+  assert.deepEqual(
+    props.filter((name) => !page.includes(name)),
+    [],
+  );
+  // One more window takes its place, also when it is the same address.
+  await app.window(help, 1);
+  await app.window("https://terms.example/", 1);
+  assert.equal(app.pages(), 2);
+  assert.equal(app.made.length, 4);
+  assert.equal(
+    app.all("WebView")[1]?.props.source.uri,
+    "https://terms.example/",
+  );
+  await app.press(/^Close this window/);
+  assert.equal(app.pages(), 1);
+  app.reachable(true);
+  assert.equal(app.all("WebView")[0]?.props.source.uri, START);
+  assert.equal(app.made.length, 4, "the booking page wasn't loaded again");
+
+  // Back: the window, then the cover, then the page.
+  await app.window(help);
+  await app.back();
+  assert.equal(app.pages(), 1);
+  app.reachable(true);
+  await app.back();
+  app.reachable(false);
+  await app.back();
+  assert.equal(app.all("Rides").length, 1);
+});
+
+test("a new window is covered with the page, and ends without harm to it", async (t) => {
+  const app = phone(t, onBuild, true);
+  await app.open();
+  const help = "https://help.example/ride";
+  await app.window(help);
+  app.keys.length = 0;
+  await app.app("background");
+  assert.deepEqual(app.keys, ["focus", "blur"]);
+  app.reachable(false, 0);
+  app.reachable(false, 1);
+  await app.press(/^Go on on Uber's page/);
+  await app.confirm();
+  app.reachable(true, 1);
+  assert.equal(app.made.length, 2);
+  for (const event of [
+    "onError",
+    "onRenderProcessGone",
+    "onContentProcessDidTerminate",
+  ]) {
+    await app.tell(event, { nativeEvent: {} }, 1);
+    assert.equal(app.pages(), 1, event);
+    app.reachable(true);
+    assert.equal(/That didn't load/.test(app.words()), event === "onError");
+    await app.window(help);
+    await app.tell("onLoadStart", undefined, 1);
+    assert.equal(app.pages(), 2);
+  }
+  await app.tell("onContentProcessDidTerminate", { nativeEvent: {} });
+  assert.equal(app.pages(), 0, "the page is gone, so is its window");
+});
+
+test("a new window for an app, or an empty one, gets a line or the app and no window", async (t) => {
+  const app = phone(t);
+  await app.open();
+  for (const url of ["", undefined, "about:blank"]) {
+    await app.window(url);
+    assert.ok(
+      app
+        .words()
+        .includes(
+          "Uber needs a window of its own for that, which can't open here. Choose another way to pay.",
+        ),
+    );
+    await app.tell("onLoadStart");
+  }
+  await app.window("https://play.google.com/store/apps/details?id=x");
+  assert.match(app.words(), /That opens Uber's app\./);
+  await app.window("mailto:a@example.invalid");
+  assert.deepEqual(app.handed, ["mailto:a@example.invalid"]);
+  assert.equal(app.pages(), 1);
+  app.reachable(true);
+});
+
+test("an app's name inside an ordinary or payment address changes nothing", async (t) => {
+  const app = phone(t);
+  await app.open();
+  assert.equal(await app.go("https://sign-in.example/?app=com.ubercab"), true);
+  await app.go("upi://pay?am=1&back=com.ubercab");
+  assert.equal(app.questions.length, 1);
 });
 
 test("a system question on an iPhone doesn't cover the page", async (t) => {
@@ -808,10 +921,14 @@ test("the made-up websites count a load and a request once", async (t) => {
     /"Lime\\u003c to Fern"/,
   );
   assert.match(await read("/own/uber/pay"), /href="upi:/);
+  assert.match(
+    await read("/own/uber"),
+    /window\.open\("", "made_up_payment"\)[\s\S]*form\.submit/,
+  );
   assert.match(await read("/own/uber/ride"), /setTimeout\(send, 15000/);
   await read("/own/sent?how=tap");
   assert.deepEqual(JSON.parse(await read("/own/ctl")), {
-    loads: 3,
+    loads: 4,
     sent: ["tap"],
   });
   assert.match(await read("/c/birch"), /Birch/, "the others are there too");

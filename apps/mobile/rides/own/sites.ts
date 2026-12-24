@@ -9,7 +9,7 @@ export type Site = {
   name: string;
   on: boolean;
   start: (trip: RideTrip) => string;
-  /** Links that open the company's own app. */
+  /** Links to the company's own app or its page in a shop for apps. Some are sealed addresses. */
   app: RegExp;
   /** The website opens without the trip, so the two addresses stand above it to be copied. */
   copy: boolean;
@@ -23,7 +23,7 @@ const uber: Site = {
   on: UBER_ON,
   // Uber's link for a trip can open its app, and on the web it drops the places.
   start: () => "https://m.uber.com/go/home",
-  app: /^uber:|com\.ubercab|scheme=uber\b/i,
+  app: /^uber:|^(?!https:).*(?:com\.ubercab|scheme=uber\b)|^https:\/\/(?:play\.google|apps\.apple)\.com\//i,
   copy: true,
   warning:
     "Uber may send a request by itself after a countdown or a payment step.",
@@ -44,7 +44,7 @@ const ola: Site = {
     })
       .map(([name, value]) => `${name}=${encodeURIComponent(value)}`)
       .join("&")}`,
-  app: /^olacabs:|com\.olacabs|scheme=olacabs\b/i,
+  app: /^olacabs:|^(?!https:).*(?:com\.olacabs|scheme=olacabs\b)|^https:\/\/(?:olacabs\.onelink\.me|play\.google\.com|apps\.apple\.com)\//i,
   copy: false,
 };
 

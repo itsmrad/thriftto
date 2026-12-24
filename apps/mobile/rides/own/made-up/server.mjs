@@ -46,9 +46,22 @@ document.getElementById("request").addEventListener("click", () => send("tap"));
 }
 <iframe title="A frame of the page" srcdoc="A frame of the page"></iframe>
 <a href="/own/${site}/pay">Pay</a>
-<a href="/own/${site}/ride" target="_blank">A new window</a>
+<a href="/own/${site}/pay" target="_blank">A new window</a>
 <a href="${site === "ola" ? "olacabs" : "uber"}://open">Open the company's app</a>
+<a href="https://play.google.com/store/apps/details?id=example">Get the app</a>
 <a href="tel:000">Call</a>
+<a href="mailto:nobody@example.invalid">Write</a>
+<button type="button" id="empty">Pay in an empty window</button>
+<script>
+// A payment button's own call: an empty window, then a form posted into it by its name.
+document.getElementById("empty").addEventListener("click", () => {
+  const opened = window.open("", "made_up_payment");
+  const form = document.createElement("form");
+  Object.assign(form, { method: "post", action: "/own/${site}/pay", target: "made_up_payment" });
+  if (opened) document.body.append(form), form.submit();
+  else document.getElementById("trip").textContent = "The page got no window.";
+});
+</script>
 <button type="button" onclick="navigator.geolocation.getCurrentPosition(() => alert('Place read'), (e) => alert(e.message))">Use my place</button>
 </html>`;
 

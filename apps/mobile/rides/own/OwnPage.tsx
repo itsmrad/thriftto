@@ -34,6 +34,8 @@ import { placeLine } from "../places.ts";
 import { Web, webProps } from "../web.ts";
 import { type Site, sites } from "./sites.ts";
 
+const FAILED = "That didn't load. Check your connection.";
+
 /**
  * `rows`: by company, for its place among the fares; nothing while its switch is off. `page` goes
  * in place of the whole Rides screen and belongs to the trip it was opened for.
@@ -98,6 +100,8 @@ function OwnPage({
   >("none");
   /** Why something on the page didn't open. */
   const [notice, setNotice] = useState("");
+  /** A window the page opened, such as its help: it lies over the page, which stays as it is. */
+  const [extra, setExtra] = useState<{ n: number; url: string }>();
   const loaded = useRef(false);
   const asking = useRef(false);
   const field = useRef<ComponentRef<typeof TextInput>>(null);
@@ -133,16 +137,23 @@ function OwnPage({
     if (step === "covered" && page === "none") leave();
   });
   // An iPhone leaves the keys with a page that is only unseen: a field of ours takes them.
-  const keys = design.ios && page === "there" && !open;
   useEffect(() => {
-    if (!keys) return;
+    if (open && !extra) return;
     field.current?.focus();
     field.current?.blur();
-  }, [keys]);
+  }, [open, extra]);
 
-  /** Back covers the page or closes the warning. Only from the covered page it takes it away. */
+  const close = () => setExtra(undefined);
+  /**
+   * Back closes the page's extra window, then covers the page, or closes the warning. Only from
+   * the covered page it takes the page away.
+   */
   const back = () =>
-    step === "covered" ? leave() : dispatch({ type: "cover" });
+    step === "covered"
+      ? leave()
+      : open && extra
+        ? close()
+        : dispatch({ type: "cover" });
   const latest = useRef(back);
   latest.current = back;
   useEffect(() => {
@@ -157,6 +168,7 @@ function OwnPage({
   /** The page is taken away for good: another one needs the row and the warning again. */
   function gone(why: "stopped" | "unreachable") {
     dispatch({ type: "cover" });
+    close();
     setPage(why);
   }
   /** Gives another app the address the page asked for. The page stays as it is. */
@@ -191,10 +203,11 @@ function OwnPage({
   }
   function mayLoad(request: { url: string; isTopFrame?: boolean }) {
     const what = opens(request.url, request.isTopFrame);
-    if (what === "load") return true;
-    if (what === "stay")
+    const app = site.app.test(request.url);
+    if (what === "load" && !app) return true;
+    if (typeof what === "string")
       setNotice(
-        `${site.app.test(request.url) ? `That opens ${name}'s app.` : "That can't open here."} thriftto stays on ${name}'s website.`,
+        `${app ? `That opens ${name}'s app.` : "That can't open here."} thriftto stays on ${name}'s website.`,
       );
     else if (open) hand(what);
     else
@@ -203,6 +216,28 @@ function OwnPage({
       );
     return false;
   }
+
+  function openWindow(url: string) {
+    // The page would write into it later, and no window of ours is tied to the page.
+    if (!url || url.startsWith("about:"))
+      setNotice(
+        `${name} needs a window of its own for that, which can't open here. Choose another way to pay.`,
+      );
+    else if (mayLoad({ url }))
+      setExtra((last) => ({ n: (last?.n ?? 0) + 1, url }));
+  }
+  /** What holds for the page and for a window it opened. */
+  const browser = {
+    // The phone asks the person before a page gets its place.
+    geolocationEnabled: true,
+    setSupportMultipleWindows: true,
+    onShouldStartLoadWithRequest: mayLoad,
+    onOpenWindow: ({ nativeEvent }: { nativeEvent: { targetUrl?: string } }) =>
+      openWindow(nativeEvent.targetUrl ?? ""),
+    onLoadStart: () => setNotice(""),
+    // The library's own words would lie over a page that is still there.
+    renderError: () => null,
+  };
 
   const addresses = site.copy && (
     <>
@@ -239,38 +274,52 @@ function OwnPage({
         </ScrollView>
       )}
       {page === "there" && (
-        <View
-          style={open ? s.fill : s.unseen}
-          pointerEvents={open ? "auto" : "none"}
-          accessibilityElementsHidden={!open}
-          importantForAccessibility={open ? "auto" : "no-hide-descendants"}
-        >
+        <Shown shown={open && !extra}>
           <Web
             {...webProps(site.start(trip))}
-            // The phone asks the person before a page gets its place.
-            geolocationEnabled
-            onShouldStartLoadWithRequest={mayLoad}
+            {...browser}
+            {...{
+              onLoad: () => {
+                loaded.current = true;
+              },
+            }}
             // No onHttpError: a check page comes as an error and is the person's to pass.
             onError={() =>
               // An iPhone keeps the page before, and the person can go on with it.
               design.ios && loaded.current
-                ? setNotice("That didn't load. Check your connection.")
+                ? setNotice(FAILED)
                 : gone("unreachable")
             }
             onRenderProcessGone={() => gone("stopped")}
             onContentProcessDidTerminate={() => gone("stopped")}
-            {...{
-              onLoadStart: () => setNotice(""),
-              onLoad: () => {
-                loaded.current = true;
-              },
-              // Else the library's own words lie over that page.
-              renderError: () => null,
-            }}
           />
-        </View>
+        </Shown>
       )}
-      {keys && (
+      {extra && (
+        <Shown shown={open}>
+          <View style={s.close}>
+            <Button
+              accessibilityLabel={`Close this window and go back to ${name}'s page`}
+              onPress={close}
+              style={s.secondary}
+            >
+              <Text style={s.secondaryText}>Close</Text>
+            </Button>
+          </View>
+          <Web
+            key={extra.n}
+            {...webProps(extra.url)}
+            {...browser}
+            onError={() => {
+              close();
+              setNotice(FAILED);
+            }}
+            onRenderProcessGone={close}
+            onContentProcessDidTerminate={close}
+          />
+        </Shown>
+      )}
+      {design.ios && page === "there" && (
         <TextInput
           ref={field}
           accessibilityElementsHidden
@@ -367,12 +416,32 @@ function OwnPage({
   );
 }
 
+/** Unseen, a page goes on, but no finger, key or screen reader gets to it. */
+function Shown({ shown, children }: { shown: boolean; children: ReactNode }) {
+  return (
+    <View
+      style={shown ? s.fill : s.unseen}
+      pointerEvents={shown ? "auto" : "none"}
+      accessibilityElementsHidden={!shown}
+      importantForAccessibility={shown ? "auto" : "no-hide-descendants"}
+    >
+      {children}
+    </View>
+  );
+}
+
 const s = StyleSheet.create({
   fill: { flex: 1 },
   // Android gives no key to a view that isn't displayed. An iPhone would close its page.
   unseen: design.ios
     ? { position: "absolute", inset: 0, opacity: 0 }
     : { display: "none" },
+  close: {
+    alignItems: "flex-start",
+    paddingHorizontal: space.l,
+    paddingBottom: space.s,
+    backgroundColor: c.surface,
+  },
   field: { position: "absolute", width: 1, height: 1, opacity: 0 },
   row: {
     flexDirection: "row",

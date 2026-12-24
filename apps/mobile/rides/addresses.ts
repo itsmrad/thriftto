@@ -39,8 +39,8 @@ export function opens(
   if (!url || url.username || url.password) return "stay";
   const pays = PAY_APPS[url.protocol];
   if (pays) return { url: url.href, pays };
-  // Calling the driver, or a message to them.
-  if (/^(?:tel|sms):$/.test(url.protocol)) return { url: url.href };
+  // Calling the driver, or a message to them or to the company.
+  if (/^(?:tel|sms|mailto):$/.test(url.protocol)) return { url: url.href };
   if (/^(?:about|blob|data):/i.test(href)) return top ? "stay" : "load";
   // A test build opens its own server only. An intent link is always for an app.
   const loads = origin ? url.origin === origin : url.protocol === "https:";
