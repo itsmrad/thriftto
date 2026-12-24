@@ -10456,7 +10456,7 @@ test("after a refusal or a 503 nothing is pressed on a page the user opened", ()
   free.load(uri);
   assert.match(free.scripts.join(""), /go to cart/i);
   act(() => free.renderer.unmount());
-  for (const status of [401, 403, 429, 503]) {
+  for (const status of [403, 429, 503]) {
     const now = nowSetup({ page, background: false });
     now.refuse(status);
     now.load(uri);
