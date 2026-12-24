@@ -734,7 +734,10 @@ function scopedListing(id: string, readback: boolean, kept = false) {
           : "no_number",
     );
   }
-  for (const count of fields.filter((el) => stepperCount(el) === 1)) {
+  // Our press leaves a 1. Before it any number but 0 is what the basket holds already.
+  for (const count of fields) {
+    const number = stepperCount(count);
+    if (!number || (readback && number !== 1)) continue;
     let box = count.parentElement;
     for (
       let i = 0;
@@ -770,7 +773,13 @@ function scopedListing(id: string, readback: boolean, kept = false) {
           (controls.some((el) => MINUS.test(label(el))) &&
             controls.some((el) => PLUS.test(label(el)))))
       )
-        return { element, button: count, count: 1, priceInr, minus: undefined };
+        return {
+          element,
+          button: count,
+          count: number,
+          priceInr,
+          minus: undefined,
+        };
     }
   }
 }
@@ -955,8 +964,13 @@ function listingTarget(id: string, readback: boolean) {
     return { element, button, count: 0, priceInr, minus: undefined };
   }
   const count = stepperCount(button);
-  // One piece leaves a 1 and nothing else; further ones are pressed on the plus beside the number.
-  if (counts.length !== 1 || !count || (params.quantity === 1 && count !== 1))
+  // Our one piece leaves a 1 and nothing else; further ones are pressed on the plus beside the number.
+  // Before the press any number but 0 is what the basket holds already.
+  if (
+    counts.length !== 1 ||
+    !count ||
+    (readback && params.quantity === 1 && count !== 1)
+  )
     return;
   let group = button.parentElement;
   for (
