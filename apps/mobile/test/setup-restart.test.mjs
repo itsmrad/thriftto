@@ -1138,7 +1138,7 @@ for (const [name, answer] of [
     await next(ui, "bread");
     await ui.tick(5_000);
     assert.equal(times(ui, "instamart"), 0);
-    assert.match(ui.text(), /Instamart is busy\. Retry in a minute/);
+    assert.match(ui.text(), /Instamart doesn’t open inside thriftto right now/);
     await ui.tick(60_000);
     await next(ui, "milk");
     assert.ok(times(ui, "instamart"), "the pause ends");

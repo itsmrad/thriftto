@@ -579,7 +579,8 @@ function Compare({
   };
 
   const [page, setPage] = useState<Visible>();
-  const [storesOpen, setStoresOpen] = useState(false);
+  /** A store: the list opens with the question about its place. */
+  const [storesOpen, setStoresOpen] = useState<boolean | Provider>(false);
   const [lastStore, setLastStore] = useState<Provider>();
   const [pendingStore, setPendingStore] = useState<Visible>();
   const [queue, setQueue] = useState<Provider[]>([]);
@@ -1818,7 +1819,7 @@ function Compare({
         adding.current ||
         !!orders ||
         picker ||
-        storesOpen ||
+        !!storesOpen ||
         !!switchTo ||
         (!!page && page.mode !== "checkout"),
       count: cartCount,
@@ -2215,6 +2216,10 @@ function Compare({
                 }}
                 late={lateStore}
                 hasProducts={products.length > 0}
+                ask={(provider) => {
+                  Keyboard.dismiss();
+                  setStoresOpen(provider);
+                }}
                 fix={(provider, uri, mode) => {
                   visitStore(provider);
                   const next =
@@ -2653,11 +2658,15 @@ function Compare({
           looking={doubted}
           places={places}
           look={look}
+          ask={typeof storesOpen === "string" ? storesOpen : undefined}
           confirmArea={(provider) => void confirmArea(provider)}
           takeBack={takeBack}
           synced={synced}
           area={area}
-          editLocation={() => setPicker(true)}
+          editLocation={() => {
+            setStoresOpen(true);
+            setPicker(true);
+          }}
           after={lastStore}
           states={states}
           connected={connected}
@@ -2669,6 +2678,7 @@ function Compare({
             ...(refusal && { instamart: refusal }),
           }}
           open={(next) => {
+            setStoresOpen(true);
             visitStore(next.provider);
             // A store's own page needs no location, and asking for one here would sync, so reconnect, the store.
             if (next.mode !== "session" && askPlace(next)) return;

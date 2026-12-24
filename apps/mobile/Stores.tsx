@@ -227,6 +227,17 @@ function LocalWeb({ ref, ...props }: WebProps) {
     onError: (e) => props.onError?.(event(e)),
   });
 }
+/** The way out after a refusal: the store in the user's own browser or its app, once they say yes. */
+function OpenOutside() {
+  return (
+    <Button
+      accessibilityLabel="Open Instamart outside thriftto"
+      onPress={() => confirmExternal(STORES.instamart.start)}
+    >
+      <Text style={s.action}>Open Instamart in your browser or app</Text>
+    </Button>
+  );
+}
 let instamartBlockedUntil = 0;
 /** The end of that pause, so that closing the app doesn't end it. */
 const PAUSE_KEY = "thriftto.instamartPause";
@@ -1175,7 +1186,7 @@ export function StorePage({
       if (busy && page.mode !== "checkout")
         setNotice({
           text: INSTAMART_BUSY,
-          short: "Instamart is busy",
+          short: "Instamart doesn’t open here now",
           failed: true,
         });
       else if (accountOnly)
@@ -1345,6 +1356,10 @@ export function StorePage({
   }, [syncing, blank, name, page.provider, moves]);
   const [checkoutLogin, setCheckoutLogin] = useState(false);
   const [shownHost, setShownHost] = useState("");
+  /** At checkout: the store's cart is the page there, and not a later step, where a payment may be on its way. */
+  const [atCart, setAtCart] = useState(true);
+  /** At checkout: the page asked for has ended its first load. Unlike `loaded`, its own later moves, which Android never ends, change nothing. */
+  const [there, setThere] = useState(false);
   /** Android ends the load of a page that answered with an error only after it has told the error. */
   const itsOwnLoad = useRef(false);
   const doubt = `If you were paying, check your ${name} orders or your bank before you pay again.`;
@@ -1410,6 +1425,10 @@ export function StorePage({
     if (!web || !/^https?:$/.test(web.protocol)) return;
     const own = !paysAt(url);
     if (!own) setPaid(true);
+    const cart = own && /^\/cart(\/bag)?\/?$/.test(web.pathname);
+    setAtCart(cart);
+    // Android ends no load when a sign-in comes back to the cart inside the page.
+    if (cart && sure) setCheckoutLogin(false);
     if (touched.current) setNotice((said) => (said.stays ? QUIET : said));
     setShownHost((shown) =>
       !sure && own && shown && !ownHost(page.provider, shown)
@@ -1421,6 +1440,7 @@ export function StorePage({
   function backToStore() {
     itsOwnLoad.current = false;
     touched.current = undefined;
+    setThere(false);
     setShownHost("");
     reload();
     if (paid) setNotice(standing);
@@ -2075,8 +2095,10 @@ export function StorePage({
               if (itsOwnLoad.current) freshLoad.current = false;
               itsOwnLoad.current = false;
               // The page is there only once all of it is: on iOS its own moves end a load too.
-              if (!(design.ios && event.nativeEvent.loading))
+              if (!(design.ios && event.nativeEvent.loading)) {
                 touched.current ??= false;
+                setThere(true);
+              }
               if (freshLoad.current)
                 setNotice((said) =>
                   said.stays ? standing : said.unsure ? QUIET : said,
@@ -2233,6 +2255,16 @@ export function StorePage({
   useEffect(() => {
     if (starts) started();
   }, [starts, attempt]);
+  // JioMart's cart was seen to stay empty at its first opening and to be right when opened anew. Why isn't known.
+  // Only the user can tell: at checkout thriftto reads nothing, so nothing is opened anew by itself.
+  const again =
+    paying &&
+    page.provider === "jiomart" &&
+    atCart &&
+    !paid &&
+    !checkoutLogin &&
+    !notice.failed &&
+    !busy;
   const hint: Notice =
     page.mode === "session" || page.mode === "buy" || paid
       ? QUIET
@@ -2248,12 +2280,12 @@ export function StorePage({
                 short: "Sign in to check out",
               }
           : {
-              text: `Check your ${name} cart, choose payment and pay on ${name}.${page.provider === "blinkit" || page.provider === "amazon-now" ? " If the cart stays closed, tap the store’s cart button." : page.provider === "jiomart" ? " If JioMart asks you to sign in, do that first. If the page stays empty, close it and open it again." : ""}`,
+              text: `Check your ${name} cart, choose payment and pay on ${name}.${page.provider === "blinkit" || page.provider === "amazon-now" ? " If the cart stays closed, tap the store’s cart button." : page.provider === "jiomart" ? " If JioMart asks you to sign in, do that first." : ""}${again && there ? " If the page stays empty, tap “Open JioMart’s cart again”." : ""}`,
               short:
                 page.provider === "blinkit" || page.provider === "amazon-now"
                   ? "Cart closed? Tap the cart button"
-                  : page.provider === "jiomart"
-                    ? "Page blank? Reopen it"
+                  : again && there
+                    ? "Page blank? Tap below"
                     : "Check your cart, then pay",
             }
         : chooseAddress
@@ -2536,12 +2568,7 @@ export function StorePage({
             <Text accessibilityLiveRegion="polite" style={[s.note, s.warn]}>
               {INSTAMART_BUSY}.
             </Text>
-            <Button
-              accessibilityLabel="Open Instamart outside thriftto"
-              onPress={() => confirmExternal(page.uri)}
-            >
-              <Text style={s.action}>Open Instamart</Text>
-            </Button>
+            <OpenOutside />
           </View>
         ) : locating ? (
           <View style={[s.grow, s.instructions]}>
@@ -2553,8 +2580,24 @@ export function StorePage({
           browser
         )}
         {/* Around its content: Android gives an empty one no height, and the phone's home bar crossed the strip. */}
-        <SafeAreaView edges={["bottom"]} style={strip && s.foot}>
+        <SafeAreaView edges={["bottom"]} style={(strip || again) && s.foot}>
           {strip}
+          {again && (
+            <Button
+              accessibilityLabel="Open JioMart’s cart again"
+              disabled={!there}
+              onPress={backToStore}
+              style={s.stripButton}
+            >
+              <Text
+                numberOfLines={1}
+                maxFontSizeMultiplier={1.2}
+                style={s.action}
+              >
+                Open JioMart’s cart again
+              </Text>
+            </Button>
+          )}
           {reconcile && !foreign && (
             <Button
               accessibilityLabel={`I checked my cart on ${name}`}
@@ -3171,6 +3214,7 @@ export function ConnectStores({
   looking = [],
   places = {},
   look,
+  ask,
   confirmArea,
   takeBack,
   synced = [],
@@ -3202,6 +3246,8 @@ export function ConnectStores({
   looking?: readonly Provider[];
   places?: Partial<Record<Provider, Header | null>>;
   look: (provider: Provider) => void;
+  /** The list was opened for this store: it comes first, with the question about its place. */
+  ask?: Provider | undefined;
   confirmArea: (provider: Provider) => void;
   takeBack: (provider: Provider) => void;
   /** Their place was confirmed since the last sync, and nothing spoke against it. */
@@ -3246,6 +3292,9 @@ export function ConnectStores({
   // Not read yet since the start: no claim about the place, and no warning either.
   const unshown = uncounted.filter((provider) => !waking.includes(provider));
   const [asking, setAsking] = useState<Provider>();
+  // Once, as the list opens: a row that comes back later loads nothing by itself.
+  const [toAsk, setToAsk] = useState(ask);
+  useEffect(() => setToAsk(undefined), []);
   const next =
     remaining.find(
       (provider) =>
@@ -3379,7 +3428,7 @@ export function ConnectStores({
             : "Start comparing"}
         </Text>
       </Button>
-      {PROVIDERS.map((provider) => {
+      {[...new Set([...(ask ? [ask] : []), ...PROVIDERS])].map((provider) => {
         const on = connected.includes(provider);
         const result = results[provider];
         const attention =
@@ -3493,6 +3542,7 @@ export function ConnectStores({
                 elsewhere={elsewhere.includes(provider)}
                 looking={looking.includes(provider)}
                 asking={asking === provider}
+                asks={toAsk === provider}
                 ask={() => {
                   setAsking(provider);
                   if (places[provider] === undefined) look(provider);
@@ -3506,7 +3556,12 @@ export function ConnectStores({
                 editLocation={editLocation}
               />
             )}
-            {!pending.includes(provider) && (
+            {pending.includes(provider) ? null : instamartRefused(
+                provider,
+                result,
+              ) ? (
+              <OpenOutside />
+            ) : (
               <Button
                 accessibilityLabel={
                   accountPage
@@ -3557,6 +3612,7 @@ export function Results({
   results,
   late,
   fix,
+  ask,
   hasProducts,
   reduced,
 }: {
@@ -3571,6 +3627,8 @@ export function Results({
   states: Connections;
   results: Partial<Record<Provider, StoreResult | "loading">>;
   fix: (provider: Provider, url: string, mode: "address" | "fix") => void;
+  /** Opens the store list with the question about this store's place. */
+  ask: (provider: Provider) => void;
   hasProducts: boolean;
 }) {
   const providers = [
@@ -3686,6 +3744,7 @@ export function Results({
       <Text style={[s.note, s.warn]}>
         {hint === INSTAMART_BUSY ? hint : `${STORES[provider].name}: ${hint}`}.
       </Text>
+      {hint === INSTAMART_BUSY && <OpenOutside />}
     </View>
   ));
   return (
@@ -3776,7 +3835,9 @@ export function Results({
                 (access === "retry" && !retrySetup
                   ? `Retry ${name}${issue && stopped(result) ? `. ${issue.hint}` : ""}`
                   : state));
-          const check = `${moved ? "Change it" : "Check"} in ${name}`;
+          const check = away.includes(provider)
+            ? `${moved ? "Change it" : "Check"} in ${name}`
+            : `Check ${name}’s place`;
           const content = (
             <>
               <StoreMark small provider={provider} />
@@ -3834,11 +3895,13 @@ export function Results({
               accessibilityLabel={`${moved ? state : `${name}: ${state}. ${UNCONFIRMED}`}. ${check}`}
               style={[s.chip, s.wrap]}
               onPress={() =>
-                fix(
-                  provider,
-                  ADDRESS_PAGES[provider] ?? STORES[provider].start,
-                  "address",
-                )
+                away.includes(provider)
+                  ? fix(
+                      provider,
+                      ADDRESS_PAGES[provider] ?? STORES[provider].start,
+                      "address",
+                    )
+                  : ask(provider)
               }
             >
               {content}

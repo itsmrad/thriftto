@@ -1,5 +1,5 @@
 diff --git a/apps/mobile/App.tsx b/apps/mobile/App.tsx
-index f5664ccebf521c9073e9f4191e73879f71579bf6..5f3576fa8f237d91fdeeb5e646309ac3d20a9469 100644
+index 34ad8e1caebb9a00a6357d4179c6cfb42a11b121..d4e40ec42536e103da49f4f8e764813225191f9a 100644
 --- a/apps/mobile/App.tsx
 +++ b/apps/mobile/App.tsx
 @@ -66,6 +66,7 @@ import {
@@ -10,7 +10,7 @@ index f5664ccebf521c9073e9f4191e73879f71579bf6..5f3576fa8f237d91fdeeb5e646309ac3
  import { ProductSheet } from "./Picker";
  import {
    AddSheet,
-@@ -578,11 +579,14 @@ function Compare({
+@@ -578,12 +579,15 @@ function Compare({
      );
    };
  
@@ -18,7 +18,8 @@ index f5664ccebf521c9073e9f4191e73879f71579bf6..5f3576fa8f237d91fdeeb5e646309ac3
 +  const [wantedPage, setPage] = useState<Visible>();
 +  const page =
 +    wantedPage && allowedStore(wantedPage.provider) ? wantedPage : undefined;
-   const [storesOpen, setStoresOpen] = useState(false);
+   /** A store: the list opens with the question about its place. */
+   const [storesOpen, setStoresOpen] = useState<boolean | Provider>(false);
    const [lastStore, setLastStore] = useState<Provider>();
    const [pendingStore, setPendingStore] = useState<Visible>();
 -  const [queue, setQueue] = useState<Provider[]>([]);
@@ -27,7 +28,7 @@ index f5664ccebf521c9073e9f4191e73879f71579bf6..5f3576fa8f237d91fdeeb5e646309ac3
    /** Stores that just refused or showed a check, and what they said. */
    const resting = useRef<
      Partial<Record<Provider, { until: number; outcome: StoreResult }>>
-@@ -676,7 +680,7 @@ function Compare({
+@@ -677,7 +681,7 @@ function Compare({
        setAsks(Object.fromEntries(kept));
    }, [asks, cart]);
    const {
@@ -36,7 +37,7 @@ index f5664ccebf521c9073e9f4191e73879f71579bf6..5f3576fa8f237d91fdeeb5e646309ac3
      states = {},
      sessions,
      observe,
-@@ -703,6 +707,10 @@ function Compare({
+@@ -704,6 +708,10 @@ function Compare({
      unread: storesUnread,
      readAgain,
    } = useConnected(ready && !unread, savedArea);
@@ -47,7 +48,7 @@ index f5664ccebf521c9073e9f4191e73879f71579bf6..5f3576fa8f237d91fdeeb5e646309ac3
    function readAll() {
      if (unread) void readSaved();
      readAgain();
-@@ -2053,6 +2061,7 @@ function Compare({
+@@ -2054,6 +2062,7 @@ function Compare({
        <StatusBar
          barStyle={scheme === "light" ? "dark-content" : "light-content"}
        />
@@ -77,7 +78,7 @@ index b8e71bb3ebc992a0d8183e28ae2c665979d8c739..1fa8d0c8a6953067a5981b257994af89
              originWhitelist: ["*"],
              setSupportMultipleWindows: false,
 diff --git a/apps/mobile/Stores.tsx b/apps/mobile/Stores.tsx
-index 78ed45a0f6a255529dbec28d44857f1d025caed6..bb939b40a349d6529c32f384870772ea910c202f 100644
+index ed1244508e3ce0b8871af5e37d7a3bf847819d34..7910399d447a4546f68db856f87d7f5e612cf188 100644
 --- a/apps/mobile/Stores.tsx
 +++ b/apps/mobile/Stores.tsx
 @@ -80,6 +80,7 @@ import {
@@ -88,7 +89,7 @@ index 78ed45a0f6a255529dbec28d44857f1d025caed6..bb939b40a349d6529c32f384870772ea
  import { type PlaceWatch, PlaceWatchContext } from "./place-watch";
  import {
    ADDRESS_PAGES,
-@@ -1663,7 +1664,7 @@ export function StorePage({
+@@ -1683,7 +1684,7 @@ export function StorePage({
      } else if (decision === "external") confirmExternal(url);
      return decision === "load";
    }
@@ -97,7 +98,7 @@ index 78ed45a0f6a255529dbec28d44857f1d025caed6..bb939b40a349d6529c32f384870772ea
      <>
        {verificationPages}
        <View
-@@ -2639,7 +2640,7 @@ function HiddenPage({
+@@ -2682,7 +2683,7 @@ function HiddenPage({
      turnedBack.current = true;
      report(job.id, { type: "error", url: job.url, reason });
    }
@@ -145,7 +146,7 @@ index 0000000000000000000000000000000000000000..97576039fbf6b71f1ed05d62ae33a60a
 +  only &&
 +  `Test build: ${only.length ? `only ${only.map((provider) => STORES[provider].name).join(", ")}` : "no store, check EXPO_PUBLIC_ONLY_STORES"}`;
 diff --git a/apps/mobile/test/flows.test.ts b/apps/mobile/test/flows.test.ts
-index ed93ffcf15ae3fead26a932fd44809e414687620..96df718b6631bffe0a2ceebb1010749c04509610 100644
+index cdf255738b998ee665579833059b1fd992051059..3690330cf95adced3f37e9d9533f9723c58a7b97 100644
 --- a/apps/mobile/test/flows.test.ts
 +++ b/apps/mobile/test/flows.test.ts
 @@ -273,6 +273,7 @@ function loadScreen(

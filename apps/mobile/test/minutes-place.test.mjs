@@ -1703,6 +1703,33 @@ test("Minutes: the store's header is proof when it says exactly what the confirm
     assert.doesNotMatch(read(body).state, /synced|mapped/);
 });
 
+test("Minutes: the confirmed card's words in the header are no proof beside a delivery control that says another place", () => {
+  const chip = (text, mark = 'data-testid="delivery-pincode"') =>
+    `<div ${mark} box="10 60 200 20">${text}</div>`;
+  for (const target of [
+    { check: true, waits: true },
+    { check: true, done: true, confirmed: false },
+  ])
+    for (const header of [store, plain])
+      for (const [beside, fits] of [
+        [chip("560071"), false],
+        [chip("Domlur, Bengaluru 560071"), false],
+        [chip("Domlur, Bengaluru"), false],
+        [chip("Deliver to Domlur", 'aria-label="Deliver to Domlur"'), false],
+        [chip("560038"), true],
+        [chip("Indiranagar 1st Stage, Bengaluru 560038"), true],
+        [chip("Change"), true],
+      ]) {
+        const { state } = look(header(TITLED) + beside, STORE, {
+          ...STAGE,
+          target: { confirmed: true, card: CARD, ...target },
+        });
+        const said = `${beside} ${JSON.stringify(target)} ${header.name}`;
+        if (fits) assert.match(state, /^(?:mapped|synced)$/, said);
+        else assert.doesNotMatch(state, /mapped|synced/, said);
+      }
+});
+
 test("Minutes: a later look without the card tells the header as it told it then, and calls it no proof", () => {
   const place = ({ notes }) =>
     parseHeader(

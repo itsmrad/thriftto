@@ -34,6 +34,7 @@ export function ConfirmArea({
   elsewhere,
   looking,
   asking,
+  asks,
   ask,
   confirm,
   takeBack,
@@ -54,6 +55,8 @@ export function ConfirmArea({
   elsewhere: boolean;
   looking: boolean;
   asking: boolean;
+  /** The list was opened for this question, so it is asked as if "Check" was tapped. */
+  asks: boolean;
   ask: () => void;
   confirm: () => void;
   takeBack: () => void;
@@ -81,6 +84,12 @@ export function ConfirmArea({
     focus();
     if (!looking) tapped.current = undefined;
   }, [asking, looking]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: Only as the row shows.
+  useEffect(() => {
+    if (!asks) return;
+    tapped.current = "question";
+    ask();
+  }, []);
   const answer = (act: () => void) => () => {
     tapped.current = "answer";
     act();
