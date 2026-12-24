@@ -156,6 +156,17 @@ const UNITS: Record<string, string> = {
   unit: "unit",
   units: "unit",
 };
+const ANY_UNIT = Object.keys(UNITS).join("|");
+const TIMES_BEFORE = /(^|[^\w.,₹])(\d+(?:\*\d+)+)/g;
+const TIMES_AFTER = new RegExp(
+  `(\\d\\s*(?:${ANY_UNIT}))((?:\\*\\d+)+)(?![\\d.]|\\s*(?:${ANY_UNIT})\\b)`,
+  "gi",
+);
+const HALVES: Record<string, string> = {
+  "1/2": "0.5",
+  "1/4": "0.25",
+  "3/4": "0.75",
+};
 const STOCK_TRUE = [
   "available",
   "is_available",
@@ -354,11 +365,47 @@ export function explicitStock(
   return signal;
 }
 
+/** "1/2 kg", ".5 kg", "1,500 g", "4*100 g" and "70 g*12" in the way PACK reads. Nothing for "1 1/2 kg". */
+function plainSize(value: string): string | undefined {
+  let mixed = false;
+  const plain = value
+    .replace(/(^|[\s(]|\d[x×*])\.(?=\d)/gi, (_, before) => `${before}0.`)
+    .replace(
+      /(^|[^\w.,₹]|\d[x×])([1-9]\d{0,2}(?:,\d{3})+)(?!,?\d)/gi,
+      (all, before, amount, at, text) =>
+        // "Pack of 2,500 ml" and "500 ml x 2,250 reviews" are two numbers.
+        /(?:\bof|\d\s*[a-z]+\s*[x×*])\s*$/i.test(text.slice(0, at) + before)
+          ? all
+          : before + amount.replaceAll(",", ""),
+    )
+    .replace(
+      /(^|[\s(-]|\d[x×*])(1\/2|1\/4|3\/4)(?=\s*(?:kg|kilogram|gms?|grams?|g|ml|ltr|lit(?:re|er)|l)\b)/gi,
+      (_, before, part, at, all) => {
+        const left = all.slice(0, at) + before;
+        mixed ||=
+          /\d\s*(?:&|and)?[\s-]+$/i.test(left) &&
+          !/(?:₹|\brs\.?|\binr)\s*[\d,]+(?:\.\d+)?\s+$/i.test(left);
+        return before + HALVES[part];
+      },
+    )
+    .replace(
+      TIMES_BEFORE,
+      (_, before, times) => before + times.replaceAll("*", "x"),
+    )
+    .replace(
+      TIMES_AFTER,
+      (_, size, times) => size + times.replaceAll("*", "x"),
+    );
+  return mixed ? undefined : plain;
+}
+
 export function packText(value: unknown): string | undefined {
-  if (typeof value !== "string" || /[x×]\s*\d+\s*[x×]/i.test(value)) return;
+  if (typeof value !== "string") return;
+  const plain = plainSize(value);
+  if (!plain || /[x×]\s*\d+\s*[x×]/i.test(plain)) return;
   let size: string | undefined;
   let count: string | undefined;
-  for (const [, group, prefix, amount, rawUnit, suffix] of value.matchAll(
+  for (const [, group, prefix, amount, rawUnit, suffix] of plain.matchAll(
     PACK,
   )) {
     if (rawUnit) {
