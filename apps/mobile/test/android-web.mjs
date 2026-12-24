@@ -43,7 +43,8 @@ export async function phone(t, stores, { ios = false, cart } = {}) {
     kept,
     restarted: false,
     injected: (code) => {
-      if (code.includes("__thrifttoDocument")) page?.run(code);
+      if (/const (?:context|target)=/.test(code)) scripts.push(code);
+      else if (code.includes("__thrifttoDocument")) page?.run(code);
       else scripts.push(code);
     },
   });
