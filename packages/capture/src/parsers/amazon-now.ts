@@ -335,6 +335,29 @@ export function nowAddLabel(value: string, name: string) {
   );
 }
 
+const NUTRIENT =
+  "(?:protein|fib(?:re|er)|fat|sugars?|carbs?|carbohydrates?|calcium)";
+const GRAMS = String.raw`\d+(?:\.\d+)?\s*(?:g|gms?|grams?)`;
+const NUTRITION = new RegExp(
+  String.raw`^(?:${GRAMS}\s*(?:of\s+)?${NUTRIENT}|${NUTRIENT}\s*:?\s*${GRAMS})$`,
+  "i",
+);
+
+/**
+ * Tells the elements of a card that hold its nutrition line, "25 g PROTEIN", or stand inside one.
+ * Only a line with nothing else in it counts, and never the product's own name: "500 g Sugar" is a size.
+ */
+export function nowNutrition(card: Element, name: string) {
+  const lines = [...card.querySelectorAll("*")].filter((el) => {
+    const line = (el.textContent ?? "").replace(/\s+/g, " ").trim();
+    return (
+      NUTRITION.test(line) && line.toLowerCase() !== name.trim().toLowerCase()
+    );
+  });
+  return (el: Element) =>
+    lines.some((line) => line.contains(el) || el.contains(line));
+}
+
 export function nowSellingPrice(card: Element) {
   const prices = [...card.querySelectorAll("p,span[aria-label]")].filter(
     (el) => {
@@ -424,9 +447,13 @@ function nowResults(doc: Document, url: URL): PageRead {
       : [];
     const price = mobile ? nowSellingPrice(card) : undefined;
     if (mobile && !price) continue;
+    const nutrition = nowNutrition(card, name);
     const pack =
       packText(card.querySelector('[data-testid="pack-size"]')?.textContent) ??
-      paragraphs.map((p) => packText(p.textContent)).find(Boolean) ??
+      paragraphs
+        .filter((p) => !nutrition(p))
+        .map((p) => packText(p.textContent))
+        .find(Boolean) ??
       packText(name);
     const selling =
       price ??
