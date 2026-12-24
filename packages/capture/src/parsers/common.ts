@@ -124,6 +124,11 @@ export type DomPdp = {
 
 const PRICE_TEXT = /^(?:0|[1-9]\d{0,13})(?:\.\d{1,2})?$/;
 const MARKED_PRICE = /(?:₹|\brs\.?|\binr)\s*(\d[\d,]*(?:\.\d{1,2})?)/gi;
+// "Save ₹5" and "₹10 cashback" name what one gets back, never what one pays.
+const SAVING_BEFORE =
+  /\b(?:sav(?:e|ed|ings?)|cash\s?back)(?:\s+(?:up\s?to|of|extra|flat))*\s*:?\s*$/i;
+const SAVING_AFTER =
+  /^\s*(?:off\b|cash\s?back\b(?!\s*(?:up\s?to|of)?\s*:?\s*(?:₹|rs\b|inr\b)))/i;
 const MRP_LABEL = /\bm\.?\s*r\.?\s*p\.?\s*[:\-–—]?\s*$/i;
 const PACK =
   /\b(?:pack\s+of\s+(\d+)|(?:(\d+)\s*[x×]\s*)?(\d+(?:\.\d+)?)\s*(ml|millilitre|milliliter|l|ltr|litre|liter|g|gm|gms|gram|grams|kg|kilogram|pcs|pc|pack|packs|pieces|piece|units?)(?:\s*[x×]\s*(\d+))?)\b/gi;
@@ -150,6 +155,17 @@ const UNITS: Record<string, string> = {
   piece: "pcs",
   unit: "unit",
   units: "unit",
+};
+const ANY_UNIT = Object.keys(UNITS).join("|");
+const TIMES_BEFORE = /(^|[^\w.,₹])(\d+(?:\*\d+)+)/g;
+const TIMES_AFTER = new RegExp(
+  `(\\d\\s*(?:${ANY_UNIT}))((?:\\*\\d+)+)(?![\\d.]|\\s*(?:${ANY_UNIT})\\b)`,
+  "gi",
+);
+const HALVES: Record<string, string> = {
+  "1/2": "0.5",
+  "1/4": "0.25",
+  "3/4": "0.75",
 };
 const STOCK_TRUE = [
   "available",
@@ -313,13 +329,20 @@ export function availabilityFromSchema(value: unknown): boolean | undefined {
   return undefined;
 }
 
+/** "In stock" that says no. */
+const NOT_IN_STOCK =
+  /(?:\bnot|no\s+longer)\s+in\s+stock\b|back\s+in\s+stock\s+soon\b/g;
+
 export function availabilityFromText(text: string): boolean | undefined {
-  const lower = text.toLowerCase();
+  // Some stores' text comes glued: "500 mlNot in stock". A "Garlic Knot" is no "not".
+  const lower = text.replace(/([a-z\d])Not\b/g, "$1 not").toLowerCase();
+  const rest = lower.replace(NOT_IN_STOCK, " ");
+  const inn = /\bin stock\b|\bavailable now\b/.test(rest);
   const out =
     /out of stock|sold out|currently unavailable|not available|unavailable|notify me when available/.test(
       lower,
-    );
-  const inn = /\bin stock\b|\bavailable now\b/.test(lower);
+    ) ||
+    (!inn && rest !== lower);
   if (out === inn) return undefined;
   return !out;
 }
@@ -349,11 +372,47 @@ export function explicitStock(
   return signal;
 }
 
+/** "1/2 kg", ".5 kg", "1,500 g", "4*100 g" and "70 g*12" in the way PACK reads. Nothing for "1 1/2 kg". */
+function plainSize(value: string): string | undefined {
+  let mixed = false;
+  const plain = value
+    .replace(/(^|[\s(]|\d[x×*])\.(?=\d)/gi, (_, before) => `${before}0.`)
+    .replace(
+      /(^|[^\w.,₹]|\d[x×])([1-9]\d{0,2}(?:,\d{3})+)(?!,?\d)/gi,
+      (all, before, amount, at, text) =>
+        // "Pack of 2,500 ml" and "500 ml x 2,250 reviews" are two numbers.
+        /(?:\bof|\d\s*[a-z]+\s*[x×*])\s*$/i.test(text.slice(0, at) + before)
+          ? all
+          : before + amount.replaceAll(",", ""),
+    )
+    .replace(
+      /(^|[\s(-]|\d[x×*])(1\/2|1\/4|3\/4)(?=\s*(?:kg|kilogram|gms?|grams?|g|ml|ltr|lit(?:re|er)|l)\b)/gi,
+      (_, before, part, at, all) => {
+        const left = all.slice(0, at) + before;
+        mixed ||=
+          /\d\s*(?:&|and)?[\s-]+$/i.test(left) &&
+          !/(?:₹|\brs\.?|\binr)\s*[\d,]+(?:\.\d+)?\s+$/i.test(left);
+        return before + HALVES[part];
+      },
+    )
+    .replace(
+      TIMES_BEFORE,
+      (_, before, times) => before + times.replaceAll("*", "x"),
+    )
+    .replace(
+      TIMES_AFTER,
+      (_, size, times) => size + times.replaceAll("*", "x"),
+    );
+  return mixed ? undefined : plain;
+}
+
 export function packText(value: unknown): string | undefined {
-  if (typeof value !== "string" || /[x×]\s*\d+\s*[x×]/i.test(value)) return;
+  if (typeof value !== "string") return;
+  const plain = plainSize(value);
+  if (!plain || /[x×]\s*\d+\s*[x×]/i.test(plain)) return;
   let size: string | undefined;
   let count: string | undefined;
-  for (const [, group, prefix, amount, rawUnit, suffix] of value.matchAll(
+  for (const [, group, prefix, amount, rawUnit, suffix] of plain.matchAll(
     PACK,
   )) {
     if (rawUnit) {
@@ -1656,6 +1715,20 @@ function zeptoPrices(card: Element) {
   return hits.length ? hits : collectPrices(card);
 }
 
+/** The same words in elements of their own: "₹5" over "OFF" in a box with nothing else. */
+function savingBox(el: Element, text: string): boolean {
+  const amount = text.trim();
+  let box: Element | null = el;
+  while (box && visibleText(box).trim() === amount) box = box.parentElement;
+  const [before, after, more] = box ? visibleText(box).split(amount) : [];
+  return (
+    more === undefined &&
+    ((/^\s*(?:you\s+)?sav(?:e|ed|ings?)\s*:?\s*$/i.test(before ?? "") &&
+      !after?.trim()) ||
+      /^\s*(?:off|cash\s?back)\s*$/i.test(after ?? ""))
+  );
+}
+
 function collectPrices(
   root: Document | Element,
 ): { inr: string; mrp: boolean; labeled: boolean }[] {
@@ -1674,7 +1747,11 @@ function collectPrices(
       !mrp &&
       marked(el, ["selling", "sale-price", "offer-price", "final-price"], []);
     for (const match of text.matchAll(MARKED_PRICE)) {
-      if (/^\s*off\b/i.test(text.slice(match.index + match[0].length)))
+      if (
+        SAVING_BEFORE.test(text.slice(0, match.index)) ||
+        SAVING_AFTER.test(text.slice(match.index + match[0].length)) ||
+        savingBox(el, text)
+      )
         continue;
       const inr = parseInr(match[0]);
       if (inr)
