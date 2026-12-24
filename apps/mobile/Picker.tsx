@@ -1,16 +1,32 @@
 import { useRef, useState } from "react";
-import { Modal, ScrollView, StyleSheet, Text, View } from "react-native";
+import {
+  Modal,
+  ScrollView,
+  StyleSheet,
+  Text,
+  useWindowDimensions,
+  View,
+} from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { type Provider, type ReviewItem, STORES } from "./capture";
+import { PROVIDERS, type Provider, type ReviewItem, STORES } from "./capture";
 import { type CartItem, MAX_QUANTITY, needsReview, paise } from "./cart";
 import { cartLines, current, lowest, lowestClaim } from "./grid";
 import { ProductImage } from "./ProductImage";
 import { price } from "./products";
 import { alternative, quoteAge, rankedPacks, unitPrice } from "./quotes";
-import type { StoreResult } from "./search";
+import { connectionLabel } from "./Stores";
 import {
+  ATTENTION_TEXT,
+  type Connections,
+  connectionState,
+  INSTAMART_BUSY,
+  instamartRefused,
+  STATUS_TEXT,
+  type StoreResult,
+} from "./search";
+import {
+  anotherPlace,
   availableQuantity,
-  NO_PRICE,
   notCompared,
   type ProductPacks,
   UNCONFIRMED,
@@ -27,8 +43,12 @@ type Props = {
   elsewhere?: readonly Provider[];
   unconfirmed: readonly Provider[];
   missing: readonly Provider[];
-  /** What each store answered in this search. */
+  /** What each store answered in this search, or what stopped it, as the results list has it. */
   results: Partial<Record<Provider, StoreResult | "loading">>;
+  /** How each store's set-up stands, and until when one is closed. */
+  states?: Connections;
+  /** Stores whose location is still being set. */
+  pending?: readonly Provider[];
   reduced: boolean;
   buy: (item: ReviewItem) => void;
   /** False when it was refused. */
@@ -40,7 +60,7 @@ type Props = {
 const keyOf = (item: ReviewItem) => `${item.provider}:${item.productId}`;
 const size = (pack: string) => pack.toLowerCase().replace(/\s/g, "");
 
-/** Full-page product view: photo, packs, every store's price and a sticky add bar. */
+/** Full-page product view: every store's price on the first screen, over a sticky add bar. */
 export function ProductSheet({
   now,
   refresh,
@@ -51,6 +71,8 @@ export function ProductSheet({
   unconfirmed,
   missing,
   results,
+  states = {},
+  pending = [],
   reduced,
   buy,
   add,
@@ -62,6 +84,10 @@ export function ProductSheet({
   /** Its store turned out to be at another place, so its last price isn't shown again either. */
   const [lost, setLost] = useState(false);
   const [compare, setCompare] = useState(false);
+  const { width, fontScale } = useWindowDimensions();
+  const large = fontScale >= LARGE_TEXT;
+  /** The bar's button has a row to itself, so the plus and minus never come up where it was. */
+  const tight = large || width < 360;
   /** The cart that the first tap was for: a second one before the next render adds nothing. */
   const tapped = useRef<readonly CartItem[]>(undefined);
   if (!chosen) return null;
@@ -100,6 +126,46 @@ export function ProductSheet({
   const name = STORES[item.provider].name;
   const unsure = (entry: ReviewItem) => unconfirmed.includes(entry.provider);
   const allUnsure = product.packs.every((pack) => pack.items.every(unsure));
+  /** Why a store has no price here, in the words of the results list. Nothing for one that was never set up. */
+  function reason(provider: Provider) {
+    const state = states[provider];
+    const result = results[provider];
+    const on = connected.includes(provider);
+    const away = on && elsewhere.includes(provider);
+    // From its state, as no search asks a closed store again.
+    if (typeof state === "object") return connectionLabel(provider, state);
+    if (!on && pending.includes(provider)) return "Syncing…";
+    if (result === "loading")
+      return on && !away ? undefined : STATUS_TEXT.loading;
+    if (result && instamartRefused(provider, result)) return INSTAMART_BUSY;
+    if (result && connectionState(result) === "address")
+      return connectionLabel(provider, "address");
+    if (result?.status === "attention") return ATTENTION_TEXT[result.reason];
+    if (result?.status === "timed_out") return STATUS_TEXT.timed_out;
+    if (away) return anotherPlace(provider);
+    if (on)
+      return !allUnsure && unconfirmed.includes(provider)
+        ? UNCONFIRMED
+        : undefined;
+    if (state === "address") return "Set location";
+    if (state === "retry") return ATTENTION_TEXT.unverified;
+    if (state !== "login") return undefined;
+    return provider === "flipkart-minutes"
+      ? "Sign in to Flipkart"
+      : connectionLabel(provider, state);
+  }
+  /** The stores without a price here that have something to say for it. */
+  const silent = PROVIDERS.flatMap((provider) => {
+    const away = connected.includes(provider) && elsewhere.includes(provider);
+    if (!away && group.items.some((entry) => entry.provider === provider))
+      return [];
+    const why = reason(provider);
+    return why ? [{ provider, why }] : [];
+  });
+  /** Each store is named once: here, or in its own row with the reason. */
+  const unnamed = notCompared(
+    missing.filter((store) => !silent.some((row) => row.provider === store)),
+  );
   const best = lowest(group, now, unconfirmed)?.pricePaise;
   const claim = lowestClaim(group, now, connected, missing, unconfirmed);
   const savings =
@@ -133,126 +199,77 @@ export function ProductSheet({
           >
             <Icon name="back" size={22} />
           </Button>
-          <Text numberOfLines={1} style={s.topTitle}>
-            {item.label}
-          </Text>
         </View>
         <ScrollView contentContainerStyle={s.scroll}>
-          <View style={s.photo}>
-            <View style={s.photoInner}>
+          <View style={[s.head, large && s.stacked]}>
+            <View style={s.photo}>
               <ProductImage
                 large
-                bare
                 provider={item.imageUrl ? item.provider : group.imageProvider}
                 uri={item.imageUrl ?? group.imageUrl}
               />
             </View>
-          </View>
-          <View style={s.body}>
-            <Text accessibilityRole="header" style={s.name}>
-              {item.label}
-            </Text>
-            <Text style={s.meta}>{group.pack}</Text>
-            <View style={s.amount}>
-              <Text style={s.price}>{gone ? total : price(value)}</Text>
-              {!gone && mrp > value && (
-                <Text style={s.mrp}>MRP {price(mrp)}</Text>
-              )}
-              {!gone && discount > 0 && (
-                <Text style={s.discount}>{discount}% off</Text>
-              )}
+            <View style={large ? s.words : [s.words, s.grow]}>
+              <Text accessibilityRole="header" style={s.name}>
+                {item.label}
+              </Text>
+              <Text style={s.meta}>{group.pack}</Text>
+              <View style={s.amount}>
+                <Text style={s.price}>{gone ? total : price(value)}</Text>
+                {!gone && mrp > value && (
+                  <Text style={s.mrp}>MRP {price(mrp)}</Text>
+                )}
+                {!gone && discount > 0 && (
+                  <Text style={s.discount}>{discount}% off</Text>
+                )}
+              </View>
+              <Text style={[s.meta, stale && s.warning]}>
+                {unit && !gone ? `${unit.label} · ` : ""}
+                {name}
+                {` · ${offer ? age.label : wait}`}
+                {unsure(item) ? ` · ${UNCONFIRMED}` : ""}
+              </Text>
             </View>
-            <Text style={[s.meta, stale && s.warning]}>
-              {unit && !gone ? `${unit.label} · ` : ""}
-              {name}
-              {` · ${offer ? age.label : wait}`}
-              {unsure(item) ? ` · ${UNCONFIRMED}` : ""}
-            </Text>
           </View>
           {packs.length > 1 && (
-            <>
-              <View style={s.divider} />
-              <View style={s.section}>
-                <Text accessibilityRole="header" style={s.heading}>
-                  Select unit
-                </Text>
-                <ScrollView
-                  horizontal
-                  showsHorizontalScrollIndicator={false}
-                  accessibilityRole="radiogroup"
-                  accessibilityLabel="Choose pack size"
-                  contentContainerStyle={s.packs}
-                >
-                  {packs.map((pack) => {
-                    const low = lowest(pack, now, unconfirmed);
-                    const from = low ?? lowest(pack, now, []);
-                    return (
-                      <Button
-                        key={pack.pack}
-                        accessibilityRole="radio"
-                        accessibilityLabel={`${pack.pack}, ${from ? price(from.pricePaise) : "No fresh price"}${from && !low && !allUnsure ? `, ${UNCONFIRMED}` : ""}`}
-                        accessibilityState={{ checked: pack === group }}
-                        style={[s.pack, pack === group && s.packOn]}
-                        onPress={() => {
-                          if (pack.items[0]) choose(pack.items[0]);
-                        }}
-                      >
-                        <Text style={s.packName}>{pack.pack}</Text>
-                        <Text style={s.meta}>
-                          {from ? price(from.pricePaise) : "No fresh price"}
-                        </Text>
-                        {from && !low && !allUnsure && (
-                          <Text style={s.meta}>{UNCONFIRMED}</Text>
-                        )}
-                      </Button>
-                    );
-                  })}
-                </ScrollView>
-                {ranked.length > 1 && (
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              accessibilityRole="radiogroup"
+              accessibilityLabel="Choose pack size"
+              contentContainerStyle={s.packs}
+            >
+              {packs.map((pack) => {
+                const low = lowest(pack, now, unconfirmed);
+                const from = low ?? lowest(pack, now, []);
+                return (
                   <Button
-                    accessibilityLabel="Compare different packs by unit price"
-                    accessibilityState={{ expanded: compare }}
-                    onPress={() => setCompare(!compare)}
-                    style={s.link}
+                    key={pack.pack}
+                    accessibilityRole="radio"
+                    accessibilityLabel={`${pack.pack}, ${from ? price(from.pricePaise) : "No fresh price"}${from && !low && !allUnsure ? `, ${UNCONFIRMED}` : ""}`}
+                    accessibilityState={{ checked: pack === group }}
+                    style={[s.pack, pack === group && s.packOn]}
+                    onPress={() => {
+                      if (pack.items[0]) choose(pack.items[0]);
+                    }}
                   >
-                    <Text style={s.linkText}>
-                      {compare
-                        ? "Hide unit comparison"
-                        : "Compare packs by unit price"}
+                    <Text style={s.packName}>{pack.pack}</Text>
+                    <Text style={s.meta}>
+                      {from ? price(from.pricePaise) : "No fresh price"}
                     </Text>
-                    <Icon name={compare ? "up" : "down"} size={16} />
+                    {from && !low && !allUnsure && (
+                      <Text style={s.meta}>{UNCONFIRMED}</Text>
+                    )}
                   </Button>
-                )}
-                {compare &&
-                  ranked.length > 1 &&
-                  ranked.map(({ item: entry, unit: each }) => (
-                    <Button
-                      key={entry.id}
-                      style={s.row}
-                      accessibilityLabel={`Select ${entry.pack} at ${each.label}`}
-                      onPress={() => {
-                        choose(entry);
-                        setCompare(false);
-                      }}
-                    >
-                      <Text style={[s.rowText, s.grow]}>{entry.pack}</Text>
-                      <Text style={s.meta}>{each.label}</Text>
-                      <Text style={s.rowText}>
-                        {price(paise(entry.priceInr))}
-                      </Text>
-                    </Button>
-                  ))}
-              </View>
-            </>
+                );
+              })}
+            </ScrollView>
           )}
-          <View style={s.divider} />
           <View style={s.section}>
-            <Text accessibilityRole="header" style={s.heading}>
+            <Text accessibilityRole="header" style={s.name}>
               Prices at your stores
             </Text>
-            {!!missing.length && (
-              <Text style={s.meta}>{notCompared(missing)}</Text>
-            )}
+            {unnamed && <Text style={s.meta}>{unnamed}</Text>}
             <View
               accessibilityRole="radiogroup"
               accessibilityLabel="Choose a store"
@@ -280,22 +297,24 @@ export function ProductSheet({
                 />
               ))}
             </View>
-            {connected
-              .filter((provider) => elsewhere.includes(provider))
-              .map((provider) => (
+            {silent.map(({ provider, why }) => {
+              const store = STORES[provider].name;
+              const named = why.includes(store);
+              return (
                 <View
                   key={provider}
                   accessible
-                  accessibilityLabel={`${STORES[provider].name}, ${NO_PRICE}`}
+                  accessibilityLabel={named ? why : `${store}: ${why}`}
                   style={[s.offer, s.away]}
                 >
-                  <StoreMark provider={provider} size={36} />
+                  <StoreMark provider={provider} size={32} />
                   <View style={s.grow}>
-                    <Text style={s.rowText}>{STORES[provider].name}</Text>
-                    <Text style={s.meta}>{NO_PRICE}</Text>
+                    {!named && <Text style={s.rowText}>{store}</Text>}
+                    <Text style={s.meta}>{why}</Text>
                   </View>
                 </View>
-              ))}
+              );
+            })}
             {gap && other && (
               <Button
                 accessibilityLabel={`Choose ${other.pack} from ${STORES[other.provider].name}`}
@@ -317,6 +336,38 @@ export function ProductSheet({
                   Save {price(savings)} vs the most expensive store
                 </Text>
               )}
+            {ranked.length > 1 && (
+              <Button
+                accessibilityLabel="Compare different packs by unit price"
+                accessibilityState={{ expanded: compare }}
+                onPress={() => setCompare(!compare)}
+                style={s.link}
+              >
+                <Text style={s.linkText}>
+                  {compare
+                    ? "Hide unit comparison"
+                    : "Compare packs by unit price"}
+                </Text>
+                <Icon name={compare ? "up" : "down"} size={16} />
+              </Button>
+            )}
+            {compare &&
+              ranked.length > 1 &&
+              ranked.map(({ item: entry, unit: each }) => (
+                <Button
+                  key={entry.id}
+                  style={s.row}
+                  accessibilityLabel={`Select ${entry.pack} at ${each.label}`}
+                  onPress={() => {
+                    choose(entry);
+                    setCompare(false);
+                  }}
+                >
+                  <Text style={[s.rowText, s.grow]}>{entry.pack}</Text>
+                  <Text style={s.meta}>{each.label}</Text>
+                  <Text style={s.rowText}>{price(paise(entry.priceInr))}</Text>
+                </Button>
+              ))}
             <Button
               accessibilityLabel={`Buy ${item.label} on ${name}`}
               onPress={() => {
@@ -333,14 +384,14 @@ export function ProductSheet({
         <SafeAreaView edges={["bottom"]} style={s.bar}>
           <View style={s.grow}>
             <Text style={s.barPrice}>{total}</Text>
-            <Text numberOfLines={1} style={s.meta}>
+            <Text numberOfLines={2} style={s.meta}>
               {group.pack} · {name}
             </Text>
           </View>
           {stale ? (
             <Button
               accessibilityLabel="Re-check prices"
-              style={s.outline}
+              style={[s.outline, tight && s.whole]}
               onPress={() => {
                 close();
                 refresh();
@@ -393,7 +444,7 @@ export function ProductSheet({
                   if (tapped.current === cart) return;
                   tapped.current = add(item, 1) ? cart : undefined;
                 }}
-                style={s.primary}
+                style={[s.primary, tight && s.whole]}
               >
                 <Text maxFontSizeMultiplier={1.2} style={s.primaryText}>
                   {line
@@ -448,7 +499,7 @@ function StoreOffer({
       <View style={[s.radio, selected && s.radioOn]}>
         {selected && <Icon name="check" size={12} color={c.onGreen} />}
       </View>
-      <StoreMark provider={item.provider} size={36} />
+      <StoreMark provider={item.provider} size={32} />
       <View style={s.grow}>
         <Text style={s.rowText}>{name}</Text>
         <Text style={[s.meta, age.stale && s.warning]}>
@@ -471,6 +522,9 @@ function StoreOffer({
   );
 }
 
+/** From this text size on, the words need the whole width. */
+const LARGE_TEXT = 1.4;
+
 const s = StyleSheet.create({
   page: { flex: 1, backgroundColor: c.ink },
   top: {
@@ -481,25 +535,17 @@ const s = StyleSheet.create({
     minHeight: 48,
   },
   back: { minWidth: 44, minHeight: 44, borderRadius: 22 },
-  topTitle: { ...t.label, color: c.ivory, flex: 1, marginRight: space.l },
   scroll: { paddingBottom: space.xl },
-  photo: {
-    marginHorizontal: space.l,
-    paddingVertical: space.s,
-    borderRadius: radius.l,
-    overflow: "hidden",
-    backgroundColor: c.tile,
-    alignItems: "center",
-  },
-  photoInner: { width: "66%" },
-  body: { paddingHorizontal: space.l, paddingTop: space.l, gap: space.xs },
-  name: { ...t.heading, color: c.ivory },
+  head: { flexDirection: "row", gap: space.l, paddingHorizontal: space.l },
+  stacked: { flexDirection: "column" },
+  photo: { width: 112 },
+  words: { gap: space.xs },
+  name: { ...t.title, color: c.ivory },
   amount: {
     flexDirection: "row",
     alignItems: "baseline",
     flexWrap: "wrap",
     gap: space.s,
-    marginTop: space.s,
   },
   price: { ...t.display, color: c.ivory, ...numerals },
   mrp: {
@@ -512,17 +558,11 @@ const s = StyleSheet.create({
   meta: { ...t.caption, color: c.muted, flexShrink: 1, ...numerals },
   muted: { color: c.muted },
   warning: { color: c.warning },
-  divider: { height: space.s, backgroundColor: c.band, marginTop: space.l },
-  section: { paddingHorizontal: space.l, paddingTop: space.l, gap: space.m },
-  heading: { ...t.title, color: c.ivory },
-  packs: { gap: space.s },
+  section: { paddingHorizontal: space.l, paddingTop: space.xl, gap: space.s },
+  packs: { gap: space.s, paddingHorizontal: space.l, paddingTop: space.l },
   pack: {
-    flexDirection: "column",
-    alignItems: "flex-start",
-    gap: 2,
-    minWidth: 96,
+    gap: space.s,
     paddingHorizontal: space.m,
-    paddingVertical: space.s,
     borderRadius: radius.m,
     borderWidth: 1,
     borderColor: c.border,
@@ -534,7 +574,7 @@ const s = StyleSheet.create({
     alignSelf: "flex-start",
     justifyContent: "flex-start",
     gap: space.xs,
-    minHeight: 40,
+    minHeight: 44,
     paddingHorizontal: 0,
   },
   linkText: { ...t.label, color: c.ivory, flexShrink: 1 },
@@ -549,7 +589,8 @@ const s = StyleSheet.create({
   offer: {
     justifyContent: "flex-start",
     gap: space.m,
-    minHeight: 64,
+    minHeight: 56,
+    paddingVertical: space.s,
     borderRadius: 0,
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: c.border,
@@ -568,8 +609,10 @@ const s = StyleSheet.create({
     justifyContent: "center",
   },
   radioOn: { backgroundColor: c.green, borderColor: c.green },
+  whole: { width: "100%" },
   bar: {
     flexDirection: "row",
+    flexWrap: "wrap",
     alignItems: "center",
     gap: space.s,
     paddingHorizontal: space.l,
@@ -583,11 +626,11 @@ const s = StyleSheet.create({
   stepper: {
     flexDirection: "row",
     alignItems: "center",
-    minHeight: 48,
-    borderRadius: radius.m,
+    minHeight: 52,
+    borderRadius: radius.l,
     backgroundColor: c.raised,
   },
-  step: { minWidth: 40, minHeight: 48, borderRadius: radius.m },
+  step: { minWidth: 44, minHeight: 52, borderRadius: radius.l },
   count: {
     ...t.bodyStrong,
     color: c.ivory,
@@ -596,18 +639,18 @@ const s = StyleSheet.create({
     ...numerals,
   },
   primary: {
-    minHeight: 48,
+    minHeight: 52,
     // Holds "Add to cart" at its largest text size.
     minWidth: 120,
     paddingHorizontal: space.m,
-    borderRadius: radius.m,
+    borderRadius: radius.l,
     backgroundColor: c.green,
   },
   primaryText: { ...t.bodyStrong, color: c.onGreen },
   outline: {
-    minHeight: 48,
-    paddingHorizontal: space.l,
-    borderRadius: radius.m,
+    minHeight: 52,
+    paddingHorizontal: space.xl,
+    borderRadius: radius.l,
     borderWidth: 1.5,
     borderColor: c.green,
   },

@@ -5632,9 +5632,13 @@ test("a store that shows another place is in no result, no claim and no plan, an
       .split(" | ")
       .filter((text) => /^Not compared: .*,.*\.$/.test(text));
     assert.deepEqual(more, []);
-    assert.equal(line.split("Blinkit").length, 2, line);
+    // The product page names it in a row of its own instead.
+    const card = opener.source.includes("Add");
+    const once = card ? line : onPage(ui);
+    assert.equal(once.split("Blinkit").length, 2, once);
+    if (!card) ui.label(showed("Blinkit"));
     assert.doesNotMatch(ui.text(), /₹10|Only on/);
-    await ui.press(opener.source.includes("Add") ? "Close" : "Close product");
+    await ui.press(card ? "Close" : "Close product");
   }
   await ui.press(/^Add Amul/);
   assert.ok(ui.label(/^Blinkit, /).disabled);
@@ -6097,7 +6101,9 @@ test("the results name a store that is elsewhere as the one to fix, and its rows
   assert.ok(row.disabled);
   await ui.press("Close");
   await ui.press(/^Amul Toned Milk, 500 ml, ₹30/);
-  ui.label("Blinkit, No price for your area");
+  // The page says what the results say.
+  ui.label(showed("Blinkit"));
+  assert.doesNotMatch(onPage(ui), /No price for your area/);
   await ui.press("Close product");
 });
 
@@ -8032,6 +8038,89 @@ for (const [what, words, again, ...answers] of [
     }
     assert.equal(ui.loads.length, loads, "the search asks none of them");
   });
+
+/** The product page only: the results stand behind it. */
+const onPage = (ui) => ui.text().split("Prices at your stores")[1];
+
+for (const [what, stop, words] of [
+  ["was refused", limited, refusal],
+  ["met a check", (ui, web) => placed(ui, web, "captcha"), check],
+])
+  test(`the product page says why a store that ${what} in its setup has no price`, async (t) => {
+    const ui = await syncEvery(
+      t,
+      (ui, web) => (hostOf(web).includes("blinkit") ? placed : stop)(ui, web),
+      milkPrice,
+    );
+    await ui.press("Close store list");
+    await ui.search();
+    await ui.capture("blinkit", [milk("blinkit", 0, 29)]);
+    await ui.press(/^Amul Toned Milk, 500 ml, ₹29/);
+    const page = onPage(ui);
+    for (const provider of PROVIDERS.filter((store) => store !== "blinkit")) {
+      const { name } = STORES[provider];
+      const said =
+        provider === "instamart" && words === refusal
+          ? "Instamart doesn’t open inside thriftto right now"
+          : `${name} | ${words}`;
+      assert.ok(page.includes(said), `${name}: ${page}`);
+      assert.equal(page.split(name).length, 2, `${name}: ${page}`);
+    }
+  });
+
+test("the product page says that Minutes is closed in every search, as the results do", async (t) => {
+  const ui = await launch(t, false, ["blinkit", "flipkart-minutes"]);
+  const closed = "Flipkart Minutes is closed · opens 3:00 PM";
+  await ui.search();
+  await ui.capture("blinkit", [milk("blinkit", 0, 29)]);
+  await ui.capture("flipkart", "closed:3:00 PM");
+  for (const again of [false, true]) {
+    if (again) {
+      // This search doesn't ask it.
+      await ui.press("Compare prices");
+      await ui.capture("blinkit", [milk("blinkit", 0, 29)]);
+    }
+    assert.ok(ui.text().includes(closed), ui.text());
+    await ui.press(/^Amul Toned Milk, 500 ml, ₹29/);
+    const page = onPage(ui);
+    assert.ok(page.includes(closed), page);
+    assert.equal(page.split("Flipkart Minutes").length, 2, page);
+    await ui.press("Close product");
+  }
+});
+
+test("the product page says what a store needs whose setup ended before its place was set, as the results do", async (t) => {
+  const ends = { bigbasket: "login", jiomart: "address" };
+  const ui = await syncEvery(
+    t,
+    (ui, web) => {
+      const host = hostOf(web);
+      const store = Object.keys(ends).find((name) => host.includes(name));
+      const end = host.includes("blinkit") ? "synced" : ends[store];
+      return placed(ui, web, end ?? "captcha");
+    },
+    milkPrice,
+  );
+  await ui.press("Close store list");
+  await ui.search();
+  await ui.capture("blinkit", [milk("blinkit", 0, 29)]);
+  assert.match(ui.text(), /Sign in to BigBasket/);
+  assert.match(ui.text(), /JioMart · Set location/);
+  await ui.press(/^Amul Toned Milk, 500 ml, ₹29/);
+  assert.match(onPage(ui), /Sign in to BigBasket/);
+  ui.label("JioMart: Set location");
+  assert.doesNotMatch(onPage(ui), /Not compared/);
+});
+
+test("the product page says why a store that refused the search has no price, as the results do", async (t) => {
+  const ui = await launch(t);
+  await ui.search();
+  await ui.capture("blinkit", [milk("blinkit", 0, 29)]);
+  await ui.capture("zepto", [], "blocked");
+  assert.ok(ui.text().includes(`Zepto: ${refusal}`));
+  await ui.press(/^Amul Toned Milk, 500 ml, ₹29/);
+  assert.ok(onPage(ui).includes(`Zepto | ${refusal}`), onPage(ui));
+});
 
 test("a new area doesn't load a store that just showed a check", async (t) => {
   const ui = await syncEvery(t, (ui, web) => placed(ui, web, "captcha"));
