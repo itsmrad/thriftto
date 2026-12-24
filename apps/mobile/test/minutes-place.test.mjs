@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createContext, runInContext } from "node:vm";
 import { createElement, useEffect } from "react";
+import { act } from "react-test-renderer";
 import { locationDebugScript, locationScript } from "../capture.bundle.ts";
 import { comparedText, parseHeader } from "../confirm-area.ts";
 import { words } from "../place-words.ts";
@@ -1503,6 +1504,38 @@ test('Minutes: a place lost since the app was opened gets one Confirm, also when
   await it.ui.press(/^Flipkart Minutes, (?:Set|Location|Retry)/);
   await it.run(30_000);
   assert.equal(confirms(), 2);
+});
+
+test("Minutes: a connected store that is only read again gets its second look after a failed load, also after our Confirm", async (t) => {
+  const it = await site(t, {
+    at: { ...area, ...STAGE },
+    list: stageList,
+    map: seenMap(READ),
+    after: `${READ.title}, ${READ.line.replace(", 560038", "")}`,
+  });
+  await it.ui.press("Sync location to all stores");
+  for (let i = 0; i < 100 && !it.seen.prices; i++) await it.run(1_000);
+  await it.ui.capture("flipkart.com/search", [
+    {
+      productId: "SAMPLE1234567890",
+      productUrl:
+        "https://www.flipkart.com/sample/p/itm0123456789abc?marketplace=HYPERLOCAL&pid=SAMPLE1234567890",
+      storeId: "web",
+      label: "Sample Milk",
+      variant: "Sample Milk",
+      pack: "500 ml",
+      priceInr: "25",
+      available: true,
+    },
+  ]);
+  await it.run(5_000);
+  it.ui.label("Flipkart Minutes, connected");
+  await act(async () => it.ui.list().look("flipkart-minutes"));
+  for (let i = 0; i < 40 && !it.web(); i++) await it.ui.tick(250);
+  await act(async () => it.web().onError({ nativeEvent: {} }));
+  await it.run(60_000);
+  it.ui.label("Flipkart Minutes, connected");
+  assert.deepEqual(it.seen.pressed, ["bar", "row1", "confirm"]);
 });
 
 for (const os of ["ios", "android"])

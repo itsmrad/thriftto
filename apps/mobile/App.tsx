@@ -2584,7 +2584,9 @@ function Compare({
               confirming={(card) => {
                 minutesCard.current = { card, area };
               }}
+              // A place that is only read again presses nothing, and one failed load there gets its second look.
               confirmedCard={
+                !recheck &&
                 provider === "flipkart-minutes" &&
                 minutesCard.current?.area.pin === area.pin &&
                 minutesCard.current.area.locality === area.locality
