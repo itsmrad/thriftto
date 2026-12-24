@@ -10,6 +10,7 @@ import {
   createElement,
   type ReactNode,
   useEffect,
+  useState,
 } from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import * as basket from "../basket/index.ts";
@@ -9684,7 +9685,12 @@ test("a cart line stays free after a page too slow to tap, and locked when a tap
     [
       "two_alike",
       true,
-      "Not added: Blinkit shows more than one of these at ₹30, and thriftto can’t tell them apart. Add yours on Blinkit.",
+      "Not added by thriftto: Blinkit shows more than one of these at ₹30, and thriftto can’t tell them apart. Add yours on Blinkit.",
+    ],
+    [
+      "pick_size",
+      true,
+      "Not added by thriftto: Blinkit asks you to choose the size. Add 500 ml on its page.",
     ],
     ["timed_out", false, "Quantity not confirmed."],
     ["not_confirmed", false, "Quantity not confirmed."],
@@ -9733,6 +9739,276 @@ test("a cart line stays free after a page too slow to tap, and locked when a tap
     renderer.root.findByProps({ children: text });
     act(() => renderer.unmount());
   }
+});
+
+/** The whole app with Milk 500 ml and Milk 1 l at Blinkit: the cart closes when a store's page opens, and what it learned must outlast that. */
+function cartApp() {
+  let current: typeof lines = [];
+  let change!: (next: (previous: typeof lines) => typeof lines) => void;
+  const tried: string[] = [];
+  const savedArea = { pin: "110001", locality: "Sample Area" };
+  let options!: Parameters<typeof cart.startCheckout>[0];
+  let answers: { text: string; onPress?: () => void }[] = [];
+  const { CartSheet, askOrdered } = loadScreen("Cart", {
+    alert: (_: string, __: string, buttons: typeof answers) => {
+      answers = buttons;
+    },
+    "./cart": {
+      ...cart,
+      startCheckout: (next: typeof options) => {
+        options = next;
+        const [item] = next.cart;
+        assert.ok(item);
+        tried.push(item.key);
+        next.mount([
+          { ...item, kind: "cart", id: item.key, url: item.productUrl },
+        ]);
+        return { cancel() {} };
+      },
+    },
+  }) as unknown as typeof import("../Cart.tsx");
+  const app = renderScreen(
+    "App",
+    {},
+    {
+      "./Cart.tsx": {
+        askOrdered,
+        useCart: () => {
+          const [state, setState] = useState(lines);
+          current = state;
+          change = setState;
+          return {
+            cart: state,
+            ready: true,
+            savedArea,
+            update: async (edit: (previous: typeof lines) => typeof lines) => {
+              setState(edit);
+              return true;
+            },
+          };
+        },
+        CartSheet,
+      },
+      "./Stores": {
+        useConnected: () => ({
+          connected: stores,
+          states: {},
+          record() {},
+          connect() {},
+        }),
+        HiddenPages: "jobs",
+        StorePage: "page",
+        Results: "results",
+      },
+    },
+  );
+  const openCart = () =>
+    act(() =>
+      app.renderer.root
+        .find(
+          (node) =>
+            String(node.type) === "button" &&
+            /^View cart/.test(node.props.accessibilityLabel ?? ""),
+        )
+        .props.onPress(),
+    );
+  const checkout = async (result: object) => {
+    app.press("Checkout on Blinkit");
+    await act(async () => app.find("approval").props.onConfirm());
+    const [item] = options.cart;
+    assert.ok(item);
+    await act(async () =>
+      options.done([{ item, result: result as cart.AddResult }]),
+    );
+  };
+  const marks = (pack = "500 ml") =>
+    app.renderer.root.findAllByProps({
+      accessibilityLabel: `Mark Milk, ${pack}, as added on Blinkit`,
+    }).length;
+  /** What the screen says of a line that only the user can settle. */
+  const told = () =>
+    app.renderer.root
+      .findAll((node) => String(node.type) === "Text")
+      .map((node) => String(node.props.children))
+      .filter((words) => /choose the size|can’t tell them apart/.test(words));
+  /** Goes to the store's cart, says there what became of the order, and comes back to our cart. */
+  const visit = async (answer: string, by = "Continue to Blinkit") => {
+    await act(async () => app.press(by));
+    act(() => app.find("page").props.reconcile());
+    const button = answers.find(({ text }) => text === answer);
+    assert.ok(button, answer);
+    act(() => button.onPress?.());
+    if (button.onPress) return;
+    act(() => app.find("page").props.done());
+    openCart();
+  };
+  return {
+    app,
+    visit,
+    openCart,
+    checkout,
+    marks,
+    told,
+    tried,
+    current: () => current,
+    change: (next: Parameters<typeof change>[0]) => act(() => change(next)),
+  };
+}
+
+test("a line that only the user can choose lets the next one go first, and can be marked as added by hand", async () => {
+  const [milk, bread] = lines;
+  assert.ok(milk && bread);
+  for (const reason of ["pick_size", "two_alike"] as const) {
+    const { app, openCart, checkout, marks, told, tried, current } = cartApp();
+    openCart();
+    assert.equal(marks(), 0);
+    await checkout({ status: "failed", added: 0, reason });
+    assert.equal(marks(), 1);
+    app.press("Add Milk on Blinkit");
+    const { provider, uri, mode } = app.find("page").props.page;
+    assert.deepEqual(
+      [provider, uri, mode],
+      ["blinkit", milk.productUrl, "buy"],
+    );
+    act(() => app.find("page").props.done());
+    openCart();
+    assert.equal(marks(), 1);
+    // The next checkout reaches the bread, and still says what the milk needs.
+    await checkout({ status: "added", added: 1, readback: true });
+    assert.deepEqual(tried, [milk.key, bread.key]);
+    assert.equal(told().length, 1);
+    assert.equal(current()[1]?.added, 1);
+    // Alone, it is looked at again.
+    app.press("Edit cart");
+    await checkout({ status: "failed", added: 0, reason: "too_slow" });
+    assert.deepEqual(tried, [milk.key, bread.key, milk.key]);
+    app.press("Mark Milk, 500 ml, as added on Blinkit");
+    assert.deepEqual(
+      current().map(({ added, quantity, uncertain }) => [
+        added,
+        quantity,
+        uncertain,
+      ]),
+      [
+        [1, 1, undefined],
+        [1, 1, undefined],
+      ],
+    );
+    assert.equal(marks(), 0);
+    act(() => app.renderer.unmount());
+  }
+});
+
+test("what was learned of a line is forgotten with its price, its quantity, its place or the line itself", async () => {
+  const [milk, big] = lines;
+  assert.ok(milk && big);
+  const alike = { status: "failed", added: 0, reason: "two_alike" };
+  const edits: [string, (cart: ReturnType<typeof cartApp>) => void][] = [
+    [
+      "price",
+      ({ change }) => change((now) => cart.updatePrice(now, milk.key, "35")),
+    ],
+    ["quantity", ({ app }) => app.press("Add one Milk, 500 ml, Blinkit")],
+    [
+      "place within the same PIN",
+      ({ change }) =>
+        change((now) => now.map((line) => ({ ...line, storeId: "branch-b" }))),
+    ],
+    [
+      "deleted and added again, exactly as it was",
+      ({ app, change, current }) => {
+        app.press("Remove one Milk, 500 ml, Blinkit");
+        assert.deepEqual(
+          current().map(({ key }) => key),
+          [big.key],
+        );
+        change(() => lines);
+      },
+    ],
+  ];
+  for (const [name, edit] of edits) {
+    const shown = cartApp();
+    shown.openCart();
+    await shown.checkout(alike);
+    shown.app.press("Edit cart");
+    assert.equal(shown.told().length, 1, name);
+    edit(shown);
+    assert.deepEqual(shown.told(), [], name);
+    assert.equal(shown.marks(), 0, name);
+    await shown.checkout(alike);
+    assert.deepEqual(shown.tried, [milk.key, milk.key], name);
+    act(() => shown.app.renderer.unmount());
+  }
+});
+
+test("a line that may have been ordered is never called not added, nor offered to be added again", async () => {
+  const size = { status: "failed", added: 0, reason: "pick_size" };
+  const offered = ({ app }: ReturnType<typeof cartApp>) =>
+    app.renderer.root.findAllByProps({
+      accessibilityLabel: "Add Milk on Blinkit",
+    }).length;
+  // The user adds it on the store's page, maybe pays there, and isn't sure.
+  const paid = cartApp();
+  paid.openCart();
+  await paid.checkout(size);
+  assert.deepEqual([paid.told().length, offered(paid)], [1, 1]);
+  await paid.visit("Keep locked");
+  assert.equal(paid.current()[0]?.opened, 1);
+  assert.deepEqual([paid.told(), offered(paid)], [[], 0]);
+  act(() => paid.app.renderer.unmount());
+  // The next look ends after a press that nobody saw the end of. Then the user finds it isn't in the store's cart.
+  const stopped = cartApp();
+  stopped.openCart();
+  await stopped.checkout(size);
+  stopped.change((now) => now.slice(0, 1));
+  stopped.app.press("Checkout on Blinkit");
+  await act(async () => stopped.app.find("approval").props.onConfirm());
+  stopped.app.press("Stop adding items");
+  assert.equal(stopped.current()[0]?.uncertain, true);
+  // What the look before it said is over: the row says itself that the quantity isn't known.
+  assert.deepEqual(stopped.told(), []);
+  stopped.app.renderer.root.findByProps({
+    children: "Quantity not confirmed.",
+  });
+  await stopped.visit("No order, not in cart", "Check cart on Blinkit");
+  assert.equal(stopped.current()[0]?.uncertain, undefined);
+  assert.deepEqual([stopped.told(), offered(stopped)], [[], 0]);
+  act(() => stopped.app.renderer.unmount());
+});
+
+test("of two lines that only the user can choose, the one looked at longest ago goes first", async () => {
+  const [milk, big] = lines;
+  assert.ok(milk && big);
+  const { app, openCart, checkout, marks, tried, change } = cartApp();
+  const alike = { status: "failed", added: 0, reason: "two_alike" };
+  openCart();
+  // A look that ends too early is one as well.
+  const slow = { status: "failed", added: 0, reason: "too_slow" };
+  for (const result of [alike, alike, alike, slow, slow]) {
+    await checkout(result);
+    app.press("Edit cart");
+  }
+  const { key: a } = milk;
+  const { key: b } = big;
+  assert.deepEqual(tried, [a, b, a, b, a]);
+  assert.deepEqual([marks(), marks("1 l")], [1, 1]);
+  // A new price is only named yet, so this one was looked at last. Once it is taken, what was learned is gone.
+  await checkout({
+    status: "price_changed",
+    added: 0,
+    priceInr: "35",
+    untapped: true,
+  });
+  app.press("Edit cart");
+  assert.deepEqual([marks(), marks("1 l")], [1, 1]);
+  await checkout(alike);
+  app.press("Edit cart");
+  assert.deepEqual(tried.slice(5), [b, a]);
+  change((now) => cart.updatePrice(now, b, "35"));
+  assert.deepEqual([marks(), marks("1 l")], [1, 0]);
+  await checkout(alike);
+  assert.deepEqual(tried.slice(7), [b]);
+  act(() => app.renderer.unmount());
 });
 
 test("a later check that asks for no sign-in ends Sign in required, and nothing else", () => {
