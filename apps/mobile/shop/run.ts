@@ -108,8 +108,10 @@ function loadPage(
       clearTimeout(timer);
       signal?.removeEventListener("abort", quit);
       show(loads.filter((load) => load !== mine));
+      // First the pause, then the place: the next read of this shop must find it paused.
+      const result = read();
       slot?.release();
-      resolve(read());
+      resolve(result);
     };
     const time = (at: number) => new Date(at).toISOString();
     const quit = () => finish(() => ({ state: "unreached", why: "timeout" }));

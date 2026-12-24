@@ -1199,6 +1199,34 @@ test("a store's picture is checked as before, a shop's was checked already", () 
   assert.equal(shown("shop", undefined), undefined);
 });
 
+test("a read that waits behind a refusal or a check loads no page", async (t) => {
+  for (const [url, name] of [
+    [SEARCH, "blocked"],
+    ["https://www.amazon.in/errors/validateCaptcha?x=1", "blocked"],
+    [SEARCH, "search"],
+  ] as const) {
+    const s = await screen(t, undefined, []);
+    await s.search();
+    let read: ShopRead | undefined;
+    const key = { store: "amazon", storeProductId: "B0G2B1S4YL" };
+    await act(async () => {
+      void s.run.readProduct(key as never).then((r) => {
+        read = r;
+      });
+    });
+    assert.equal(s.loads(), 1);
+    await s.answer({ url, name });
+    // A good answer frees the place for it.
+    const good = name === "search";
+    assert.equal(s.loads(), good ? 2 : 1, url);
+    assert.equal(s.webs().length, good ? 1 : 0);
+    assert.equal(read?.state, good ? undefined : "blocked");
+    await act(async () => s.renderer.unmount());
+    assert.deepEqual(s.run.limiter.pages(), []);
+    t.mock.timers.reset();
+  }
+});
+
 test("a product: the row at once, then its page, once", async (t) => {
   const s = await screen(t);
   await s.search();
