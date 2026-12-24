@@ -8404,7 +8404,7 @@ test("a refresh keeps nothing of a store that showed another place, and goes on 
   act(() => renderer.unmount());
 });
 
-test("the cart shows what auto-adjust saves against one store, applies the split and pins items", () => {
+test("the cart suggests one store by item prices, moves everything there and pins items", () => {
   const url: Record<string, (id: string) => string> = {
     blinkit: (id) => `https://blinkit.com/prn/item/prid/${id}`,
     zepto: (id) =>
@@ -8460,27 +8460,24 @@ test("the cart shows what auto-adjust saves against one store, applies the split
       .findAll((node) => String(node.type) === "Text")
       .map((node) => [node.props.children].flat().join(""));
   for (const text of [
-    "₹35 less than your cart now on items and estimated fees. Other charges not known.",
+    "Lowest item prices of the 3 stores checked. Delivery and fees not included.",
     "Not compared: Instamart, BigBasket, Amazon Now, JioMart.",
-    "All from Flipkart Minutes: ₹569 · estimated",
-    "3 orders · estimated",
-    "₹544",
-    "Add ₹3 more on Zepto for free delivery, by our estimate.",
-    "See changes (2)",
+    "All from Flipkart Minutes: ₹569 for the items.",
+    "Your cart now: ₹570 for the items.",
+    "See changes (3)",
     "Apply changes",
     "Prices seen just now",
   ])
     assert.ok(texts().includes(text), text);
-  assert.equal(
-    texts().filter((text) => /less than|[Ss]ave/.test(text)).length,
-    1,
-    "one comparison, with one baseline",
+  assert.ok(
+    !texts().some((text) => /less than|[Ss]ave|[Cc]heap|for free/.test(text)),
+    "no word of a gain",
   );
-  assert.ok(!texts().some((text) => /[Ll]owest/.test(text)));
-  assert.ok(!texts().includes("Ghee 500 ml ×1: Blinkit → Zepto"));
-  press("See changes, 2");
+  assert.ok(!texts().includes("Ghee 500 ml ×1: Blinkit → Flipkart Minutes"));
+  press("See changes, 3");
   for (const text of [
-    "Ghee 500 ml ×1: Blinkit → Zepto",
+    "Ghee 500 ml ×1: Blinkit → Flipkart Minutes",
+    "Atta 500 ml ×1: Blinkit → Flipkart Minutes",
     "Oil 500 ml ×1: Blinkit → Flipkart Minutes",
   ])
     assert.ok(texts().includes(text), text);
@@ -8495,7 +8492,7 @@ test("the cart shows what auto-adjust saves against one store, applies the split
         /^Apply suggestion/.test(node.props.accessibilityLabel ?? ""),
       )
       .props.accessibilityLabel.includes(
-        "₹35 less than your cart now on items and estimated fees. Other charges not known.",
+        "All from Flipkart Minutes: ₹569 for the items. Your cart now: ₹570 for the items. Lowest item prices of the 3 stores checked. Delivery and fees not included.",
       ),
   );
   act(() =>
@@ -8509,23 +8506,27 @@ test("the cart shows what auto-adjust saves against one store, applies the split
   );
   assert.deepEqual(
     Object.fromEntries(current.map((item) => [item.label, item.provider])),
-    { Ghee: "zepto", Atta: "blinkit", Oil: "flipkart-minutes" },
+    {
+      Ghee: "flipkart-minutes",
+      Atta: "flipkart-minutes",
+      Oil: "flipkart-minutes",
+    },
   );
   assert.ok(current.every((item) => !item.pinned));
   act(() => renderer.unmount());
-  const { zepto } = basket.FEE_CONFIG.stores;
-  Object.assign(zepto, {
-    bill: { itemsPaise: null, minimum: { state: "unclear", paise: 29900 } },
+  const { "flipkart-minutes": minutes } = basket.FEE_CONFIG.stores;
+  Object.assign(minutes, {
+    bill: { itemsPaise: null, minimum: { state: "unclear", paise: 99900 } },
   });
   current = current.map((item) => ({ ...item, pinned: true }));
   const warned = open();
-  delete (zepto as basket.StoreFees).bill;
+  delete (minutes as basket.StoreFees).bill;
   assert.equal(
     warned.renderer.root.findAll(
       (node) =>
         String(node.type) === "Text" &&
         node.props.children ===
-          "Zepto mentions a minimum order of ₹299. It may refuse a smaller one.",
+          "Flipkart Minutes mentions a minimum order of ₹999. It may refuse a smaller one.",
     ).length,
     2,
     "in the plan and at the store",
@@ -8536,7 +8537,16 @@ test("the cart shows what auto-adjust saves against one store, applies the split
   const header = after.renderer.root
     .findAll((node) => node.props.accessibilityRole === "header")
     .map((node) => [node.props.children].flat().join(""));
-  assert.ok(header.includes("Your plan"), "three stores share it: no claim");
+  assert.ok(
+    header.includes(
+      "Lowest item prices of the 3 stores checked. Delivery and fees not included.",
+    ),
+  );
+  assert.ok(
+    !after.renderer.root.findAll((node) =>
+      /^Apply suggestion/.test(node.props.accessibilityLabel ?? ""),
+    ).length,
+  );
   after.press("Oil, 500 ml, auto-adjust. Pin to Flipkart Minutes");
   assert.equal(current.find((item) => item.label === "Oil")?.pinned, true);
   act(() => after.renderer.unmount());
@@ -11000,6 +11010,7 @@ test("every amount in the cart can drop below its label at large text, whole, an
     variant: "Bread",
     priceInr: "36",
   };
+  const milkId = "0a1b2c3d-1111-2222-3333-000000000002";
   const lines = [dear, other].reduce<cart.CartItem[]>(
     (list, o) => cart.addToCart(list, o),
     [],
@@ -11020,7 +11031,26 @@ test("every amount in the cart can drop below its label at large text, whole, an
     {
       cart: lines,
       connected: ["blinkit", "zepto"],
-      offers: [dear, other],
+      // Zepto has both, so the cart also names it as the one store.
+      offers: [
+        dear,
+        other,
+        {
+          ...other,
+          id: "b",
+          productId: "2",
+          productUrl: "https://blinkit.com/prn/bread/prid/2",
+          provider: "blinkit",
+        },
+        {
+          ...dear,
+          id: "m",
+          productId: milkId,
+          productUrl: other.productUrl.replace(other.productId, milkId),
+          provider: "zepto",
+          priceInr: "124000",
+        },
+      ],
       update: async () => true,
     },
     {
@@ -11056,9 +11086,6 @@ test("every amount in the cart can drop below its label at large text, whole, an
   });
   assert.deepEqual(seen, [
     "Estimated total: ₹125074.50",
-    "2 orders · estimated: ₹125074.50",
-    "Blinkit: ₹124999.50 + ₹9 fees",
-    "Zepto: ₹36 + ₹30 fees",
     "Item subtotal: ₹124999.50",
     "Delivery: ₹0 · estimated",
     "Handling: ₹9 · estimated",
@@ -11074,7 +11101,8 @@ test("every amount in the cart can drop below its label at large text, whole, an
   ]);
   const single = renderer.root.find(
     (node) =>
-      String(node.type) === "Text" && /^All from|^No single/.test(words(node)),
+      String(node.type) === "Text" &&
+      /^All from Zepto: ₹124036 for/.test(words(node)),
   );
   assert.equal(single.props.numberOfLines, undefined, "never cut with dots");
   const minimums = renderer.root.findAll(

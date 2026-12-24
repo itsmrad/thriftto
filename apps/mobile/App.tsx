@@ -836,9 +836,8 @@ function Compare({
     >
       <Text style={s.disclosure}>
         When you tap Ask thriftto, thriftto sends the selected line or product
-        descriptions to Anthropic. Plan explanations send only stores, counts
-        and amounts to Anthropic; names stay on our server. Our API uses a
-        random installation ID for rate limits. Don’t include personal details.
+        descriptions to Anthropic. Our API uses a random installation ID for
+        rate limits. Don’t include personal details.
       </Text>
       <Button
         accessibilityLabel="Allow AI for this session"
@@ -2704,10 +2703,8 @@ function Compare({
       )}
       {cartOpen && (
         <CartSheet
-          consent={consent?.task === "savings" && consentSheet}
           listingAdd={listingAdd}
           testAdd={testAdd}
-          ask={ask}
           handoff={handoff}
           choosePin={() => {
             setCartOpen(false);

@@ -168,7 +168,7 @@ test("branch and variant conflicts never produce a complete basket or merge into
     return { ...line, chosen, items: [chosen] };
   });
   const result = compareList(lines, connected, [], now, milk.pin);
-  assert.equal(result.stores[0]?.total, null);
+  assert.equal(result.stores[0]?.itemsPaise, null);
   assert.equal(result.stores[0]?.missing.length, 1);
   assert.equal(result.plan, undefined);
   assert.equal(selection(lines, [], milk.pin, now), undefined);
@@ -177,7 +177,7 @@ test("branch and variant conflicts never produce a complete basket or merge into
     return { ...line, chosen, items: [chosen] };
   });
   assert.equal(
-    compareList(variants, connected, [], now, milk.pin).stores[0]?.total,
+    compareList(variants, connected, [], now, milk.pin).stores[0]?.itemsPaise,
     null,
   );
   assert.equal(selection(variants, [], milk.pin, now), undefined);
@@ -198,8 +198,8 @@ test("newest quote wins regardless of list order, including later stock-outs", (
       return { ...line, chosen, items: [chosen] };
     });
     const { stores, plan } = compareList(lines, connected, [], now, milk.pin);
-    assert.equal(stores[0]?.total, 14900);
-    assert.equal(plan?.best?.totalPaise, 14900);
+    assert.equal(stores[0]?.itemsPaise, 8000);
+    assert.equal(plan?.best?.itemsPaise, 8000);
     const cart = selection(lines, [], milk.pin, now);
     assert.equal(cart?.length, 1);
     assert.equal(cart?.[0]?.quantity, 2);
@@ -209,7 +209,8 @@ test("newest quote wins regardless of list order, including later stock-outs", (
       items: [...line.items, { ...fresh, available: false }],
     }));
     assert.equal(
-      compareList(unavailable, connected, [], now, milk.pin).stores[0]?.total,
+      compareList(unavailable, connected, [], now, milk.pin).stores[0]
+        ?.itemsPaise,
       null,
     );
     assert.equal(selection(unavailable, [], milk.pin, now), undefined);
@@ -334,7 +335,7 @@ test("natural language stays together and invalid AI output never drops a line",
   );
 });
 
-test("no incomplete totals or splits; full baskets count quantities, fees and exact packs", () => {
+test("no incomplete sums; full baskets count quantities and exact packs", () => {
   const bread = {
     ...milk,
     label: "Bread",
@@ -362,13 +363,13 @@ test("no incomplete totals or splits; full baskets count quantities, fees and ex
       : { ...line, chosen: milk, items: [milk, other] },
   );
   const { stores, plan } = compareList(complete, connected, [], now, milk.pin);
-  assert.equal(stores[0]?.total, 21900);
+  assert.equal(stores[0]?.itemsPaise, 21000);
   assert.deepEqual(stores[1], {
     provider: "zepto",
     missing: ["bread"],
-    total: null,
+    itemsPaise: null,
   });
-  assert.equal(plan?.best?.totalPaise, 21900);
+  assert.equal(plan?.best?.itemsPaise, 21000);
   assert.equal(selection(complete, [], milk.pin, now)?.[0]?.quantity, 2);
   assert.equal(selection(complete, [], "110001", now), undefined);
   assert.equal(
@@ -378,7 +379,7 @@ test("no incomplete totals or splits; full baskets count quantities, fees and ex
       [],
       new Date(now.getTime() + 31 * 60000),
       milk.pin,
-    ).stores[0]?.total,
+    ).stores[0]?.itemsPaise,
     null,
   );
 });
@@ -406,7 +407,7 @@ test("a digit in a name is never read as a count", () => {
     assert.deepEqual(parseLine(raw), { query, packHint, qty }, raw);
 });
 
-test("a complete store comes first also with unknown fees or unconfirmed, then the fullest", (t) => {
+test("a complete store comes first also when unconfirmed, then the fullest", () => {
   const zepto = { ...other, priceInr: "95" };
   // Blinkit, connected first, lacks the second item.
   const lines = parseList("milk,bread").map((line, i) => ({
@@ -434,15 +435,10 @@ test("a complete store comes first also with unknown fees or unconfirmed, then t
     "blinkit",
     "instamart",
   ]);
-  const fee = FEE_CONFIG.stores.zepto.handlingPaise;
-  Object.assign(FEE_CONFIG.stores.zepto, { handlingPaise: null });
-  t.after(() => {
-    Object.assign(FEE_CONFIG.stores.zepto, { handlingPaise: fee });
-  });
   assert.deepEqual(order(lines), ["zepto", "blinkit"]);
 });
 
-test("the pasted list puts complete stores first, by total, never an unconfirmed one ahead", (t) => {
+test("the pasted list puts complete stores first, by item prices, never an unconfirmed one ahead", () => {
   const zepto = { ...other, priceInr: "95" };
   const order = (
     lines: ReturnType<typeof parseList>,
@@ -450,7 +446,11 @@ test("the pasted list puts complete stores first, by total, never an unconfirmed
     stores: readonly ReviewItem["provider"][] = connected,
   ) =>
     compareList(lines, stores, unconfirmed, now, milk.pin).stores.map(
-      (store) => [store.provider, store.missing.length, store.total !== null],
+      (store) => [
+        store.provider,
+        store.missing.length,
+        store.itemsPaise !== null,
+      ],
     );
   const ten = parseList("a,b,c,d,e,f,g,h,i,j").map((line) => ({
     ...line,
@@ -479,7 +479,7 @@ test("the pasted list puts complete stores first, by total, never an unconfirmed
     ["zepto", 0, true],
     ["blinkit", 0, true],
   ]);
-  // Nobody confirmed: the total still decides.
+  // Nobody confirmed: the prices still decide.
   assert.deepEqual(order(both, [...connected], ["zepto", "blinkit"]), [
     ["blinkit", 0, true],
     ["zepto", 0, true],
@@ -491,16 +491,6 @@ test("the pasted list puts complete stores first, by total, never an unconfirmed
   assert.deepEqual(order(none), [
     ["zepto", 1, false],
     ["blinkit", 2, false],
-  ]);
-
-  const fee = FEE_CONFIG.stores.blinkit.handlingPaise;
-  FEE_CONFIG.stores.blinkit.handlingPaise = null;
-  t.after(() => {
-    FEE_CONFIG.stores.blinkit.handlingPaise = fee;
-  });
-  assert.deepEqual(order(both), [
-    ["zepto", 0, true],
-    ["blinkit", 0, false],
   ]);
 });
 
@@ -553,10 +543,10 @@ test("the assistant shows an unconfirmed store's basket but never suggests it", 
   const compare = (unconfirmed: ReviewItem["provider"][]) =>
     compareList(lines, connected, unconfirmed, now, milk.pin);
   const { stores, plan } = compare(["blinkit"]);
-  assert.ok(stores.every((store) => store.total !== null));
-  assert.equal(plan?.best?.orders[0]?.provider, "zepto");
-  assert.equal(compare([]).plan?.best?.orders[0]?.provider, "blinkit");
-  assert.equal(compare([...connected]).plan?.best, null);
+  assert.ok(stores.every((store) => store.itemsPaise !== null));
+  assert.equal(plan?.best?.provider, "zepto");
+  assert.equal(compare([]).plan?.best?.provider, "blinkit");
+  assert.equal(compare([...connected]).plan?.best, undefined);
   const candidate = { ...dear, label: "Amul Taaza Homogenised Milk" };
   const matched = async (unconfirmed: ReviewItem["provider"][]) =>
     (

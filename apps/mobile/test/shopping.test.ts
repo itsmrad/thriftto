@@ -175,8 +175,8 @@ test("saved carts keep one PIN and refuse cross-location and expired offers", ()
     unconfirmed: [],
     now,
   });
-  assert.equal(plans.current?.assignments[0]?.offer.priceInr, here.priceInr);
-  assert.equal(plans.savingsPaise, 0);
+  assert.equal(plans.current, Number(here.priceInr) * 100);
+  assert.equal(plans.best?.provider, here.provider);
   assert.equal(
     optimizeBasket({
       cart,
@@ -315,27 +315,24 @@ test("a swap moves the entire quantity or leaves every line intact", () => {
   );
   assert.equal(cart[0]?.provider, "blinkit");
   const now = new Date(milk.observedAt);
+  const cheaper = { ...offer, priceInr: "1" };
   const { suggestion } = basketAdvice(
     cart,
-    [milk, offer],
+    [milk, cheaper],
     ["blinkit", "zepto"],
     [],
     now,
   );
   assert.ok(suggestion);
-  const before = cartSummary(cart);
-  const after = cartSummary(suggestion.next);
-  assert.ok(before.total !== null && after.total !== null);
-  assert.equal(before.total - after.total, suggestion.savingsPaise);
-  assert.equal(after.items, before.items);
+  assert.equal(cartSummary(suggestion.next).items, 300);
   assert.equal(
-    basketAdvice(cart, [milk, offer], ["blinkit"], [], now).suggestion,
+    basketAdvice(cart, [milk, cheaper], ["blinkit"], [], now).suggestion,
     undefined,
   );
   assert.equal(
     basketAdvice(
       cart,
-      [milk, offer],
+      [milk, cheaper],
       ["blinkit", "zepto"],
       [],
       new Date(now.getTime() + 31 * 60_000),
@@ -345,7 +342,7 @@ test("a swap moves the entire quantity or leaves every line intact", () => {
   assert.equal(
     basketAdvice(
       cart,
-      [{ ...milk, priceInr: "32" }, offer],
+      [{ ...milk, priceInr: "32" }, cheaper],
       ["blinkit", "zepto"],
       [],
       now,

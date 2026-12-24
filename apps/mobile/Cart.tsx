@@ -106,7 +106,6 @@ import {
   StoreMark,
   useQuoteTime,
 } from "./ui";
-import { type Ask, useExplanation } from "./useAssistant";
 
 const TOTAL = {
   short: "Subtotal",
@@ -451,10 +450,8 @@ export function askLocked(
 }
 
 export function CartSheet({
-  consent,
   listingAdd,
   testAdd,
-  ask,
   handoff,
   choosePin,
   offers,
@@ -486,9 +483,7 @@ export function CartSheet({
   reduced,
 }: {
   testAdd?: TestAdd | undefined;
-  consent?: React.ReactNode;
   listingAdd?: React.RefObject<ListingAdd | undefined>;
-  ask: Ask | undefined;
   choosePin: () => void;
   handoff: Provider | undefined;
   orders: OrderSession | undefined;
@@ -620,7 +615,6 @@ export function CartSheet({
           unconfirmed,
           now,
         );
-  const explanation = useExplanation(ask, plan);
   const active = orders?.providers[orders.index];
   const following = orders && nextOrder(orders, cart);
   const orderTitle =
@@ -1040,7 +1034,6 @@ export function CartSheet({
     ({ result }) => result?.status === "attention",
   )?.result;
 
-  if (consent) return consent;
   if (approval && pin)
     return (
       <Sheet
@@ -1341,84 +1334,24 @@ export function CartSheet({
             <Text style={s.note}>None of these prices are for your area.</Text>
           </View>
         )}
-      {pin && plan?.split && (
+      {pin && plan && (
         <View style={s.auto}>
           <Text accessibilityRole="header" style={s.save}>
-            {(suggestion && !busy
-              ? suggestion.difference
-              : (plan.pinned ?? plan.lowest)) ?? "Your plan"}
+            {plan.lowest ?? "Your plan"}
           </Text>
           {!!plan.left.length && (
             <Text style={s.note}>
               {leftOut(plan.left, answeredAll(heard, cart))}
             </Text>
           )}
-          <Text style={s.note}>
-            {plan.single
-              ? `All from ${STORES[plan.single.provider].name}: ${price(plan.single.totalPaise)}${plan.single.feeState === "read" ? "" : " · estimated"}`
-              : "No single store to compare with"}
-          </Text>
-          <View style={s.summary}>
-            <Text style={s.splitName}>
-              {plan.split.orders.length}{" "}
-              {plan.split.orders.length === 1 ? "order" : "orders"}
-              {plan.split.orders.some((o) => o.feeState !== "read") &&
-                " · estimated"}
-            </Text>
-            <Text style={s.splitTotal}>{price(plan.split.totalPaise)}</Text>
-          </View>
-          <View style={s.split}>
-            {plan.split.orders.map((order) => (
-              <View
-                key={order.provider}
-                accessible
-                accessibilityLabel={`${STORES[order.provider].name}: items ${price(order.itemsPaise)}, ${order.feesPaise === null ? "fees unknown" : `${order.feeState === "read" ? "" : "estimated "}fees ${price(order.feesPaise)}`}`}
-                style={[s.summary, s.middle]}
-              >
-                <StoreMark small provider={order.provider} />
-                <Text style={[s.splitName, s.beside]}>
-                  {STORES[order.provider].name}
-                </Text>
-                <Text style={[s.note, s.figures]}>
-                  {price(order.itemsPaise)} +{" "}
-                  {order.feesPaise === null
-                    ? "fees unknown"
-                    : `${price(order.feesPaise)} fees`}
-                </Text>
-              </View>
-            ))}
-          </View>
-          {plan.split.orders.map(
-            ({ provider, minimumNote }) =>
-              minimumNote && (
-                <Text key={provider} style={s.note}>
-                  {minimumNote}
-                </Text>
-              ),
+          <Text style={s.splitTotal}>{plan.sum}</Text>
+          {suggestion && <Text style={s.note}>{plan.now}</Text>}
+          {plan.pinned && (
+            <Text style={s.note}>Pinned items stay at their store.</Text>
           )}
-          {explanation.value ? (
-            <Text style={s.explanation}>{explanation.value}</Text>
-          ) : (
-            explanation.enabled && (
-              <Button
-                accessibilityLabel="Ask thriftto to explain this plan"
-                disabled={explanation.busy}
-                onPress={explanation.start}
-                style={s.left}
-              >
-                <Text style={s.action}>
-                  {explanation.busy
-                    ? "Explaining…"
-                    : "Ask thriftto to explain this plan"}
-                </Text>
-              </Button>
-            )
+          {plan.best.minimumNote && (
+            <Text style={s.note}>{plan.best.minimumNote}</Text>
           )}
-          {plan.nudges.map((nudge) => (
-            <Text key={nudge} style={s.nudge}>
-              {nudge}
-            </Text>
-          ))}
           {suggestion && !busy && (
             <>
               <Button

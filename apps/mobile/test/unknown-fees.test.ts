@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { FEE_CONFIG, feeLines, feeNote, feesFor } from "../basket/fees.ts";
 import { PROVIDERS, type Provider, type ReviewItem } from "../capture.ts";
-import { basketAdvice, cartSummary, feesKnown } from "../shopping.ts";
+import { cartSummary, feesKnown } from "../shopping.ts";
 
 const now = new Date("2026-12-24T10:00:00Z");
 const milk = (provider: Provider, priceInr: string): ReviewItem => ({
@@ -59,18 +59,6 @@ test("with the real settings a cart has no total, whatever store it is from", ()
       offer.provider === "jiomart"
         ? "JioMart mentions a minimum order of ₹199. It may refuse a smaller one."
         : undefined,
-    );
-  }
-});
-
-test("with the real settings no basket is suggested", () => {
-  const offers = PROVIDERS.map((p, i) => milk(p, String(90 - i)));
-  for (const offer of offers) {
-    const advice = basketAdvice([line(offer)], offers, PROVIDERS, [], now);
-    assert.deepEqual(
-      [advice.suggestion, advice.plan],
-      [undefined, undefined],
-      offer.provider,
     );
   }
 });
