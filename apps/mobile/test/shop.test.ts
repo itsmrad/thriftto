@@ -1672,9 +1672,13 @@ const settled = () =>
   act(async () => {
     for (let i = 0; i < 200; i++) await Promise.resolve();
   });
-const opened = async (t: TestContext, ...ids: string[]) => {
+const opened = async (
+  t: TestContext,
+  ids: string[],
+  extra: readonly object[] = [],
+) => {
   const tracker = await watching(...ids);
-  const s = await screen(t, undefined, [], false, tracker);
+  const s = await screen(t, undefined, extra, false, tracker);
   await settled();
   const answer = async (page: Page) => {
     await s.answer(page);
@@ -1689,7 +1693,7 @@ const opened = async (t: TestContext, ...ids: string[]) => {
 const PRODUCT = { url: PHONE, name: "product" };
 
 test("Shop in front checks a watched price once, and says a fall once", async (t) => {
-  const s = await opened(t, "B0G2B1S4YL");
+  const s = await opened(t, ["B0G2B1S4YL"]);
   assert.equal(s.web().source.uri, PHONE);
   await s.answer(PRODUCT);
   assert.match(s.text(), /Prices you watch[\s\S]*₹3,501 less than on 22 Dec/);
@@ -1713,7 +1717,7 @@ test("Shop in front checks a watched price once, and says a fall once", async (t
 });
 
 test("no watched price is checked behind another tab, app or grocery search", async (t) => {
-  const s = await opened(t, "B0G2B1S4YL");
+  const s = await opened(t, ["B0G2B1S4YL"]);
   const app = async (state: string) => {
     await act(async () => {
       for (const listener of s.app.state) listener(state);
@@ -1753,7 +1757,7 @@ test("no watched price is checked behind another tab, app or grocery search", as
 });
 
 test("a search goes before the watched prices, and is kept once", async (t) => {
-  const s = await opened(t, "B0G2B1S4YL");
+  const s = await opened(t, ["B0G2B1S4YL"]);
   const saves: number[] = [];
   const { save } = s.tracker;
   s.tracker.save = (offers) => {
@@ -1774,7 +1778,7 @@ test("a search goes before the watched prices, and is kept once", async (t) => {
 });
 
 test("a refusal ends the round for that shop, also for the next opening", async (t) => {
-  const s = await opened(t, "B0G2B1S4YL", "B0G2B1S4YM");
+  const s = await opened(t, ["B0G2B1S4YL", "B0G2B1S4YM"]);
   await s.fire("onHttpError", { statusCode: 503 });
   await settled();
   assert.equal(s.webs().length, 0);
@@ -1794,7 +1798,7 @@ test("without a tracker nothing is watched, checked or shown of it", async (t) =
 });
 
 test("the watchlist opens a product, without a comparison nobody searched for", async (t) => {
-  const s = await opened(t, "B0G2B1S4YL");
+  const s = await opened(t, ["B0G2B1S4YL"], others.slice(0, 1));
   await s.answer(PRODUCT);
   await s.press(/^Prices you watch/);
   await settled();
@@ -1805,7 +1809,7 @@ test("the watchlist opens a product, without a comparison nobody searched for", 
   assert.equal(s.web().source.uri, PHONE);
   await s.answer(PRODUCT);
   assert.match(s.text(), /Sold by/);
-  assert.doesNotMatch(s.text(), /Same product|Similar|other shops/i);
+  assert.doesNotMatch(s.text(), /Same product|Similar|other shops|Myntra/i);
   const back = () => act(async () => void s.app.back.at(-1)?.());
   await back();
   assert.doesNotMatch(s.text(), /Sold by/);

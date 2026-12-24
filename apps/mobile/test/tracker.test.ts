@@ -647,6 +647,7 @@ test("a look waits for its turn before its mark, and one cut short ends the roun
     },
     () => turn.promise,
   );
+  await new Promise((later) => setImmediate(later));
   // Closed while it waits, the app has lost no look.
   assert.deepEqual(await h.looks(), {
     C: undefined,
