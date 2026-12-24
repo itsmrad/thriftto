@@ -9,12 +9,14 @@
 import {
   type ComponentRef,
   useEffect,
+  useLayoutEffect,
   useReducer,
   useRef,
   useState,
 } from "react";
 import {
   AppState,
+  BackHandler,
   Modal,
   StyleSheet,
   Text,
@@ -50,11 +52,11 @@ const opened = new Set<string>();
 
 function Header({
   name,
-  label = "Back to fares",
+  label,
   back,
 }: {
   name: string;
-  label?: string;
+  label: string;
   back: () => void;
 }) {
   return (
@@ -107,6 +109,8 @@ export function CompanyPage({
   /** The address the person last let their taps reach. */
   const [openedAt, setOpenedAt] = useState(opened.has(id) ? url : undefined);
   const taken = useRef<ReturnType<typeof loads.take>>(undefined);
+  /** When Back last covered the page or closed the question. */
+  const stepped = useRef(0);
   const field = useRef<ComponentRef<typeof TextInput>>(null);
   const allowed = mayUncover(url);
   const known = address(at) !== undefined && mayUncover(at);
@@ -196,12 +200,40 @@ export function CompanyPage({
     known &&
     address(at) === address(openedAt ?? "");
   const keep = () => dispatch({ type: "cover" });
-  // On the question, or right after it, Back only covers the page. The next Back leaves it.
-  const back = state.step === "covered" ? leave : keep;
+  /**
+   * Back covers the page first, as a ride may be running on it. The next Back leaves it, but not
+   * the second half of a double one.
+   */
+  function back() {
+    if (state.step !== "covered") {
+      stepped.current = Date.now();
+      keep();
+    } else if (Date.now() - stepped.current >= ARM_MS) leave();
+  }
+  const latest = useRef(back);
+  useLayoutEffect(() => {
+    latest.current = back;
+  });
+  /** Android's Back comes to the app itself while no window of ours is there to take it. */
+  const bare = active && !there;
+  useEffect(() => {
+    if (!bare) return;
+    const key = BackHandler.addEventListener("hardwareBackPress", () => {
+      latest.current();
+      return true;
+    });
+    return () => key.remove();
+  }, [bare]);
+  const backTo = {
+    covered: "Back to fares",
+    asking: "Close the question",
+    lifting: "Close the question",
+    open: "Back to the covered page",
+  }[state.step];
 
   return (
     <View style={s.fill}>
-      <Header name={name} back={leave} />
+      <Header name={name} label={backTo} back={back} />
       {design.ios && (
         <TextInput
           ref={field}
@@ -262,11 +294,7 @@ export function CompanyPage({
           onRequestClose={back}
         >
           <SafeAreaView style={s.fill}>
-            <Header
-              name={name}
-              back={back}
-              {...(state.step !== "covered" && { label: "Close the question" })}
-            />
+            <Header name={name} label={backTo} back={back} />
             <View style={s.shade} />
             <View style={s.card}>
               {state.step === "asking" ? (

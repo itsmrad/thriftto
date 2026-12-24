@@ -748,6 +748,12 @@ test("leaving the page or changing the trip covers it again", async (t) => {
   await app.press(/^Alder, Bike/);
   await app.covered();
   await lift(app);
+  // From an open page Back covers it, and the next one leaves it.
+  await app.press(/^Back to the covered page/);
+  assert.equal(app.all("WebView").length, 1);
+  await app.covered();
+  assertCovered(app, "Back");
+  await app.wait(ARM_MS);
   await app.press(/^Back to fares/);
   assert.equal(app.all("WebView").length, 0);
   await app.press(/^Alder, Bike/);
@@ -1081,7 +1087,7 @@ test("a company's page not yet loaded when another tab is chosen isn't loaded th
   assert.ok(slow.page("unup-home"));
 });
 
-test("Android's Back leaves an open page for the fares, and is not ours on another tab", async (t) => {
+test("Android's Back covers an open page, then leaves it for the fares, and is not ours on another tab", async (t) => {
   const app = phone(t);
   await app.compare();
   for (const company of ["alder", "birch", "cedar"])
@@ -1097,6 +1103,11 @@ test("Android's Back leaves an open page for the fares, and is not ours on anoth
   await app.covered();
   await lift(app);
   await app.back();
+  assert.equal(app.all("WebView").length, 1);
+  await app.covered();
+  assertCovered(app, "Back");
+  await app.wait(ARM_MS);
+  await act(async () => app.all("Modal")[0]?.props.onRequestClose());
   assert.equal(app.all("WebView").length, 0);
   assert.equal(rows(app).length, 3);
 });

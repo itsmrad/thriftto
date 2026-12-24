@@ -180,6 +180,7 @@ async function phone(
     now: 1_800_000_000_000,
   });
   const background: ((state: string) => void)[] = [];
+  const backs: (() => boolean)[] = [];
   const kept = new Map<string, string>();
   const net: { count?: Promise<void> } = {};
   prepare?.({ kept, net });
@@ -207,6 +208,12 @@ async function phone(
           return {
             remove: () => background.splice(background.indexOf(listener), 1),
           };
+        },
+      },
+      BackHandler: {
+        addEventListener(_: string, listener: () => boolean) {
+          backs.push(listener);
+          return { remove: () => backs.splice(backs.indexOf(listener), 1) };
         },
       },
       StyleSheet: { create: Object, hairlineWidth: 1 },
@@ -321,6 +328,13 @@ async function phone(
       await act(async () => tree?.update(createElement(CompanyPage, props)));
       await wait();
     },
+    /** Android's Back, by key or swipe: to our window if there is one, else to the app. */
+    back: () =>
+      act(async () => {
+        const window = all("Modal")[0];
+        if (window) window.props.onRequestClose();
+        else assert.equal(backs.at(-1)?.(), true, "Back is ours");
+      }),
     background: (state: string) =>
       act(async () => {
         for (const listener of [...background]) listener(state);
@@ -576,6 +590,50 @@ test("Back on the question closes only the question, and a second Back closes th
       assert.ok(app.site().alive, "the same page");
       await back(app);
       assert.equal(app.left(), 1, `${way}, ${moment}, again`);
+      t.mock.timers.reset();
+    }
+});
+
+const BACKS: [way: string, back: (app: Phone) => Promise<unknown>][] = [
+  ["the key or the swipe", (app) => app.back()],
+  ["our arrow", (app) => app.press(/^(Back to|Close the question)/)],
+];
+
+test("Back on an open page loads nothing and closes nothing; the next one closes it", async (t) => {
+  for (const [way, back] of BACKS) {
+    const app = await phone(t);
+    await app.signIn();
+    await app.lift();
+    await app.tap();
+    await back(app);
+    assert.equal(app.isOpen(), false, way);
+    await app.covered();
+    assert.match(app.words(), /Did you book on Alder\?/, way);
+    await app.storm(LONG, 250);
+    assert.equal(app.site().booked, 1, "the page still ran");
+    assert.ok(app.site().alive, way);
+    assert.equal(app.sites.length, 1, way);
+    assert.equal(app.left(), 0, way);
+    await back(app);
+    assert.equal(app.left(), 1, way);
+    t.mock.timers.reset();
+  }
+});
+
+test("two quick Backs only cover the page, before and after our window is there", async (t) => {
+  for (const [way, back] of BACKS)
+    for (const windowed of [false, true]) {
+      const app = await phone(t);
+      await app.lift();
+      await back(app);
+      if (windowed) await app.covered();
+      await app.wait(ARM_MS - 1);
+      await back(app);
+      assert.equal(app.left(), 0, `${way}, ${windowed}`);
+      assert.ok(app.site().alive);
+      await app.wait(1);
+      await back(app);
+      assert.equal(app.left(), 1, `${way}, ${windowed}`);
       t.mock.timers.reset();
     }
 });
