@@ -272,11 +272,12 @@ export function priceHistory(storage: Storage, now: () => number = Date.now) {
         it.check = { at: now(), ok: false };
       });
       if (!before) continue;
-      // Offline: nothing more is tried and the old mark comes back. A read
-      // that breaks tells us no more than that.
+      // A read that breaks may have loaded the page: only a reader that says
+      // "offline" itself gets the old mark back.
       const read = await readProduct(key).catch(
-        (): ProductRead => ({ state: "unreached", why: "offline" }),
+        (): ProductRead => ({ state: "unreached", why: "timeout" }),
       );
+      // Offline: nothing more is tried.
       if (read.state === "unreached" && read.why === "offline") {
         await edit(key, (it) => {
           if (old) it.check = old;

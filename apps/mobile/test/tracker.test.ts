@@ -565,10 +565,28 @@ test("offline ends the round and marks nothing", async () => {
     B: undefined,
     A: undefined,
   });
-  await h.tracker.checkWatched(async () => {
-    throw new Error("no connection");
-  });
-  assert.equal((await h.one()).check, null);
+});
+
+test("a read that breaks keeps its mark and stops that shop alone", async () => {
+  const h = setup();
+  const myntra = { ...key("M"), store: "myntra" as const };
+  // Newest first: Amazon's two come before Myntra's.
+  for (const [i, k] of [myntra, key("B"), key("A")].entries())
+    await h.tracker.watch(h.at(T0 + i, { key: k }));
+  h.clock.now = T0 + DAY;
+  const asked: string[] = [];
+  const read = async (k: ListingKey) => {
+    asked.push(k.storeProductId);
+    if (k.store === "amazon") throw new Error("the page broke");
+    return found(offer(h.clock.now, { key: k }));
+  };
+  await h.tracker.checkWatched(read);
+  assert.deepEqual(asked, ["A", "M"]);
+  // Opened again at once: only the one not asked yet is loaded.
+  await h.tracker.checkWatched(read);
+  assert.deepEqual(asked, ["A", "M", "B"]);
+  await h.tracker.checkWatched(read);
+  assert.equal(asked.length, 3);
 });
 
 test("a price is kept only for the listing and variant asked for", async () => {
