@@ -16,7 +16,7 @@ import { safeNodes } from "./cart-diagnostic";
 import { pressable } from "./cover";
 import type { ListingMap } from "./listing";
 import { lookAway, SURE_MS } from "./location-inject";
-import { pageState } from "./page-state";
+import { pageState, placeComes } from "./page-state";
 import { sensitivePath } from "./paths";
 import { refuses, saying } from "./press";
 import { parserFor } from "./store-parser";
@@ -1181,9 +1181,13 @@ async function run(id: string, quantity: number, expected: string) {
   const ready = await until(
     () => {
       const page = pageState(0);
-      if (page !== "ok" && page !== "covered") return "blocked";
       // No price is read, and so none is told, while the header shows another place.
       const away = page === "ok" ? lookAway() : undefined;
+      if (placeComes(page, away !== undefined && late && !listed())) {
+        held = undefined;
+        return;
+      }
+      if (page !== "ok" && page !== "covered") return "blocked";
       if (away !== undefined && away >= SURE_MS) return "away";
       const found = away === undefined ? target(id) : undefined;
       // A sheet over the page may still close.

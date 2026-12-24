@@ -41,12 +41,14 @@ export function instamartWall() {
 export const addressPrompt =
   /(?:select|enter|detect|choose|set|add) (?:your )?(?:delivery )?(?:location|address|pincode)/i;
 
+const jiomart = () => /(^|\.)jiomart\.com$/.test(location.hostname);
+
 /**
  * JioMart's own question for a place (its words were seen 23 Dec 2026). Behind it stand products of a place that
  * JioMart chose by itself, so they say nothing about the user's. A closed one may wait beside the screen.
  */
 function jiomartAsks() {
-  if (!/(^|\.)jiomart\.com$/.test(location.hostname)) return false;
+  if (!jiomart()) return false;
   // biome-ignore lint/performance/useDomNodeTextContent: Ignore hidden words.
   const text = document.body?.innerText ?? "";
   if (!/select your location/i.test(text) || !/select manually/i.test(text))
@@ -76,6 +78,43 @@ export function jiomartWindow() {
     /\b(?:use|enable|allow|share)\b[^.!?]{0,20}\blocation\b/i.test(text)
     ? "place"
     : "other";
+}
+
+/** JioMart's page asked for a place before it had products, and its header has shown none since. */
+let asking = false;
+/** Words that stand in a header without a place, too. */
+const noPlace =
+  /\b(?:deliver(?:y|ing|s)?|in|to|\d+ ?(?:min(?:ute)?s?)?|min(?:ute)?s?|loading|fetching|detecting|your|location|address)\b/gi;
+const headerNames = () =>
+  shown(".DeliverySection__addressCntAndDropdown").some((el) => {
+    // biome-ignore lint/performance/useDomNodeTextContent: Ignore hidden words.
+    const text = el.innerText ?? el.textContent ?? "";
+    return (
+      !addressPrompt.test(text) &&
+      (/\b\d{6}\b/.test(text) || /\p{L}/u.test(text.replace(noPlace, "")))
+    );
+  });
+
+/**
+ * JioMart's header can ask for a place, or show JioMart's default one, for a moment before it shows the user's.
+ * Assumed, not timed: as long as a window over its results gets.
+ */
+const PLACE_MS = 5_000;
+let opened: number | undefined;
+/**
+ * Whether JioMart's header still has time to show the user's place: one wait for the whole page. `early`: another
+ * place stands there, but no products yet. JioMart's own question and other windows get no time here.
+ */
+export function placeComes(page: Page, early = false) {
+  if (
+    !jiomart() ||
+    (page !== "location" && !early) ||
+    interruption() ||
+    jiomartAsks()
+  )
+    return false;
+  opened ??= Date.now();
+  return Date.now() - opened < PLACE_MS;
 }
 
 /** `ended`: this is the last look. */
@@ -114,7 +153,13 @@ export function pageState(found: number, ended = false): Page {
     /\bre-?check your (?:delivery )?address\b[^.]{0,30}\bdeliver/.test(text)
   )
     return "location";
-  if (!found && addressPrompt.test(text)) return "location";
+  if (!found && addressPrompt.test(text)) {
+    asking = jiomart();
+    return "location";
+  }
   if (found && jiomartAsks()) return "location";
+  // Products that came since stand under no place that we know.
+  asking &&= !headerNames();
+  if (asking) return "location";
   return "ok";
 }
