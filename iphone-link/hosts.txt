@@ -1,0 +1,10 @@
+blinkit.com
+www.zepto.com
+www.swiggy.com
+www.bigbasket.com
+www.amazon.in
+www.flipkart.com
+www.jiomart.com
+photon.komoot.io
+nominatim.openstreetmap.org
+tile.openstreetmap.org

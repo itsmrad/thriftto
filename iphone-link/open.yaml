@@ -1,0 +1,18 @@
+appId: host.exp.Exponent
+---
+# iOS asks "Open in “Expo Go”?". On a slow simulator a tap on "Open" can be lost: again until the question is gone.
+- extendedWaitUntil:
+    visible: "Open in .*|Continue|Search for an area or city|Search groceries"
+    timeout: 60000
+- repeat:
+    times: 15
+    while:
+      visible: "Open in .*"
+    commands:
+      - tapOn:
+          text: "Open"
+          optional: true
+          retryTapIfNoChange: false
+      - waitForAnimationToEnd:
+          timeout: 4000
+- assertNotVisible: "Open in .*"

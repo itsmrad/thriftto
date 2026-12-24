@@ -1,0 +1,113 @@
+name: iPhone link
+
+# The app in Expo Go on an iPhone simulator, production code. Outside addresses are blocked first.
+# Throwaway test branch only; never merged.
+on:
+  push:
+    branches: [test/iphone-link]
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: iphone-link-${{ github.sha }}
+  cancel-in-progress: true
+
+env:
+  DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+  IOS: iOS-26-5
+  LC_ALL: en_US.UTF-8
+
+jobs:
+  phone:
+    runs-on: macos-26
+    # Longer than its steps together: a step that stops still leaves time to save what it has.
+    timeout-minutes: 80
+    strategy:
+      fail-fast: false
+      matrix:
+        program: [user, madeup]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+
+      - name: Get the app, Expo Go, Maestro and the phone, side by side
+        timeout-minutes: 15
+        run: |
+          mkdir -p "$RUNNER_TEMP/results"; touch "$RUNNER_TEMP/started"
+          app() {
+            export CI=1 EXPO_NO_TELEMETRY=1
+            corepack pnpm install --frozen-lockfile
+            corepack pnpm --filter @thriftto/capture... build
+            corepack pnpm --filter @thriftto/mobile bundle:capture
+          }
+          expo_go() {
+            curl -fsSL --retry 3 -o "$RUNNER_TEMP/expo.tgz" https://github.com/expo/expo-go-releases/releases/download/Expo-Go-58.0.9/Expo-Go-58.0.9.tar.gz
+            echo "e3771d2c77a66582058b527ff8a2378b6b35e85ccd4912e543858daa9aa8bed7  $RUNNER_TEMP/expo.tgz" | shasum -a 256 -c
+            mkdir "$RUNNER_TEMP/ExpoGo.app"; tar -xzf "$RUNNER_TEMP/expo.tgz" -C "$RUNNER_TEMP/ExpoGo.app"
+          }
+          # Apache-2.0. https://github.com/mobile-dev-inc/Maestro/releases/tag/cli-2.14.0
+          maestro() {
+            curl -fsSL --retry 3 -o "$RUNNER_TEMP/maestro.zip" https://github.com/mobile-dev-inc/Maestro/releases/download/cli-2.14.0/maestro.zip
+            echo "8ec4d45b57d8fe1cabac5063fba93fe8badd1b0768a01918be2c192b28b96500  $RUNNER_TEMP/maestro.zip" | shasum -a 256 -c
+            unzip -q "$RUNNER_TEMP/maestro.zip" -d "$RUNNER_TEMP"
+          }
+          phone() {
+            mkdir "$RUNNER_TEMP/Probe.app"; cp iphone-link/probe/Info.plist "$RUNNER_TEMP/Probe.app/"
+            xcrun -sdk iphonesimulator swiftc -parse-as-library -swift-version 5 -target arm64-apple-ios17.0-simulator \
+              -o "$RUNNER_TEMP/Probe.app/Probe" iphone-link/probe/Probe.swift
+            codesign -s - "$RUNNER_TEMP/Probe.app"
+            id=$(xcrun simctl create phone "iPhone 17" "com.apple.CoreSimulator.SimRuntime.$IOS")
+            echo "PHONE=$id" >>"$GITHUB_ENV"
+            xcrun simctl boot "$id"; xcrun simctl bootstatus "$id"
+          }
+          pids=()
+          for part in app expo_go maestro phone; do (set -e; $part) >"$RUNNER_TEMP/$part.log" 2>&1 & pids+=($!); done
+          failed=0; for pid in "${pids[@]}"; do wait "$pid" || failed=1; done
+          for part in app expo_go maestro phone; do echo "== $part"; tail -n 4 "$RUNNER_TEMP/$part.log"; done
+          exit $failed
+
+      - name: Serve the program and install Expo Go
+        timeout-minutes: 8
+        run: |
+          nohup bash iphone-link/serve.sh ${{ matrix.program }} >"$RUNNER_TEMP/serve.log" 2>&1 &
+          xcrun simctl install "$PHONE" "$RUNNER_TEMP/ExpoGo.app"
+          xcrun simctl install "$PHONE" "$RUNNER_TEMP/Probe.app"
+          { echo "iPhone 17, $IOS, Expo Go $(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$RUNNER_TEMP/ExpoGo.app/Info.plist")"
+            python3 iphone-link/program.py ${{ matrix.program }} "$(cat iphone-link/program.sha256)"; } | tee "$RUNNER_TEMP/results/phone.txt"
+
+      - name: Block outside addresses and prove it from inside the phone
+        timeout-minutes: 12
+        run: |
+          bash iphone-link/prove.sh before "$RUNNER_TEMP/results"
+          bash iphone-link/block.sh on | tee -a "$RUNNER_TEMP/results/network.txt"
+          bash iphone-link/prove.sh after "$RUNNER_TEMP/results"
+
+      - name: Walk the app
+        timeout-minutes: 40
+        run: |
+          flows=user; [[ ${{ matrix.program }} == madeup ]] && flows="madeup madeup-again"
+          bash iphone-link/walk.sh "$RUNNER_TEMP/results" $flows
+
+      - name: Still blocked, then lift the block
+        if: always() && env.PHONE != ''
+        timeout-minutes: 4
+        run: |
+          proven=0; bash iphone-link/prove.sh again "$RUNNER_TEMP/results" || proven=1
+          bash iphone-link/block.sh off; exit $proven
+
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        if: always()
+        with:
+          name: iphone-${{ matrix.program }}
+          path: ${{ runner.temp }}/results
+          retention-days: 2
+          if-no-files-found: warn

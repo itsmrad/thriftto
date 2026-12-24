@@ -1,0 +1,8 @@
+appId: host.exp.Exponent
+---
+- runFlow: open.yaml
+- extendedWaitUntil:
+    visible: "Search groceries"
+    timeout: 60000
+- takeScreenshot: 6-opened-again
+- assertVisible: ".*Example Park.*"
