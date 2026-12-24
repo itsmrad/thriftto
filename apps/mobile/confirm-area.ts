@@ -370,5 +370,8 @@ export function placeOf(
           .split(" ")
           .some((word) => /\p{L}{2}/u.test(word) && !plain.has(word)),
     );
-  return named ? { says: "place", text: header.text } : { says: "nothing" };
+  // Our PIN is a place to ask about, also with no name beside it: "Home 122002".
+  return named || (ownPin && asksUser(provider))
+    ? { says: "place", text: header.text }
+    : { says: "nothing" };
 }
