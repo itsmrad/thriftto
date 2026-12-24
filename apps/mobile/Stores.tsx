@@ -1295,7 +1295,7 @@ export function StorePage({
   const [shownHost, setShownHost] = useState("");
   /** At checkout: the store's cart is the page there, and not a later step, where a payment may be on its way. */
   const [atCart, setAtCart] = useState(true);
-  /** At checkout: the page asked for has ended its first load. Unlike `loaded`, its own later moves, which Android never ends, change nothing. */
+  /** At checkout: the page asked for has ended its first load, and is not gone since. Unlike `loaded`, its own later moves, which Android never ends, change nothing. */
   const [there, setThere] = useState(false);
   /** Android ends the load of a page that answered with an error only after it has told the error. */
   const itsOwnLoad = useRef(false);
@@ -1324,6 +1324,7 @@ export function StorePage({
   function ended() {
     gone.current = true;
     setLoaded(false);
+    setThere(false);
     warn("Your phone closed this page.");
   }
   /** The open question about a payment app, and since when: a page that asks again gets no second one. */
@@ -1363,7 +1364,8 @@ export function StorePage({
     const own = !paysAt(url);
     if (!own) setPaid(true);
     const cart = own && /^\/cart(\/bag)?\/?$/.test(web.pathname);
-    setAtCart(cart);
+    // Back at the cart only once it is there: a start may be given up, and a later step still be the page.
+    setAtCart((was) => cart && (sure || was));
     // Android ends no load when a sign-in comes back to the cart inside the page.
     if (cart && sure) setCheckoutLogin(false);
     if (touched.current) setNotice((said) => (said.stays ? QUIET : said));
@@ -1938,6 +1940,7 @@ export function StorePage({
               gone.current = true;
               if (!design.ios) lateStart.current = event.nativeEvent.url;
               setLoaded(false);
+              setThere(false);
               // iOS names the page before, which is the one still seen.
               shows(event.nativeEvent.url, true);
               return warn("This page didn’t load.");
@@ -2484,7 +2487,7 @@ export function StorePage({
           {reconcile && !foreign && (
             <Button
               accessibilityLabel={`I checked my cart on ${name}`}
-              disabled={!loaded}
+              disabled={!there}
               onPress={reconcile}
               style={[s.done, s.stripButton]}
             >

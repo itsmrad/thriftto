@@ -5347,6 +5347,58 @@ test("JioMart's cart can still be opened anew after its page moved on inside its
   act(() => ui.renderer.unmount());
 });
 
+test("at every store the cart can be ticked off after its page moved on inside itself, but not over a page that is gone", () => {
+  for (const [provider, { url: uri }] of Object.entries(cart.CHECKOUT_PAGES))
+    for (const ios of [true, false]) {
+      const page = { provider, mode: "checkout", uri };
+      const ui = checkout(ios, { props: { page, reconcile() {} } });
+      const off = (is: boolean, what: string) => {
+        const [button] = ui.renderer.root.findAll(
+          (node) =>
+            String(node.type) === "button" &&
+            /^I checked my cart on /.test(node.props.accessibilityLabel),
+        );
+        assert.equal(button?.props.disabled, is, `${provider} ${ios} ${what}`);
+        assert.equal(/isn’t loaded/.test(ui.text()) && !is, false, what);
+      };
+      const step = new URL("?step=2", uri).href;
+      off(true, "not there yet");
+      ui.starts(uri);
+      off(true, "still loading");
+      ui.loads(uri);
+      off(false, "there");
+      // Android never ends a move inside the page. On iOS a start may be given up.
+      ui.starts(step);
+      off(false, "moved on");
+      act(() => ui.web().onError({ nativeEvent: { url: step } }));
+      off(true, "didn't load");
+      ui.at(uri);
+      off(false, "there again");
+      act(() =>
+        ios
+          ? ui.web().onContentProcessDidTerminate()
+          : ui.web().onRenderProcessGone(),
+      );
+      off(true, "ended by the phone");
+      ui.at(uri);
+      off(false, "there once more");
+      act(() => ui.renderer.unmount());
+    }
+});
+
+test("on iPhone a load of JioMart's cart that is given up brings no button under its own pay step", () => {
+  const ui = jiomart(true);
+  ui.at(ui.uri);
+  ui.at("https://www.jiomart.com/checkout/payment");
+  ui.starts(ui.uri);
+  assert.equal(ui.again().length, 0, "the pay step still stands there");
+  ui.loads(ui.uri, true);
+  assert.equal(ui.again().length, 0, "still loading");
+  ui.loads(ui.uri);
+  assert.equal(ui.again()[0]?.props.disabled, false, "back at the cart");
+  act(() => ui.renderer.unmount());
+});
+
 test("JioMart's cart can't be opened anew where that could cost a payment, a sign-in or a refusal", () => {
   for (const ios of [true, false]) {
     for (const url of [
