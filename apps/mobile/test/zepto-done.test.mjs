@@ -278,6 +278,43 @@ for (const [name, shown] of [
     await again.tick(0);
     again.label(/^Zepto, Connected.*You confirmed this area$/);
   });
+/** A page of results that thriftto can't read. */
+const unreadable = JSON.stringify({
+  type: "thriftto-capture",
+  page: "ok",
+  candidates: [],
+  diagnostic: { cards: 0, reason: "notProduct" },
+});
+test("a store without an area opens from “Couldn’t read results” where one Done asks about the area", async (t) => {
+  const ui = await choosing(t);
+  await tapDone(ui, storePage("zepto", { shown }));
+  await ui.press("Close store list");
+  await ui.search();
+  await ui.capture("zepto", unreadable);
+  assert.match(ui.text(), /Zepto: Couldn’t read results/);
+  await ui.press(/^Zepto: couldn’t read this store’s results\./);
+  assert.equal(webOf(ui, "zepto").source.uri, START);
+  await ui.load(webOf(ui, "zepto"));
+  await ui.tick(30_000);
+  await tapDone(ui, storePage("zepto", { shown }));
+  assert.ok(!ui.labels().includes("Done with Zepto"), "Zepto's page is closed");
+  assert.match(ui.text(), /Is this your area\?/);
+  ui.label(yes);
+  ui.label(/^Zepto, Check your area.*Location not confirmed$/);
+});
+test("a store with its area is only checked from “Couldn’t read results”", async (t) => {
+  const ui = await choosing(t);
+  await tapDone(ui, storePage("zepto", { shown }));
+  await ui.press(yes);
+  await ui.tick(0);
+  await ui.press("Close store list");
+  await ui.search();
+  await ui.capture("zepto", unreadable);
+  await ui.press("Zepto: couldn’t read this store’s results. Opens Zepto.");
+  assert.ok(isSearch(webOf(ui, "zepto")));
+  assert.match(ui.text(), /Finish the check, then tap Done/);
+  assert.doesNotMatch(ui.text(), /Is this your area\?/);
+});
 test("without a yes Zepto isn't connected and its price counts nowhere", async (t) => {
   const ui = await choosing(t);
   await tapDone(ui, storePage("zepto", { shown }));
