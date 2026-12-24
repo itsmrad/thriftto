@@ -183,28 +183,28 @@ export function httpStatus(code: number): Status {
   return { state: "changed", code: `http${code}` };
 }
 
+/** After these thriftto rests (loads.ts), at least this long from the answer. */
+const RESTS = " thriftto waits 2 hours or more after that.";
+
 export const WORDS: Record<Exclude<Status["state"], "fares">, string> = {
   loading: "Reading fares…",
   empty: "No fares for this trip.",
   // The page says the same when its own request for the fares fails.
-  "no-service":
-    "No fares: the page gave none for this trip, or couldn't get them.",
-  "no-fares":
-    "The page gave no fares twice in a row. thriftto won't try again now.",
-  "other-place": "No fares: the page chose another pickup or drop than yours.",
-  "sign-in": "The page wants a sign-in. thriftto won't try again now.",
-  check: "The page is checking who is asking. thriftto won't try again now.",
-  refused: "Refused to show fares. thriftto won't try again now.",
-  "too-many":
-    "The page says there were too many attempts. thriftto won't try again now.",
-  limit: "Not asked: thriftto has opened this page often enough for now.",
-  uncounted: "Not asked: thriftto couldn't keep count of how often it asks.",
-  down: "Fare not read: the page isn't working right now.",
-  changed: "Fare not read: the page isn't as expected.",
+  "no-service": "No fares: the page gave none.",
+  "no-fares": `No fares twice in a row.${RESTS}`,
+  "other-place": "No fares: the page chose another place than yours.",
+  "sign-in": `Sign-in needed on the page.${RESTS}`,
+  check: `The page is checking who is asking.${RESTS}`,
+  refused: `The page refused.${RESTS}`,
+  "too-many": `The page says too many attempts.${RESTS}`,
+  limit: "Not asked: this page was opened often enough for now.",
+  uncounted: "Not asked: thriftto couldn't keep count.",
+  down: "The page isn't working right now.",
+  changed: "Page not understood.",
   closed: "Closed right now.",
-  slow: "Fare not read: the page took too long.",
-  stopped: "Fare not read: stopped before the page answered.",
-  offline: "Fare not read: couldn't reach the page. Check your connection.",
+  slow: "The page took too long.",
+  stopped: "Stopped before the page answered.",
+  offline: "Couldn't reach the page. Check your connection.",
 };
 
 /** Beside every fare whose places aren't surely ours. */
@@ -268,6 +268,8 @@ export function fareText({ from, to }: { from: number; to: number }) {
   return from === to ? `₹${rupees(from)}` : `₹${rupees(from)}–${rupees(to)}`;
 }
 
-export function readAt(at: number) {
-  return `Read ${new Date(at).toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit" })}`;
+/** How long ago a fare was read. */
+export function seen(at: number, now: number) {
+  const minutes = Math.floor(Math.max(0, now - at) / 60_000);
+  return minutes < 1 ? "Seen just now" : `Seen ${minutes} min ago`;
 }

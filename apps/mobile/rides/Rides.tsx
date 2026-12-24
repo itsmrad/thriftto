@@ -2,7 +2,13 @@
  * The Rides tab: one trip typed once, then its fares. The person refreshes; nothing does it by
  * itself. The app keeps the tab mounted while another one is shown.
  */
-import { useEffect, useState } from "react";
+import {
+  type ComponentRef,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import {
   AppState,
   BackHandler,
@@ -11,6 +17,7 @@ import {
   ScrollView,
   StyleSheet,
   Text,
+  useWindowDimensions,
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -30,9 +37,9 @@ import {
   fareText,
   lowest,
   type Row,
-  readAt,
   runs,
   type Status,
+  seen,
   sortRows,
   WORDS,
 } from "./fares.ts";
@@ -75,18 +82,37 @@ export function Rides({ active }: { active: boolean }) {
   const [search, setSearch] = useState<Search>();
   const [statuses, setStatuses] = useState<Statuses>({});
   const [page, setPage] = useState<Company>();
+  /** How far the list is scrolled, and where it starts when it is made anew after a page. */
+  const at = useRef(0);
+  const [from, setFrom] = useState(0);
+  const list = useRef<ComponentRef<typeof ScrollView>>(null);
+  const [, setTick] = useState(0);
 
   const { title, button } = screenWords(all);
   const same = !!pickup && !!drop && placeLine(pickup) === placeLine(drop);
 
+  /** A new trip or a new search starts at the top. */
+  function top() {
+    at.current = 0;
+    setFrom(0);
+    list.current?.scrollTo({ y: 0, animated: false });
+  }
+  /** Back to the list as it was left, without fares that grew old meanwhile. */
+  const close = useCallback(() => {
+    setStatuses(unlessOld);
+    setFrom(at.current);
+    setPage(undefined);
+  }, []);
   /** Another pickup or drop: what was read is for another trip. */
   function change(set: typeof setPickup, place: RidePlace | undefined) {
     set(place);
+    top();
     setSearch(undefined);
     setPage(undefined);
   }
   function ask() {
     if (!pickup || !drop || same) return;
+    top();
     // After a refusal or a check, and at the limit, CompanyRead loads nothing and says why.
     setStatuses(
       Object.fromEntries(
@@ -116,9 +142,14 @@ export function Rides({ active }: { active: boolean }) {
     !!search &&
     all.some((company) => statuses[company.id]?.state === "loading");
   const cheapest = loading ? undefined : lowest(rows);
+  /** One company's fares: its name and the note stand once, not on every row. */
+  const alone = new Set(rows.map((row) => row.company)).size === 1;
+  const now = Date.now();
   /** Fares, or why there are none, are on the screen. */
   const asked = !!search && Object.keys(statuses).length > 0;
   const reading = active && loading;
+  /** Old fares are checked again; a failure is tried again. */
+  const again = loading || rows.length ? "Check again" : "Try again";
   const { there, onShow } = useWindow(reading);
   const stop = () => setStatuses(end("stopped"));
   useEffect(() => {
@@ -132,22 +163,35 @@ export function Rides({ active }: { active: boolean }) {
   // Back to this tab, or to the app with it open. Nothing loads for it: the person asks again.
   useEffect(() => {
     if (!active) return;
-    const drop = () => setStatuses(unlessOld);
+    const drop = () => {
+      setStatuses(unlessOld);
+      setTick((n) => n + 1);
+    };
     drop();
     const back = AppState.addEventListener("change", (next) => {
       if (next === "active") drop();
     });
     return () => back.remove();
   }, [active]);
+  // Fares on the screen: "Seen" moves on by itself, and old ones go. Nothing loads for it.
+  const standing = active && !page && rows.length > 0;
+  useEffect(() => {
+    if (!standing) return;
+    const timer = setInterval(() => {
+      setStatuses(unlessOld);
+      setTick((n) => n + 1);
+    }, 10_000);
+    return () => clearInterval(timer);
+  }, [standing]);
   // Android's Back over an open page. While our window covers it, the window gets it.
   useEffect(() => {
     if (!active || !page) return;
     const back = BackHandler.addEventListener("hardwareBackPress", () => {
-      setPage(undefined);
+      close();
       return true;
     });
     return () => back.remove();
-  }, [active, page]);
+  }, [active, page, close]);
   const byId = (id: string) => all.find((company) => company.id === id);
 
   return (
@@ -163,11 +207,11 @@ export function Rides({ active }: { active: boolean }) {
               trip={search.trip}
               url={company.url(search.trip)}
               script={company.script}
+              // An app frozen over the place look-up gets an old answer late.
               done={(status) =>
-                setStatuses((before) => ({
-                  ...before,
-                  [company.id]: status,
-                }))
+                setStatuses((before) =>
+                  unlessOld({ ...before, [company.id]: status }),
+                )
               }
             />
           ) : null,
@@ -180,7 +224,7 @@ export function Rides({ active }: { active: boolean }) {
           url={page.url(search.trip)}
           trip={search.trip}
           active={active}
-          leave={() => setPage(undefined)}
+          leave={close}
         />
       ) : (
         <KeyboardAvoidingView style={s.screen} behavior={design.keyboard}>
@@ -188,6 +232,12 @@ export function Rides({ active }: { active: boolean }) {
             {title}
           </Text>
           <ScrollView
+            ref={list}
+            contentOffset={{ x: 0, y: from }}
+            onScroll={({ nativeEvent }) => {
+              at.current = nativeEvent.contentOffset.y;
+            }}
+            scrollEventThrottle={16}
             keyboardShouldPersistTaps="handled"
             contentContainerStyle={s.content}
           >
@@ -196,7 +246,7 @@ export function Rides({ active }: { active: boolean }) {
                 Test build: made-up places and companies. Nothing here is real.
               </Text>
             )}
-            <View style={s.card}>
+            <View style={s.form}>
               <PlaceField
                 label="Pickup"
                 value={pickup}
@@ -211,19 +261,30 @@ export function Rides({ active }: { active: boolean }) {
                 choose={(place) => change(setDrop, place)}
               />
             </View>
-            {same && (
-              <Text style={s.note}>Pickup and drop are the same place.</Text>
-            )}
-            {pickup && drop && !same && (
+            {same ? (
+              <Text style={s.note}>
+                Pickup and drop are the same place. Change one of them.
+              </Text>
+            ) : !pickup || !drop ? (
+              <Text style={s.note}>
+                Choose a pickup and a drop to see fares.
+              </Text>
+            ) : asked ? (
               <Button
-                accessibilityLabel={asked ? "Refresh fares" : button}
+                accessibilityLabel={again}
                 disabled={loading}
                 onPress={ask}
-                style={asked ? s.secondary : s.primary}
+                style={s.link}
               >
-                <Text style={asked ? s.secondaryText : s.primaryText}>
-                  {asked ? "Refresh fares" : button}
-                </Text>
+                <Text style={s.linkText}>{again}</Text>
+              </Button>
+            ) : (
+              <Button
+                accessibilityLabel={button}
+                onPress={ask}
+                style={s.primary}
+              >
+                <Text style={s.primaryText}>{button}</Text>
               </Button>
             )}
             {asked && (
@@ -233,17 +294,27 @@ export function Rides({ active }: { active: boolean }) {
                   const status = statuses[run[0].company];
                   return (
                     <View key={run[0].key} style={s.run}>
+                      {alone && (
+                        <Text accessibilityRole="header" style={s.company}>
+                          {company?.name}
+                        </Text>
+                      )}
                       {run.map((row) => (
                         <FareRow
                           key={row.key}
                           name={company?.name ?? ""}
                           row={row}
                           cheapest={row.key === cheapest}
+                          alone={alone}
+                          now={now}
                           open={() => setPage(company)}
                         />
                       ))}
                       {status?.state === "fares" && (
                         <View accessible>
+                          {alone && run.some(flagged) && (
+                            <Text style={s.check}>{CHECK}</Text>
+                          )}
                           <Text style={s.address}>
                             {company?.name}'s pickup: {status.pickup}
                           </Text>
@@ -292,6 +363,7 @@ export function Rides({ active }: { active: boolean }) {
                     </View>
                   );
                 })}
+                {/* A company's own row without a fare (its page, its sign-in) goes here. */}
                 {comparable(rows) && !loading && !cheapest && (
                   <Text style={s.note}>
                     The lowest fares overlap, so thriftto doesn't say which is
@@ -342,41 +414,51 @@ export function Rides({ active }: { active: boolean }) {
   );
 }
 
+/** A fare that needs the person's look at the two addresses. */
+const flagged = (row: Row) => row.check && !!row.fare.fare;
+
 function FareRow({
   name,
   row,
   cheapest,
+  alone,
+  now,
   open,
 }: {
   name: string;
   row: Row;
   cheapest: boolean;
+  /** Its name and note stand once around the rows. A screen reader still hears both. */
+  alone: boolean;
+  now: number;
   open: () => void;
 }) {
+  const { fontScale } = useWindowDimensions();
   const { vehicle, waitMin, fare } = row.fare;
-  const words = [
-    vehicle,
+  const facts = [
     waitMin === null ? "" : `${waitMin} min wait`,
     cheapest ? "Lowest shown" : "",
-  ]
-    .filter(Boolean)
-    .join(" · ");
+  ].filter(Boolean);
+  const words = [vehicle, ...facts].join(" · ");
+  const under = alone ? facts.join(" · ") : words;
   const amount = fare ? fareText(fare) : "Fare not read";
-  const check = row.check && fare ? CHECK : "";
+  const check = flagged(row) ? CHECK : "";
+  const age = seen(row.at, now);
   return (
     <Button
-      accessibilityLabel={`${name}, ${words}, ${amount}, ${check && `${check}, `}${readAt(row.at)}. Open its page`}
+      accessibilityLabel={`${name}, ${words}, ${amount}, ${check && `${check}, `}${age}. Open its page`}
       onPress={open}
       style={s.fareRow}
     >
-      <View style={s.grow}>
-        <Text style={s.name}>{name}</Text>
-        <Text style={s.under}>{words}</Text>
-        {!!check && <Text style={s.check}>{check}</Text>}
+      {/* With no room for this width the price goes under it, whole. */}
+      <View style={[s.what, { flexBasis: 128 * fontScale }]}>
+        <Text style={s.name}>{alone ? vehicle : name}</Text>
+        {!!under && <Text style={s.under}>{under}</Text>}
+        {!alone && !!check && <Text style={s.check}>{check}</Text>}
       </View>
       <View style={s.end}>
         <Text style={fare ? s.fare : s.under}>{amount}</Text>
-        <Text style={s.under}>{readAt(row.at)}</Text>
+        <Text style={s.under}>{age}</Text>
       </View>
     </Button>
   );
@@ -393,14 +475,7 @@ const s = StyleSheet.create({
   },
   content: { padding: space.l, paddingTop: space.s, gap: space.m },
   test: { ...type.meta, color: c.amber },
-  card: {
-    gap: space.m,
-    padding: space.l,
-    borderRadius: radius.l,
-    backgroundColor: c.surface,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: c.border,
-  },
+  form: { gap: space.m },
   divider: { height: StyleSheet.hairlineWidth, backgroundColor: c.border },
   note: { ...type.meta, color: c.muted, paddingTop: space.s },
   primary: {
@@ -415,6 +490,12 @@ const s = StyleSheet.create({
     backgroundColor: c.raised,
   },
   secondaryText: { ...type.bodyStrong, color: c.ivory },
+  link: { alignSelf: "flex-start", borderRadius: 0 },
+  linkText: {
+    ...type.label,
+    color: c.ivory,
+    textDecorationLine: "underline",
+  },
   row: {
     flexDirection: "row",
     flexWrap: "wrap",
@@ -463,6 +544,8 @@ const s = StyleSheet.create({
     borderRadius: radius.l,
     backgroundColor: c.surface,
   },
+  company: { ...type.bodyStrong, color: c.ivory, paddingTop: space.s },
+  what: { flexGrow: 1, flexShrink: 1, minWidth: 0 },
   end: { alignItems: "flex-end" },
   fare: { ...type.price, ...numerals, color: c.ivory },
 });
