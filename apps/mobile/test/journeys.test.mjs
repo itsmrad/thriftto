@@ -6471,7 +6471,7 @@ test("the store's checkout loads only once its mark is saved", async (t) => {
   await answer(ui, "Not ordered, go to checkout");
   assert.ok(!has(ui, "Close Blinkit"));
   await act(async () => save());
-  assert.equal(blinkitLine(ui).opened, true);
+  assert.equal(blinkitLine(ui).opened, 1);
   assert.ok(has(ui, "Close Blinkit"));
 });
 
@@ -6529,6 +6529,92 @@ test("an item added after checkout was opened is asked for once with the others,
       );
     t.mock.timers.reset();
   }
+});
+
+const oneMore = /^Add one Amul .*Blinkit$/;
+test("what was raised after checkout was opened stays when that order is done, and thriftto adds it at the next checkout", async (t) => {
+  for (const restarted of [false, true]) {
+    let ui = await byHandAtCheckout(t);
+    await ui.press("Close Blinkit");
+    await ui.press(oneMore);
+    if (restarted) {
+      t.mock.timers.reset();
+      t.mock.timers.enable({
+        apis: ["setTimeout", "setInterval", "Date"],
+        now: Date.parse("2026-01-01T09:01:00Z"),
+      });
+      ui = await later(t, ui, undefined, dlf);
+      await ui.press(/^View cart/);
+    }
+    assert.deepEqual(
+      [blinkitLine(ui).quantity, blinkitLine(ui).opened],
+      [2, 1],
+    );
+    await ui.press("Checkout on Blinkit");
+    await answer(ui, "Order completed");
+    assert.equal(blinkitLine(ui).quantity, 1);
+    assert.equal(blinkitLine(ui).opened, undefined);
+    const asked = ui.alerts.length;
+    const { asked: wanted } = await adding(ui);
+    assert.equal(wanted[1], 1);
+    assert.equal(ui.alerts.length, asked);
+    t.mock.timers.reset();
+  }
+});
+
+test("Not ordered opens checkout with all of a raised line, and no order leaves all of it without a mark", async (t) => {
+  const ui = await byHandAtCheckout(t);
+  await ui.press("Close Blinkit");
+  await ui.press(oneMore);
+  await ui.press("Checkout on Blinkit");
+  await answer(ui, "Not ordered, go to checkout");
+  assert.equal(blinkitLine(ui).opened, 2);
+  await ui.load(ui.webs()[0]);
+  await ui.press("I checked my cart on Blinkit");
+  await answer(ui, "No order, not in cart");
+  assert.equal(blinkitLine(ui).quantity, 2);
+  assert.equal(blinkitLine(ui).opened, undefined);
+});
+
+test("no savings plan moves an item that may be paid to another store", async (t) => {
+  const ui = await results(t);
+  await ui.press(/^Add Amul/);
+  await ui.press(/^Add 1 Amul/);
+  await ui.press(/^Add Nandini/);
+  await ui.press(/^Zepto, ₹32/);
+  await ui.press(/^Add 1 Nandini/);
+  await ui.press(/^View cart/);
+  const plan = ui.label(/^Apply suggestion. Move Amul/).accessibilityLabel;
+  const { says } = await adding(ui);
+  await says(nowCosts("31"));
+  await ui.press("Continue to Blinkit");
+  await ui.press("Close Blinkit");
+  await reread(ui, "blinkit");
+  assert.ok(blinkitLine(ui).opened);
+  assert.ok(!has(ui, plan));
+  // Only the mark held it back.
+  await ui.press("Checkout on Blinkit");
+  await answer(ui, "Not ordered, go to checkout");
+  await ui.load(ui.webs()[0]);
+  await ui.press("I checked my cart on Blinkit");
+  await answer(ui, "No order, not in cart");
+  await reread(ui, "blinkit");
+  ui.label(plan);
+});
+
+test("Order completed in the cart's own question goes on to the next store too", async (t) => {
+  const ui = await mixedCart(t);
+  await ui.press(/^View cart/);
+  await ui.press("Review 2 orders one at a time");
+  const { says } = await adding(ui);
+  await says(nowCosts("22"));
+  await ui.press("Continue to Blinkit");
+  await ui.press("Close Blinkit");
+  await ui.press("Checkout on Blinkit");
+  await answer(ui, "Order completed");
+  assert.equal(blinkitLine(ui), undefined);
+  assert.match(ui.text(), /Order 2 of 2: Zepto/);
+  ui.label("Checkout on Zepto");
 });
 
 test("Order completed finishes the store's order and goes on to the next store", async (t) => {

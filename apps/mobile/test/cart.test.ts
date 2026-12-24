@@ -19,8 +19,10 @@ import {
   CHECKOUT_PAGES,
   cartNavigation,
   clearStore,
+  MAX_QUANTITY,
   type Outcome,
   openCartDrawer,
+  openStore,
   parseCart,
   reconcileStore,
   restoredPin,
@@ -1950,6 +1952,55 @@ test("removing, re-adding and restoring cannot replay a pending or confirmed sto
     assert.equal(reset[0]?.uncertain, undefined);
     assert.equal(fakeCheckout(reset).loads.length, 1);
   }
+});
+
+test("Order completed takes off what checkout was opened with, and never leaves something that may be paid", () => {
+  const key = `zepto:${pvid}`;
+  const of = (quantity: number, cart = addToCart([], review(pvid))) =>
+    setQuantity(cart, key, quantity);
+  const opened = (quantity: number, cart?: CartItem[]) =>
+    openStore(of(quantity, cart), "zepto");
+  const locked = opened(1).map((item) => ({ ...item, added: 1 }));
+  for (const [name, cart, left] of [
+    ["raised", of(2, opened(1)), 1],
+    ["not raised", opened(2), undefined],
+    ["lowered", of(1, opened(2)), undefined],
+    ["opened again with more", of(3, opened(2, opened(1))), 1],
+    // "Check cart" opens the store without a question, so 2 may be paid.
+    ["opened again with less", of(3, opened(1, opened(2))), 1],
+    ["locked and marked", locked, undefined],
+  ] as const) {
+    const [line, ...others] = reconcileStore(
+      parseCart(JSON.stringify(cart)),
+      "zepto",
+      "finished",
+    );
+    assert.equal(line?.quantity, left, name);
+    assert.ok(!line || !("opened" in line), name);
+    assert.deepEqual(others, []);
+  }
+  const [line] = reconcileStore(of(2, opened(1)), "zepto", "empty");
+  assert.equal(line?.quantity, 2);
+  assert.ok(line && !("opened" in line));
+});
+
+test("a mark that can't be read keeps its line, asks, and counts all of it as ordered", () => {
+  const [line] = setQuantity(
+    addToCart([], review(pvid)),
+    `zepto:${pvid}`,
+    MAX_QUANTITY,
+  );
+  for (const opened of [0, -1, 1.5, 11, "1", null, true, {}]) {
+    const cart = parseCart(JSON.stringify([{ ...line, opened }]));
+    assert.equal(cart.length, 1, String(opened));
+    assert.ok(cart[0]?.opened, String(opened));
+    assert.deepEqual(reconcileStore(cart, "zepto", "finished"), []);
+  }
+  // Another fault in the line still leaves it out, and a line that is no line breaks nothing.
+  assert.deepEqual(
+    parseCart(JSON.stringify([null, 1, { ...line, opened: 0, quantity: 0 }])),
+    [],
+  );
 });
 
 test("the first automatic Add never increments a pre-existing remote quantity", async () => {
