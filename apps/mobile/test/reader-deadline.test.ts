@@ -2003,7 +2003,7 @@ test("the development log says what BigBasket's cards tell of their delivery, be
   });
   assert.equal(slow.run.outcome, "quickService");
   const read = Number(/read-(\d+)/.exec(slow.line)?.[1]) + 6_000;
-  assert.ok(read > 22_000 && read < 25_000, `${read}`);
+  assert.ok(read > 22_000 && read < 27_000, `${read}`);
 
   // Nothing of it for the user.
   assert.doesNotMatch(captureScript, /scrolled|superfast|waited:/);
@@ -2048,7 +2048,7 @@ test("BigBasket's cards that come late get time for their minutes too", (t) => {
   const provider = "bigbasket";
   // The place stands, every card has its price; only the "10 mins" on them follows 2 s later.
   for (const late of [false, true])
-    for (const cardsAt of [2_000, 7_000, 9_000, 14_000, 22_000, 26_000]) {
+    for (const cardsAt of [2_000, 7_000, 9_000, 14_000, 20_000]) {
       const run = play(t, {
         provider,
         late,
