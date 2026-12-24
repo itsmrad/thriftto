@@ -1013,11 +1013,13 @@ test("Amazon Now adds nothing beside a visible size while a line names several p
     [`${shown}<p>Set of 2</p>`, 0],
     [`${shown}<p>x 2</p>`, 0],
     [`${shown}<p>× 2</p>`, 0],
-    [`${shown}<p>450 ml + 50 ml</p>`, 0],
     ["<p>Combo of 2</p>", 0],
     // One piece, none of something, and a wrapper's joined text refuse nothing.
     [`${shown}<p>25 g PROTEIN</p><p>Pack of 1</p>`, 1],
     [`${shown}<p>0 g Trans Fat</p><p>Max 2 per order</p>`, 1],
+    // Amounts we can't read are no several pieces: the size in sight counts.
+    ["<p>450 ml</p><p>25 g PROTEIN | 5 g FIBRE</p>", 1],
+    [`${shown}<p>450 ml + 50 ml</p>`, 1],
     [`<div>${shown}<p>450 ml</p><p>2</p><p>Get it now</p></div>`, 1],
   ] as const)
     assert.equal(await nowPresses(name, lines, "450 ml"), presses, lines);
