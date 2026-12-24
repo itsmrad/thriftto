@@ -4265,6 +4265,13 @@ function checkout(
   const uri = cart.CHECKOUT_PAGES.blinkit.url;
   const calls: string[] = [];
   const confirmExternal = test.mock.fn();
+  type Said = [
+    string,
+    string,
+    { text: string; onPress?: () => void }[],
+    { cancelable?: boolean; onDismiss?: () => void }?,
+  ];
+  const asked: Said[] = [];
   const screen = renderScreen(
     "Stores",
     {
@@ -4284,6 +4291,7 @@ function checkout(
         confirmExternal,
       },
       "./session": require("../session.ts"),
+      alert: (...said: Said) => asked.push(said),
       ...overrides,
     },
     "StorePage",
@@ -4306,6 +4314,24 @@ function checkout(
     uri,
     calls,
     confirmExternal,
+    /** The questions this page put itself. */
+    asked,
+    /** Answers the last one; without a button it is Android's back on the question. */
+    answers: (button?: string) =>
+      act(() => {
+        const [, , buttons, options] = asked.at(-1) ?? assert.fail("not asked");
+        if (!button) return options?.onDismiss?.();
+        const { onPress } =
+          buttons.find(({ text }) => text === button) ?? assert.fail(button);
+        onPress?.();
+      }),
+    back: () => act(() => find("Modal").props.onRequestClose()),
+    /** The user's finger on the store's page. */
+    touches: () =>
+      act(() => {
+        const [view] = renderer.root.findAll((node) => node.props.onTouchStart);
+        view?.props.onTouchStart();
+      }),
     web,
     starts,
     loads,
@@ -4335,8 +4361,9 @@ test("the way back from a payment page asks for the store's page anew and goes b
       // A cart can't be checked on a bank's page.
       assert.doesNotMatch(ui.text(), /I checked my cart/);
       const old = ui.page();
-      if (way === "back") act(() => ui.find("Modal").props.onRequestClose());
+      if (way === "back") ui.back();
       else ui.press("Back to Blinkit");
+      ui.answers("Leave");
       assert.notEqual(ui.page(), old, "a web view without a history");
       assert.equal(ui.web().source.uri, ui.uri);
       assert.equal(ui.title(), "Pay on Blinkit");
@@ -4354,6 +4381,126 @@ test("the way back from a payment page asks for the store's page anew and goes b
       assert.deepEqual(ui.calls, ["close"]);
       act(() => ui.renderer.unmount());
     }
+});
+
+test("every way off a payment page asks once before the page is lost, and Stay touches nothing", () => {
+  type Ui = ReturnType<typeof checkout>;
+  const ways = {
+    back: (ui: Ui) => ui.back(),
+    button: (ui: Ui) => ui.press("Back to Blinkit"),
+    close: (ui: Ui) => ui.press("Close Blinkit"),
+  };
+  for (const ios of [true, false])
+    for (const [way, off] of Object.entries(ways)) {
+      let now = 1_000_000;
+      const clock = test.mock.method(Date, "now", () => now);
+      const what = `${ios} ${way}`;
+      const ui = checkout(ios);
+      const taps = (url: string) => {
+        const { onShouldStartLoadWithRequest } = ui.web();
+        const request = { url, isTopFrame: true };
+        assert.equal(onShouldStartLoadWithRequest(request), false);
+        return ui.confirmExternal.mock.callCount();
+      };
+      ui.at(ui.uri);
+      ui.at(GATEWAY);
+      const old = ui.page();
+      const seen = ui.text();
+      const stands = () => {
+        assert.equal(ui.page(), old, what);
+        assert.equal(ui.text(), seen, what);
+        assert.deepEqual(ui.calls, [], what);
+      };
+      off(ui);
+      off(ui);
+      assert.equal(ui.asked.length, 1, `${what}: a tap twice asks once`);
+      const [title, note, buttons] = ui.asked[0] ?? assert.fail(what);
+      assert.equal(title, "Leave this payment?");
+      assert.equal(
+        note,
+        "This page can’t be opened again. If you may have paid, check your Blinkit orders or your bank first.",
+      );
+      assert.equal(buttons.map(({ text }) => text).join(), "Stay,Leave");
+      stands();
+      // The page goes on meanwhile: nothing it wants is asked about over this question.
+      assert.equal(taps("upi://pay?am=1"), 0);
+      assert.equal(taps("tel:1800"), 0);
+      for (const answer of ["Stay", undefined]) {
+        ui.answers(answer);
+        stands();
+        const count = ui.confirmExternal.mock.callCount();
+        assert.equal(taps("upi://pay?am=1"), count + 1, what);
+        assert.equal(taps("tel:1800"), count + 1, "one question at a time");
+        ui.confirmExternal.mock.calls[count]?.arguments[2](false);
+        stands();
+        off(ui);
+        assert.equal(ui.asked.length, answer ? 2 : 3, what);
+      }
+      // A question that got lost locks nobody in.
+      now += 2000;
+      off(ui);
+      assert.equal(ui.asked.length, 4, what);
+      ui.answers("Leave");
+      if (way === "close") assert.deepEqual(ui.calls, ["close"]);
+      else {
+        assert.notEqual(ui.page(), old);
+        assert.deepEqual(ui.calls, []);
+      }
+      clock.mock.restore();
+      act(() => ui.renderer.unmount());
+    }
+});
+
+test("no question before leaving a page that didn't load, or the store's own after a payment", () => {
+  for (const ios of [true, false]) {
+    const ui = checkout(ios);
+    ui.at(ui.uri);
+    ui.at(GATEWAY);
+    act(() => ui.web().onError({ nativeEvent: { url: BANK } }));
+    ui.back();
+    assert.equal(ui.asked.length, 0);
+    assert.match(ui.text(), DOUBT);
+    // A payment page after it is asked about again.
+    ui.at(ui.uri);
+    ui.at(GATEWAY);
+    ui.back();
+    assert.equal(ui.asked.length, 1);
+    ui.answers("Stay");
+    ui.at(`${ui.uri}paid`);
+    ui.press("Close Blinkit");
+    assert.equal(ui.asked.length, 1);
+    assert.deepEqual(ui.calls, ["close"]);
+    act(() => ui.renderer.unmount());
+  }
+});
+
+test("after leaving a payment the store's fresh page says to check first, until the user goes on there", () => {
+  for (const ios of [true, false]) {
+    const ui = checkout(ios, { props: { reconcile() {} } });
+    ui.at(ui.uri);
+    ui.at(GATEWAY);
+    ui.back();
+    ui.answers("Leave");
+    // Android tells a move without a load as a start, iOS as an end.
+    const moves = (url: string) => (ios ? ui.loads(url) : ui.starts(url));
+    // Its own load, a finger on it meanwhile and the moves it makes by itself leave the words alone.
+    ui.starts(ui.uri);
+    ui.touches();
+    ui.loads(ui.uri);
+    moves(`${ui.uri}?cart=open`);
+    ui.loads(`${ui.uri}?cart=open`);
+    assert.match(ui.text(), DOUBT);
+    assert.doesNotMatch(ui.text(), /Back to|didn’t load|has a problem/);
+    ui.renderer.root.findByProps({
+      accessibilityLabel: "I checked my cart on Blinkit",
+    });
+    // A touch alone is no step yet.
+    ui.touches();
+    assert.match(ui.text(), DOUBT);
+    moves(`${ui.uri}pay`);
+    assert.doesNotMatch(ui.text(), DOUBT);
+    act(() => ui.renderer.unmount());
+  }
 });
 
 test("no payment is sent a second time by going back", () => {
@@ -4420,9 +4567,11 @@ test("a page the system ended while the user paid says so, and is not asked for 
       assert.equal(ui.page(), old, "no new load by itself");
       assert.equal(ui.web().source.uri, ui.uri);
       ui.press("Back to Blinkit");
+      assert.equal(ui.asked.length, 0, "there is nothing left to stay on");
       assert.notEqual(ui.page(), old);
-      assert.doesNotMatch(ui.text(), DOUBT);
       ui.at(ui.uri);
+      assert.match(ui.text(), DOUBT);
+      assert.doesNotMatch(ui.text(), /Your phone closed/);
       const checked = "I checked my cart on Blinkit";
       const { disabled } = ui.renderer.root.findByProps({
         accessibilityLabel: checked,
@@ -4476,6 +4625,7 @@ test("the invitation to pay goes for good once a payment page or a payment app w
     if (way === "page") {
       ui.at(GATEWAY);
       ui.press("Back to Blinkit");
+      ui.answers("Leave");
       ui.at(ui.uri);
       assert.doesNotMatch(ui.text(), invites, "after a fresh load too");
     }
@@ -10416,7 +10566,7 @@ test("on the open page a stop keeps Amazon Now off amazon.in, until the user's o
   now.refuse(503);
   now.bounce();
   assert.equal(now.web().source.uri, nowHomePage);
-  retry(/Amazon Now/);
+  retry(/^(?:Retry|Done with) Amazon Now/);
   goOn();
   now.say("synced");
   assert.equal(now.guestNow(), true);
