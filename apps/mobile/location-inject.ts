@@ -1601,7 +1601,7 @@ function zeptoConfirm(stood: Set<string>) {
     ) &&
     !refuses.test(said) &&
     !cardAsks.test(said) &&
-    !/\b(?:sav(?:e|ed|ing)|edit|delete|remove|update|add new|cart|basket|default|conditions|t c|rs|receiver|recipient|(?:house|flat|floor|door|plot|building) (?:no|number|details))\b/.test(
+    !/\b(?:sav(?:e|ed|ing)|edit|delete|remove|update|add new|cart|basket|default|conditions|t c|rs|receiver|recipient|landmark|(?:phone|mobile) number|complete address|address details|(?:house|flat|floor|door|plot|building|block) (?:no|number|details))\b/.test(
       said,
     ) &&
     !label(box).includes("₹") &&
