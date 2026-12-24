@@ -793,6 +793,7 @@ export function StorePage({
   accepted,
   located,
   checkOnly = false,
+  keepsOwn = false,
   movedAway,
   read,
   limited,
@@ -824,6 +825,8 @@ export function StorePage({
   located?: boolean | undefined;
   /** Only reads whether the store still shows the chosen place. It changes nothing there and searches nothing. */
   checkOnly?: boolean;
+  /** A lost place is set again unseen. It may be the user's own choice, so a signed-in user's amazon.in is only read. */
+  keepsOwn?: boolean;
   /** The store is changing its address by itself during the price check. */
   movedAway?: () => void;
   /** What the page shows as its place, when it doesn't prove it. Null: nothing clear. */
@@ -974,16 +977,23 @@ export function StorePage({
     return sent;
   }
   const pressed = useRef<string>(undefined);
-  /** Amazon Now's way to amazon.in: it is always asked who is there first, as only a guest's PIN is set. And what it said. */
+  /** Amazon Now's way to amazon.in: it is always asked who is there before the PIN is set. */
   const askAccount = useRef(false);
-  const signedIn = useRef(false);
+  /** amazon.in's account control said that nobody is signed in. Not known is no guest. */
+  const amazonGuest = useRef(false);
+  /** What a signed-in user may have chosen themselves is left alone: they said "Done" on Now's home, or see `keepsOwn`. */
+  const ownChoice = useRef(false);
+  /** Back from amazon.in, which showed the PIN: Now's own page is read once, too. */
+  const homeAgain = useRef(false);
   /** The sign-in page not loaded on that way. Android reports its load as ended all the same. */
   const notLoaded = useRef<string>(undefined);
   /** False after a check or a refusal: only the user's own retry goes there again. */
   function goToAmazon() {
-    if (halted.current) return false;
+    if (halted.current || homeAgain.current) return false;
     clearTimeout(silence.current);
     opened.current = false;
+    ownChoice.current = saidDone.current || keepsOwn;
+    amazonGuest.current = false;
     observe?.(page.provider, "recheck");
     askAccount.current = true;
     setUri("https://www.amazon.in/");
@@ -1141,7 +1151,8 @@ export function StorePage({
   /** Loads the store's page once more, from the start. */
   function reload() {
     halted.current = false;
-    askAccount.current = signedIn.current = false;
+    askAccount.current = amazonGuest.current = false;
+    homeAgain.current = ownChoice.current = false;
     begun.current = {};
     settled.current = false;
     opened.current = false;
@@ -1239,6 +1250,7 @@ export function StorePage({
   function syncLocation(check: boolean, done = false, moved = false) {
     if ((!sync && !accountOnly) || !storefront.current) return;
     header.current = null;
+    amazonGuest.current = false;
     byMap.current = false;
     saidDone.current = done;
     watching.current = "";
@@ -1265,10 +1277,11 @@ export function StorePage({
           ...(pressed.current && { shared: pressed.current }),
           // A look after a restart presses nothing, so it needn't know who is there.
           ...(askAccount.current && !checkOnly && { askAccount: true }),
-          ...(page.provider === "amazon-now" &&
-            !background && { userOpened: true }),
+          ...(askAccount.current && ownChoice.current && { own: true }),
           check: check || checkOnly || (confirmed.current && !map),
-          ...((checkOnly || confirmed.current) && { waits: true }),
+          ...((checkOnly || confirmed.current || homeAgain.current) && {
+            waits: true,
+          }),
           ...(confirmed.current && { confirmed: true }),
           // Not from a window the user opened after our steps were over.
           ...(confirmed.current &&
@@ -1468,6 +1481,25 @@ export function StorePage({
       settled.current = true;
       return done(pinNotShown);
     }
+    // Now may keep an address of the account: only for a guest amazon.in's header proves its place, too.
+    if (
+      sync &&
+      page.provider === "amazon-now" &&
+      !pinNotShown &&
+      !amazonGuest.current &&
+      !samePlacePage(activeUrl.current, page.uri)
+    ) {
+      if (halted.current || homeAgain.current || ownChoice.current)
+        pinNotShown = true;
+      else {
+        const again = restarted.current;
+        // The web view may already stand under that address, where only a new one loads it.
+        reload();
+        restarted.current = again;
+        homeAgain.current = opened.current = true;
+        return;
+      }
+    }
     if (sync) accepted?.(pinNotShown);
     if (sync) synced?.(!pinNotShown);
     pricesAway.current = false;
@@ -1638,7 +1670,7 @@ export function StorePage({
       <HiddenPages
         jobs={jobs}
         report={verification.current?.event}
-        guestNow={addressUrl !== page.uri && !signedIn.current}
+        guestNow={addressUrl !== page.uri && amazonGuest.current}
       />
     </PlaceWatchContext>
   );
@@ -1827,10 +1859,12 @@ export function StorePage({
                 watching.current = channel.current = "";
                 setSyncing(false);
                 if (said === "captcha" || said === "blocked") return stop(said);
+                if (halted.current) return;
                 const mapped = said === "mapped";
                 if (said !== "synced" && !mapped) return;
                 byMap.current = mapped;
                 settled.current = false;
+                activeUrl.current = addressUrl;
                 dropRefusal?.();
                 return finish(mapped);
               }
@@ -1856,6 +1890,10 @@ export function StorePage({
                 logSessionTrace(page.provider, state.slice(8));
                 return;
               }
+              if (state.startsWith("session:"))
+                amazonGuest.current =
+                  state === "session:guest" &&
+                  !samePlacePage(activeUrl.current, page.uri);
               if (state === "session:unclear") {
                 // Elsewhere a guest may have only an account icon, which proves nothing.
                 if (["zepto", "jiomart"].includes(page.provider))
@@ -1924,8 +1962,6 @@ export function StorePage({
               channel.current = "";
               setSyncing(false);
               if (state === "no-control" && goToAmazon()) return;
-              // Signed in there: the place stays unconfirmed, and on an open page the user sets it.
-              if (state === "signed-in") signedIn.current = true;
               if (
                 state === "login" &&
                 page.provider === "flipkart-minutes" &&
@@ -1954,7 +1990,10 @@ export function StorePage({
               if (
                 state === "synced" ||
                 mapped ||
-                (state === "signed-in" && (background || saidDone.current)) ||
+                // On amazon.in, only read: the place stays unconfirmed.
+                state === "signed-in" ||
+                // Now's own page doesn't show the PIN, and the user has seen it: their "Done" ends it, unconfirmed.
+                (state === "manual" && homeAgain.current && saidDone.current) ||
                 (state === "unknown" &&
                   addressUrl === page.uri &&
                   // On the open page the user first gets the chance to set the place.
@@ -1962,6 +2001,7 @@ export function StorePage({
                     page.provider === "instamart" ||
                     // Prices prove no place. Without one to read there is nothing the user could say yes to, or see is wrong.
                     (background &&
+                      !homeAgain.current &&
                       placeOf(page.provider, header.current, { pin, locality })
                         .says !== "nothing")))
               ) {
@@ -1990,8 +2030,16 @@ export function StorePage({
                 setNotice(
                   state === "login"
                     ? { text: "Sign in to set location" }
-                    : state === "unclear"
-                      ? { text: connectionLabel(page.provider, "address") }
+                    : page.provider === "amazon-now"
+                      ? {
+                          // Amazon takes a PIN, no name of an area. With that done, only an address on Now's own page helps.
+                          text: homeAgain.current
+                            ? `${name} doesn’t show PIN ${pin} yet. Choose an address with that PIN here, then tap Done.`
+                            : `Finish location on ${name}. Set PIN ${pin} as your delivery location on Amazon, then tap Done.`,
+                          short: homeAgain.current
+                            ? `Choose an address in ${pin}, then Done`
+                            : `Set PIN ${pin}, then tap Done`,
+                        }
                       : state === "tap-share"
                         ? {
                             text: `Tap “Share location” on ${name} to use ${locality}, then tap Done.`,
