@@ -575,12 +575,14 @@ test('Minutes: anything else beside the card in the box of "Confirm" keeps it fo
 });
 
 test("Minutes: the bubble on the map may repeat the card's own title, and no other name", () => {
-  // The map page as it was read on an Android phone.
+  // The map page as it was read on an Android phone: the bubble stands beside Google's map, which hides an empty frame.
   const page = seenMap({ ...READ, more: TWO });
+  const map = '<div class="gm-style" box="0 110 400 440">Terms</div>';
+  assert.ok(page.includes(map));
   const bubble = (...texts) =>
     page.replace(
-      '<div id="gps"',
-      `${texts.map((text) => `<div box="139 140 82 18">${text}</div>`).join("")}<div id="gps"`,
+      map,
+      `<div box="0 110 360 149">${map.replace("Terms", 'Terms<div aria-hidden="true"><iframe box="0 110 360 149"></iframe></div>')}<div box="130 135 100 28">${texts.map((text) => `<div box="139 140 82 18">${text}</div>`).join("")}</div></div>`,
     );
   assert.deepEqual(onMap(bubble(READ.title), STAGE).pressed, ["confirm"]);
   for (const texts of [
