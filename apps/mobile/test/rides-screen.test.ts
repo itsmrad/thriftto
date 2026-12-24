@@ -792,6 +792,8 @@ test("a refusal on the covered page is remembered: no load from its row or by a 
     assert.equal(app.all("WebView").length, 0, "closed");
     assertCovered(app, state);
     assert.ok(app.words().includes(WORDS[state]));
+    // The cover came by itself, so Back counts only a moment later.
+    await app.wait(ARM_MS);
     await app.press(/^Back to fares/);
     await app.press(/^Alder, Bike/);
     await app.covered();
