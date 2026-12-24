@@ -2857,8 +2857,11 @@ export function sync() {
       )
         return;
       // A slow store draws its account long after the load: 90 s, as long as the app waits at most.
-      if (!/^(?:signed-in|guest)$/.test(reportSession() ?? "") && ++ticks < 75)
-        setTimeout(checkAccount, 1200);
+      if (/^(?:signed-in|guest)$/.test(reportSession() ?? "")) return;
+      if (++ticks < 75) setTimeout(checkAccount, 1200);
+      // Else a "guest" kept from before would be asked to sign in at every checkout.
+      else if (target.provider === "amazon-now" && !reported)
+        post("session:unclear");
     }
     checkAccount();
     return;

@@ -1206,6 +1206,11 @@ test("account checks wait for visible session evidence but ignore phone login pa
   ]);
   assert.deepEqual(run("jiomart", "account-login"), []);
   assert.deepEqual(run("jiomart", "account-unknown"), []);
+  // Amazon's guest is asked at every checkout until a page says otherwise: so it says that nothing was found.
+  assert.deepEqual(run("amazon-now", "account-unknown"), [
+    "thriftto-location:test:session:unclear",
+  ]);
+  assert.deepEqual(run("amazon-now", "account-login"), []);
 });
 
 test("Zepto and Minutes accept an area with its city, and changed products prove no place", () => {

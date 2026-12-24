@@ -1002,7 +1002,7 @@ export function StorePage({
   /** Amazon Now's way to amazon.in: it is always asked who is there before the PIN is set. */
   const askAccount = useRef(false);
   /** amazon.in's account control said that nobody is signed in. Not known is no guest. */
-  const amazonGuest = useRef(false);
+  const guestHeader = useRef(false);
   /** What a signed-in user may have chosen themselves is left alone: they said "Done" on Now's home, or see `keepsOwn`. */
   const ownChoice = useRef(false);
   /** Back from amazon.in, which showed the PIN: Now's own page is read once, too. */
@@ -1015,7 +1015,7 @@ export function StorePage({
     clearTimeout(silence.current);
     opened.current = false;
     ownChoice.current = saidDone.current || keepsOwn;
-    amazonGuest.current = false;
+    guestHeader.current = false;
     observe?.(page.provider, "recheck");
     askAccount.current = true;
     setUri("https://www.amazon.in/");
@@ -1173,7 +1173,7 @@ export function StorePage({
   /** Loads the store's page once more, from the start. */
   function reload() {
     halted.current = false;
-    askAccount.current = amazonGuest.current = false;
+    askAccount.current = guestHeader.current = false;
     homeAgain.current = ownChoice.current = false;
     begun.current = {};
     settled.current = false;
@@ -1272,7 +1272,7 @@ export function StorePage({
   function syncLocation(check: boolean, done = false, moved = false) {
     if ((!sync && !accountOnly) || !storefront.current) return;
     header.current = null;
-    amazonGuest.current = false;
+    guestHeader.current = false;
     byMap.current = false;
     saidDone.current = done;
     watching.current = "";
@@ -1519,7 +1519,7 @@ export function StorePage({
       sync &&
       page.provider === "amazon-now" &&
       !pinNotShown &&
-      !amazonGuest.current &&
+      !guestHeader.current &&
       !samePlacePage(activeUrl.current, page.uri)
     ) {
       if (halted.current || homeAgain.current || ownChoice.current)
@@ -1703,7 +1703,7 @@ export function StorePage({
       <HiddenPages
         jobs={jobs}
         report={verification.current?.event}
-        guestNow={addressUrl !== page.uri && amazonGuest.current}
+        guestNow={addressUrl !== page.uri && guestHeader.current}
       />
     </PlaceWatchContext>
   );
@@ -1924,7 +1924,7 @@ export function StorePage({
                 return;
               }
               if (state.startsWith("session:"))
-                amazonGuest.current =
+                guestHeader.current =
                   state === "session:guest" &&
                   !samePlacePage(activeUrl.current, page.uri);
               if (state === "session:unclear") {
