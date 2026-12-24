@@ -477,15 +477,15 @@ export function Assistant({
                   <Text style={s.title}>Complete baskets</Text>
                   <Text style={s.note}>
                     Choose a product and check the actual pack for each line.
-                    Sums are item prices only. The store shows its fees and the
-                    final price.
+                    Totals use the packs you choose and include estimated fees,
+                    before unknown charges. The store confirms the final price.
                   </Text>
                   {partial === 0 && current.every((line) => line.items) && (
                     <Text style={s.note}>
                       No store checked so far has all your items.
                     </Text>
                   )}
-                  {stores.map(({ provider, missing, itemsPaise }, index) => (
+                  {stores.map(({ provider, missing, total }, index) => (
                     <Fragment key={provider}>
                       {index === partial && (
                         <Text style={s.title}>Stores missing items</Text>
@@ -496,8 +496,11 @@ export function Assistant({
                           {missing.length
                             ? `${lines.length - missing.length} of ${lines.length} ${lines.length === 1 ? "item" : "items"}`
                             : `${lines.length}/${lines.length} available`}
-                          {itemsPaise !== null &&
-                            ` · ${price(itemsPaise)} for the items`}
+                          {total !== null
+                            ? ` · ${price(total)}`
+                            : missing.length
+                              ? ""
+                              : " · fees not known"}
                         </Text>
                         {unsure(provider) && (
                           <Text style={s.note}>{UNCONFIRMED}</Text>
@@ -513,11 +516,13 @@ export function Assistant({
                   ))}
                 </>
               )}
-              {plan?.best ? (
+              {plan?.best && plan.best.totalPaise !== null ? (
                 <View style={s.card}>
                   <Text style={s.title}>
-                    All from {STORES[plan.best.provider].name}:{" "}
-                    {price(plan.best.itemsPaise)} for the items
+                    Possible plan · {price(plan.best.totalPaise)}
+                    {plan.best.orders.every((o) => o.feeState === "read")
+                      ? ""
+                      : " · estimated"}
                   </Text>
                   {[
                     plan.lowest,
@@ -529,7 +534,7 @@ export function Assistant({
                         ),
                       ),
                     ),
-                    plan.best.minimumNote,
+                    ...plan.best.orders.map((o) => o.minimumNote),
                   ].map(
                     (note) =>
                       note && (

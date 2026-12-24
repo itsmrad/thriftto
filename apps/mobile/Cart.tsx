@@ -75,7 +75,6 @@ import {
   stoppedSince,
   walled,
 } from "./search";
-import { accountPages } from "./session";
 import {
   anotherPlace,
   answeredAll,
@@ -106,12 +105,15 @@ import {
   StoreMark,
   useQuoteTime,
 } from "./ui";
+import { type Ask, useExplanation } from "./useAssistant";
 
 const TOTAL = {
   short: "Subtotal",
   read: "Total with store fees",
+  estimated: "Estimated total",
   unknown: "Incomplete total",
 };
+/** "From" only where it is a floor: an estimate may be too high as well as too low. */
 const fromPrice = (paise: number, state: keyof typeof TOTAL) =>
   `${state === "unknown" ? "From " : ""}${price(paise)}`;
 
@@ -410,19 +412,15 @@ function askOrdered(
   ]);
 }
 
-let lastAsked = 0;
-/** A tap twice brings one question. */
-function askedTwice() {
-  if (Math.abs(Date.now() - lastAsked) < 1000) return true;
-  lastAsked = Date.now();
-  return false;
-}
+let lockAsked = 0;
 /** The way out of a store's lock. It needs no page of the store, only what the user knows. */
 export function askLocked(
   provider: Provider,
   resolve: (decision: Decision) => void,
 ) {
-  if (askedTwice()) return;
+  // A tap twice brings one question.
+  if (Math.abs(Date.now() - lockAsked) < 1000) return;
+  lockAsked = Date.now();
   const { name } = STORES[provider];
   askOrdered(
     provider,
@@ -448,8 +446,10 @@ export function askLocked(
 }
 
 export function CartSheet({
+  consent,
   listingAdd,
   testAdd,
+  ask,
   handoff,
   choosePin,
   offers,
@@ -468,7 +468,6 @@ export function CartSheet({
   connected,
   elsewhere = [],
   unconfirmed,
-  amazonGuest = false,
   rechecking = [],
   waking = [],
   reading = [],
@@ -481,7 +480,9 @@ export function CartSheet({
   reduced,
 }: {
   testAdd?: TestAdd | undefined;
+  consent?: React.ReactNode;
   listingAdd?: React.RefObject<ListingAdd | undefined>;
+  ask: Ask | undefined;
   choosePin: () => void;
   handoff: Provider | undefined;
   orders: OrderSession | undefined;
@@ -490,8 +491,6 @@ export function CartSheet({
   setOrders: (next: OrderSession | undefined) => void;
   cart: CartItem[];
   answered?: (provider: Provider, outcome?: StoreResult) => void;
-  /** Amazon's page said nobody is signed in there. Not known is no guest. */
-  amazonGuest?: boolean;
   /** The user's tap is about to load these stores again. */
   asked?: (providers: readonly Provider[]) => void;
   moved?: (provider: Provider) => void;
@@ -613,6 +612,7 @@ export function CartSheet({
           unconfirmed,
           now,
         );
+  const explanation = useExplanation(ask, plan);
   const active = orders?.providers[orders.index];
   const following = orders && nextOrder(orders, cart);
   const orderTitle =
@@ -995,28 +995,8 @@ export function CartSheet({
 
   function askCheckout(provider: Provider) {
     const items = cart.filter((item) => item.provider === provider);
-    const next = () => {
-      if (items.every(maybeOrdered)) return proceed(provider);
-      if (provider !== "amazon-now" || !amazonGuest)
-        return setApproval({ provider });
-      if (askedTwice()) return;
-      Alert.alert(
-        "Sign in at Amazon first",
-        "Amazon opens your cart only after you sign in, so thriftto hasn’t added anything yet. Sign in on Amazon’s page, close it, then check out from your cart here.",
-        [
-          { text: "Cancel", style: "cancel" },
-          {
-            text: "Open Amazon",
-            onPress: () =>
-              open({
-                provider,
-                uri: accountPages[provider] ?? STORES[provider].start,
-                mode: "session",
-              }),
-          },
-        ],
-      );
-    };
+    const next = () =>
+      items.every(maybeOrdered) ? proceed(provider) : setApproval({ provider });
     if (!items.some((item) => item.opened)) return next();
     const { name } = STORES[provider];
     askOrdered(
@@ -1032,6 +1012,7 @@ export function CartSheet({
     ({ result }) => result?.status === "attention",
   )?.result;
 
+  if (consent) return consent;
   if (approval && pin)
     return (
       <Sheet
@@ -1098,7 +1079,7 @@ export function CartSheet({
         !running && (
           <View style={s.card}>
             <Text accessibilityRole="header" style={s.name}>
-              If you ordered on {STORES[handoff].name}, on delivery
+              When {STORES[handoff].name} delivers
             </Text>
             <Text style={s.note}>
               • Check item count, variants and seals.{"\n"}• Read expiry and
@@ -1332,26 +1313,84 @@ export function CartSheet({
             <Text style={s.note}>None of these prices are for your area.</Text>
           </View>
         )}
-      {pin && plan && (
+      {pin && plan?.split && (
         <View style={s.auto}>
           <Text accessibilityRole="header" style={s.save}>
-            {plan.lowest ?? "Your plan"}
+            {(suggestion && !busy
+              ? suggestion.difference
+              : (plan.pinned ?? plan.lowest)) ?? "Your plan"}
           </Text>
           {!!plan.left.length && (
             <Text style={s.note}>
               {leftOut(plan.left, answeredAll(heard, cart))}
             </Text>
           )}
-          <Text style={s.splitTotal}>{plan.sum}</Text>
-          {(suggestion || plan.pinned) && (
-            <Text style={s.note}>{plan.now}</Text>
+          <Text style={s.note}>
+            {plan.single
+              ? `All from ${STORES[plan.single.provider].name}: ${price(plan.single.totalPaise)}${plan.single.feeState === "read" ? "" : " · estimated"}`
+              : "No single store to compare with"}
+          </Text>
+          <View style={s.summary}>
+            <Text style={s.splitName}>
+              {plan.split.orders.length}{" "}
+              {plan.split.orders.length === 1 ? "order" : "orders"}
+              {plan.split.orders.some((o) => o.feeState !== "read") &&
+                " · estimated"}
+            </Text>
+            <Text style={s.splitTotal}>{price(plan.split.totalPaise)}</Text>
+          </View>
+          <View style={s.split}>
+            {plan.split.orders.map((order) => (
+              <View
+                key={order.provider}
+                accessible
+                accessibilityLabel={`${STORES[order.provider].name}: items ${price(order.itemsPaise)}, ${order.feesPaise === null ? "fees unknown" : `${order.feeState === "read" ? "" : "estimated "}fees ${price(order.feesPaise)}`}`}
+                style={[s.summary, s.middle]}
+              >
+                <StoreMark small provider={order.provider} />
+                <Text style={[s.splitName, s.beside]}>
+                  {STORES[order.provider].name}
+                </Text>
+                <Text style={[s.note, s.figures]}>
+                  {price(order.itemsPaise)} +{" "}
+                  {order.feesPaise === null
+                    ? "fees unknown"
+                    : `${price(order.feesPaise)} fees`}
+                </Text>
+              </View>
+            ))}
+          </View>
+          {plan.split.orders.map(
+            ({ provider, minimumNote }) =>
+              minimumNote && (
+                <Text key={provider} style={s.note}>
+                  {minimumNote}
+                </Text>
+              ),
           )}
-          {plan.pinned && (
-            <Text style={s.note}>Pinned items stay at their store.</Text>
+          {explanation.value ? (
+            <Text style={s.explanation}>{explanation.value}</Text>
+          ) : (
+            explanation.enabled && (
+              <Button
+                accessibilityLabel="Ask thriftto to explain this plan"
+                disabled={explanation.busy}
+                onPress={explanation.start}
+                style={s.left}
+              >
+                <Text style={s.action}>
+                  {explanation.busy
+                    ? "Explaining…"
+                    : "Ask thriftto to explain this plan"}
+                </Text>
+              </Button>
+            )
           )}
-          {plan.best.minimumNote && (
-            <Text style={s.note}>{plan.best.minimumNote}</Text>
-          )}
+          {plan.nudges.map((nudge) => (
+            <Text key={nudge} style={s.nudge}>
+              {nudge}
+            </Text>
+          ))}
           {suggestion && !busy && (
             <>
               <Button
@@ -1456,7 +1495,7 @@ export function CartSheet({
       {cartSummary(cart)
         .stores.filter((store) => !active || active === store.provider)
         .map((store) => {
-          const { provider, items, subtotalPaise, lines } = store;
+          const { provider, items, subtotalPaise, lines, threshold } = store;
           const read = Object.values(lines).find((fee) => fee.state === "read");
           const name = STORES[provider].name;
           const out = elsewhere.includes(provider);
@@ -1465,6 +1504,9 @@ export function CartSheet({
           const ready = pending.some((item) => isCurrent(item));
           const outdated = items.some((item) => !isCurrent(item));
           const solo = (stores.length === 1 || !!orders) && !suggestion;
+          const progress = threshold
+            ? Math.min(100, Math.floor((subtotalPaise * 100) / threshold))
+            : 0;
           return (
             <View key={provider} style={s.card}>
               <View style={s.storeRow}>
@@ -1651,13 +1693,17 @@ export function CartSheet({
                           <Text style={s.note}>
                             {fee.state === "unknown"
                               ? "Unknown, shown at store"
-                              : `${price(fee.paise)} · from your ${name} cart`}
+                              : `${price(fee.paise)} · ${fee.state === "read" ? `from your ${name} cart` : "estimated"}`}
                           </Text>
                         </View>
                       ))}
                       <View style={s.summary}>
                         <Text style={s.name}>
-                          {store.short ? "Subtotal" : "Store total"}
+                          {store.short
+                            ? "Subtotal"
+                            : store.state === "estimated"
+                              ? "Store estimate"
+                              : "Store total"}
                         </Text>
                         <Text style={s.name}>
                           {fromPrice(store.from, store.state)}
@@ -1673,6 +1719,29 @@ export function CartSheet({
                   )}
                   {!outdated && store.minimumNote && (
                     <Text style={s.note}>{store.minimumNote}</Text>
+                  )}
+                  {!outdated && threshold !== null && threshold > 0 && (
+                    <View style={s.delivery}>
+                      <Text style={s.note}>
+                        {subtotalPaise >= threshold
+                          ? "Free delivery"
+                          : `Add ${price(threshold - subtotalPaise)} for free delivery`}
+                        {" · estimated"}
+                      </Text>
+                      <View
+                        accessibilityRole="progressbar"
+                        accessibilityLabel={`Free delivery on ${name}`}
+                        accessibilityValue={{ min: 0, max: 100, now: progress }}
+                        style={s.track}
+                      >
+                        <View
+                          style={[
+                            s.filled,
+                            { height: 6, width: `${progress}%` },
+                          ]}
+                        />
+                      </View>
+                    </View>
                   )}
                   {!outdated && orders && (
                     <Text style={s.fine}>{feeNote(Object.values(lines))}</Text>
@@ -1800,6 +1869,13 @@ const s = StyleSheet.create({
   save: { ...type.bodyStrong, color: c.green, ...numerals },
   explanation: { ...type.body, color: c.ivory },
   apply: { backgroundColor: c.ink, gap: space.s },
+  delivery: { gap: space.s },
+  track: {
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: c.border,
+    overflow: "hidden",
+  },
   progress: { flex: 1, height: 4, borderRadius: 2, backgroundColor: c.border },
   filled: { backgroundColor: c.green },
   grow: { flex: 1, minWidth: 0 },

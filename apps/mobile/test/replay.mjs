@@ -261,7 +261,7 @@ async function locationReplay(page, provider, chip, url, card = false) {
   // Saved addresses are never pressed, so nothing is proven.
   assert.equal(
     message,
-    `thriftto-location:replay:${card ? "manual" : !saved ? "synced" : provider === "amazon-now" ? "no-control" : "unknown"}`,
+    `thriftto-location:replay:${card ? "manual" : !saved ? "synced" : provider === "amazon-now" ? "manual" : "unknown"}`,
   );
   assert.deepEqual(await page.evaluate(() => window.steps), [
     "open",
@@ -1181,84 +1181,6 @@ for (const engine of [chromium, webkit]) {
     assert.deepEqual(
       await read('<div style="height:900px"></div><button>Sign in</button>'),
       ["location", false, []],
-    );
-  });
-  test(`${engine.name()}: signed in on amazon.in only the PIN link, the PIN and Apply are used`, async (t) => {
-    const page = await (await open(t)).newPage();
-    await page.setViewportSize({ width: 390, height: 800 });
-    const url = "https://www.amazon.in/";
-    // Built from what a tester read there on a phone, with made-up addresses. `then`: what the page does on Apply.
-    const run = async (then) => {
-      await load(
-        page,
-        url,
-        `<style>[hidden]{display:none!important}#core{position:fixed;inset:auto 0 0;height:420px;background:#fff}</style>
-        <a id="nav-logobar-greeting" href="/gp/css/homepage.html">Zorblax ›</a>
-        <div id="glow-ingress-block" role="button">Deliver to Sample City 110001</div><main>Milk ₹21</main>
-        <div id="core" role="dialog" hidden><h4>Choose your location</h4>
-        <div id="GLUXAddressList"><div id="GLUXAddressBlock-0" data-address-id="a" role="button">Zorblax, 1 Quibble Street, Sample Area, Sample City 560038</div></div>
-        <div id="GLUXMobilePostalCodeLink"><a href="javascript:void(0)">Enter an Indian pincode</a></div>
-        <div id="gps"><a href="javascript:void(0)">Use my current location</a></div>
-        <div id="GLUXZipUpdate" hidden><input id="GLUXZipUpdateInput" type="text" value="110001"><input type="submit" value="Apply"></div></div>`,
-      );
-      await page.evaluate((then) => {
-        const at = (id) => document.getElementById(id);
-        window.pressed = [];
-        document.addEventListener("click", ({ target }) => {
-          const { id } = target.closest("[id]");
-          window.pressed.push(id);
-          if (id === "glow-ingress-block") at("core").hidden = false;
-          if (id === "GLUXMobilePostalCodeLink")
-            [at(id).hidden, at("GLUXZipUpdate").hidden] = [true, false];
-          if (id !== "GLUXZipUpdate") return;
-          const pin = at("GLUXZipUpdateInput").value;
-          if (then === "asks") {
-            at("GLUXZipUpdate").innerHTML =
-              "<p>Make this your default address?</p><button type=button>Use this location</button>";
-            return;
-          }
-          at("core").hidden = true;
-          if (then === "takes")
-            at("glow-ingress-block").textContent =
-              `Deliver to Sample City ${pin}`;
-        });
-      }, then);
-      const target = {
-        provider: "amazon-now",
-        pin: "560038",
-        locality: "Sample Area",
-        url,
-        token: "replay",
-        askAccount: true,
-        check: false,
-      };
-      const last = await inject(
-        page,
-        `(()=>{const target=${JSON.stringify(target)};${locationScript}})()`,
-      );
-      assert.doesNotMatch(
-        await page.evaluate(() => window.messages.join()),
-        /zorblax|quibble/i,
-      );
-      return [
-        last.split(":").at(-1),
-        await page.evaluate(() => window.pressed),
-      ];
-    };
-    const steps = [
-      "glow-ingress-block",
-      "GLUXMobilePostalCodeLink",
-      "GLUXZipUpdate",
-    ];
-    assert.deepEqual(await run("takes"), ["synced", steps]);
-    // A question after Apply is the user's.
-    assert.deepEqual(await run("asks"), ["manual", steps]);
-    // Amazon keeps the PIN it had.
-    const [last, pressed] = await run("keeps");
-    assert.equal(last, "manual");
-    assert.ok(
-      pressed.every((id) => steps.includes(id)),
-      pressed.join(),
     );
   });
   test(`${engine.name()}: a store never gets the phone's own position`, async (t) => {

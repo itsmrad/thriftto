@@ -375,15 +375,24 @@ test("an unreadable store is named when another line has no price anywhere", (t)
   assert.deepEqual(notCompared(ui), ["Not compared: Zepto."]);
 });
 
+test("an unreadable store is named when the plan has no total", (t) => {
+  const ui = preview(t);
+  ui.list("milk 500 ml");
+  ui.press(searchMilk);
+  ui.finish((p) => (p === "blinkit" ? milk(p) : undefined));
+  ui.pressStarting("Toned Milk · 500 ml · Blinkit");
+  // Blinkit's fees are not known, so there is no total and no plan card.
+  assert.doesNotMatch(ui.text(), /Possible plan/);
+  assert.deepEqual(notCompared(ui), ["Not compared: Zepto."]);
+});
+
 test("beside a plan card an unreadable store is named once", (t) => {
   const ui = preview(t);
   ui.list("milk 500 ml");
   ui.press(searchMilk);
   ui.finish((p) => (p === "zepto" ? milk(p) : undefined));
   ui.pressStarting("Toned Milk · 500 ml · Zepto");
-  assert.match(ui.text(), /All from Zepto: ₹95 for the items/);
-  // One store alone is not called the lowest.
-  assert.doesNotMatch(ui.text(), /Lowest|estimated|total/i);
+  assert.match(ui.text(), /Possible plan/);
   assert.equal(notCompared(ui).length, 1);
   assert.match(notCompared(ui).join(), /Blinkit/);
 });

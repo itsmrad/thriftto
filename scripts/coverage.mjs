@@ -18,7 +18,7 @@ try {
       [
         "apps/mobile/basket/*.ts",
         98.56,
-        "apps/mobile/test/{basket,recheck,fees,item-prices}.test.ts",
+        "apps/mobile/test/{basket,recheck}.test.ts",
       ],
       [`${dir}/cart.js`, 50.91, "apps/mobile/test/cart.test.ts"],
       [

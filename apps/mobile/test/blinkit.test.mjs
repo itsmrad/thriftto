@@ -25,7 +25,7 @@ const pick = (page, place) => {
 };
 /** Blinkit's place control answers to a finger only, so the setup ends at "Set location", which opens its page. */
 async function setLocation(t, shown) {
-  const ui = await launch(t, false, ["blinkit"], undefined, {
+  const ui = await launch(t, false, ["blinkit"], undefined, undefined, {
     area,
   });
   await openStores(ui);

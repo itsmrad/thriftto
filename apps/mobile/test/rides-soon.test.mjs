@@ -19,7 +19,7 @@ const LINE =
 
 /** The app as shipped: the real modes and switches, in the real bar. */
 async function shipped(t) {
-  const ui = await launch(t, false, undefined, undefined, {
+  const ui = await launch(t, false, undefined, undefined, undefined, {
     tabs: {},
     modes: "../shell/modes.ts",
   });

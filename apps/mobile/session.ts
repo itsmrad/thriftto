@@ -31,21 +31,6 @@ export const controls: Record<Provider, string> = {
   "flipkart-minutes": `${minutesChip},a[href^="/account/login"]`,
 };
 
-/**
- * Amazon's phone page shows a user as "<name> ›" on its own account control. The arrow, and nothing but a name before
- * it, tell it from a button; a sign-in in words we don't read still leads to the sign-in page.
- */
-function namedLine(el: Element, text: string) {
-  const path = el.closest("a[href]")?.getAttribute("href")?.split(/[?#]/)[0];
-  return (
-    /^\p{L}[\p{L}\p{M}\s.'’-]{0,60}[›»>→]$/u.test(text) &&
-    !/\b(?:account|profile|orders?|lists?|sign|log|login|signin|register|join|guest|user|customer|hello|hi|hey|welcome|menu|cart|start|here|new|more|all|see|view|open|app|help|prime)\b/i.test(
-      text,
-    ) &&
-    !/sign-?in|log-?in|register|\/claim/i.test(path ?? "")
-  );
-}
-
 export function observeSession(
   doc: Document,
   provider: Provider,
@@ -102,11 +87,8 @@ export function observeSession(
       }) === false
     )
       continue;
-    // biome-ignore lint/performance/useDomNodeTextContent: only what the page shows.
-    const text = (el.getAttribute("aria-label") || el.innerText || "")
+    const label = (el.getAttribute("aria-label") || el.innerText || "")
       .replace(/\s+/g, " ")
-      .trim();
-    const label = text
       // "Sign in ›" is a sign-in link too.
       .replace(/[\s›»>→]+$/, "")
       .trim();
@@ -129,9 +111,8 @@ export function observeSession(
     else if (
       provider === "amazon-now" &&
       el.matches(controls[provider]) &&
-      ((/^hello,\s*\S/i.test(label) &&
-        !/sign[ -]?in|log ?in|guest/i.test(label)) ||
-        namedLine(el, text))
+      /^hello,\s*\S/i.test(label) &&
+      !/sign[ -]?in|log ?in|guest/i.test(label)
     )
       signed = true;
     // A guest may see any other account button or link too.

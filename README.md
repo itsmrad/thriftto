@@ -54,7 +54,7 @@ The same milk has a different price in every quick-delivery app, and each app sh
 - **Compares equal packs only,** with unit prices, sorting and a brand filter. It says plain "Lowest" only when all seven stores answered for a confirmed area; otherwise it says how many it compared, or nothing. A closed store can still show "In stock". Sponsored results are left out. [`shopping.ts`](apps/mobile/shopping.ts), [`grid.ts`](apps/mobile/grid.ts)
 - **Sets your delivery area in the stores** from one place on a map. Some stores still need a hand or a sign-in, and Instamart isn't working yet. A store whose area can't be confirmed is marked, and its prices never count as the lowest or as a saving, unless you confirm yourself that the place it shows is your area. It is then marked "You confirmed this area". After you open a store's own page, it is marked "Location not confirmed" until the app has read your place there again. Blinkit's area can't be confirmed yet, and Zepto's not always. If you changed the address on one of their pages, change it back there by hand, because "Sync to stores" may not do it. Until then the prices can be for the other area, and they still count in the cart total, with a warning. [`MapPicker.tsx`](apps/mobile/MapPicker.tsx), [`Stores.tsx`](apps/mobile/Stores.tsx)
 - **Reads a pasted list,** with common Hindi words such as "doodh", and says when a store has only some of the items. [`list.ts`](apps/mobile/list.ts)
-- **Adds up a cart per store:** items only. If the whole cart's items cost less at one store, it suggests that store, and never a split. No store's fees are known yet, so there is no total to pay. [`basket/`](apps/mobile/basket/index.ts)
+- **Suggests how to split a basket:** the best single store against up to three orders, on items and estimated fees. Each store's fees are marked as estimated or unknown. Other charges are not known, and Blinkit's fees aren't either, so a basket with Blinkit gets no saving. [`basket/`](apps/mobile/basket/index.ts)
 - **Fills the store's cart,** one item at a time, and says "Quantity not confirmed" when the store doesn't show it. You pay on the store's page. [`cart.ts`](apps/mobile/cart.ts)
 
 **Also in this repository:** a website, an [HTTP API and an MCP tool](docs/http-api.md) that search a price file you supply. None of them contacts a store. The website also has a start page, a page about the app, and help and privacy pages. It isn't online.
@@ -250,7 +250,7 @@ Replay means the app's own code against saved or made-up store pages, in Chromiu
 - **On the phone,** the area is saved in secure storage and the cart, saved items, recent searches and recent items in ordinary app storage. A copy of a saved cart that couldn’t be read in full stays there too, until the cart is emptied. A house or flat number, if you type one, is saved with the area and only shown to you. Disconnecting a store in thriftto doesn't sign you out of it, and forgetting the saved location doesn't sign you out of the stores. On an iPhone the saved delivery location can stay in the keychain after you delete the app; if you install thriftto again, it deletes that location when it first starts.
 - **Permissions:** Android asks for approximate location only; iOS starts with reduced accuracy. You can type an address without giving either.
 - **You sign in on the store's page.** A build check refuses page scripts that touch cookies or page storage, or make their own network calls. On Blinkit, Zepto, BigBasket and JioMart one script also reads the store's own answer to the search, inside the page.
-- **AI helpers are off** unless a build sets an API address and that API has a key. They ask before the first use in a session. They then send the list line or the product names you ask about, with a random id for the app, to that API. The API passes on to Anthropic what the answer needs.
+- **AI helpers are off** unless a build sets an API address and that API has a key. They ask before the first use in a session. They then send the list line, the product names or the basket plan you ask about, with a random id for the app, to that API. The API passes on to Anthropic what the answer needs; for a basket plan that is stores, counts and amounts, not item names.
 - **Servers:** both APIs and the website listen on `127.0.0.1` only. The local API has no sign-in, so don't put it on a network.
 
 Found a security problem? Please don't put the details in a public issue. Open one that asks for a private contact.
@@ -297,7 +297,7 @@ Every pull request runs three CI jobs: `check` (style, build, types, unit tests,
 ```text
 apps/
   mobile/        the app: search, stores, cart, basket, map
-    basket/      fees, and the one store with the lowest item prices
+    basket/      fees and best split
     engine/      page limiter
   web/           website
   api/           local API, and the price-sharing API in src/app

@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
+import "./known-fees.ts";
 import test from "node:test";
+import { FEE_CONFIG, feeLines, feesFor } from "../basket/fees.ts";
 import { PROVIDERS, type ReviewItem, STORES } from "../capture.ts";
 import {
   alternative,
@@ -89,11 +91,25 @@ test("quote age uses the thirty-minute boundary and treats unknown times as stal
     assert.equal(quoteAge(time, now).stale, true);
 });
 
-test("support links carry no user data", () => {
+test("store fee components preserve unknowns and support links carry no user data", () => {
   for (const provider of PROVIDERS) {
     const url = new URL(support[provider]);
     assert.equal(url.origin, `https://${STORES[provider].host}`);
     assert.equal(url.search, "");
+    const rule = FEE_CONFIG.stores[provider];
+    for (const amount of [5000, 9900, 19900]) {
+      const lines = feeLines(rule, amount);
+      assert.equal(lines.other.state, "unknown");
+      const known = [lines.delivery, lines.handling, lines.smallCart];
+      assert.ok(known.every((line) => line.state === "estimated"));
+      assert.equal(
+        known.reduce((sum, line) => sum + (line.paise ?? NaN), 0),
+        feesFor(rule, amount),
+      );
+    }
+    const missing = { ...rule, handlingPaise: null };
+    assert.equal(feeLines(missing, 5000).handling.paise, null);
+    assert.equal(feesFor(missing, 5000), null);
   }
 });
 
