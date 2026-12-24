@@ -29,6 +29,16 @@ function Page(props) {
   return h("Web", { ...props, count });
 }
 
+const style = (node) =>
+  Object.assign({}, ...[node.props.style].flat(Number.POSITIVE_INFINITY));
+/** The native views a node lies in, the nearest first. */
+function above(node) {
+  const views = [];
+  for (let up = node.parent; up; up = up.parent)
+    if (typeof up.type === "string") views.push(up);
+  return views;
+}
+
 async function open(t, options = {}) {
   const { first, stores, ...rest } = options;
   const ui = await launch(t, first, stores, undefined, undefined, {
@@ -44,16 +54,19 @@ async function open(t, options = {}) {
     go: (name) => act(async () => button(name).onPress({})),
     /** The tab a user sees. A screen reader and a finger reach no other. */
     front: () => {
-      const scenes = ui.hosts().filter((n) => n.type === "TabScene");
-      const shown = scenes.filter((n) => n.props.pointerEvents !== "none");
+      const scenes = ui
+        .hosts()
+        .filter((n) => n.props.collapsable === false)
+        .filter((n) => n.props["aria-hidden"] !== undefined);
+      assert.equal(scenes.length, 3);
+      for (const scene of scenes) {
+        const hidden = scene.props["aria-hidden"];
+        assert.equal(above(scene)[0].props.pointerEvents === "none", hidden);
+        // It covers the tabs behind it.
+        assert.match(style(scene).backgroundColor, /^#[0-9a-f]{6}$/i);
+      }
+      const shown = scenes.filter((n) => !n.props["aria-hidden"]);
       assert.equal(shown.length, 1);
-      for (const scene of scenes)
-        assert.equal(
-          scene.find((n) => n.props["aria-hidden"] !== undefined).props[
-            "aria-hidden"
-          ],
-          scene !== shown[0],
-        );
       return ["Grocery", "Shop", "Rides"][scenes.indexOf(shown[0])];
     },
     mode: (id) =>
@@ -65,7 +78,6 @@ test("with both switches off there is no tab and no bar", async (t) => {
   const { shoppingOn, ridesOn } = await import("../shell/modes.ts");
   assert.equal(shoppingOn || ridesOn, false);
   const ui = await launch(t);
-  assert.ok(!ui.hosts().some((n) => /^Tab/.test(n.type)));
   assert.ok(!ui.hosts().some((n) => n.props.role === "tablist"));
   ui.label("Search groceries");
 });
@@ -85,10 +97,28 @@ test("a grocery page counts on through ten tab changes and is never loaded again
     assert.equal(page().count, count + i + 1);
   }
   assert.equal(mounted, pages);
-  // Attached for good: nothing here is a native screen that a tab change takes out of the window.
-  for (const { type, props } of ui.hosts())
-    if (/^TabScene/.test(type)) assert.equal(props.enabled, false);
 });
+
+for (const os of ["ios", "android"])
+  test(`${os}: no page behind another tab is hidden from the phone`, async (t) => {
+    platform.OS = os;
+    t.after(() => {
+      platform.OS = "ios";
+    });
+    const ui = await open(t);
+    await ui.search();
+    for (const name of ["Shop", "Rides", "Grocery"]) {
+      await ui.go(name);
+      const pages = ui.hosts().filter((n) => n.type === "Web");
+      assert.ok(pages.length);
+      for (const view of pages.flatMap(above)) {
+        // An iPhone then ends the page. Android gives it no size, so nothing on it can be read.
+        assert.notEqual(style(view).display, "none");
+        // A native screen may take its tab out of the window.
+        assert.doesNotMatch(view.type, /^RNS/);
+      }
+    }
+  });
 
 test("a grocery search goes on behind the other tabs, and Shop hears of it", async (t) => {
   const ui = await open(t);
@@ -209,10 +239,8 @@ test("the bar grows with the text, up to twice the size", async (t) => {
     await ui.go("Grocery");
     await act(async () => ui.mode("shop").onVisit("amazon"));
     const list = ui.hosts().find((n) => n.props.role === "tablist");
-    const flat = (style) =>
-      Object.assign({}, ...[style].flat(Number.POSITIVE_INFINITY));
-    const label = flat(list.findAllByType("Text")[0].props.style);
-    const { height, paddingBottom } = flat(list.parent.props.style);
+    const label = style(list.findAllByType("Text")[0]);
+    const { height, paddingBottom } = style(list.parent);
     return { room: height - paddingBottom, ...label };
   };
   const small = await bar(1);

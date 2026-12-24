@@ -10,6 +10,7 @@ import {
   SafeAreaProvider,
   useSafeAreaInsets,
 } from "react-native-safe-area-context";
+import { enableScreens } from "react-native-screens";
 import type { Provider } from "../capture";
 import { space, type, weights } from "../tokens";
 import { palette as c, Icon, scheme } from "../ui";
@@ -30,6 +31,14 @@ export type GroceryTab = {
    */
   visit?: { provider: Provider } | undefined;
 };
+
+/**
+ * Its screens give a tab behind another one `display: "none"`, also with `detachInactiveScreens={false}`. An iPhone
+ * then ends that tab's pages, and Android gives them no size, so nothing on them can be read. Plain views only lie
+ * behind the tab in front.
+ * shortcut: this holds for the whole app, so a native stack needs another way to keep the tabs' pages.
+ */
+enableScreens(false);
 
 const Tab = createBottomTabNavigator();
 const theme = {

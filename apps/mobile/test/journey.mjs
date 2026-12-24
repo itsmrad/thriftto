@@ -33,7 +33,7 @@ const bundle = (inject) => buildSync(settings(inject)).outputFiles[0].text;
 const bundles = {};
 const app = (fees) =>
   (bundles[fees] ??= bundle(fees ? [require.resolve(`./${fees}.ts`)] : []));
-/** With the Shop and Rides tabs of tabs-modes.ts, and the real tab library. */
+/** With the Shop and Rides tabs of tabs-modes.ts, and the real tab and screen libraries. */
 const tabbedApp = async () => {
   bundles.tabs ??= build({
     ...settings([require.resolve("./known-fees.ts")]),
@@ -43,7 +43,10 @@ const tabbedApp = async () => {
       "react",
       "react/*",
       "react-native",
-      "react-native-*",
+      "react-native/*",
+      "react-native-safe-area-context",
+      "react-native-svg",
+      "react-native-webview",
       "expo*",
       "@react-native-async-storage/*",
     ],
@@ -151,7 +154,13 @@ for (const name of [
 
 const insets = createContext({ top: 47, right: 0, bottom: 34, left: 0 });
 const animation = { start: (done) => done?.({ finished: true }) };
-/** What the tab library asks of React Native beyond the app. */
+/** The screen library's own native views, by their names. */
+const screenViews = new Set();
+const codegenNativeComponent = (name) => {
+  screenViews.add(name);
+  return name;
+};
+/** What the tab and screen libraries ask of React Native beyond the app. */
 const tabsNative = {
   Platform: Object.assign(native.Platform, {
     Version: "26",
@@ -174,6 +183,10 @@ const tabsNative = {
   Easing: { ...native.Easing, in: noop, inOut: noop },
   I18nManager: { getConstants: () => ({ isRTL: false }) },
   Keyboard: { ...native.Keyboard, addListener: subscribe },
+  codegenNativeComponent,
+  codegenNativeCommands: () => ({}),
+  UIManager: { getViewManagerConfig: () => ({}) },
+  TurboModuleRegistry: { get: noop, getEnforcing: noop },
   Linking: { addEventListener: subscribe, getInitialURL: async () => null },
   useColorScheme: () => "light",
 };
@@ -276,11 +289,7 @@ export async function launch(
     // Only the tabs use them, and only with a switch on.
     "@react-navigation/bottom-tabs": { createBottomTabNavigator: noop },
     "@react-navigation/native": { DefaultTheme: { fonts: {} } },
-    "react-native-screens": {
-      screensEnabled: () => true,
-      ScreenContainer: "TabScenes",
-      Screen: "TabScene",
-    },
+    "react-native-screens": { enableScreens: noop },
     "react-native-webview": { WebView: replay?.WebView ?? WebView },
     "react-native-svg": Object.assign(() => null, {
       Path: "Path",
@@ -342,9 +351,12 @@ export async function launch(
     restarted ? code : sameRun(code),
   )(
     module,
-    (id) => deps[id] ?? require(id),
+    (id) =>
+      deps[id] ?? (tabs && id.startsWith("react-native/") ? {} : require(id)),
     (run) => setTimeout(run),
   );
+  // The tab library goes on without the screen library when that fails to load, and says nothing.
+  if (tabs) assert.ok(screenViews.has("RNSScreen"));
   let root;
   const scripts = new Map();
   await act(async () => {
