@@ -8,6 +8,7 @@ import {
 import type { Provider } from "./capture";
 import { hasCity, parseHeader, placeOf } from "./confirm-area";
 import {
+  bodyMarked,
   covers,
   measurable,
   ownPage,
@@ -1940,7 +1941,14 @@ const headerOf = (provider: Provider) =>
 function headerPlace() {
   // Pages opened for no area have none to compare with.
   if (typeof target === "undefined") return;
-  const [chip, second] = deliveryChips(headerOf(target.provider));
+  const chips = deliveryChips(headerOf(target.provider));
+  const [chip, second] =
+    !chips.length && target.provider === "blinkit" && bodyMarked()
+      ? // Under its open window the header still says where the prices behind it are for.
+        [...document.querySelectorAll<HTMLElement>(headers.blinkit)].filter(
+          (el) => !el.closest("[hidden]") && el.getBoundingClientRect().width,
+        )
+      : chips;
   if (!chip || second) return;
   const place = placeOf(
     target.provider,

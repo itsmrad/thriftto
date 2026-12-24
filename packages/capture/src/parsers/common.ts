@@ -729,13 +729,15 @@ export function blinkitSearchCards(doc: Document, url: URL, id: string) {
   return matches;
 }
 // Modal libraries aria-hide the page behind an open dialog (e.g. an app-install sheet); that content is still on the page.
-export function concealed(doc: Document) {
+/** `past`: Blinkit marks the whole body, with the window in it, so that mark hides nothing. */
+export function concealed(doc: Document, past = false) {
+  const mark = `${past ? "body " : ""}[aria-hidden="true"]`;
   const overlays = [
     ...doc.querySelectorAll('[aria-modal="true"], [role="dialog"]'),
-  ].filter((el) => !el.closest('[hidden], [aria-hidden="true"]'));
+  ].filter((el) => !el.closest(`[hidden], ${mark}`));
   return (el: Element) => {
     if (el.closest("[hidden]")) return true;
-    const ariaHidden = el.closest('[aria-hidden="true"]');
+    const ariaHidden = el.closest(mark);
     return (
       !!ariaHidden &&
       !overlays.some(
@@ -777,7 +779,8 @@ export function domListing(
     ? 'body a[href], [data-product-id], [data-productid], [data-pid], [data-prid], [role="button"][data-pf], [data-testid*="product-card"], [data-test-id*="product-card"], [id^="product-card"]'
     : "body a[href]";
   const embedded = blinkit ? [...blinkitItems(doc)] : [];
-  const hidden = concealed(doc);
+  // The basket presses what it finds here, so for it that mark still hides the card.
+  const hidden = concealed(doc, blinkit && !matchCard);
   for (const a of [...doc.querySelectorAll(selector)].slice(0, 400)) {
     if (hidden(a)) continue;
     const anchor = a.matches("a[href]");

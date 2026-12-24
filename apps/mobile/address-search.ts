@@ -1,5 +1,6 @@
 import { readStore } from "@thriftto/capture";
 import {
+  bodyMarked,
   covers,
   dialogs,
   measurable,
@@ -200,6 +201,31 @@ function unmarked(marked: readonly Element[], ended: boolean) {
 }
 
 const secret = 'input[type="password"],input[autocomplete="one-time-code"]';
+/** Blinkit's advert for its app, by its own words (seen 23 Dec 2026), with nothing on it that wants the user. */
+const blinkitAdvert = (dialog: HTMLElement) =>
+  [
+    /\bget\s+the\s+blinkit\s+app\b/i,
+    /\bdownload\s+the\s+app\s+now\b/i,
+    /\bcontinue\s+on\s+web\b/i,
+  ].every((words) => words.test(said(dialog))) && !sheet(dialog, true);
+/**
+ * What the windows ask for under Blinkit's mark on its whole body. The mark itself says that one is open, so its place
+ * on the screen isn't asked, and only the store's own advert lets prices count.
+ */
+export function markedWindow(): Page | undefined {
+  if (!bodyMarked()) return;
+  const open = shown(dialogs);
+  const asked = open
+    .filter((dialog) => !blinkitAdvert(dialog))
+    .map((dialog) => sheet(dialog, true) ?? "covered");
+  if (open.length && !asked.length) return;
+  return (
+    stopWords() ??
+    (["login", "location"] as const).find((page) => asked.includes(page)) ??
+    "covered"
+  );
+}
+
 /** For the development log: what on the page speaks of a sign-in, without a word of it. */
 export const signInFacts = () => ({
   secret: shown(secret).length > 0,
