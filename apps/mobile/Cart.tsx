@@ -741,6 +741,8 @@ export function CartSheet({
       setMessage("Refresh a price before adding this item.");
       return;
     }
+    // It would hide what the row says, should this add be stopped.
+    setReview(undefined);
     setRunning({ provider, done: 0, total: 1 });
     working?.(true);
     let mounting: Job | undefined;

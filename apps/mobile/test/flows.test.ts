@@ -9832,8 +9832,8 @@ function cartApp() {
       .map((node) => String(node.props.children))
       .filter((words) => /choose the size|can’t tell them apart/.test(words));
   /** Goes to the store's cart, says there what became of the order, and comes back to our cart. */
-  const visit = async (answer: string) => {
-    await act(async () => app.press("Continue to Blinkit"));
+  const visit = async (answer: string, by = "Continue to Blinkit") => {
+    await act(async () => app.press(by));
     act(() => app.find("page").props.reconcile());
     const button = answers.find(({ text }) => text === answer);
     assert.ok(button, answer);
@@ -9965,7 +9965,12 @@ test("a line that may have been ordered is never called not added, nor offered t
   await act(async () => stopped.app.find("approval").props.onConfirm());
   stopped.app.press("Stop adding items");
   assert.equal(stopped.current()[0]?.uncertain, true);
-  await stopped.visit("No order, not in cart");
+  // What the look before it said is over: the row says itself that the quantity isn't known.
+  assert.deepEqual(stopped.told(), []);
+  stopped.app.renderer.root.findByProps({
+    children: "Quantity not confirmed.",
+  });
+  await stopped.visit("No order, not in cart", "Check cart on Blinkit");
   assert.equal(stopped.current()[0]?.uncertain, undefined);
   assert.deepEqual([stopped.told(), offered(stopped)], [[], 0]);
   act(() => stopped.app.renderer.unmount());
