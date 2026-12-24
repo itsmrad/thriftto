@@ -30,13 +30,13 @@ import {
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { Assistant } from "./Assistant";
 import { useBack } from "./back";
-import { CartSheet, checkoutPage, useCart } from "./Cart.tsx";
+import { askOrdered, CartSheet, checkoutPage, useCart } from "./Cart.tsx";
 import { PROVIDERS, type Provider, type ReviewItem, STORES } from "./capture";
 import {
   type CartItem,
   type Drops,
   dropped,
-  needsReview,
+  maybeOrdered,
   reconcileStore,
   setPinned,
   setQuantity,
@@ -2717,7 +2717,8 @@ function Compare({
           reconcile={
             page.mode === "checkout" &&
             cart.some(
-              (entry) => entry.provider === page.provider && needsReview(entry),
+              (entry) =>
+                entry.provider === page.provider && maybeOrdered(entry),
             )
               ? () => {
                   const resolve = (decision: "empty" | "finished") => {
@@ -2729,20 +2730,17 @@ function Compare({
                     setPage(undefined);
                     setCartOpen(true);
                   };
-                  Alert.alert(
-                    `Checked ${STORES[page.provider].name}?`,
-                    "Only clear the lock if what you added here is no longer in the store's cart, or if you finished the order. This does not change the store cart.",
-                    [
-                      { text: "Keep locked", style: "cancel" },
-                      {
-                        text: "My items aren't in it",
-                        onPress: () => resolve("empty"),
-                      },
-                      {
-                        text: "Order completed",
-                        onPress: () => resolve("finished"),
-                      },
-                    ],
+                  const { name } = STORES[page.provider];
+                  askOrdered(
+                    page.provider,
+                    `Your cart there is also empty after you pay. If you may have paid, first check your orders on ${name}, or your bank. If you're not sure, keep your items locked, so you don't pay twice.`,
+                    "Keep locked",
+                    () => resolve("finished"),
+                    // False for whoever paid: an empty cart alone would be true for them too.
+                    {
+                      text: "No order, not in cart",
+                      onPress: () => resolve("empty"),
+                    },
                   );
                 }
               : undefined
