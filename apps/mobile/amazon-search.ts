@@ -33,8 +33,9 @@ export function needsNowLocation() {
 }
 
 export function nowSearch(query: string) {
-  let openedAt: number | undefined;
-  let reopened = false;
+  let pressAt = 0;
+  let pause = 2_000;
+  let locked = false;
   let typed = false;
   let submitted = false;
   const href = location.href;
@@ -57,25 +58,22 @@ export function nowSearch(query: string) {
       /\p{Cc}/u.test(query)
     )
       return false;
+    const home =
+      location.pathname === "/tez/browse/home" &&
+      field.matches('[data-testid="search-input"]');
+    locked ||= field.readOnly;
+    // Home's field only opens the search page. A page that isn't ready yet hears no press, and text typed there is lost.
     if (
       field.readOnly ||
-      (openedAt === undefined &&
-        location.pathname === "/tez/browse/home" &&
-        field.matches('[data-testid="search-input"]') &&
+      (home &&
+        !locked &&
         !field.closest("form") &&
         !field.parentElement?.querySelector("button"))
     ) {
-      if (openedAt === undefined) {
-        openedAt = Date.now();
-        field.click();
-      } else if (
-        !reopened &&
-        !typed &&
-        location.pathname === "/tez/browse/home" &&
-        field.matches('[data-testid="search-input"]') &&
-        Date.now() - openedAt >= 2_000
-      ) {
-        reopened = true;
+      if (!pressAt || (home && Date.now() >= pressAt)) {
+        pressAt = Date.now() + pause;
+        // Longer each time: a press while the search page is on its way may start that anew.
+        pause *= 2;
         field.click();
       }
       return false;
