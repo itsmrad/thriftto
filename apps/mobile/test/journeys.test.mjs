@@ -2863,7 +2863,12 @@ for (const [name, spoil] of Object.entries(spoiled))
     await sayYes(ui);
     const again = await restart(t, ui, spoil);
     await openStores(again);
-    again.label(/^Zepto, Connected/);
+    // What the list doesn't clear of doubt is asked about at once.
+    again.label(
+      name === "a store that isn't in that list"
+        ? /^Zepto, Connected$/
+        : /^Zepto, Check your area.*Location not confirmed$/,
+    );
     assert.ok(!again.labels().some((label) => byYou.test(label)));
     // Without a word on it, an answer waits for the next look. The others are gone.
     const { zepto } = JSON.parse(again.saved.get(access)).byYou ?? {};
@@ -5889,7 +5894,11 @@ for (const [name, spoil, marked] of [
     await openStores(ui);
     // Both are read again first.
     ui.label(/^Blinkit, Connected$/);
-    ui.label(/^Zepto, Connected$/);
+    ui.label(
+      name === "without the list of marks"
+        ? /^Zepto, Connected$/
+        : /^Zepto, Check your area.*Location not confirmed$/,
+    );
     // Whatever the list lost, no price counts before the place is read.
     await ui.press("Close store list");
     ui.label("Blinkit");
