@@ -385,7 +385,12 @@ test("a target already met is told once", async () => {
     return h.tracker.checkWatched(async () => found(sighting));
   };
   const [first] = await check(T0 + DAY);
-  assert.deepEqual(first?.fall, { was: null, paise: 100_000, at: T0 + DAY });
+  assert.deepEqual(first?.fall, {
+    was: null,
+    paise: 100_000,
+    at: T0 + DAY,
+    targetAt: T0 + DAY,
+  });
   assert.deepEqual(await check(T0 + 2 * DAY), []);
   // A rise that stays under the target is not a second fall to it.
   await h.see(T0 + 2 * DAY + 1, { pricePaise: 99_000 });
@@ -395,6 +400,28 @@ test("a target already met is told once", async () => {
   await h.see(T0 + 4 * DAY, { pricePaise: 120_000 });
   // Back at the target is a fall like any other.
   assert.equal((await check(T0 + 5 * DAY))[0]?.fall?.was?.paise, 120_000);
+});
+
+test("a standing fall that reaches the target is told once more", async () => {
+  const h = setup();
+  await h.tracker.watch(h.at(T0), 50_000);
+  let time = T0;
+  const check = async (pricePaise: number) => {
+    time += DAY;
+    const sighting = h.at(time, { pricePaise });
+    const fallen = await h.tracker.checkWatched(async () => found(sighting));
+    return fallen.map((w) => [w.fall?.was?.paise, w.fall?.paise]);
+  };
+  assert.deepEqual(await check(90_000), [[100_000, 90_000]]);
+  assert.deepEqual(await check(60_000), [], "further, not at the target");
+  assert.deepEqual(await check(48_000), [[100_000, 48_000]]);
+  assert.deepEqual(await check(47_000), [], "told already");
+  assert.deepEqual(await check(47_000), []);
+  // A lower target, set while the same fall stands, has a notice of its own.
+  await h.tracker.watch(h.at(time, { pricePaise: 47_000 }), 40_000);
+  assert.deepEqual(await check(45_000), []);
+  assert.deepEqual(await check(39_000), [[100_000, 39_000]]);
+  assert.deepEqual(await check(38_000), []);
 });
 
 test("watching again does not ask for the target's notice again", async () => {

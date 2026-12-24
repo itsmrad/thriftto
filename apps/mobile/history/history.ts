@@ -27,7 +27,13 @@ type Price = { paise: number; at: number };
 
 /** A fall in price. `was` is null when the price was already at or under the
  *  user's target the first time it was seen. */
-export type Fall = { was: Price | null; paise: number; at: number };
+export type Fall = {
+  was: Price | null;
+  paise: number;
+  at: number;
+  /** When it reached the user's target: news of its own, once. */
+  targetAt?: number;
+};
 
 /** "signed-in" is a price the reader can't call everyone's: Amazon's sign-in
  *  for groceries also signs the person in to the shop. Nothing is compared
@@ -150,7 +156,10 @@ function notice(item: Item, line: Line, point: Point, now: number) {
   } else if (fell || (hit && !watch.told)) {
     line.fall = { was: fell ? base : null, paise: price, at };
   }
-  if (hit) watch.told = true;
+  if (hit && line.fall && !watch.told) {
+    line.fall.targetAt = at;
+    watch.told = true;
+  }
   line.base = { paise: price, at };
 }
 
