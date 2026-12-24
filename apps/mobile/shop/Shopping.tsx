@@ -75,9 +75,9 @@ export function Shopping({
   const [draft, setDraft] = useState("");
   const [words, setWords] = useState<string>();
   const [reads, setReads] = useState<Reads>({});
-  const [products, setProducts] = useState<Record<string, ShopRead | undefined>>(
-    {},
-  );
+  const [products, setProducts] = useState<
+    Record<string, ShopRead | undefined>
+  >({});
   const [open, setOpen] = useState<Offer>();
   const [visit, setVisit] = useState<{ source: ShopSource; url: string }>();
   const [whole, setWhole] = useState<readonly string[]>([]);
