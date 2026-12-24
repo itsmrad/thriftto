@@ -595,6 +595,121 @@ test("a price is kept only for the listing and variant asked for", async () => {
   assert.deepEqual(await h.looks(), { C: false, B: true, A: true });
 });
 
+/** A watched kettle, due for a look, and a reader that counts its loads. */
+async function due(h = setup()) {
+  await h.tracker.watch(h.at(T0));
+  h.clock.now = T0 + DAY;
+  const loads = { count: 0 };
+  const read = async (): Promise<ProductRead> => {
+    loads.count++;
+    return { state: "blocked" };
+  };
+  return { ...h, loads, read };
+}
+
+test("a look that can't be marked loads no page", async () => {
+  const h = await due();
+  h.state.writes = 0;
+  await h.tracker.checkWatched(h.read);
+  await h.tracker.checkWatched(h.read);
+  assert.equal(h.loads.count, 0);
+});
+
+test("an app closed during a read does not load it again", async () => {
+  const h = await due();
+  await new Promise<void>((loading) => {
+    void h.tracker.checkWatched(() => {
+      loading();
+      return new Promise<ProductRead>(() => {});
+    });
+  });
+  const reopened = priceHistory(h.storage, () => h.clock.now);
+  await reopened.checkWatched(h.read);
+  assert.equal(h.loads.count, 0);
+});
+
+test("a refusal that can't be saved does not load the page again", async () => {
+  const h = await due();
+  await h.tracker.checkWatched(async () => {
+    h.state.writes = 0;
+    return { state: "blocked" };
+  });
+  h.state.writes = Number.POSITIVE_INFINITY;
+  await h.tracker.checkWatched(h.read);
+  assert.equal(h.loads.count, 0);
+});
+
+test("offline leaves the older mark as it was", async () => {
+  const h = await due();
+  await h.tracker.checkWatched(h.read);
+  const mark = (await h.tracker.watched())?.[0]?.check;
+  h.clock.now += DAY;
+  await h.tracker.checkWatched(async () => ({
+    state: "unreached",
+    why: "offline",
+  }));
+  assert.deepEqual((await h.tracker.watched())?.[0]?.check, mark);
+});
+
+const soldOut = { pricePaise: null, inStock: false, audience: null };
+const iso = (time: number) => new Date(time).toISOString();
+
+test("nothing older than a sold-out mark undoes it", async () => {
+  const h = setup();
+  await h.tracker.watch(h.at(T0), 90_000);
+  await h.see(T0 + DAY, soldOut);
+  // Fresh and under the target, but seen before the page said sold out.
+  for (const time of [T0 + DAY - 1000, T0 + DAY])
+    await h.tracker.save([offer(time, { pricePaise: 80_000 })]);
+  await h.tracker.save([offer(T0 + HOUR, soldOut)]);
+  const story = await h.story();
+  assert.equal(story.soldOutAt, iso(T0 + DAY));
+  assert.equal(story.current?.inStock, false);
+  assert.deepEqual(await h.points(), [[0, 0, 100_000]]);
+  assert.equal((await h.tracker.watched())?.[0]?.fall, null);
+});
+
+test("a page that doesn't say never brings a sold-out product back", async () => {
+  const h = setup();
+  const low = { pricePaise: 90_000 };
+  await h.tracker.watch(h.at(T0));
+  await h.see(T0 + 1, low);
+  assert.notEqual((await h.one()).fall, null);
+  await h.see(T0 + HOUR, soldOut);
+  for (const time of [T0 + 2 * HOUR, T0 + 3 * HOUR]) {
+    await h.see(time, { ...low, inStock: null });
+    assert.equal((await h.story()).current?.inStock, null);
+    assert.equal((await h.tracker.watched())?.[0]?.fall, null);
+  }
+  await h.see(T0 + 4 * HOUR, low);
+  const story = await h.story();
+  assert.equal(story.current?.inStock, true);
+  assert.equal(story.soldOutAt, null);
+  // Nor on the line that was not the one marked.
+  const other = key("B");
+  await h.see(T0 + 5 * HOUR, { key: other, audience: null });
+  await h.see(T0 + 6 * HOUR, { key: other });
+  await h.see(T0 + 7 * HOUR, { ...soldOut, key: other });
+  await h.see(T0 + 8 * HOUR, { key: other, audience: null, inStock: null });
+  assert.equal((await h.story(other)).current?.inStock, null);
+});
+
+test("a sold-out mark from a fast clock is ignored", async () => {
+  const h = setup();
+  await h.see(T0 + 400 * DAY, { audience: null });
+  await h.see(T0 + 400 * DAY + 1, soldOut);
+  h.clock.now = T0 + DAY;
+  await h.tracker.save([offer(T0 + DAY)]);
+  let story = await h.story();
+  assert.equal(story.signedIn, false);
+  assert.equal(story.current?.inStock, true);
+  // On its own line too.
+  await h.see(T0 + 2 * DAY, { audience: null });
+  story = await h.story();
+  assert.equal(story.soldOutAt, null);
+  assert.equal(story.current?.inStock, true);
+});
+
 test("two saves at once both reach the index", async () => {
   const h = setup();
   await Promise.all([h.see(T0), h.see(T0, { key: key("B") })]);

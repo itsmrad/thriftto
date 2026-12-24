@@ -84,6 +84,12 @@ function sane(points: Point[], now: number): Point[] {
     .map((p) => (p[1] > latest ? [p[0], p[0], p[2], p[3], p[4]] : p));
 }
 
+/** The sold-out mark, or 0. One from a fast clock doesn't count. */
+function soldAt(line: Line, now: number) {
+  const at = line.soldOutAt ?? 0;
+  return at <= now + CLOCK_SLACK_MS ? at : 0;
+}
+
 /** The line of the latest sighting. */
 export function latest(item: Item | undefined, now: number) {
   let found:
@@ -91,7 +97,7 @@ export function latest(item: Item | undefined, now: number) {
     | undefined;
   for (const [name, line] of Object.entries(item?.lines ?? {})) {
     const points = sane(line.points, now);
-    const at = Math.max(points.at(-1)?.[1] ?? 0, line.soldOutAt ?? 0);
+    const at = Math.max(points.at(-1)?.[1] ?? 0, soldAt(line, now));
     if (!found || at > found.at)
       found = { name: name as LineName, line, points, at };
   }
@@ -152,7 +158,8 @@ export function record(item: Item, offer: Offer, now: number): boolean {
     // With no price the reader gives no audience: it is about the line seen last.
     const to = latest(item, now)?.name ?? "everyone";
     const line = item.lines[to] ?? { points: [] };
-    if (at <= (line.points.at(-1)?.[1] ?? 0)) return false;
+    if (at <= Math.max(line.points.at(-1)?.[1] ?? 0, soldAt(line, now)))
+      return false;
     line.soldOutAt = at;
     item.lines[to] = line;
     return true;
@@ -161,22 +168,29 @@ export function record(item: Item, offer: Offer, now: number): boolean {
   const price = offer.pricePaise as number;
   line.points = sane(line.points, now);
   const last = line.points.at(-1);
-  // Late: the line only grows forward.
-  if (last && at <= last[1]) return false;
+  const gone = soldAt(line, now);
+  // Late: the line only grows forward, and past its sold-out mark.
+  if (at <= Math.max(last?.[1] ?? 0, gone)) return false;
   const stock = offer.inStock === null ? -1 : Number(offer.inStock);
   const newDay = !last || day(last[1]) !== day(at) ? 1 : 0;
+  // Sold out on either line is the product.
+  const soldSince =
+    !!last && Object.values(item.lines).some((l) => soldAt(l, now) > last[1]);
   if (
     last &&
     last[2] === price &&
-    // A page that doesn't say breaks nothing.
-    (stock === -1 || stock === last[3] || (last[3] === -1 && stock === 1)) &&
+    // A page that doesn't say breaks nothing, unless it was sold out since.
+    ((stock === -1 && !soldSince) ||
+      stock === last[3] ||
+      (last[3] === -1 && stock === 1)) &&
     at - last[1] <= GAP_MS
   ) {
     last[1] = at;
     if (stock !== -1) last[3] = stock;
     last[4] += newDay;
   } else line.points.push([at, at, price, stock, newDay]);
-  delete line.soldOutAt;
+  // A page that doesn't say leaves the mark standing.
+  if (stock !== -1 || !gone) delete line.soldOutAt;
   item.lines[name] = line;
   trim(item);
   if (stock !== 0) notice(item, line, [at, at, price, stock, 0], now);
@@ -191,7 +205,7 @@ export function standing(line: Line | undefined, now: number): Fall | null {
     fall &&
     last?.[2] === fall.paise &&
     last[3] !== 0 &&
-    !(line.soldOutAt && line.soldOutAt > fall.at);
+    !(soldAt(line, now) > fall.at);
   return holds ? fall : null;
 }
 
@@ -205,6 +219,7 @@ export function story(item: Item | undefined, now: number) {
   const points = seen?.points ?? [];
   const first = points[0];
   const last = points.at(-1);
+  const sold = seen ? soldAt(seen.line, now) : 0;
   const days = points.reduce((sum, p) => sum + p[4], 0);
   let low: Point | undefined;
   for (const p of points) if (p[3] !== 0 && !(low && low[2] <= p[2])) low = p;
@@ -225,10 +240,11 @@ export function story(item: Item | undefined, now: number) {
       ? {
           pricePaise: last[2],
           at: iso(last[1]),
-          inStock: last[3] === -1 ? null : last[3] === 1,
+          inStock:
+            sold > last[1] ? false : last[3] === -1 ? null : last[3] === 1,
         }
       : null,
-    soldOutAt: seen?.line.soldOutAt ? iso(seen.line.soldOutAt) : null,
+    soldOutAt: sold ? iso(sold) : null,
     trackingSince: first ? iso(first[0]) : null,
     days,
     lowest: low ? { pricePaise: low[2], at: iso(low[0]) } : null,

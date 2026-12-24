@@ -265,17 +265,25 @@ export function priceHistory(storage: Storage, now: () => number = Date.now) {
       if (stopped.has(key.store)) continue;
       const since = now() - Date.parse(check?.at ?? "");
       if (since > -CLOCK_SLACK_MS && since < CHECK_EVERY_MS) continue;
-      const id = idOf(key);
-      const before = await queued(
-        async () => (await load([id])).get(id),
-        undefined,
-      );
-      // Offline: nothing more is tried and nothing is marked as looked at. A
-      // read that breaks tells us no more than that.
+      // Marked before the read: with no mark saved, no page is read.
+      let old: Item["check"];
+      const before = await edit(key, (it) => {
+        old = it.check;
+        it.check = { at: now(), ok: false };
+      });
+      if (!before) continue;
+      // Offline: nothing more is tried and the old mark comes back. A read
+      // that breaks tells us no more than that.
       const read = await readProduct(key).catch(
         (): ProductRead => ({ state: "unreached", why: "offline" }),
       );
-      if (read.state === "unreached" && read.why === "offline") break;
+      if (read.state === "unreached" && read.why === "offline") {
+        await edit(key, (it) => {
+          if (old) it.check = old;
+          else delete it.check;
+        });
+        break;
+      }
       if (read.state !== "ok" && read.state !== "empty") stopped.add(key.store);
       const offer =
         read.state === "ok"
@@ -289,8 +297,7 @@ export function priceHistory(storage: Storage, now: () => number = Date.now) {
       // The read may have been saved by the caller too: compare with before,
       // line by line, so that signing in or out is no news.
       const seen = latest(item ?? undefined, now());
-      const had =
-        typeof before === "object" && seen && before.lines[seen.name]?.fall;
+      const had = seen && before.lines[seen.name]?.fall;
       if (item?.watched && !had && standing(seen?.line, now()))
         fallen.push(view(item));
     }
