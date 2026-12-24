@@ -845,6 +845,30 @@ test("restart: a cart refreshed during a sync of all stores gets its store's pla
 });
 
 const waitingFor = (ui) => setUps(ui).map((web) => storeOf(web.source.uri));
+test("restart: a refresh that waits for its stores' places ends a running search at once", async (t) => {
+  const ui = await cartRestarted(t, "blinkit", ["blinkit", "zepto"]);
+  await ui.search();
+  await ui.press(/^View cart/);
+  assert.equal(ui.webs().length, 2, "the search ended with the cart's opening");
+  assert.equal(setUps(ui).length, 0);
+  await refreshCart(ui);
+  await ui.tick(1000);
+  assert.match(ui.text(), /Checking your area…/);
+  // Only the places are read now: they had to wait for the search.
+  assert.deepEqual(waitingFor(ui), ["blinkit", "zepto"]);
+  assert.equal(ui.webs().length, 2);
+  for (const store of ["blinkit", "zepto"]) await say(ui, store, "synced");
+  await ui.tick(1000);
+  await ui.capture("blinkit", [milk(1, "blinkit")]);
+  await ui.capture("zepto");
+  await ui.tick(1000);
+  assert.ok(total(ui));
+  await ui.press("Close cart");
+  await ui.tick(600_000);
+  // The search, the place and the cart's own price.
+  assert.deepEqual([times(ui, "blinkit"), times(ui, "zepto")], [3, 3]);
+});
+
 test("restart: a sync that the cart waits for goes on after a checkout in between", async (t) => {
   const ui = await cartRestarted(t, "blinkit", ["blinkit", "zepto"]);
   await ui.search();

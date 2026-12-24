@@ -4,6 +4,7 @@ import { randomUUID } from "expo-crypto";
 import * as Location from "expo-location";
 import {
   type RefObject,
+  useCallback,
   useEffect,
   useEffectEvent,
   useLayoutEffect,
@@ -720,6 +721,10 @@ function Compare({
     else if (cartPin) setArea({ pin: cartPin });
   }, [cartPin, savedArea]);
   const [cartOpen, setCartOpen] = useState(false);
+  const cartShown = useRef(cartOpen);
+  useLayoutEffect(() => {
+    cartShown.current = cartOpen;
+  }, [cartOpen]);
   const [listSearching, setListSearching] = useState(false);
   const [cartWorking, setCartWorking] = useState(false);
   /** A refresh in the open cart waits for the places of `waking`. */
@@ -1031,6 +1036,12 @@ function Compare({
       ),
     );
   }
+  /** A cart at work has the pages for itself. Always the same function: a new one would make the cart say it again. */
+  // biome-ignore lint/correctness/useExhaustiveDependencies: cancelSearch uses only refs and a state setter.
+  const cartWorks = useCallback((on: boolean) => {
+    if (on) cancelSearch();
+    setCartWorking(on);
+  }, []);
   function changeDraft(text: string) {
     cancelSearch();
     if (text !== draft) setUnanswered(undefined);
@@ -1285,8 +1296,8 @@ function Compare({
             !wereElsewhere.current.includes(item.provider) &&
             !waking.includes(item.provider),
         ).length;
-        // Nothing is said of stores whose place is still being read.
-        if (count || !waking.length)
+        // Nothing is said of stores whose place is still being read, nor of results behind the cart.
+        if (!cartShown.current && (count || !waking.length))
           AccessibilityInfo.announceForAccessibility(
             `${count} prices from your stores`,
           );
@@ -2376,7 +2387,6 @@ function Compare({
             accessibilityLabel={`View cart, ${cartCount} items`}
             onPress={() => {
               Keyboard.dismiss();
-              cancelSearch();
               setCartOpen(true);
             }}
             style={s.cart}
@@ -2700,10 +2710,15 @@ function Compare({
           waking={waking}
           reading={reading}
           stops={stops}
-          wake={() => void wake()}
+          wake={() => {
+            // The refresh waits for places, and those would wait for the search.
+            cancelSearch();
+            wake();
+          }}
           waits={setCartWaits}
-          working={setCartWorking}
+          working={cartWorks}
           open={(next) => {
+            cancelSearch();
             setCartOpen(false);
             // Buying, checkout and a store's own check go on without a place.
             if (next.mode === "address" && askPlace(next)) return;
