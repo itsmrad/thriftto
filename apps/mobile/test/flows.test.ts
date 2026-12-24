@@ -5255,156 +5255,88 @@ test("JioMart's cart says one clear line about signing in, whatever way JioMart 
   // A sign-in sheet inside the cart page changes no address.
   shows(uri, /If JioMart asks you to sign in, do that first\./);
   // Seen on the real page: its cart stayed empty at the first opening and was there at the second.
-  shows(uri, /If the page stays empty, close it and open it again\./);
-  shows(uri, /"Page blank\? Reopen it"/);
+  shows(uri, /If the page stays empty, tap “Open JioMart’s cart again”\./);
+  shows(uri, /"Page blank\? Tap below"/);
   shows("https://www.jiomart.com/login", /You'll sign in on JioMart/);
   act(() => renderer.unmount());
 });
 
-test("JioMart's cart that stays empty is opened anew once, never after a touch, a payment, a refusal or an error", () => {
+const AGAIN = "Open JioMart’s cart again";
+const jiomart = (ios: boolean, props: object = {}) => {
   const uri = cart.CHECKOUT_PAGES.jiomart.url;
-  let codes = 0;
-  const open = (page: object = {}, state = "active") => {
-    const scripts: string[] = [];
-    const { renderer, find } = renderScreen(
-      "Stores",
-      {
-        page: { provider: "jiomart", mode: "checkout", uri, ...page },
-        reconcile: () => {},
-      },
-      {
-        AppState: {
-          currentState: state,
-          addEventListener: () => ({ remove() {} }),
-        },
-        "expo-crypto": { randomUUID: () => `code-${++codes}:` },
-      },
-      "StorePage",
-      false,
-      { injectJavaScript: (code: string) => scripts.push(code) },
+  const ui = checkout(ios, {
+    props: { page: { provider: "jiomart", mode: "checkout", uri }, ...props },
+  });
+  const again = () =>
+    ui.renderer.root.findAll(
+      (node) =>
+        String(node.type) === "button" &&
+        node.props.accessibilityLabel === AGAIN,
     );
-    const web = () => find("web").props;
-    let loads = 0;
-    let shown: unknown;
-    const says = (word: string) => {
-      const code = /postMessage\("([^"]+)"/.exec(scripts.at(-1) ?? "")?.[1];
-      assert.ok(code);
+  return { ...ui, uri, again };
+};
+
+test("JioMart's cart is opened anew by the user's tap alone, and nothing of the page is read for it", () => {
+  for (const ios of [true, false])
+    for (const reconcile of [undefined, () => {}]) {
+      const ui = jiomart(ios, { reconcile });
+      assert.equal(ui.again()[0]?.props.disabled, true, "not there yet");
+      ui.at(ui.uri);
+      assert.equal(ui.again()[0]?.props.disabled, false);
+      const old = ui.page();
+      ui.press(AGAIN);
+      assert.notEqual(ui.page(), old, "a web view of its own");
+      assert.equal(ui.web().source.uri, ui.uri);
+      assert.equal(ui.web().onMessage, undefined);
+      assert.equal(ui.web().injectedJavaScript, undefined);
+      assert.equal(ui.again()[0]?.props.disabled, true, "one tap, one load");
+      // The shop's other address of the same cart.
+      ui.at("https://www.jiomart.com/cart/bag?from=cart");
+      assert.equal(ui.again()[0]?.props.disabled, false);
+      assert.doesNotMatch(ui.text(), /pay again/);
+      assert.deepEqual([ui.calls, ui.asked], [[], []]);
+      act(() => ui.renderer.unmount());
+    }
+});
+
+test("JioMart's cart can't be opened anew where that could cost a payment, a sign-in or a refusal", () => {
+  for (const ios of [true, false]) {
+    for (const url of [
+      "https://www.jiomart.com/login",
+      "https://www.jiomart.com/checkout/payment",
+      "https://www.jiomart.com/cart/checkout",
+      "https://www.jiomart.com/cart/order-status",
+      GATEWAY,
+    ]) {
+      const ui = jiomart(ios);
+      ui.at(ui.uri);
+      ui.at(url);
+      assert.equal(ui.again().length, 0, url);
+      assert.doesNotMatch(ui.text(), /Page blank|stays empty/, url);
+      act(() => ui.renderer.unmount());
+    }
+    // Back at the cart after a payment page, the words about the payment stand alone.
+    const paid = jiomart(ios);
+    paid.at(paid.uri);
+    paid.at(GATEWAY);
+    paid.at(paid.uri);
+    assert.equal(paid.again().length, 0);
+    act(() => paid.renderer.unmount());
+    for (const statusCode of [403, 429, 503]) {
+      const ui = jiomart(ios);
+      ui.starts(ui.uri);
       act(() =>
-        web().onMessage({ nativeEvent: { url: uri, data: `${code}${word}` } }),
+        ui.web().onHttpError({ nativeEvent: { url: ui.uri, statusCode } }),
       );
-    };
-    return {
-      renderer,
-      scripts,
-      web,
-      says,
-      load(url = uri) {
-        act(() => web().onLoadStart({ nativeEvent: { url } }));
-        act(() => web().onLoad({ nativeEvent: { url } }));
-      },
-      /** How many web views were made so far. */
-      made() {
-        const now = renderer.root.find((node) => String(node.type) === "web");
-        if (now !== shown) loads++;
-        shown = now;
-        return loads;
-      },
-      touch: () =>
-        act(() =>
-          renderer.root
-            .findAll((node) => !!node.props.onTouchStart)[0]
-            ?.props.onTouchStart(),
-        ),
-      checked: () =>
-        !renderer.root.findByProps({
-          accessibilityLabel: "I checked my cart on JioMart",
-        }).props.disabled,
-      text: () => JSON.stringify(renderer.toJSON()),
-    };
-  };
-  const ui = open();
-  assert.equal(ui.made(), 1);
-  ui.load();
-  ui.says("waits");
-  // Nobody can check a cart that isn't there, also when iOS tells of a mere change of address.
-  assert.equal(ui.checked(), false);
-  act(() => ui.web().onLoad({ nativeEvent: { url: uri } }));
-  assert.equal(ui.checked(), false);
-  assert.equal(ui.scripts.length, 1);
-  const old = ui.scripts[0];
-  ui.says("empty");
-  assert.equal(ui.made(), 2);
-  assert.doesNotMatch(ui.text(), /stayed empty/);
-  ui.load();
-  assert.notEqual(ui.scripts[1], old);
-  ui.says("waits");
-  ui.says("empty");
-  assert.equal(ui.made(), 2);
-  assert.match(ui.text(), /JioMart’s cart stayed empty/);
-  assert.equal(ui.checked(), false);
-  // It came after all.
-  ui.says("there");
-  assert.doesNotMatch(ui.text(), /stayed empty/);
-  assert.equal(ui.checked(), true);
-  act(() => ui.renderer.unmount());
-
-  type Ui = ReturnType<typeof open>;
-  const never: Record<string, (ui: Ui) => void> = {
-    "a touch": (ui) => ui.touch(),
-    "a payment page": (ui) => {
-      ui.load("https://pay.example/now");
-      ui.load();
-      ui.says("waits");
-    },
-    "a refusal": (ui) =>
-      act(() =>
-        ui.web().onHttpError({ nativeEvent: { url: uri, statusCode: 403 } }),
-      ),
-    "an error": (ui) =>
-      act(() => ui.web().onError({ nativeEvent: { url: uri } })),
-    "the phone's end of the page": (ui) =>
-      act(() => ui.web().onContentProcessDidTerminate()),
-  };
-  for (const [what, happens] of Object.entries(never)) {
-    const ui = open();
-    ui.made();
-    ui.load();
-    ui.says("waits");
-    happens(ui);
-    ui.says("empty");
-    assert.equal(ui.made(), 1, what);
-    act(() => ui.renderer.unmount());
+      ui.loads(ui.uri);
+      assert.equal(ui.again().length, 0, `${statusCode}`);
+      act(() => ui.renderer.unmount());
+    }
   }
-  const early = open();
-  early.made();
-  // Before the page is there.
-  early.touch();
-  early.load();
-  early.says("empty");
-  assert.equal(early.made(), 1);
-  act(() => early.renderer.unmount());
-  const away = open({}, "background");
-  away.made();
-  away.load();
-  away.says("empty");
-  assert.equal(away.made(), 1);
-  act(() => away.renderer.unmount());
-
-  // Only on JioMart's own cart page.
-  for (const [page, url] of [
-    [{}, "https://www.jiomart.com/login"],
-    [{}, "https://pay.example/cart"],
-    [{ mode: "buy" }, uri],
-    [
-      { provider: "zepto", uri: cart.CHECKOUT_PAGES.zepto.url },
-      cart.CHECKOUT_PAGES.zepto.url,
-    ],
-  ] as const) {
-    const ui = open(page);
-    ui.load(url);
-    assert.deepEqual(ui.scripts, [], url);
-    act(() => ui.renderer.unmount());
-  }
+  const other = checkout(true);
+  other.at(other.uri);
+  assert.doesNotMatch(other.text(), /cart again/);
+  act(() => other.renderer.unmount());
 });
 
 test("Amazon guest verification starts directly on the public listing after PIN sync", () => {
@@ -11440,10 +11372,13 @@ test("in every store and mode the page starts right under the bar, with one shor
             words(foot)
               .join()
               .match(/pay again/);
-          assert.equal(below.length <= 1, !(doubt && checked), what);
+          // JioMart's cart has one row more, to open it anew.
+          const again = words(foot).includes("Open JioMart’s cart again");
+          if (again) assert.ok(what.startsWith("jiomart checkout") && !doubt);
+          assert.equal(below.length <= 1, !((doubt || again) && checked), what);
           assert.equal(
             "borderTopWidth" in style(foot),
-            !!doubt || (below.length === 1 && !checked),
+            !!doubt || again || (below.length === 1 && !checked),
             `${what}: a line on top of the strip only`,
           );
           for (const strip of below) {

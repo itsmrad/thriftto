@@ -64,7 +64,7 @@ import {
   locationDebugScript,
   locationScript,
 } from "./capture.bundle";
-import { CHECKOUT_PAGES, openCartDrawer, settleAdd, watchCart } from "./cart";
+import { CHECKOUT_PAGES, openCartDrawer, settleAdd } from "./cart";
 import {
   comparedText,
   type Header,
@@ -735,11 +735,6 @@ const UNLOADED: Notice = {
   short: "Couldn’t load. Close and retry.",
   failed: true,
 };
-const NO_CART: Notice = {
-  text: "JioMart’s cart stayed empty. Close it and open it again later.",
-  short: "Cart stayed empty. Reopen it later",
-  failed: true,
-};
 const MINUTES_SIGN_IN = "https://www.flipkart.com/account/login";
 
 export function connectionLabel(provider: Provider, state: Connection) {
@@ -1298,6 +1293,8 @@ export function StorePage({
   }, [syncing, blank, name, page.provider, moves]);
   const [checkoutLogin, setCheckoutLogin] = useState(false);
   const [shownHost, setShownHost] = useState("");
+  /** At checkout: the store's cart is the page there, and not a later step, where a payment may be on its way. */
+  const [atCart, setAtCart] = useState(true);
   /** Android ends the load of a page that answered with an error only after it has told the error. */
   const itsOwnLoad = useRef(false);
   const doubt = `If you were paying, check your ${name} orders or your bank before you pay again.`;
@@ -1356,32 +1353,6 @@ export function StorePage({
   const foreign = paying && !!shownHost && !ownHost(page.provider, shownHost);
   /** The user has touched the store's page that was asked for anew: where they go next is their own step. Unset until it is there. */
   const touched = useRef<boolean>(undefined);
-  /** The user has touched a page here, also before it was there. */
-  const handled = useRef(false);
-  /** JioMart's cart was opened anew because it stayed empty. There is no second time. */
-  const reopened = useRef(false);
-  /** Nothing is on JioMart's cart page. */
-  const bare = useRef(false);
-  /** What JioMart's cart page says of itself. */
-  function cartSays(word: string) {
-    bare.current = word !== "there";
-    setLoaded(!bare.current);
-    if (!bare.current) setNotice((said) => (said === NO_CART ? QUIET : said));
-    if (word !== "empty") return;
-    const anew =
-      !reopened.current &&
-      !handled.current &&
-      !paid &&
-      !settled.current &&
-      !notice.text &&
-      AppState.currentState === "active";
-    if (typeof __DEV__ !== "undefined" && __DEV__)
-      console.log(`[thriftto-checkout] jiomart empty anew=${anew}`);
-    if (anew) {
-      reopened.current = true;
-      reload();
-    } else setNotice((said) => (said.text ? said : NO_CART));
-  }
   /** At checkout the bar follows the page that is there: `sure` unless the system may still give this one up. */
   function shows(url: string, sure: boolean) {
     // Another address, such as about:blank or an app link, doesn't tell whose page it is.
@@ -1389,6 +1360,7 @@ export function StorePage({
     if (!web || !/^https?:$/.test(web.protocol)) return;
     const own = !paysAt(url);
     if (!own) setPaid(true);
+    setAtCart(own && /^\/cart(\/bag)?\/?$/.test(web.pathname));
     if (touched.current) setNotice((said) => (said.stays ? QUIET : said));
     setShownHost((shown) =>
       !sure && own && shown && !ownHost(page.provider, shown)
@@ -1649,7 +1621,6 @@ export function StorePage({
         style={s.grow}
         {...(paying && {
           onTouchStart: () => {
-            handled.current = true;
             if (touched.current === false) touched.current = true;
           },
         })}
@@ -1679,14 +1650,6 @@ export function StorePage({
             onContentProcessDidTerminate: ended,
             onRenderProcessGone: ended,
           }),
-          ...(page.mode === "checkout" &&
-            page.provider === "jiomart" && {
-              onMessage: ({ nativeEvent }: NativeEvent<{ data: string }>) => {
-                const code = channel.current;
-                if (code && nativeEvent.data.startsWith(code))
-                  cartSays(nativeEvent.data.slice(code.length));
-              },
-            }),
           onLoadStart: function begin({ nativeEvent }, same?: boolean) {
             if (same) return sameStart(nativeEvent.url);
             freshLoad.current = true;
@@ -1738,7 +1701,6 @@ export function StorePage({
               restarted.current = true;
             }
             channel.current = "";
-            bare.current = false;
             setSyncing(false);
           },
           ...((sync || accountOnly) && {
@@ -2100,17 +2062,6 @@ export function StorePage({
             if (page.mode === "checkout")
               setCheckoutLogin(signInRedirect(page.uri, event.nativeEvent.url));
             if (page.mode !== "checkout" || opened.current) return;
-            if (
-              page.provider === "jiomart" &&
-              samePlacePage(event.nativeEvent.url, page.uri)
-            ) {
-              // iOS tells of a mere change of address here too.
-              if (bare.current) setLoaded(false);
-              if (channel.current) return;
-              channel.current = randomUUID();
-              storefront.current?.injectJavaScript(watchCart(channel.current));
-              return;
-            }
             const script = openCartDrawer(
               page.provider,
               event.nativeEvent.url,
@@ -2182,6 +2133,16 @@ export function StorePage({
   useEffect(() => {
     if (starts) started();
   }, [starts, attempt]);
+  // JioMart's cart was seen to stay empty at its first opening and to be right when opened anew. Why isn't known.
+  // Only the user can tell: at checkout thriftto reads nothing, so nothing is opened anew by itself.
+  const again =
+    paying &&
+    page.provider === "jiomart" &&
+    atCart &&
+    !paid &&
+    !checkoutLogin &&
+    !notice.failed &&
+    !busy;
   const hint: Notice =
     page.mode === "session" || page.mode === "buy" || paid
       ? QUIET
@@ -2197,12 +2158,12 @@ export function StorePage({
                 short: "Sign in to check out",
               }
           : {
-              text: `Check your ${name} cart, choose payment and pay on ${name}.${page.provider === "blinkit" || page.provider === "amazon-now" ? " If the cart stays closed, tap the store’s cart button." : page.provider === "jiomart" ? " If JioMart asks you to sign in, do that first. If the page stays empty, close it and open it again." : ""}`,
+              text: `Check your ${name} cart, choose payment and pay on ${name}.${page.provider === "blinkit" || page.provider === "amazon-now" ? " If the cart stays closed, tap the store’s cart button." : page.provider === "jiomart" ? " If JioMart asks you to sign in, do that first." : ""}${again ? " If the page stays empty, tap “Open JioMart’s cart again”." : ""}`,
               short:
                 page.provider === "blinkit" || page.provider === "amazon-now"
                   ? "Cart closed? Tap the cart button"
-                  : page.provider === "jiomart"
-                    ? "Page blank? Reopen it"
+                  : again
+                    ? "Page blank? Tap below"
                     : "Check your cart, then pay",
             }
         : chooseAddress
@@ -2494,8 +2455,24 @@ export function StorePage({
           browser
         )}
         {/* Around its content: Android gives an empty one no height, and the phone's home bar crossed the strip. */}
-        <SafeAreaView edges={["bottom"]} style={strip && s.foot}>
+        <SafeAreaView edges={["bottom"]} style={(strip || again) && s.foot}>
           {strip}
+          {again && (
+            <Button
+              accessibilityLabel="Open JioMart’s cart again"
+              disabled={!loaded}
+              onPress={backToStore}
+              style={s.stripButton}
+            >
+              <Text
+                numberOfLines={1}
+                maxFontSizeMultiplier={1.2}
+                style={s.action}
+              >
+                Open JioMart’s cart again
+              </Text>
+            </Button>
+          )}
           {reconcile && !foreign && (
             <Button
               accessibilityLabel={`I checked my cart on ${name}`}

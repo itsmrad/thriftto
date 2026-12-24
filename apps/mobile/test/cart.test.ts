@@ -32,7 +32,6 @@ import {
   startCheckout,
   untouched,
   updatePrice,
-  watchCart,
 } from "../cart.ts";
 import { cartDiagnostic, safeNodes } from "../cart-diagnostic.ts";
 import { sensitivePath } from "../paths.ts";
@@ -248,67 +247,6 @@ test("payment handoffs use cart routes or a single visible storefront control", 
       assert.equal(clicks, expected);
     }
   }
-});
-
-test("JioMart's cart page says whether anything is there, and presses nothing", () => {
-  /** `text`: what the page shows at each look, the last one for ever. */
-  const says = (text: string[], path = "/cart", leaves = Infinity) => {
-    const said: string[] = [];
-    const location = { pathname: path };
-    let looks = 0;
-    let waited = 0;
-    let next: (() => void) | undefined;
-    const window = {
-      ReactNativeWebView: { postMessage: (data: string) => said.push(data) },
-    };
-    runInNewContext(watchCart("code:"), {
-      document: {
-        get body() {
-          return { innerText: text[Math.min(looks++, text.length - 1)] };
-        },
-      },
-      window,
-      top: window,
-      location,
-      setTimeout: (look: () => void, ms: number) => {
-        next = look;
-        waited += ms;
-      },
-    });
-    for (let i = 0; next && i < 60; i++) {
-      const look = next;
-      next = undefined;
-      if (i === leaves) location.pathname = "/checkout";
-      const before = said.length;
-      look();
-      if (said.length > before && said.at(-1) === "code:empty")
-        assert.equal(waited - (next ? 500 : 0), 12_000);
-    }
-    return said;
-  };
-  // As seen on the real page: only its heading, or nothing at all.
-  assert.deepEqual(says(["Checkout"]), ["code:waits", "code:empty"]);
-  assert.deepEqual(says([""]), ["code:waits", "code:empty"]);
-  assert.deepEqual(says(["Checkout", "Checkout Milk ₹32"]), [
-    "code:waits",
-    "code:there",
-  ]);
-  const late = [...Array(30).fill("Checkout"), "To Pay ₹62"];
-  assert.deepEqual(says(late), ["code:waits", "code:empty", "code:there"]);
-  // A cart that is truly empty, a sign-in and a failure are no blank page.
-  for (const text of [
-    "Your cart is empty",
-    "Login to proceed",
-    "Something went wrong",
-    "Checkout Milk ₹32",
-    "A page with more words than a heading has, but none that we know from it.",
-  ])
-    assert.deepEqual(says([text]), ["code:there"], text);
-  assert.deepEqual(says(["Checkout"], "/cart", 3), [
-    "code:waits",
-    "code:there",
-  ]);
-  assert.deepEqual(says(["Checkout"], "/checkout"), ["code:there"]);
 });
 
 test("Amazon Now's basket opens beside a small dialog, and nothing is pressed under one that covers it", () => {
