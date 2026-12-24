@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { PROVIDERS, type Provider } from "../capture.ts";
 import {
+  BY_HAND,
   CUT,
   citiesByState,
   comparedText,
@@ -157,9 +158,6 @@ test("no yes without a place in the header", () => {
     "डिलीवरी का पता",
     "हम यहाँ डिलीवरी नहीं करते",
     "अभी उपलब्ध नहीं",
-    "Home",
-    "Work",
-    "Other",
     "Deliver to",
     "Delivery in 25 - 30 mins",
     "Delivery tomorrow, 7 am",
@@ -177,8 +175,20 @@ test("no yes without a place in the header", () => {
       assert.deepEqual(place, { says: "nothing" }, text);
   // Hidden text names nothing, and pieces that touch on the page are still seen.
   const parts = ["8 mins", "Home", "Chevron down", "Change"];
-  for (const place of says({ text: "8 mins Home", label: "", parts }))
-    assert.deepEqual(place, { says: "nothing" });
+  for (const provider of PROVIDERS)
+    if (!BY_HAND.includes(provider))
+      assert.deepEqual(
+        says({ text: "8 mins Home", label: "", parts }, area, provider),
+        [{ says: "nothing" }],
+      );
+  // A saved address by its label alone: a place where the user has just chosen it, and nowhere else.
+  for (const text of ["Home", "Work", "Other"])
+    for (const provider of PROVIDERS)
+      assert.equal(
+        placeOf(provider, header(text), area).says,
+        BY_HAND.includes(provider) ? "place" : "nothing",
+        `${provider} ${text}`,
+      );
   for (const text of ["HomeSample Heights", "HOMESAMPLE HEIGHTS"])
     for (const place of says({
       text,

@@ -31,12 +31,31 @@ const settings = {
  * Grocery alone, as with the Rides switch for "coming soon" off: these tests have no tab library.
  * The shipped bar is in rides-soon.test.mjs.
  */
-const app = () =>
-  (bundles.app ??= buildSync(settings).outputFiles[0].text.replace(
+const app = () => {
+  bundles.app ??= buildSync(settings).outputFiles[0].text.replace(
     "var RIDES_SOON = true;",
     "var RIDES_SOON = false;",
-  ));
+  );
+  if (byHand) return bundles.app;
+  bundles.automatic ??= bundles.app.replace(
+    /var BY_HAND = \[.*?\];/s,
+    "var BY_HAND = [];",
+  );
+  assert.notEqual(bundles.automatic, bundles.app, "the switch has moved");
+  return bundles.automatic;
+};
 const bundles = {};
+let byHand = true;
+/**
+ * The automatic steps on Zepto and Blinkit, which are switched off in confirm-area.ts but still there:
+ * for the rest of a test file, or of the test that is given.
+ */
+export function withAutomaticSteps(t) {
+  byHand = false;
+  t?.after(() => {
+    byHand = true;
+  });
+}
 /** With the Shop and Rides tabs of `modes`, and the real tab and screen libraries. */
 const tabbedApp = async (modes, define) => {
   bundles[modes] ??= build({

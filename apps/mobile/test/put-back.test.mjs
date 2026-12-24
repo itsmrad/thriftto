@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { PROVIDERS, STORES } from "../capture.ts";
-import { launch } from "./journey.mjs";
+import { launch, withAutomaticSteps } from "./journey.mjs";
 import {
   area,
   box,
@@ -20,6 +20,9 @@ import {
   turnOf,
   webOf,
 } from "./store-pages.mjs";
+
+// The automatic steps are switched off, not gone: this is how they work with the switch on.
+withAutomaticSteps();
 
 for (const [name, opts] of [
   ["(a) on a child of the control", { handler: "[data-inner]" }],

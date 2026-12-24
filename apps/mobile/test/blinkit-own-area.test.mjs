@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { locationDebugScript } from "../capture.bundle.ts";
 import { STORES } from "../capture.ts";
-import { launch, platform } from "./journey.mjs";
+import { launch, platform, withAutomaticSteps } from "./journey.mjs";
 import { answer, box, look, openStores, storePage } from "./store-pages.mjs";
 
 /**
@@ -156,6 +156,7 @@ function on(t, os) {
 for (const [os, place, proven] of onBoth)
   test(`${os}: the area changes from DLF Phase 1 to DLF Phase 3-U Block: "${place}" is ${proven ? "" : "not "}confirmed`, async (t) => {
     on(t, os);
+    withAutomaticSteps(t);
     const ui = await launch(t, false, ["blinkit"], undefined, { area: phase1 });
     await openStores(ui);
     ui.label(/^Blinkit, Connected/);
@@ -170,6 +171,7 @@ for (const [os, place, proven] of onBoth)
 for (const [os, place, proven] of onBoth)
   test(`${os}: a place kept from before, after a restart: with "${place}" its prices count ${proven ? "again" : "nowhere"}`, async (t) => {
     on(t, os);
+    withAutomaticSteps(t);
     const ui = await launch(t, false, ["blinkit"], undefined, {
       area: ours,
       restarted: true,

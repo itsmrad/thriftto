@@ -3238,7 +3238,7 @@ export function sync() {
       unread = false;
       // Told now: at the end a window may hide the account control.
       reportSession();
-      if (who === "signed-in") theirs = true;
+      if (who === "signed-in" && (target.done || target.own)) theirs = true;
     }
     // The place of an account is its owner's to set: at Amazon a signed-in user's page is only read.
     if (
@@ -3536,8 +3536,10 @@ export function sync() {
           (savedShown ||
             observeSession(document, target.provider, false, true) ===
               "signed-in")) ||
-        // An account's address is chosen on this page, by its owner.
-        observeSession(document, target.provider, false, true) === "signed-in"
+        // With a place control the owner of an account chooses the address here.
+        (chip &&
+          observeSession(document, target.provider, false, true) ===
+            "signed-in")
       )
         return verdict(state);
       // The header of a page the app leaves is not the user's to judge.

@@ -102,7 +102,7 @@ function standIn() {
 function run(provider: Provider, mode = "match", places?: string[]) {
   const saved = provider === "amazon-now" || provider === "flipkart-minutes";
   const { document, window: dom } = parseHTML(
-    `<html><body><div ${headers[provider]}>Set location</div></body></html>`,
+    `<html><body><div ${headers[provider]}>Set location</div>${provider === "amazon-now" && !/^(?:signed-in|account-)/.test(mode) ? signIn : ""}</body></html>`,
   );
   const chip = document.querySelector("div");
   assert.ok(chip);
@@ -536,7 +536,10 @@ function run(provider: Provider, mode = "match", places?: string[]) {
       fn();
     },
   });
-  return actions;
+  // The guest's line that this function added is told every time.
+  return provider !== "amazon-now"
+    ? actions
+    : actions.filter((said) => !said.endsWith("session:guest"));
 }
 
 test("Minutes sync posts session state before completion without profile text", () => {
@@ -4981,14 +4984,17 @@ test("Now's home with a place control that leads nowhere goes on to amazon.in to
   ];
   for (const page of nowhere) {
     assert.equal(onAmazon(page, { url: nowHome }).last, "no-control", page);
+    // An account's address is its owner's to choose, on this page.
     const signed = `${account("Hello, Zorblax")}${page}`;
-    assert.equal(onAmazon(signed, { url: nowHome }).last, "no-control", signed);
+    const { last, tapped } = onAmazon(signed, { url: nowHome });
+    assert.match(last ?? "", /^(?:manual|unknown)$/, signed);
+    assert.deepEqual(tapped, [], signed);
   }
   // amazon.in's PIN link leading nowhere asks for the address, never for a sign-in.
   assert.equal(onAmazon(signIn).last, "unknown");
 });
 
-test("Now's home listing a user's own addresses goes on to amazon.in, and none of them is pressed", () => {
+test("Now's home listing a user's own addresses stays theirs to use, and none of them is pressed", () => {
   const header =
     '<div data-testid="delivery-address">Deliver to Zorblax - Sample City 560001</div>';
   // Also one that names our area and PIN.
@@ -5007,7 +5013,7 @@ test("Now's home listing a user's own addresses goes on to amazon.in, and none o
         { url: nowHome },
       );
       assert.deepEqual(tapped, [], rows);
-      assert.equal(last, "no-control", rows);
+      assert.equal(last, "manual", rows);
     }
 });
 
@@ -5080,8 +5086,10 @@ test("a signed-in user gets no press from thriftto, on amazon.in or on Now's hom
       "<button>Select location</button>",
       '<div id="glow-ingress-block">Delivery to somewhere</div>',
     ]) {
+      // Now's home has the control for an account's address, so its owner stays there.
       const home = onAmazon(`${who}${page}`, { url: nowHome });
-      assert.deepEqual([home.tapped, home.last], [[], "no-control"], page);
+      const state = page.includes("110001") ? "manual" : "unknown";
+      assert.deepEqual([home.tapped, home.last], [[], state], page);
     }
   }
 });
@@ -5274,10 +5282,10 @@ test("only Now's home sends the app on: amazon.in without a PIN link never answe
 });
 
 test("a check run on Now's home waits for a PIN that its place control shows late", () => {
-  const run = onAmazon("<button>Select location</button>", {
+  const run = onAmazon(`${signIn}<button>Select location</button>`, {
     url: nowHome,
     check: true,
-    later: `<div id="glow-ingress-block">Delivering to ${area.pin}</div>`,
+    later: `${signIn}<div id="glow-ingress-block">Delivering to ${area.pin}</div>`,
   });
   assert.equal(run.last, "synced");
   assert.deepEqual(run.tapped, []);
@@ -5660,7 +5668,7 @@ test("under a sheet that covers the page nothing of Amazon's place step is press
     '<div role="dialog" box="0 0 400 800" style="position:fixed;z-index:9;background-color:rgb(255, 255, 255)">Welcome<button box="20 700 360 40">Continue</button></div>';
   const page = {
     [nowHome]:
-      '<div id="glow-ingress-block" box="0 60 400 40">Delivery to somewhere</div>',
+      '<a id="nav-link-accountList" box="300 0 100 40">Hello, sign in</a><div id="glow-ingress-block" box="0 60 400 40">Delivery to somewhere</div>',
     "https://www.amazon.in/": `<a id="nav-link-accountList" box="300 0 100 40">Hello, sign in</a>
       <a id="GLUXMobilePostalCodeLink" box="0 60 400 40">Enter a pincode</a>`,
     // The PIN entry is open already.
@@ -5898,7 +5906,12 @@ function setUp(
     before?: (look: number, document: Document) => void;
   } = {},
 ) {
-  const page = layout(body);
+  const page = layout(
+    // Whether somebody is signed in, Amazon's page always says.
+    provider === "amazon-now" && !body.includes("nav-link-accountList")
+      ? `${body}<a id="nav-link-accountList" box="300 0 90 8">Hello, sign in</a>`
+      : body,
+  );
   more.start?.(page.document);
   const showResults = resultsLater(
     provider,

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { act } from "react-test-renderer";
 import { PROVIDERS, STORES } from "../capture.ts";
-import { launch } from "./journey.mjs";
+import { launch, withAutomaticSteps } from "./journey.mjs";
 
 const SETUP = "thriftto.setup";
 const ACCESS = "thriftto.storeAccess";
@@ -488,6 +488,7 @@ test("restart: a place that is still there is read once, and then the prices of 
 });
 
 test("restart: a lost place is set again once, and then that store alone is searched again", async (t) => {
+  withAutomaticSteps(t);
   const ui = await restarted(t, ["blinkit"]);
   await ui.search();
   await ui.capture("blinkit", [milk(1, "blinkit")]);
@@ -526,6 +527,7 @@ test("restart: a lost place at Amazon Now may be the user's own choice, so its s
 });
 
 test("restart: a search page that asks for the place needs no look before the place is set", async (t) => {
+  withAutomaticSteps(t);
   const ui = await restarted(t, ["blinkit"]);
   await ui.search();
   await ui.capture("blinkit", [], "location");
@@ -545,6 +547,7 @@ for (const [what, fail] of [
 ])
   for (const store of ["blinkit", "jiomart"])
     test(`restart: ${what} at ${store}'s set-up ends in "Finish location", with no second try`, async (t) => {
+      withAutomaticSteps(t);
       const ui = await restarted(t, [store]);
       await ui.search();
       if (store === "blinkit") {
@@ -641,6 +644,7 @@ test("restart: JioMart's first page sets its place, and only then is it searched
 });
 
 test("restart: two lost places are set side by side, and neither costs the other a load", async (t) => {
+  withAutomaticSteps(t);
   const ui = await restarted(t, ["blinkit", "zepto"]);
   await ui.search();
   for (const store of ["blinkit", "zepto"])
@@ -723,6 +727,7 @@ async function refreshCart(ui) {
 
 for (const saved of [false, true])
   test(`restart: a default city without a PIN is a lost place, ${saved ? "also when the last version had marked it" : "and is set again once"}`, async (t) => {
+    withAutomaticSteps(t);
     const first = await launch(t, false, ["blinkit"]);
     if (saved) {
       const list = JSON.parse(first.saved.get(ACCESS));
@@ -760,6 +765,7 @@ for (const saved of [false, true])
   });
 
 test("restart: a header that still isn't ours after the one set-up is named, and nothing more is loaded", async (t) => {
+  withAutomaticSteps(t);
   const ui = await reopen(t, await launch(t, false, ["blinkit"]), {
     pin: "560001",
     locality: "MG Road, Bengaluru",
@@ -776,7 +782,7 @@ test("restart: a header that still isn't ours after the one set-up is named, and
   assert.ok(times(ui, "blinkit") <= 5);
   assert.equal(ui.hasPriceTile(), false);
   await openStores(ui);
-  assert.match(ui.text(), /Blinkit shows New Delhi/);
+  assert.match(ui.text(), /Compare both places: .*New Delhi/);
 });
 
 test("restart: the cart waits for JioMart's place, set behind it, and no price without it counts", async (t) => {
@@ -981,6 +987,7 @@ test("restart: a pasted list waits for JioMart's place too, and shows no price b
 });
 
 test("restart: the search of a repaired store ends no other store's, nor the next search", async (t) => {
+  withAutomaticSteps(t);
   const ui = await restarted(t, ["blinkit", "zepto", "instamart"]);
   await ui.search();
   await ui.capture("blinkit", [], "location");
@@ -1090,6 +1097,7 @@ for (const [what, parts, set] of [
   ["nothing that names a place", ["Select Location"], false],
 ])
   test(`restart: a store with the user's yes that shows ${what} ${set ? "is set again by itself, once" : "asks for the yes again"}`, async (t) => {
+    if (set) withAutomaticSteps(t);
     const first = await launch(t, false, ["blinkit"]);
     const list = JSON.parse(first.saved.get(ACCESS));
     first.saved.set(

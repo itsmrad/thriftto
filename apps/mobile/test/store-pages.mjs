@@ -193,7 +193,11 @@ export function storePage(provider, opts = {}) {
         window,
         top: window,
         document,
-        location: { href, pathname: new URL(href).pathname },
+        location: {
+          href,
+          origin: new URL(href).origin,
+          pathname: new URL(href).pathname,
+        },
         Event: dom.Event,
         HTMLInputElement: dom.HTMLInputElement,
         setTimeout: (fn) => {
