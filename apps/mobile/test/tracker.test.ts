@@ -865,6 +865,24 @@ test("a stretch in stock ends where the product was sold out", async () => {
   ]);
 });
 
+test("a restock on one line does not mend the other's stretch", async () => {
+  // Said without a price, and with one on the other line.
+  for (const gone of [soldOut, { inStock: false }]) {
+    const h = setup();
+    await h.see(T0, signedIn);
+    await h.see(T0 + HOUR);
+    await h.see(T0 + 2 * HOUR, gone);
+    await h.see(T0 + 3 * HOUR);
+    await h.see(T0 + 4 * HOUR, signedIn);
+    // Once broken, it goes on as before.
+    await h.see(T0 + 5 * HOUR, signedIn);
+    assert.deepEqual(await h.points(), [
+      [0, 0, 100_000],
+      [4 * HOUR, 5 * HOUR, 100_000],
+    ]);
+  }
+});
+
 test("a sighting older than the other line's does not use up the target", async () => {
   const h = setup();
   await h.tracker.watch(h.at(T0), 90_000);

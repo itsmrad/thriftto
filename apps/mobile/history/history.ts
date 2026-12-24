@@ -44,6 +44,8 @@ export type Line = {
   points: Point[];
   /** Old points were dropped to save space. */
   cut?: true;
+  /** Sold out since the last point: the next sighting starts a new one. */
+  split?: true;
   /** The page said sold out, with no price, at this time. */
   soldOutAt?: number;
   /** The last price a fall is measured from, while watched. */
@@ -163,10 +165,12 @@ function notice(item: Item, line: Line, point: Point, now: number) {
   line.base = { paise: price, at };
 }
 
-/** Sold out on either line is the product: it ends every fall. */
-function endFalls(item: Item, at: number) {
-  for (const line of Object.values(item.lines))
+/** Sold out on either line is the product: it ends every fall and stretch. */
+function endAll(item: Item, at: number) {
+  for (const line of Object.values(item.lines)) {
     if (line.fall && line.fall.at <= at) delete line.fall;
+    if ((line.points.at(-1)?.[1] ?? at) < at) line.split = true;
+  }
 }
 
 /** The cap counts both lines; the oldest point goes, whichever it is in. */
@@ -198,7 +202,7 @@ export function record(item: Item, offer: Offer, now: number): boolean {
     if (at <= Math.max(end, soldAt(line, now))) return false;
     line.soldOutAt = at;
     item.lines[to] = line;
-    endFalls(item, at);
+    endAll(item, at);
     return true;
   }
   const line: Line = item.lines[name] ?? { points: [] };
@@ -209,28 +213,28 @@ export function record(item: Item, offer: Offer, now: number): boolean {
   if (at <= Math.max(last?.[1] ?? 0, gone)) return false;
   const stock = offer.inStock === null ? -1 : Number(offer.inStock);
   const newDay = !last || day(last[1]) !== day(at) ? 1 : 0;
-  // Sold out on either line is the product.
-  const soldSince =
-    !!last && Object.values(item.lines).some((l) => soldAt(l, now) > last[1]);
   if (
     last &&
     last[2] === price &&
     // Sold out in between ends the stretch; a page that doesn't say doesn't.
-    !soldSince &&
+    !line.split &&
     (stock === -1 || stock === last[3] || (last[3] === -1 && stock === 1)) &&
     at - last[1] <= GAP_MS
   ) {
     last[1] = at;
     if (stock !== -1) last[3] = stock;
     last[4] += newDay;
-  } else line.points.push([at, at, price, stock, newDay]);
+  } else {
+    line.points.push([at, at, price, stock, newDay]);
+    delete line.split;
+  }
   // A page that doesn't say leaves the mark standing.
   if (stock !== -1 || !gone) delete line.soldOutAt;
   item.lines[name] = line;
   trim(item);
   // Older than what the other line has seen: like a stock that isn't known.
   const told = at < newest ? -1 : stock;
-  if (stock === 0) endFalls(item, at);
+  if (stock === 0) endAll(item, at);
   else notice(item, line, [at, at, price, told, 0], now);
   return true;
 }
