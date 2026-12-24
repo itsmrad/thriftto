@@ -1,7 +1,6 @@
 import { basket, type Intent, request } from "@thriftto/comparison/assist";
 import {
-  FEE_CONFIG,
-  feesFor,
+  isNamed,
   latestQuotes,
   optimizeBasket,
   quoteKey,
@@ -329,11 +328,11 @@ export function compareList(
         else subtotal += paise(cheapest.priceInr) * intent.qty;
       }
     });
-    const fees = feesFor(FEE_CONFIG.stores[provider], subtotal);
     return {
       provider,
       missing,
-      total: missing.length || fees === null ? null : subtotal + fees,
+      /** Item prices alone. */
+      itemsPaise: missing.length ? null : subtotal,
     };
   });
   const cart = selection(lines, [], pin, now);
@@ -342,15 +341,15 @@ export function compareList(
       ? optimizeBasket({ cart, offers: eligible, connected, unconfirmed, now })
       : undefined;
   // Complete baskets first, a confirmed area before an unconfirmed one, then fewest missing,
-  // then by total; unknown fees last.
+  // then by the sum of item prices.
   stores.sort(
     (a, b) =>
       Number(!!a.missing.length) - Number(!!b.missing.length) ||
       Number(unconfirmed.includes(a.provider)) -
         Number(unconfirmed.includes(b.provider)) ||
       a.missing.length - b.missing.length ||
-      (a.total ?? Number.MAX_SAFE_INTEGER) -
-        (b.total ?? Number.MAX_SAFE_INTEGER),
+      (a.itemsPaise ?? Number.MAX_SAFE_INTEGER) -
+        (b.itemsPaise ?? Number.MAX_SAFE_INTEGER),
   );
   // Asked about a line and not answered. No card stands for such a store.
   const unread = connected.filter((provider) =>
@@ -361,12 +360,12 @@ export function compareList(
         !answered.includes(provider),
     ),
   );
-  // A failed search tells us nothing about missing items. Keep any offers for the split plan.
+  // A failed search tells us nothing about missing items. Keep any offers for the plan.
   return {
     stores: stores.filter(({ provider }) =>
       current.every((line) => line.answered?.includes(provider) !== false),
     ),
     unread,
-    plan,
+    plan: cart && plan && isNamed(cart, plan) ? plan : undefined,
   };
 }

@@ -25,11 +25,12 @@ env:
 jobs:
   phone:
     runs-on: macos-26
-    timeout-minutes: 45
+    # Longer than its steps together: a step that stops still leaves time to save what it has.
+    timeout-minutes: 80
     strategy:
       fail-fast: false
       matrix:
-        program: [madeup]
+        program: [user, madeup]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -91,9 +92,9 @@ jobs:
           bash iphone-link/prove.sh after "$RUNNER_TEMP/results"
 
       - name: Walk the app
-        timeout-minutes: 20
+        timeout-minutes: 40
         run: |
-          flows=user; [[ ${{ matrix.program }} == madeup ]] && flows="chips chips2 chips3"
+          flows=user; [[ ${{ matrix.program }} == madeup ]] && flows="madeup madeup-again"
           bash iphone-link/walk.sh "$RUNNER_TEMP/results" $flows
 
       - name: Still blocked, then lift the block

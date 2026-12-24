@@ -29,7 +29,7 @@ const lookups = {
 };
 async function withoutPoint(t, provider, lookup, opts) {
   t.mock.method(globalThis, "fetch", lookup);
-  const ui = await launch(t, false, [provider], undefined, undefined, {
+  const ui = await launch(t, false, [provider], undefined, {
     area: typed,
   });
   await openStores(ui);

@@ -39,7 +39,7 @@ export async function phone(t, stores, { ios = false, cart } = {}) {
         "thriftto.cart": cart,
       }).map(([key, value]) => [key, JSON.stringify(value)]),
     );
-  const ui = await launch(t, false, stores, undefined, undefined, {
+  const ui = await launch(t, false, stores, undefined, {
     kept,
     restarted: false,
     injected: (code) => {
