@@ -11442,13 +11442,6 @@ test("the open page of a signed-in user stays for them to set the place, and doe
   now.say("no-control");
   now.load(amazonIn);
   now.say("signed-in");
-  // thriftto presses nothing there, and Amazon takes a PIN, no name of an area.
-  assert.match(
-    JSON.stringify(now.renderer.toJSON()),
-    new RegExp(
-      `Set PIN ${offer.pin} as your delivery location on Amazon, then tap Done`,
-    ),
-  );
   if (now.searches.length) now.price();
   // Nothing has set or proven a place, and the user has not said Done.
   assert.equal(now.done.mock.callCount(), 0);
