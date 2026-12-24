@@ -378,7 +378,7 @@ test("the list says how each look went, and only when it has ended", async () =>
   }
 });
 
-test("a fall says from which price, day and sign-in it is measured", async () => {
+test("a fall says from which price and day it is measured, and for whom", async () => {
   const p = phone();
   await p.watch(T0, { audience: null }, 95_000);
   await p.see(T0 + DAY, { audience: null, pricePaise: 90_000 });
@@ -393,16 +393,35 @@ test("a fall says from which price, day and sign-in it is measured", async () =>
     p.words(),
     /At or under your price of ₹950, ₹100 less than on 3 Jan/,
   );
-  assert.match(p.words(), /Price seen signed in/);
+  const label = /This price may not be the same for everyone/;
+  assert.match(p.words(), label);
+  assert.equal(p.words().split(label).length, 2, "said once");
   // One sentence for a screen reader, with the same facts.
-  assert.ok(p.button(/^Steel kettle\. ₹900\. At or under.*signed in/));
+  assert.ok(p.button(/^Steel kettle\. ₹900\. At or under.*for everyone/));
   await p.slot();
-  assert.match(p.words(), /Price seen signed in/);
+  assert.match(p.words(), label);
   assert.doesNotMatch(p.words(), /₹123/);
   await p.see(T0 + 3 * DAY, soldOut);
   await p.list();
   assert.doesNotMatch(p.words(), /less than/);
   assert.match(p.words(), /Sold out, seen at 12:00/);
+});
+
+test("a price of nobody known is never called a signed-in one", async () => {
+  const p = phone();
+  // What the Meesho and Myntra readers give, to a guest too.
+  await p.watch(T0, { audience: null });
+  await p.list();
+  const list = p.words();
+  await p.slot();
+  for (const words of [list, p.words()]) {
+    assert.match(words, /This price may not be the same for everyone/);
+    assert.doesNotMatch(words, /sign(ed)?[ -]in|yours/i);
+  }
+  // Everyone's price carries no such word.
+  await p.see(T0 + DAY);
+  await p.slot();
+  assert.doesNotMatch(p.words(), /same for everyone/);
 });
 
 test("the list opens, drops and closes; empty and unreadable say so", async () => {

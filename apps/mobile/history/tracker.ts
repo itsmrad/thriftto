@@ -111,7 +111,7 @@ export type Watched = Watch & {
   targetPaise: number | null;
   current: ReturnType<typeof story>["current"];
   soldOutAt: string | null;
-  /** The price is from the signed-in line. */
+  /** The price is not known to be everyone's; a guest's can be such a one. */
   signedIn: boolean;
   /** The last look on opening. "failed" reads "Couldn't check"; "cut-short" is
    *  one that never ended, because the app was closed. */

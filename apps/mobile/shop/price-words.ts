@@ -50,7 +50,9 @@ export function seenText(item: Stock, now: Date) {
     : "No price seen yet";
 }
 
-export const SIGNED_IN = "Price seen signed in, it may be only yours";
+/** The reader doesn't know whose price it is. That is no sign of a sign-in:
+ *  some shops' pages never say, to a guest either. */
+export const NOT_EVERYONES = "This price may not be the same for everyone";
 
 /** The notice of a fall in price. */
 export function fallText(item: Watched, now: Date): string | undefined {
@@ -63,7 +65,9 @@ export function fallText(item: Watched, now: Date): string | undefined {
     parts.push(
       `${rupees(fall.was.paise - fall.paise)} less than ${when(fall.was.at, now)}`,
     );
-  return parts.join(", ") || undefined;
+  if (!parts.length) return;
+  const text = parts.join(", ");
+  return item.signedIn ? `${text}. ${NOT_EVERYONES}` : text;
 }
 
 /** How the last look on opening went. */

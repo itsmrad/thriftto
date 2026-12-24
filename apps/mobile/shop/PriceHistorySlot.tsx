@@ -7,7 +7,7 @@ import { numerals, space, type as t } from "../tokens";
 import { Button, palette as c, Skeleton, useQuoteTime } from "../ui";
 import { PriceChart } from "./PriceChart";
 import { PriceTracker, useTracked } from "./price-tracker";
-import { SIGNED_IN, seenText, soldOut, storyText } from "./price-words";
+import { NOT_EVERYONES, seenText, soldOut, storyText } from "./price-words";
 
 const FULL = `You already watch ${WATCH_LIMIT} products, and that is the limit. Stop watching one to add this.`;
 const FAILED = "Your phone couldn’t save this. Try again.";
@@ -103,7 +103,7 @@ function History({ story, now }: { story: Story; now: Date }) {
               {line}
             </Text>
           ))}
-          {story.signedIn && <Text style={s.note}>{SIGNED_IN}</Text>}
+          {story.signedIn && <Text style={s.note}>{NOT_EVERYONES}</Text>}
           {new Date(first.fromAt).toDateString() ===
           new Date(last.toAt).toDateString() ? (
             <Text style={s.note}>

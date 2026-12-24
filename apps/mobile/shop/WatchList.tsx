@@ -10,7 +10,7 @@ import { useTracked } from "./price-tracker";
 import {
   checkText,
   fallText,
-  SIGNED_IN,
+  NOT_EVERYONES,
   seenText,
   soldOut,
 } from "./price-words";
@@ -146,7 +146,8 @@ function Row({
   const look = checkText(item, now);
   const lines = [
     seenText(item, now),
-    item.signedIn && item.current && SIGNED_IN,
+    // The notice of a fall says it itself.
+    !fall && item.signedIn && item.current && NOT_EVERYONES,
     !fall &&
       item.targetPaise !== null &&
       `Your price: ${rupees(item.targetPaise)}`,

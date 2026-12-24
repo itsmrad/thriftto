@@ -249,7 +249,7 @@ export function story(item: Item | undefined, now: number) {
   const thin =
     !first || !last || last[1] - first[0] < THIN_MS || days < THIN_DAYS;
   return {
-    /** Prices seen while signed in (or not known to be everyone's). */
+    /** Not known to be everyone's prices; a guest's can be such ones. */
     signedIn: seen?.name === "signed-in",
     /** Oldest first. After a gap nobody saw the price: draw no line. */
     points: points.map((p, i) => ({
