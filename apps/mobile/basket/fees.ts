@@ -98,7 +98,7 @@ export function lowestOf(count: number, all: boolean) {
 export const lowestSum = (count: number) =>
   count < 2
     ? undefined
-    : `Lowest item prices of the ${count} stores checked. Delivery and fees not included.`;
+    : `Lowest item prices for everything from one store, ${count} stores checked. Delivery and fees not included.`;
 
 /** Only a minimum known to stop the order counts; an unclear one is just shown. */
 export const belowMinimum = (rule: StoreFees, subtotal: number) =>

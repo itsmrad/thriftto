@@ -399,7 +399,7 @@ const instamartMilk = {
   priceInr: "29",
   available: true,
 };
-async function results(t) {
+async function results(t, amulAtZepto = 30) {
   const ui = await launch(t);
   await ui.search();
   await ui.capture(
@@ -410,10 +410,27 @@ async function results(t) {
   );
   await ui.capture(
     "zepto",
-    [milk("zepto", 0, 30), milk("zepto", 1, 32), milk("zepto", 2, 10, false)],
+    [
+      milk("zepto", 0, amulAtZepto),
+      milk("zepto", 1, 32),
+      milk("zepto", 2, 10, false),
+    ],
     "ok",
     "guest",
   );
+  return ui;
+}
+/** Its cart holds Amul at Blinkit, free to move, and Nandini pinned at Zepto, where Amul costs less: ₹60, not ₹61. */
+async function offered(t) {
+  const ui = await results(t, 28);
+  await ui.press(/^Add Amul/);
+  await ui.press(/^Blinkit, ₹29/);
+  await ui.press(/^Add 1 Amul/);
+  await ui.press(/^Add Nandini/);
+  await ui.press(/^Zepto, ₹32/);
+  await ui.press(/^Add 1 Nandini/);
+  await ui.press(/^View cart/);
+  await ui.press(/^Amul .*Switch to auto-adjust/);
   return ui;
 }
 const inCart = (ui) =>
@@ -896,13 +913,7 @@ test("Ask requires consent and falls back to manual editing at the budget cap", 
   assert.match(ui.text(), /Couldn’t read that line/);
 });
 test("auto-adjust and pinned choice reach cart", async (t) => {
-  const ui = await results(t);
-  await ui.press(/^Add Amul/);
-  await ui.press(/^Add 1 Amul/);
-  await ui.press(/^Add Nandini/);
-  await ui.press(/^Zepto, ₹32/);
-  await ui.press(/^Add 1 Nandini/);
-  await ui.press(/^View cart/);
+  const ui = await offered(t);
   ui.label(/^Amul .*auto-adjust. Pin to Blinkit/);
   ui.label(/^Nandini .*pinned to Zepto/);
   await ui.press(/^Apply suggestion. Move Amul/);
@@ -912,6 +923,8 @@ test("auto-adjust and pinned choice reach cart", async (t) => {
   await ui.press(/^Add Mother Dairy/);
   await ui.press(/^Add 1 Mother Dairy/);
   await ui.press(/^View cart/);
+  // Added with the choice left as it stood.
+  ui.label(/^Mother Dairy .*auto-adjust. Pin to Blinkit/);
   await ui.press("Review 2 orders one at a time");
   assert.match(ui.text(), /You pay on each store/);
   await ui.press(/^Checkout on/);
@@ -960,7 +973,7 @@ test("no screen claims a lowest cart without its limit, and no plan speaks of a 
   look();
   assert.match(said.join("|"), /All from Blinkit: ₹29 for the items/);
   const limit =
-    /Lowest item prices of the \d stores checked\. Delivery and fees not included\.$/;
+    /Lowest item prices for everything from one store, \d stores checked\. Delivery and fees not included\.$/;
   const claims = [
     ...new Set(
       said.filter((text) =>
@@ -970,7 +983,11 @@ test("no screen claims a lowest cart without its limit, and no plan speaks of a 
       ),
     ),
   ];
-  assert.ok(claims.some((text) => /^Lowest item prices of the 2/.test(text)));
+  assert.ok(
+    claims.some((text) =>
+      /^Lowest item prices for everything from one store, 2/.test(text),
+    ),
+  );
   assert.doesNotMatch(
     said.join("|"),
     /stimated|less than your|to pay|orders ·/,
@@ -1004,7 +1021,10 @@ test("the cart counts the stores it compared and gives the reason for each other
   const reasons =
     /Left out: BigBasket \(0 of 1 item\)\. Not compared: Instamart, Amazon Now, Flipkart Minutes\./;
   assert.match(ui.text(), reasons);
-  assert.match(ui.text(), /Lowest item prices of the 3 stores checked\./);
+  assert.match(
+    ui.text(),
+    /Lowest item prices for everything from one store, 3 stores checked\./,
+  );
 });
 test("a store that timed out on one item's search is not compared, whatever it said about another", async (t) => {
   const ui = await results(t);
@@ -1050,7 +1070,7 @@ test("with the real settings the cart suggests one store by item prices, and sho
   assert.ok(!ui.labels().some((label) => /^Apply suggestion/.test(label)));
   await ui.press(/^Nandini .*Switch to auto-adjust/);
   ui.label(
-    /^Apply suggestion\. Move Nandini.* from Blinkit to Zepto\. All from Zepto: ₹32 for the items\. Your cart now: ₹45 for the items\. Lowest item prices of the 2 stores checked\. Delivery and fees not included\.$/,
+    /^Apply suggestion\. Move Nandini.* from Blinkit to Zepto\. All from Zepto: ₹32 for the items\. Your cart now: ₹45 for the items\. Lowest item prices for everything from one store, 2 stores checked\. Delivery and fees not included\.$/,
   );
   text = ui.text();
   assert.doesNotMatch(text, /[Ss]ave |cheaper|stimated|2026|₹0|less than/);
@@ -2214,13 +2234,7 @@ test("a shopping list keeps what it found while Minutes' place is read again", a
 });
 
 test("the cart's plan leaves a store out while its place is in doubt", async (t) => {
-  const ui = await results(t);
-  await ui.press(/^Add Amul/);
-  await ui.press(/^Add 1 Amul/);
-  await ui.press(/^Add Nandini/);
-  await ui.press(/^Zepto, ₹32/);
-  await ui.press(/^Add 1 Nandini/);
-  await ui.press(/^View cart/);
+  const ui = await offered(t);
   const plan = ui.label(/^Apply suggestion/).accessibilityLabel;
   await ui.press("Close cart");
   await visits["its sign-in page"](ui);
@@ -7168,13 +7182,7 @@ test("Not ordered opens checkout with all of a raised line, and no order leaves 
 });
 
 test("no savings plan moves an item that may be paid to another store", async (t) => {
-  const ui = await results(t);
-  await ui.press(/^Add Amul/);
-  await ui.press(/^Add 1 Amul/);
-  await ui.press(/^Add Nandini/);
-  await ui.press(/^Zepto, ₹32/);
-  await ui.press(/^Add 1 Nandini/);
-  await ui.press(/^View cart/);
+  const ui = await offered(t);
   const plan = ui.label(/^Apply suggestion. Move Amul/).accessibilityLabel;
   const { says } = await adding(ui);
   await says(nowCosts("31"));
@@ -7194,13 +7202,7 @@ test("no savings plan moves an item that may be paid to another store", async (t
 });
 
 test("no savings plan moves an unlocked item that may be in the store's cart", async (t) => {
-  const ui = await results(t);
-  await ui.press(/^Add Amul/);
-  await ui.press(/^Add 1 Amul/);
-  await ui.press(/^Add Nandini/);
-  await ui.press(/^Zepto, ₹32/);
-  await ui.press(/^Add 1 Nandini/);
-  await ui.press(/^View cart/);
+  const ui = await offered(t);
   const plan = ui.label(/^Apply suggestion. Move Amul/).accessibilityLabel;
   const { says } = await adding(ui);
   await says({ status: "added", added: 1, priceInr: "29" });

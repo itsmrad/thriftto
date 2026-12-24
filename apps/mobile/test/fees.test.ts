@@ -33,7 +33,7 @@ const at = (provider: Provider, priceInr: string): ReviewItem => ({
   pin: "110001",
 });
 const said = (count: number) =>
-  `Lowest item prices of the ${count} stores checked. Delivery and fees not included.`;
+  `Lowest item prices for everything from one store, ${count} stores checked. Delivery and fees not included.`;
 const line = (item: ReviewItem) => ({
   ...item,
   key: item.id,
@@ -132,7 +132,7 @@ test("the claim about a cart names the number of stores and what is left out, an
   assert.equal(lowestSum(1), undefined);
   assert.equal(
     lowestSum(7),
-    "Lowest item prices of the 7 stores checked. Delivery and fees not included.",
+    "Lowest item prices for everything from one store, 7 stores checked. Delivery and fees not included.",
   );
 });
 

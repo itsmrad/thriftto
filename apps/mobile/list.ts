@@ -1,5 +1,10 @@
 import { basket, type Intent, request } from "@thriftto/comparison/assist";
-import { latestQuotes, optimizeBasket, quoteKey } from "./basket/index.ts";
+import {
+  isNamed,
+  latestQuotes,
+  optimizeBasket,
+  quoteKey,
+} from "./basket/index.ts";
 import { PROVIDERS, type Provider, type ReviewItem } from "./capture.ts";
 import {
   type CartItem,
@@ -361,6 +366,6 @@ export function compareList(
       current.every((line) => line.answered?.includes(provider) !== false),
     ),
     unread,
-    plan,
+    plan: cart && plan && isNamed(cart, plan) ? plan : undefined,
   };
 }

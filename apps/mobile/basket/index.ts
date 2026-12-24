@@ -245,3 +245,12 @@ export function optimizeBasket({
     left,
   };
 }
+
+/** Another store is only named if the whole cart's items cost less there than in the cart as it is filled. */
+export const isNamed = (
+  cart: readonly Pick<CartItem, "provider">[],
+  { best, current, lowest }: ReturnType<typeof optimizeBasket>,
+) =>
+  !!best &&
+  (cart.every((item) => item.provider === best.provider) ||
+    (!!lowest && current !== null && best.itemsPaise < current));

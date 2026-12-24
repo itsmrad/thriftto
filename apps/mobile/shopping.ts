@@ -2,6 +2,7 @@ import { belowMinimum, feeLines, minimumNote, rupees } from "./basket/fees.ts";
 import {
   FEE_CONFIG,
   feesFor,
+  isNamed,
   type LeftOut,
   latestQuotes,
   optimizeBasket,
@@ -451,7 +452,7 @@ export function basketAdvice(
     (sum, i) => sum + paise(i.priceInr) * i.quantity,
     0,
   );
-  if (!best || current !== shown)
+  if (!best || current !== shown || !isNamed(cart, result))
     return { stale, suggestion: undefined, plan: undefined };
   const name = STORES[best.provider].name;
   const from = new Set(cart.map((item) => item.provider)).size;
@@ -474,10 +475,9 @@ export function basketAdvice(
     return {
       stale,
       suggestion: undefined,
-      // Another store is only named with the claim, and if the cart can go there or a pin is what holds it back.
+      // Another store is only named if the cart can go there or a pin is what holds it back.
       plan:
-        cart.every((item) => item.provider === best.provider) ||
-        (lowest && plan.pinned)
+        plan.pinned || cart.every((item) => item.provider === best.provider)
           ? plan
           : undefined,
     };

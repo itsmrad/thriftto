@@ -8457,7 +8457,7 @@ test("the cart suggests one store by item prices, moves everything there and pin
       .findAll((node) => String(node.type) === "Text")
       .map((node) => [node.props.children].flat().join(""));
   for (const text of [
-    "Lowest item prices of the 3 stores checked. Delivery and fees not included.",
+    "Lowest item prices for everything from one store, 3 stores checked. Delivery and fees not included.",
     "Not compared: Instamart, BigBasket, Amazon Now, JioMart.",
     "All from Flipkart Minutes: ₹569 for the items.",
     "Your cart now: ₹570 for the items.",
@@ -8489,7 +8489,7 @@ test("the cart suggests one store by item prices, moves everything there and pin
         /^Apply suggestion/.test(node.props.accessibilityLabel ?? ""),
       )
       .props.accessibilityLabel.includes(
-        "All from Flipkart Minutes: ₹569 for the items. Your cart now: ₹570 for the items. Lowest item prices of the 3 stores checked. Delivery and fees not included.",
+        "All from Flipkart Minutes: ₹569 for the items. Your cart now: ₹570 for the items. Lowest item prices for everything from one store, 3 stores checked. Delivery and fees not included.",
       ),
   );
   act(() =>
@@ -8536,7 +8536,7 @@ test("the cart suggests one store by item prices, moves everything there and pin
     .map((node) => [node.props.children].flat().join(""));
   assert.ok(
     header.includes(
-      "Lowest item prices of the 3 stores checked. Delivery and fees not included.",
+      "Lowest item prices for everything from one store, 3 stores checked. Delivery and fees not included.",
     ),
   );
   assert.ok(

@@ -55,7 +55,7 @@ const advise = (
 ) => basketAdvice(cart, offers, connected, unconfirmed, now);
 const LIMIT = "Delivery and fees not included.";
 const said = (n: number) =>
-  `Lowest item prices of the ${n} stores checked. ${LIMIT}`;
+  `Lowest item prices for everything from one store, ${n} stores checked. ${LIMIT}`;
 
 test("with no fee known, the cart suggests the one store with the lowest sum of item prices", () => {
   const cart = [line(at("blinkit", 0, 30), 2), line(at("blinkit", 1, 40))];
@@ -92,20 +92,44 @@ test("with no fee known, the cart suggests the one store with the lowest sum of 
   );
 });
 
-test("a cart spread over stores is offered in one, with both sums and no word of a gain", () => {
+test("a cart spread over stores is offered in one only if its items cost less there", () => {
   const cart = [line(at("blinkit", 0, 30)), line(at("zepto", 1, 30))];
-  const offers = [
-    ...[at("blinkit", 0, 30), at("blinkit", 1, 45)],
-    ...[at("zepto", 0, 32), at("zepto", 1, 30)],
-  ];
-  const { suggestion, plan } = advise(cart, offers);
-  assert.deepEqual(
-    [plan?.best.provider, plan?.best.itemsPaise],
-    ["zepto", 6200],
-  );
+  const said3 = said(3);
+  const jiomart = (milk: number) =>
+    advise(cart, [
+      ...[at("blinkit", 0, 30), at("blinkit", 1, 45)],
+      ...[at("zepto", 0, 32), at("zepto", 1, 30)],
+      ...[at("jiomart", 0, milk), at("jiomart", 1, 30)],
+    ]);
+  // Dearer or the same: no offer, and no other store is named.
+  for (const milk of [31, 30]) {
+    const { suggestion, plan } = jiomart(milk);
+    assert.deepEqual([suggestion, plan], [undefined, undefined], `${milk}`);
+  }
+  const { suggestion, plan } = jiomart(29);
+  assert.deepEqual([plan?.best.provider, plan?.lowest], ["jiomart", said3]);
   assert.equal(
     suggestion?.description,
-    `Move Milk 500 ml ×1 from Blinkit to Zepto. All from Zepto: ₹62 for the items. Your cart now: ₹60 for the items, from 2 stores. ${said(2)}`,
+    `Move Milk 500 ml ×1 from Blinkit to JioMart; Move Bread 500 ml ×1 from Zepto to JioMart. All from JioMart: ₹59 for the items. Your cart now: ₹60 for the items, from 2 stores. ${said3}`,
+  );
+});
+
+test("a pin names another store only if the cart's items cost less there", () => {
+  const cart = [
+    { ...line(at("zepto", 0, 30)), pinned: true as const },
+    line(at("blinkit", 1, 30)),
+  ];
+  const named = (bread: number) =>
+    advise(cart, [
+      ...[at("zepto", 0, 30), at("zepto", 1, 50)],
+      ...[at("blinkit", 0, 30), at("blinkit", 1, 30)],
+      ...[at("jiomart", 0, 30), at("jiomart", 1, bread)],
+    ]).plan;
+  assert.equal(named(31), undefined);
+  assert.equal(named(30), undefined);
+  assert.deepEqual(
+    [named(29)?.best.provider, named(29)?.pinned],
+    ["jiomart", true],
   );
 });
 
@@ -244,6 +268,55 @@ test("a pasted list follows the same rule: item sums per store, one store, no to
   );
   assert.equal(plan?.best?.provider, "zepto");
   assert.equal(plan?.lowest, said(2));
+});
+
+test("a pasted list names another store only if the chosen items cost less there", () => {
+  const list = (chosen: ReviewItem[]) =>
+    compareList(
+      chosen.map((item, n): Line => {
+        const items = [
+          at("blinkit", n, 30 + 15 * n),
+          at("zepto", n, 32 - 2 * n),
+        ];
+        const intent = { query: item.label, packHint: null, qty: 1 };
+        return {
+          id: item.label,
+          source: item.label,
+          intent,
+          chosen: item,
+          items,
+        };
+      }),
+      ["blinkit", "zepto"],
+      [],
+      now,
+      pin,
+    ).plan?.best?.provider;
+  // Each item at its lowest store is ₹60, and all from Zepto ₹62.
+  assert.equal(list([at("blinkit", 0, 30), at("zepto", 1, 30)]), undefined);
+  assert.equal(list([at("blinkit", 0, 30), at("blinkit", 1, 45)]), "zepto");
+  assert.equal(list([at("zepto", 0, 32), at("zepto", 1, 30)]), "zepto");
+  // Blinkit has the same milk for less than Zepto: no store is named beside it.
+  const twin = { ...at("blinkit", 6, 10), label: "Milk", variant: "Milk" };
+  const dear = { ...at("blinkit", 0, 30), priceInr: "40" };
+  assert.equal(
+    compareList(
+      [
+        {
+          id: "Milk",
+          source: "Milk",
+          intent: { query: "Milk", packHint: null, qty: 1 },
+          chosen: dear,
+          items: [dear, twin, at("zepto", 0, 20)],
+        },
+      ],
+      ["blinkit", "zepto"],
+      [],
+      now,
+      pin,
+    ).plan,
+    undefined,
+  );
 });
 
 test("the best store agrees with adding up every store by hand", () => {

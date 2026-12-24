@@ -1343,7 +1343,9 @@ export function CartSheet({
             </Text>
           )}
           <Text style={s.splitTotal}>{plan.sum}</Text>
-          {suggestion && <Text style={s.note}>{plan.now}</Text>}
+          {(suggestion || plan.pinned) && (
+            <Text style={s.note}>{plan.now}</Text>
+          )}
           {plan.pinned && (
             <Text style={s.note}>Pinned items stay at their store.</Text>
           )}
