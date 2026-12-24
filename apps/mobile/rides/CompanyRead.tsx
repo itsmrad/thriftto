@@ -58,6 +58,7 @@ export function CompanyRead({
     return () => controller.abort();
   }, [id]);
   if (!allowed) return null;
+  const stopped = () => finish({ state: "changed", code: "stopped" });
   return (
     <View
       style={s.away}
@@ -77,9 +78,8 @@ export function CompanyRead({
           finish(httpStatus(nativeEvent.statusCode))
         }
         onError={() => finish({ state: "offline" })}
-        onRenderProcessGone={() =>
-          finish({ state: "changed", code: "stopped" })
-        }
+        onRenderProcessGone={stopped}
+        onContentProcessDidTerminate={stopped}
       />
     </View>
   );

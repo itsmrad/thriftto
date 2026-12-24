@@ -18,7 +18,9 @@ export type WebProps = {
   onMessage?: (event: { nativeEvent: { data: string; url: string } }) => void;
   onHttpError?: (event: { nativeEvent: { statusCode: number } }) => void;
   onError?: (event: Loaded) => void;
+  /** A page's process stopped: Android says it the first way, an iPhone the second. */
   onRenderProcessGone?: () => void;
+  onContentProcessDidTerminate?: () => void;
 };
 
 // Platform prop types intersect to never under exactOptionalPropertyTypes.

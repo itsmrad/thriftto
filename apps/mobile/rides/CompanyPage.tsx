@@ -11,7 +11,7 @@ import { radius, space, type } from "../tokens";
 import { Button, palette as c, design, Icon } from "../ui";
 import { mayUncover } from "./build.ts";
 import { ARM_MS, COVERED, cover, LIFT_MS } from "./cover.ts";
-import { httpStatus, WORDS } from "./fares.ts";
+import { httpStatus, type Status, WORDS } from "./fares.ts";
 import { rests } from "./loads.ts";
 import { loads } from "./memory.ts";
 import { placeLine } from "./places.ts";
@@ -51,9 +51,9 @@ export function CompanyPage({
   leave: () => void;
 }) {
   const [state, dispatch] = useReducer(cover, COVERED);
-  const [load, setLoad] = useState<"asking" | "yes" | keyof typeof WORDS>(
-    "asking",
-  );
+  const [load, setLoad] = useState<
+    "asking" | "yes" | "unreachable" | "broken" | keyof typeof WORDS
+  >("asking");
   const [armed, setArmed] = useState(false);
   const allowed = mayUncover(url);
   const open = active && state.step === "open";
@@ -93,6 +93,25 @@ export function CompanyPage({
     }
   }, [state.step]);
 
+  /**
+   * The page didn't load or is gone. It is covered and taken away, so none of the web view's own
+   * words show. A refusal ends the asking; else the person may try again.
+   */
+  function fail(status: Status) {
+    void loads.ended(id, status);
+    dispatch({ type: "cover" });
+    setLoad(
+      rests(status) ?? (status.state === "offline" ? "unreachable" : "broken"),
+    );
+  }
+  const stopped = () => fail({ state: "changed", code: "stopped" });
+  const covered = `Covered: nothing you tap reaches ${name}'s page.`;
+  const failed = {
+    unreachable: `Couldn't reach ${name}'s page. Check your connection.`,
+    broken: `${name}'s page isn't working right now.`,
+  };
+  const words = { ...WORDS, ...failed, asking: covered, yes: covered };
+
   return (
     <View style={s.fill}>
       <Header name={name} leave={leave} />
@@ -122,16 +141,14 @@ export function CompanyPage({
             onNavigationStateChange={(nav) => {
               if (!mayUncover(nav.url)) dispatch({ type: "cover" });
             }}
-            // A refusal ends the asking here too. Only its status is seen: a checking page that
-            // comes as an ordinary one isn't noticed, as nothing of ours runs on this page.
-            onHttpError={({ nativeEvent }) => {
-              const status = httpStatus(nativeEvent.statusCode);
-              void loads.ended(id, status);
-              const rest = rests(status);
-              if (!rest) return;
-              dispatch({ type: "cover" });
-              setLoad(rest);
-            }}
+            // Only a status is seen: a checking page that comes as an ordinary one isn't noticed,
+            // as nothing of ours runs on this page.
+            onHttpError={({ nativeEvent }) =>
+              fail(httpStatus(nativeEvent.statusCode))
+            }
+            onError={() => fail({ state: "offline" })}
+            onRenderProcessGone={stopped}
+            onContentProcessDidTerminate={stopped}
           />
         )}
       </View>
@@ -179,25 +196,33 @@ export function CompanyPage({
                 <Text style={s.body}>Opening {name}'s page…</Text>
               ) : (
                 <>
-                  <Text style={s.body}>
-                    {load === "yes" || load === "asking"
-                      ? `Covered: nothing you tap reaches ${name}'s page.`
-                      : WORDS[load]}
-                  </Text>
-                  {allowed && load === "yes" ? (
+                  <Text style={s.body}>{words[load]}</Text>
+                  {/* One tap, one load, counted like any other. */}
+                  {load in failed && (
                     <Button
-                      accessibilityLabel={`Book on ${name}'s page`}
-                      onPress={() =>
-                        dispatch({ type: "ask", at: Date.now(), allowed })
-                      }
-                      style={s.primary}
+                      accessibilityLabel="Try again"
+                      onPress={() => setLoad("asking")}
+                      style={s.secondary}
                     >
-                      <Text style={s.primaryText}>Book on {name}'s page</Text>
+                      <Text style={s.quietText}>Try again</Text>
                     </Button>
-                  ) : (
+                  )}
+                  {!allowed ? (
                     <Text style={s.detail}>
                       Booking here is switched off in this version of thriftto.
                     </Text>
+                  ) : (
+                    load === "yes" && (
+                      <Button
+                        accessibilityLabel={`Book on ${name}'s page`}
+                        onPress={() =>
+                          dispatch({ type: "ask", at: Date.now(), allowed })
+                        }
+                        style={s.primary}
+                      >
+                        <Text style={s.primaryText}>Book on {name}'s page</Text>
+                      </Button>
+                    )
                   )}
                 </>
               )}

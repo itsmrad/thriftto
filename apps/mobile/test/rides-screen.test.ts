@@ -1177,3 +1177,130 @@ test("a company's page stays as it is while the fares behind it go", async (t) =
     t.mock.timers.reset();
   }
 });
+
+/** The ways a company's page can fail to be there, as the web view reports them. */
+const FAILURES: [
+  way: string,
+  words: RegExp,
+  happen: (page: ReactTestInstance["props"]) => void,
+][] = [
+  [
+    "offline",
+    /Couldn't reach Alder's page\. Check your connection\./,
+    (page) => page.onError?.({ nativeEvent: { url: page.source.uri } }),
+  ],
+  ...[500, 404].map((statusCode): (typeof FAILURES)[number] => [
+    `HTTP ${statusCode}`,
+    /Alder's page isn't working right now\./,
+    (page) => page.onHttpError?.({ nativeEvent: { statusCode } }),
+  ]),
+  [
+    "a stopped page process on Android",
+    /Alder's page isn't working right now\./,
+    (page) => page.onRenderProcessGone?.({ nativeEvent: {} }),
+  ],
+  [
+    "a stopped page process on iPhone",
+    /Alder's page isn't working right now\./,
+    (page) => page.onContentProcessDidTerminate?.({ nativeEvent: {} }),
+  ],
+];
+async function fail(
+  app: ReturnType<typeof phone>,
+  happen: (page: ReactTestInstance["props"]) => void,
+) {
+  const page = app.all("WebView")[0];
+  assert.ok(page, "a page to fail");
+  await act(async () => happen(page.props));
+  await app.wait();
+}
+const offline = FAILURES[0]?.[2] as (page: ReactTestInstance["props"]) => void;
+
+for (const [way, words, happen] of FAILURES)
+  test(`a company's page, ${way}: it goes, our words stand, and only a tap asks again`, async (t) => {
+    const app = await companyPage(t);
+    assert.ok(!!app.button(/^Book on/));
+    await fail(app, happen);
+    // No web view, so none of the library's own words.
+    assert.equal(app.all("WebView").length, 0);
+    assert.match(app.words(), words);
+    assert.doesNotMatch(app.words(), /Fare|switched off|Covered:/);
+    assert.equal(!!app.button(/^(Book on|Yes,)/), false);
+    await app.wait(3_600_000);
+    assert.equal(app.all("WebView").length, 0, "never by itself");
+    assert.ok(await app.press(/^Try again/));
+    assert.equal(app.all("WebView").length, 1);
+    assertCovered(app, "tried again");
+    assert.ok(!!app.button(/^Book on/));
+    assert.equal(!!app.button(/^Try again/), false);
+  });
+
+test("a page that fails while it is open, or asked about, is covered", async (t) => {
+  const app = await companyPage(t);
+  await lift(app);
+  await fail(app, offline);
+  assert.equal(app.all("WebView").length, 0);
+  assert.equal(isOpen(app), false);
+  // Our window is back, with our words.
+  await app.covered();
+  assert.match(app.words(), /Couldn't reach Alder's page/);
+  assert.ok(await app.press(/^Try again/));
+  assertCovered(app, "after an open page");
+  await app.press(/^Book on Alder's page/);
+  await fail(app, offline);
+  assert.equal(!!app.button(/^Yes,/), false);
+  assert.doesNotMatch(app.words(), /real driver/);
+});
+
+test("Try again is one counted load for one tap, and the limit still holds", async (t) => {
+  const app = phone(t, normalBuild);
+  await app.compare();
+  await app.say("unup-home", fares([ride("Bike", 62, 71)]));
+  await app.press(/^Rapido, Bike/);
+  await app.covered();
+  await fail(app, offline);
+  assert.equal(counted(app), 2);
+  assert.ok(await app.press(/^Try again/));
+  assert.equal(counted(app), 3);
+  assert.ok(!!app.page("unup-home"));
+  while (counted(app) < 25) {
+    await fail(app, offline);
+    assert.ok(await app.press(/^Try again/));
+  }
+  await fail(app, offline);
+  assert.ok(await app.press(/^Try again/));
+  assert.equal(counted(app), 25);
+  assert.equal(app.all("WebView").length, 0);
+  assert.ok(app.words().includes(WORDS.limit));
+  assert.equal(!!app.button(/^Try again/), false);
+});
+
+test("a refusal where booking is allowed: no Try again, and nothing says it is switched off", async (t) => {
+  for (const [statusCode, state] of [
+    [401, "sign-in"],
+    [403, "refused"],
+    [429, "too-many"],
+  ] as const) {
+    const app = await companyPage(t);
+    await fail(app, (page) =>
+      page.onHttpError({ nativeEvent: { statusCode } }),
+    );
+    assert.equal(app.all("WebView").length, 0);
+    assert.ok(app.words().includes(WORDS[state]), state);
+    assert.equal(!!app.button(/^(Try again|Book on)/), false);
+    assert.doesNotMatch(app.words(), /switched off/);
+    t.mock.timers.reset();
+  }
+});
+
+test("a page whose process stops while it is read says so, on both phones", async (t) => {
+  for (const event of ["onRenderProcessGone", "onContentProcessDidTerminate"]) {
+    const app = phone(t);
+    await app.compare();
+    await act(async () => app.page("alder")?.props[event]?.({}));
+    await app.wait();
+    assert.equal(!!app.page("alder"), false, event);
+    assert.ok(app.words().includes(WORDS.changed), event);
+    t.mock.timers.reset();
+  }
+});
