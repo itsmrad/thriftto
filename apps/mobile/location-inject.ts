@@ -1945,7 +1945,9 @@ function headerPlace() {
   const [chip, second] =
     !chips.length && target.provider === "blinkit" && bodyMarked()
       ? // Under its open window the header still says where the prices behind it are for.
-        document.querySelectorAll<HTMLElement>(headers.blinkit)
+        [...document.querySelectorAll<HTMLElement>(headers.blinkit)].filter(
+          (el) => !el.closest("[hidden]") && el.getBoundingClientRect().width,
+        )
       : chips;
   if (!chip || second) return;
   const place = placeOf(

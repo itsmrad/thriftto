@@ -716,3 +716,22 @@ test("an answer of Blinkit's that came under another place gives no price once t
   assert.equal(run.away, false);
   assert.deepEqual(run.report.candidates, []);
 });
+
+test("a second, hidden place bar behind Blinkit's advert lets no other place's prices through", async (t) => {
+  const bar = (place: string) =>
+    `<div>Delivery in 8 minutes</div><div>${place}</div>`;
+  for (const [place, count] of [
+    [other, 0],
+    [ours, 1],
+  ] as const) {
+    const run = await read(t, {
+      provider: "blinkit",
+      header: () => bar(place),
+      marked:
+        "<p>Get the blinkit app</p> <p>Download the app now</p> <p>Continue on web</p>",
+      main: `<div hidden ${headers.blinkit}>${bar(ours)}</div>${cards.blinkit}`,
+    });
+    assert.equal(run.away, !count, place);
+    assert.equal(run.report.candidates.length, count, place);
+  }
+});
