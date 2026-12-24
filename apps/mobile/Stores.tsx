@@ -2035,13 +2035,19 @@ export function StorePage({
                           : page.provider === "flipkart-minutes" &&
                               minutesMapPage(activeUrl.current)
                             ? onMap
-                            : {
-                                text:
-                                  page.provider === "instamart"
-                                    ? `Finish location on ${name}. Search for ${locality} by name in ${name}’s location search, pick it and tap Done.`
-                                    : `Finish location on ${name}. Choose ${locality} and tap Done.`,
-                                short: pick,
-                              },
+                            : page.provider === "amazon-now"
+                              ? {
+                                  // Amazon takes a PIN, no name of an area.
+                                  text: `Finish location on ${name}. Set PIN ${pin} as your delivery location on Amazon, then tap Done.`,
+                                  short: `Set PIN ${pin}, then tap Done`,
+                                }
+                              : {
+                                  text:
+                                    page.provider === "instamart"
+                                      ? `Finish location on ${name}. Search for ${locality} by name in ${name}’s location search, pick it and tap Done.`
+                                      : `Finish location on ${name}. Choose ${locality} and tap Done.`,
+                                  short: pick,
+                                },
                 );
             },
           }),
