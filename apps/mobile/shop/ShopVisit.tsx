@@ -61,7 +61,7 @@ export function ShopVisit({
           >
             {elsewhere ?? source.name}
           </Text>
-          <Text numberOfLines={1} style={s.note}>
+          <Text style={s.note}>
             {elsewhere ? `Not ${source.name}’s own page` : "Its own page"}
           </Text>
         </View>

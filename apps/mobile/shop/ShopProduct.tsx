@@ -1,12 +1,20 @@
 import type { Offer } from "@thriftto/core/shop";
-import { useEffect, useEffectEvent } from "react";
-import { BackHandler, ScrollView, StyleSheet, Text, View } from "react-native";
+import { type ComponentProps, useEffect, useEffectEvent } from "react";
+import {
+  BackHandler,
+  ScrollView,
+  StyleSheet,
+  Text,
+  useWindowDimensions,
+  View,
+} from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { ProductImage } from "../ProductImage";
 import { quoteAge } from "../quotes";
 import { numerals, radius, space, type as t } from "../tokens";
 import { Button, palette as c, Icon, Skeleton, useQuoteTime } from "../ui";
 import { Ad } from "./Ad";
+import { Compare } from "./Compare.tsx";
 import { PriceHistorySlot } from "./PriceHistorySlot";
 import type { ShopRead } from "./run";
 import { deliveryText, priceText, problem, rupees, waitText } from "./words";
@@ -21,6 +29,7 @@ export function ShopProduct({
   again,
   open,
   close,
+  around,
 }: {
   row: Offer;
   read: ShopRead | undefined;
@@ -32,10 +41,25 @@ export function ShopProduct({
   again: () => void;
   open: () => void;
   close: () => void;
+  /** The search this product is from. */
+  around: Omit<ComponentProps<typeof Compare>, "opened" | "waiting">;
 }) {
   const now = useQuoteTime();
+  const large = useWindowDimensions().fontScale > 1.5;
   const page = read?.state === "ok" ? read.data.offers[0] : undefined;
   const offer = page ?? row;
+  const age = quoteAge(offer.seen.at, now);
+  // A product page may not say the price with offers: the search's stays, with its own age.
+  // Not when it is sold out, or the price is no higher than it.
+  const kept =
+    page &&
+    !page.withOffers &&
+    page.inStock !== false &&
+    row.withOffers &&
+    (page.pricePaise === null || page.pricePaise > row.withOffers.paise)
+      ? row.withOffers
+      : null;
+  const less = kept ?? offer.withOffers;
   const wrong = read && read.state !== "ok" ? problem(read, name) : undefined;
   const others = page?.variants
     ?.filter((v) => v.key?.storeProductId !== offer.key.storeProductId)
@@ -92,8 +116,17 @@ export function ShopProduct({
           {row.sponsored && <Ad />}
         </View>
         <Text style={s.note}>
-          {quoteAge(offer.seen.at, now).label} at {name}
+          {age.label} at {name}
         </Text>
+        {page && age.stale && (
+          <Button
+            accessibilityLabel={`Check ${name} again`}
+            onPress={again}
+            style={s.again}
+          >
+            <Text style={s.link}>Check again</Text>
+          </Button>
+        )}
         <PriceHistorySlot offer={offer} />
         {!read && waiting && <Text style={s.note}>{waitText(name)}</Text>}
         {!read && !waiting && (
@@ -108,27 +141,33 @@ export function ShopProduct({
           <View accessibilityLiveRegion="polite" style={s.wrong}>
             <Text style={s.strong}>{wrong.title}</Text>
             <Text style={s.note}>{wrong.text}</Text>
-            <Button accessibilityLabel={`Check ${name} again`} onPress={again}>
+            <Button accessibilityLabel={`Try ${name} again`} onPress={again}>
               <Text style={s.link}>Try again</Text>
             </Button>
           </View>
         )}
         {facts.map(([label, value]) => (
-          <View key={label} accessible style={s.fact}>
-            <Text style={s.label}>{label}</Text>
+          <View key={label} accessible style={[s.fact, large && s.tall]}>
+            <Text style={[s.label, !large && s.side]}>{label}</Text>
             <Text style={s.value}>{value}</Text>
           </View>
         ))}
-        {(!!offer.extras?.length || offer.withOffers) && (
-          <View style={s.fact}>
-            <Text style={s.label}>With offers</Text>
-            <View style={s.offers}>
+        {(!!offer.extras?.length || less) && (
+          <View style={[s.fact, large && s.tall]}>
+            <Text style={[s.label, !large && s.side]}>With offers</Text>
+            <View style={[s.offers, !large && s.rest]}>
               <Text style={s.note}>
-                Not in the price above. They depend on your card or account.
+                Not in the price above. Conditions not known: they may depend on
+                your card or account.
               </Text>
-              {offer.withOffers && (
+              {less && (
                 <Text style={s.value}>
-                  {rupees(offer.withOffers.paise)}, {offer.withOffers.text}
+                  {rupees(less.paise)}, {less.text}
+                </Text>
+              )}
+              {kept && (
+                <Text style={s.note}>
+                  {quoteAge(row.seen.at, now).label} in the search
                 </Text>
               )}
               {offer.extras?.map((extra) => (
@@ -139,6 +178,7 @@ export function ShopProduct({
             </View>
           </View>
         )}
+        <Compare opened={offer} waiting={waiting} {...around} />
       </ScrollView>
       <Button
         accessibilityLabel={`Open on ${name}`}
@@ -172,13 +212,7 @@ const s = StyleSheet.create({
     alignItems: "baseline",
     gap: space.s,
   },
-  price: {
-    fontSize: 34,
-    lineHeight: 38,
-    fontWeight: "700",
-    color: c.ivory,
-    ...numerals,
-  },
+  price: { ...t.display, color: c.ivory, ...numerals },
   none: { ...t.heading, color: c.muted },
   struck: { textDecorationLine: "line-through" },
   note: { ...t.meta, color: c.muted, ...numerals },
@@ -190,6 +224,7 @@ const s = StyleSheet.create({
     backgroundColor: c.tile,
   },
   link: { ...t.bodyStrong, color: c.mint },
+  again: { alignSelf: "flex-start" },
   fact: {
     flexDirection: "row",
     gap: space.m,
@@ -197,9 +232,13 @@ const s = StyleSheet.create({
     borderTopWidth: StyleSheet.hairlineWidth,
     borderColor: c.border,
   },
-  label: { ...t.meta, color: c.muted, width: 96 },
+  /** With large text the value stands under its name. */
+  tall: { flexDirection: "column", gap: space.xs },
+  label: { ...t.meta, color: c.muted },
+  side: { width: 96 },
+  rest: { flex: 1 },
   value: { ...t.body, color: c.ivory, flexShrink: 1, ...numerals },
-  offers: { flex: 1, gap: space.s },
+  offers: { gap: space.s },
   open: { margin: space.l, marginTop: space.s, backgroundColor: c.green },
   openText: { ...t.bodyStrong, color: c.onGreen },
 });

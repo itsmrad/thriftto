@@ -8,6 +8,10 @@
       "types": "./dist/assist.d.ts",
       "default": "./dist/assist.js"
     },
+    "./match": {
+      "types": "./dist/match.d.ts",
+      "default": "./dist/match.js"
+    },
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"

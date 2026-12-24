@@ -89,6 +89,44 @@ const good = card("good00", "<h5>₹10</h5>");
 const pricesOf = (html: string) =>
   offersOf(search(html)).map((o) => [o.key.storeProductId, o.pricePaise]);
 
+// Zero-width space, soft hyphen, word joiner, left-to-right mark.
+const unseen = ["\u200B", "\u00AD", "\u2060", "\u200E"];
+
+test("an invisible character between split digits never leaves a part", () => {
+  for (const mark of unseen) {
+    for (const inside of [
+      `<h5><span>₹1</span>${mark}23</h5>`,
+      `<h5><span>₹1</span>${mark}<span>23</span></h5>`,
+      `<h5><span>₹1</span><span>${mark}23</span></h5>`,
+      `<h5><span>₹1</span><i>${mark}</i>23</h5>`,
+      `<h5><span>₹1${mark}</span><span>23</span></h5>`,
+      `<h5><b><span>₹1</span>${mark}</b>23</h5>`,
+      `<h5>₹1${mark}23</h5>`,
+    ]) {
+      for (const after of ["", "<span>with 1 Special Offer</span>"]) {
+        const row = offersOf(
+          search(good + card("test01", `<div>${inside}</div>${after}`)),
+        )[1];
+        for (const paise of [row?.pricePaise, row?.withOffers?.paise]) {
+          assert.ok(
+            paise == null || paise === 12300,
+            `U+${mark.charCodeAt(0).toString(16)} ${inside}${after}: ${paise}`,
+          );
+        }
+      }
+    }
+    // The product's offer line, which its data does not check.
+    const read = product(
+      file("product").replace(
+        "<h4>₹123</h4>",
+        `<h5><span>₹1</span>${mark}23</h5><span>with 1 Special Offer</span>`,
+      ),
+    );
+    const row = offersOf(read)[0];
+    assert.equal(row?.withOffers?.paise ?? 12300, 12300, mark);
+  }
+});
+
 test("a card without one plain amount has no price", () => {
   for (const inside of [
     "<h5>₹123 onwards</h5>",
@@ -468,6 +506,7 @@ test("offer words anywhere on a card or in the price block leave no price", () =
     [page("20% off")?.pricePaise, page("20% off")?.withOffers],
     [null, null],
   );
+  assert.equal(page("with 1 Special Offer")?.pricePaise, null);
   for (const words of ["with 1 Special Offer", "with 2 Offers"]) {
     const row = page(words);
     assert.equal(row?.pricePaise, null, words);
@@ -531,4 +570,52 @@ test("odd page data drops its field or row, never the page", () => {
     ),
   );
   assert.equal(row?.imageUrl, null);
+});
+
+// No "special", no "off" and a row of its own: only "with … offers" says it.
+const apart = "<p></p><div><span>with <b>2</b> bank offers</span></div>";
+
+test("'with … offers' away from the amount still leaves no price", () => {
+  const row = offersOf(
+    search(
+      good + card("test01", `<div><div><h5>₹123</h5></div></div>${apart}`),
+    ),
+  )[1];
+  assert.equal(row?.pricePaise, null);
+  const page = offersOf(
+    product(
+      file("product").replace(
+        '<span title="Price Details">i</span>',
+        `<span title="Price Details">i</span>${apart}`,
+      ),
+    ),
+  )[0];
+  assert.equal(page?.pricePaise, null);
+});
+
+test("one card of a product with offer words leaves no price on the other", () => {
+  const plain = card("test01", "<h5>₹123</h5>");
+  const offered = card(
+    "test01",
+    "<div><div><h5>₹123</h5></div></div><p></p><div><span>with 1 Special Offer</span></div>",
+  );
+  for (const cards of [plain + offered, offered + plain]) {
+    const row = offersOf(search(good + cards))[1];
+    assert.deepEqual(
+      [row?.pricePaise, row?.withOffers?.paise],
+      [null, 12300],
+      cards,
+    );
+  }
+});
+
+test("a page full of the word 'with' is read quickly", () => {
+  const hostile = card(
+    "test01",
+    `<h5>₹123</h5><div>${"with ".repeat(40_000)}</div>`,
+  );
+  const from = performance.now();
+  offersOf(search(good + hostile));
+  const took = performance.now() - from;
+  assert.ok(took < 3000, `${Math.round(took)} ms`);
 });

@@ -107,7 +107,7 @@ function clean(value: unknown): string | null {
   if (typeof value !== "string") return null;
   const text = value
     .slice(0, 1000)
-    .replace(/[\p{Cc}\p{Bidi_Control}]/gu, " ")
+    .replace(/[\p{Cc}\p{Cs}\p{Bidi_Control}]/gu, " ")
     .replace(/\s+/g, " ")
     .trim();
   return text || null;
@@ -240,7 +240,7 @@ function gate(url: URL): MyntraRead | undefined {
 
 /** A page without data: one of the refusals Myntra is known to send, or new. */
 const noData = (doc: Document): MyntraRead =>
-  /access denied|site maintenance/i.test(
+  /^\s*(?:access denied|site maintenance)/i.test(
     doc.querySelector("title")?.textContent ?? "",
   )
     ? { state: "blocked" }
@@ -388,10 +388,12 @@ export function readMyntraProduct(
     const label = upTo(128, size.label);
     return label ? [{ ...size, label }] : [];
   });
-  const open = sizes.filter((size) => size.available === true);
+  // All sizes, also one without a label: it may be the one still sold.
+  const open = item.sizes.filter((size) => size.available === true);
   const gone =
     item.outOfStock === true ||
-    (sizes.length > 0 && sizes.every((size) => size.available === false));
+    (item.sizes.length > 0 &&
+      item.sizes.every((size) => size.available === false));
   const inStock = gone
     ? false
     : item.outOfStock === false && open.length
