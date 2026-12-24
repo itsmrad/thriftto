@@ -25,7 +25,7 @@ const answer = (url) => {
 };
 
 test("the real Rides in the real bar keeps its fares through a change of tabs, and drops old ones", async (t) => {
-  const ui = await launch(t, false, ["blinkit"], undefined, undefined, {
+  const ui = await launch(t, false, ["blinkit"], undefined, {
     tabs: {},
     modes: "./rides-bar-modes.ts",
     define: {

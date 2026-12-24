@@ -72,8 +72,8 @@ type Target = {
   /** The user says the place is set. */
   done?: boolean;
   askAccount?: boolean;
-  /** Amazon Now: the user opened this page to set the place. */
-  userOpened?: boolean;
+  /** Amazon Now: a signed-in user may have chosen the place themselves, so amazon.in is only read. */
+  own?: boolean;
   /** The set-up that follows the user's own choice of a place. */
   placed?: boolean;
   /** A test's way past the permission switch. */
@@ -405,19 +405,40 @@ function wholeHeader(el: HTMLElement) {
       })
     : "";
 }
+/** "DLF Phase 3-U Block" is a block and the area it is in. */
+function blockIn(area: string) {
+  const [, around = "", block = ""] =
+    /^(.{4,}) ([a-z0-9]+ block)$/.exec(area) ?? [];
+  return { around, block };
+}
+/**
+ * Zepto's row writes "DLF Phase 3-U Block" as "U Block, DLF Phase 3". Both parts whole and side by side, in either
+ * order, are our area; alone neither is: DLF Phase 2 has a U Block, too.
+ */
+function wholeBlock(parts: string[]) {
+  const { area } = chosenPlace();
+  const { around, block } = blockIn(area);
+  const at = parts.findIndex((part, i) => {
+    const next = parts[i + 1];
+    return (
+      !!block &&
+      ((part === block && next === around) ||
+        (part === around && next === block))
+    );
+  });
+  return at < 0 ? parts : [...parts.slice(0, at), area, ...parts.slice(at + 2)];
+}
 /** The header has the area's name somewhere in it: that finds the header, and proves nothing. */
 function mentionsArea(el: HTMLElement) {
   const text = ` ${words(label(el))} `;
   const pins = text.match(/\b\d{6}\b/g);
   if (pins) return pins.every((pin) => pin === target.pin);
   const { area } = chosenPlace();
-  const block = /^(.{4,}) ([a-z0-9]+ block)$/.exec(area);
+  const { around, block } = blockIn(area);
   return (
     area.length >= 4 &&
     (text.includes(` ${area} `) ||
-      (!!block &&
-        text.includes(` ${block[1]} `) &&
-        text.includes(` ${block[2]} `)))
+      (!!block && text.includes(` ${around} `) && text.includes(` ${block} `)))
   );
 }
 
@@ -556,7 +577,7 @@ const drawnPlace = (el: HTMLElement) =>
  */
 function rowClear(address: HTMLElement) {
   const { area } = chosenPlace();
-  const place = drawnPlace(address).filter((part) => part !== area);
+  const place = wholeBlock(drawnPlace(address)).filter((part) => part !== area);
   const button = address.closest("button,[role=button]");
   return (
     !!blinkitParts([area, ...place]) &&
@@ -575,13 +596,28 @@ function namesOurs(address: HTMLElement, list: string) {
     shownPlace(row).length === lines
   )
     row = row.parentElement;
-  const [name, ...place] = drawnPlace(row);
+  const [name = "", ...drawn] = drawnPlace(row);
+  const place = list === zeptoPicker ? wholeBlock(drawn) : drawn;
+  // Named by one part of our area, the address has to begin with it and go on with the other.
+  const split = name === drawn[0] && place[0] === area;
   // A label such as "Home" before it makes it an address of the user's own.
-  if (name !== area || !words(label(row)).startsWith(area)) return false;
+  if ((name !== area && !split) || !words(label(row)).startsWith(name))
+    return false;
   // Between the name and the address stands nothing.
-  if (place.length > drawnPlace(address).length) return false;
+  if (drawn.length > drawnPlace(address).length) return false;
   if (place.indexOf("india") !== place.length - 1) return false;
   if (unsureArea() || anotherUnit(place)) return false;
+  // Zepto's header names no phase, so the user couldn't see that such a row was another one.
+  if (
+    list === zeptoPicker &&
+    place.some(
+      (part) =>
+        part !== area &&
+        !within.includes(part) &&
+        /\b(?:phase|stage)\b/.test(part),
+    )
+  )
+    return false;
   if (numbered.test(area) && !within.every((part) => place.includes(part)))
     return false;
   const at = place.findIndex(
@@ -1017,6 +1053,8 @@ function namedRow(row: HTMLElement) {
 function zeptoBox(row: HTMLElement) {
   const { area } = chosenPlace();
   let box = row;
+  // A split name begins the address line itself.
+  if (wholeBlock(partsBare(row))[0] === area) return box;
   while (box.parentElement && !words(box.textContent ?? "").startsWith(area))
     box = box.parentElement;
   return box;
@@ -1061,10 +1099,11 @@ function zeptoStood(row: HTMLElement, line: string) {
   const { area, city } = chosenPlace();
   const parts = partsBare(row).map(cityName);
   const place = parts.slice(0, parts.indexOf(cityName(city)) + 1);
-  if (place[0] === area) place.shift();
+  const name = (wholeBlock(place)[0] === area && place[0]) || area;
+  if (place[0] === name) place.shift();
   const address = sameCity(place.join(" (?:, )?"));
   return new RegExp(
-    `(?:^|[^,]) ${sameCity(area)} (?:.{0,40} )?${address} `,
+    `(?:^|[^,]) ${sameCity(name)} (?:.{0,40} )?${address} `,
     "u",
   ).test(line);
 }
@@ -1553,7 +1592,7 @@ function zeptoConfirm() {
     ) &&
     !refuses.test(said) &&
     !cardAsks.test(said) &&
-    !/\b(?:sav(?:e|ed|ing)|edit|delete|remove|update|add new|cart|basket|default|conditions|t c|rs)\b/.test(
+    !/\b(?:sav(?:e|ed|ing)|edit|delete|remove|update|add new|cart|basket|default|conditions|t c|rs|receiver|recipient|landmark|(?:phone|mobile) number|complete address|address details|(?:house|flat|floor|door|plot|building|block) (?:no|number|details))\b/.test(
       said,
     ) &&
     !label(box).includes("₹") &&
@@ -1569,13 +1608,13 @@ function zeptoAddress(box: HTMLElement) {
   const { area, city } = chosenPlace();
   const [address, second] = innermost(
     visible("*", box).filter((el) => {
-      const parts = partsBare(el);
+      const parts = wholeBlock(partsBare(el));
       return parts.includes(area) && hasOurCity(parts);
     }),
   );
   if (!address || second) return;
   // As in its list: from our area on only a sector or a street, our city, a state and the country.
-  const parts = partsBare(address);
+  const parts = wholeBlock(partsBare(address));
   const at = parts.indexOf(area);
   const place = blinkitParts(parts.slice(at));
   if (
@@ -2787,8 +2826,10 @@ export function sync() {
   /** Minutes: a line named our place that may not be the header. */
   let doubted = false;
   let interrupted = false;
-  // amazon.in after Now's home had no place control: nothing is touched before it says guest.
+  // amazon.in after Now's home had no place control: nothing is touched before it says who is there.
   let unread = !!target.askAccount;
+  /** A signed-in user may have set the place there themselves, so it is only read. */
+  let theirs = false;
   const nowHome = amazonPlacePage(target.url) === "home";
   document.addEventListener(
     "pointerdown",
@@ -2825,7 +2866,7 @@ export function sync() {
       document,
       target.provider,
       accountPage,
-      unread,
+      target.provider === "amazon-now" && !target.accountOnly,
     );
     // A page that changes its address while it loads may still draw what was there: two looks in a row must agree. That only shortens the risk.
     if (
@@ -2855,8 +2896,11 @@ export function sync() {
       )
         return;
       // A slow store draws its account long after the load: 90 s, as long as the app waits at most.
-      if (!/^(?:signed-in|guest)$/.test(reportSession() ?? "") && ++ticks < 75)
-        setTimeout(checkAccount, 1200);
+      if (/^(?:signed-in|guest)$/.test(reportSession() ?? "")) return;
+      if (++ticks < 75) setTimeout(checkAccount, 1200);
+      // Else a "guest" kept from before would be asked to sign in at every checkout.
+      else if (target.provider === "amazon-now" && !reported)
+        post("session:unclear");
     }
     checkAccount();
     return;
@@ -2902,6 +2946,11 @@ export function sync() {
     if (__DEV__ && target.provider === "instamart" && state !== "synced") {
       const rule = whyNoShare();
       if (rule) trace(`no share, ${rule}`);
+    }
+    if (theirs && /^(?:manual|unknown)$/.test(state)) {
+      state = "signed-in";
+      // Now can show another place than amazon.in.
+      shown = undefined;
     }
     if (__DEV__) trace(state);
     reportSession();
@@ -3105,18 +3154,21 @@ export function sync() {
     }
     if (unread) {
       const who = observeSession(document, target.provider, false, true);
-      if (who === "signed-in") return finish("signed-in");
       // A control may come late. The PIN step then gets only what is left of the time.
-      if (who !== "guest")
+      if (who !== "guest" && who !== "signed-in")
         return ticks > 32 ? finish("unclear") : setTimeout(step, 300);
       unread = false;
+      // Told now: at the end a window may hide the account control.
+      reportSession();
+      if (who === "signed-in" && (target.done || target.own))
+        theirs = target.check = true;
     }
     // To a guest the store only offers a sign-in: nothing is chosen for them, the user picks.
     // (Instamart says the same beside its own "Share location", which is not a choice of an address.)
     if (
       saved &&
       !guestPin &&
-      // Now's home sends a guest on to amazon.in, where the PIN needs no account.
+      // Now's home sends everyone on to amazon.in, where the PIN needs no account.
       !nowHome &&
       !target.check &&
       guestCue.test(document.body?.textContent ?? "") &&
@@ -3352,21 +3404,12 @@ export function sync() {
       );
     });
     const field = fields[0] as HTMLInputElement | undefined;
-    // Amazon Now lists the user's own addresses. They are never pressed: such a list only says who is signed in.
+    // Amazon Now lists the user's own addresses. They are never pressed.
     const savedShown =
       target.provider === "amazon-now" &&
-      (visible(
+      visible(
         '[data-testid="saved-address"],[data-testid="saved-address-option"],[role=dialog] [role=radio],#GLUXAddressList [data-address-id],[id^="GLUXAddressBlock-"],[data-testid="address-bottom-sheet"] [role=option],[data-testid="address-bottom-sheet"] [role=button]',
-      ).length > 0 ||
-        // Without a mark we know: a house number, more after a comma, then a PIN. A guest's numbered area reads the
-        // same, so only on the page the user opened: from a hidden one amazon.in is asked who is there.
-        (nowHome &&
-          target.userOpened &&
-          dialogs.some((sheet) =>
-            visible("li,label,button,[role=button]", sheet).some((row) =>
-              /\d.*,.*\b[1-9]\d{5}\b/.test(label(row)),
-            ),
-          )));
+      ).length > 0;
     // A password or a one-time code has ended the step above. A phone field can stand beside an address: only a
     // page with nothing else to use asks for a sign-in with it.
     const phones = visible("input[type=tel]").length;
@@ -3392,9 +3435,8 @@ export function sync() {
       const line = otherBar(12);
       shown = line && leads(line) ? line : undefined;
     }
-    // Now's home couldn't set the place and offers no saved one: a guest would never
-    // get a PIN there, so the app goes on to amazon.in. A connected store that is only
-    // read again stays where it is.
+    // Now's home couldn't set the place, and a saved address is the user's to press: the app goes on to amazon.in,
+    // which takes a PIN. A connected store that is only read again stays, and so does what a user has just chosen.
     const give = (state: string) => {
       // Without the area and city in the store's own header "Confirm" proved nothing. The user's "Done" ends it, unconfirmed.
       if (target.confirmed && !target.done) return verdict("manual");
@@ -3402,8 +3444,10 @@ export function sync() {
         !nowHome ||
         target.waits ||
         selected ||
-        savedShown ||
-        observeSession(document, target.provider, false, true) === "signed-in"
+        (target.done &&
+          (savedShown ||
+            observeSession(document, target.provider, false, true) ===
+              "signed-in"))
       )
         return verdict(state);
       // The header of a page the app leaves is not the user's to judge.
@@ -3966,11 +4010,16 @@ export function sync() {
         if (full.length) choices = full.slice(0, 1);
       }
       // Rows with exactly our area's name in our city are one place, whatever sector each shows: the first will do.
-      // A row named by its stage has to be the only one.
-      if (
-        unmarked ||
-        (suggested &&
-          choices.every((row) => shownPlace(row)[0] === chosenPlace().area))
+      // They go before one with our area in two parts. That one, or one named by its stage, has to be the only one.
+      if (unmarked) {
+        const full = choices.filter((row) => {
+          const parts = partsBare(row);
+          return wholeBlock(parts) === parts;
+        });
+        if (full.length) choices = full.slice(0, 1);
+      } else if (
+        suggested &&
+        choices.every((row) => shownPlace(row)[0] === chosenPlace().area)
       )
         choices = choices.slice(0, 1);
       if (choices.length > 1 || (found && !choices.length))

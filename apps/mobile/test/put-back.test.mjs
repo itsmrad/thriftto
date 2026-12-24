@@ -68,11 +68,14 @@ test("instamart: sharing the location is left to the user, and the old place sta
   assert.match(said.at(-1), /:tap-share$/);
 });
 
-test("amazon-now: a saved address is left to the user, and the old place stays till then", async (t) => {
-  const { page, said } = await putBack(t, "amazon-now", { handler: "#bar" });
+test("amazon-now: a saved address is left to the user, and the app goes on to amazon.in for the PIN", async (t) => {
+  const { ui, page, said } = await putBack(t, "amazon-now", {
+    handler: "#bar",
+  });
   assert.match(page.header(), /110005/);
   assert.ok(!page.presses.includes("picker"), page.presses.join());
-  assert.match(said.at(-1), /:manual$/);
+  assert.match(said.at(-1), /:no-control$/);
+  assert.equal(webOf(ui, "amazon-now").source.uri, "https://www.amazon.in/");
 });
 
 // Minutes' way, with a search and a map page, has its own test: minutes-place.test.mjs.
@@ -112,7 +115,7 @@ for (const provider of PROVIDERS)
 
 /** The page is loaded `loads` times by the store itself, each time before the last look has ended. */
 async function reloaded(t, provider, answers) {
-  const ui = await launch(t, false, [provider], undefined, undefined, { area });
+  const ui = await launch(t, false, [provider], undefined, { area });
   await openStores(ui);
   await ui.press("Sync location to all stores");
   await turnOf(ui, provider);
@@ -261,7 +264,7 @@ test("a place control whose middle is covered or that is switched off is never p
 });
 
 test("Blinkit's open page isn't opened again after a load, and Done is passed on as the user's word", async (t) => {
-  const ui = await launch(t, false, ["blinkit"], undefined, undefined, {
+  const ui = await launch(t, false, ["blinkit"], undefined, {
     area,
   });
   await openStores(ui);
