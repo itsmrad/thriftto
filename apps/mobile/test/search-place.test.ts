@@ -704,3 +704,15 @@ for (const [what, options] of [
     assert.deepEqual(wrong.report.candidates, []);
     assert.doesNotMatch(wrong.text, /Example Park|500001/);
   });
+
+test("an answer of Blinkit's that came under another place gives no price once the header shows the user's", async (t) => {
+  const run = await read(t, {
+    provider: "blinkit",
+    header: (ms) =>
+      `<div>Delivery in 8 minutes</div><div>${ms < 5_000 ? other : ours}</div>`,
+    main: "<p>Free delivery above ₹199</p>",
+    listing: listingRows("blinkit", blinkitAnswer),
+  });
+  assert.equal(run.away, false);
+  assert.deepEqual(run.report.candidates, []);
+});

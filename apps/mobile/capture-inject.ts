@@ -88,6 +88,8 @@ let steady: { cards: string; since: number; message: string } | undefined;
 let observer: MutationObserver | undefined;
 let dirty = true;
 let wasAway = false;
+/** The header has shown another place: the store's own answer may be from there, and it isn't drawn anew. */
+let everAway = false;
 let previousListing: ListingMap | undefined;
 /** What became of JioMart's advert over the products, for the development log. */
 let advert: string | undefined;
@@ -232,6 +234,7 @@ function poll() {
   if (!current()) return observer?.disconnect();
   // What was read under another place is read again.
   const away = lookAway() !== undefined;
+  everAway ||= away;
   if (away !== wasAway) {
     wasAway = away;
     steady = undefined;
@@ -358,6 +361,7 @@ function poll() {
   const empty = !!provider && !!emptyWords[provider]?.test(rendered());
   if (
     page === "ok" &&
+    !everAway &&
     listing?.size &&
     report &&
     !report.cardsSeen &&
