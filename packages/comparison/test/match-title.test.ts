@@ -676,6 +676,9 @@ test("the same doubt on both sides is no difference", () => {
     twice(plain, "boAt", { modelNumber: "1000141001" }),
     twice(plain, "boAt", { modelNumber: "141" }),
     soap("1 L Pouch", "1 L Pouch"),
+    twice(sony("Speaker"), "Sony", { modelNumber: "SRS-XB13" }),
+    twice(sony("Speaker"), "Sony", { modelNumber: "SRS-XB100" }),
+    twice(sony("Speaker"), "Sony", { modelNumber: "GO3BLK" }),
     twice("Titan Edge Watch (Black)", "Titan", {
       modelNumber: "TT1802SM",
       size: "42 mm",

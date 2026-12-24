@@ -342,8 +342,8 @@ function codeOf(raw: string | null): Known {
     : undefined;
 }
 
-/** One part of "WH-1000XM5" mixes letters and digits the way a number does.
- *  "TWS-100", "ABC123", "3.5mm" and "12V-2A" are a name or a detail. */
+/** One part of "WH-1000XM5" or "SRS-XB13" mixes letters and digits the way a
+ *  number does. "TWS-100", "ABC123" and "12V-2A" are a name or a detail. */
 const provesModel = (word: string) =>
   word.length >= 5 &&
   !!codeOf(word) &&
@@ -353,11 +353,12 @@ const provesModel = (word: string) =>
     )
     .replace(NOISE, " ")
     .split(/[^a-z\d]+/)
+    .filter(Boolean)
     .some(
-      (part) =>
+      (part, _, all) =>
         /[a-z]/.test(part) &&
-        (/\d{4}/.test(part) ||
-          (/\d/.test(part) && !/^(?:[a-z]+\d+|\d+[a-z]+)$/.test(part))),
+        (/\d{4}|[a-z]\d+[a-z]|\d[a-z]+\d/.test(part) ||
+          (all.length > 1 && /^(?=.{4})[a-z]{1,3}\d+$/.test(part))),
     );
 
 function gtinOf(raw: string | null): Known {

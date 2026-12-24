@@ -364,8 +364,9 @@ export function matchOffers(
 }
 
 /** Both prices, only for a pair the current rules call the same as the offers
- *  are now, and only at prices everyone gets for something in stock. The one way to compare prices across stores: an
- *  "unsure" or "similar" match does not fit the type, and gives null anyway. */
+ *  are now, and only at prices everyone gets for something in stock. The one
+ *  way to compare prices across stores: an "unsure" or "similar" match does not
+ *  fit the type, and gives null anyway. */
 export function pricesToCompare(
   match: SameMatch,
   a: Offer,
