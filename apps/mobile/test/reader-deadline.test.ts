@@ -18,6 +18,7 @@ import {
   settleMs,
   startSearch,
   storeTimeout,
+  takeLatePlace,
 } from "../search.ts";
 
 const require = createRequire(import.meta.url);
@@ -67,6 +68,8 @@ type Play = {
   area?: { pin: string; locality: string };
   /** Something on the page was pressed. */
   pressed?: (control: Element) => void;
+  /** An open window marks the whole body as hidden for a screen reader, with itself in it. */
+  marked?: (ms: number) => boolean;
 };
 
 /** One search on a fake clock: the app's own job limit, and the reader inside each load of the page. */
@@ -114,12 +117,17 @@ function play(t: TestContext, options: Play) {
       live.document.body.innerHTML = html;
       live.html = html;
     }
+    if (live && options.marked)
+      live.document.body.setAttribute(
+        "aria-hidden",
+        String(options.marked(ms)),
+      );
     // The app closes the page of a job that has its answer.
     if (loads[0] === ms && !updates.length) {
       loads.shift();
       run.event(id, { type: "loading", url: at });
       const { document, DOMParser } = parseHTML(
-        `<html><body>${html}</body></html>`,
+        `<html><body aria-hidden="${!!options.marked?.(ms)}">${html}</body></html>`,
       );
       if (options.breaks)
         document.querySelector = () => {
@@ -386,7 +394,8 @@ test("a job with a longer limit keeps its whole wait", (t) => {
 test("prompts that may pass are not blamed when the wait was cut short", (t) => {
   for (const [provider, ends, html] of [
     ["instamart", 18_000, "Log in to continue<button>Log in</button>"],
-    ["blinkit", 13_000, "<p>Select your delivery location</p>"],
+    // 2 s before its limit of 30 s.
+    ["blinkit", 28_000, "<p>Select your delivery location</p>"],
   ] as const) {
     const run = play(t, { provider, ends: [ends], page: () => html });
     assert.equal(run.outcome, "unreadable", provider);
@@ -1478,7 +1487,12 @@ test("a window over JioMart's results that speaks of a place gets five seconds t
     const { ms, outcome, facts } = read(() => windows.other, provider);
     assert.equal(outcome, "location", provider);
     assert.ok(ms < 3_000, `${provider} ${ms}`);
-    assert.equal(facts, "none sheet unread address", provider);
+    // Blinkit's numbers may follow.
+    assert.match(
+      facts ?? "",
+      /^none sheet unread address(?: ready-|$)/,
+      provider,
+    );
   }
 });
 
@@ -1661,4 +1675,240 @@ test("JioMart's header that asks for a place on a page ready only after 24 secon
     assert.notEqual(stays.outcome, "timed_out");
     assert.ok(stays.ms < 30_000, `${stays.ms}`);
   }
+});
+
+/**
+ * A card of Blinkit's search as read on 24 December 2026, names of elements and shapes only: a number as its id, no link.
+ */
+const blinkitCard = (id: number, name: string, pack: string, price: number) =>
+  `<div data-pf="reset"><div data-pf="reset" class="tw-relative tw-flex tw-h-full tw-flex-col" role="button" tabindex="0" id="${id}">
+    <div data-pf="reset"><div data-pf="reset"><img data-pf="reset"></div></div>
+    <div data-pf="reset" class="tw-w-full tw-px-3"><div data-pf="reset"><div data-pf="reset" class="tw-uppercase">8 mins</div></div>
+      <div data-pf="reset"><div data-pf="reset" class="tw-line-clamp-2">${name}</div></div>
+      <div data-pf="reset"><div data-pf="reset" class="tw-line-clamp-1">${pack}</div></div>
+      <div data-pf="reset"><div data-pf="reset" class="tw-font-semibold">₹${price}</div>
+        <div data-pf="reset" role="button" tabindex="0"><div data-pf="reset">ADD</div></div></div></div></div></div>`;
+const blinkitLists = {
+  milk: [1, 2, 3]
+    .map((n) => blinkitCard(23_000 + n, `Sample Milk ${n}`, "500 ml", 30 + n))
+    .join(""),
+  eggs: [1, 2, 3]
+    .map((n) => blinkitCard(45_000 + n, `Table White ${n}`, "10 pcs", 110 + n))
+    .join(""),
+};
+/** A window of Blinkit's: its library lays it into the body, which it marks as hidden. */
+const blinkitWindow = (inside: string) =>
+  `<div class="ReactModalPortal"><div class="ReactModal__Overlay"><div class="ReactModal__Content" role="dialog" aria-modal="true">${inside}</div></div></div>`;
+const blinkitApp = `<p>Get the blinkit app</p> <button>Download the app now</button> <a>Continue on web</a>`;
+
+for (const [what, cards] of Object.entries(blinkitLists))
+  test(`Blinkit's ${what} are read behind the advert for its app, for which it marks its whole page as hidden`, (t) => {
+    // The advert was seen 7 s after the opening. It may stand before the cards, come after them, and stay or go.
+    for (const [end, from, to, come] of [
+      [1_000, 7_000, Infinity, 0],
+      [1_000, 7_000, Infinity, 8_000],
+      [1_000, 1_500, Infinity, 0],
+      [1_000, 1_500, 5_000, 3_000],
+      [14_000, 7_000, Infinity, 0],
+      [17_500, 7_000, Infinity, 0],
+      [17_500, 7_000, Infinity, 24_000],
+      [17_500, 19_000, 20_000, 22_000],
+    ] as const) {
+      const open = (ms: number) => ms >= from && ms < to;
+      const run = play(t, {
+        provider: "blinkit",
+        late: true,
+        begins: 1_000,
+        ends: [end],
+        marked: open,
+        page: (ms) =>
+          `<p>Free delivery above ₹199</p>${ms >= come ? cards : ""}${open(ms) ? blinkitWindow(blinkitApp) : ""}`,
+      });
+      const name = `ready ${end}, advert ${from} to ${to}, cards ${come}: ${run.outcome} at ${run.ms}`;
+      assert.equal(run.count, 3, name);
+      assert.ok(run.ms <= Math.max(end, come) + 2_500, name);
+    }
+  });
+
+test("Blinkit's products count on a page as slow as the real one was", (t) => {
+  // "Eggs", 24 Dec: given up after 25.8 s, which is 8 s after its document's end.
+  const eggs = play(t, {
+    provider: "blinkit",
+    late: true,
+    begins: 1_000,
+    ends: [17_800],
+    page: (ms) => (ms < 27_000 ? "<p>₹50</p>" : blinkitLists.eggs),
+  });
+  assert.equal(eggs.count, 3, `${eggs.outcome} at ${eggs.ms}`);
+  assert.ok(eggs.ms <= 29_000, `${eggs.ms}`);
+});
+
+test("Blinkit's page that ends after 15 s counts, though another store's has the one place for late ones", (t) => {
+  const release = takeLatePlace(() => {});
+  assert.ok(release);
+  const milk = play(t, {
+    provider: "blinkit",
+    late: true,
+    begins: 1_000,
+    ends: [17_000],
+    page: () => blinkitLists.milk,
+  });
+  release();
+  assert.equal(milk.count, 3, `${milk.outcome} at ${milk.ms}`);
+});
+
+test("Blinkit's longer limit delays no check, refusal, sign-in field or question about the address", (t) => {
+  for (const [html, outcome] of [
+    ["<p>Are you a robot?</p>", "captcha"],
+    ["<p>Access denied</p>", "blocked"],
+    ['<input type="password">', "login"],
+    ["<p>Select your delivery location</p>", "location"],
+    ['<div role="dialog">Select your delivery location</div>', "location"],
+  ] as const) {
+    const run = play(t, {
+      provider: "blinkit",
+      late: true,
+      begins: 500,
+      ends: [1_000],
+      page: () => html,
+    });
+    assert.equal(run.outcome, outcome, html);
+    assert.ok(run.ms <= 3_000, `${html} at ${run.ms}`);
+  }
+});
+
+test("behind any other window under Blinkit's mark no price counts, and what it asks for is told", (t) => {
+  // Before the cards are read, or while they are.
+  for (const [inside, outcome] of [
+    [
+      '<h2>Select your Location</h2><input placeholder="search delivery location">',
+      "location",
+    ],
+    ["<p>Use current location</p>", "location"],
+    ['<p>Log in to continue</p><input type="tel">', "login"],
+    ["<p>Something new</p><button>Go</button>", "unverified"],
+    ["", "unverified"],
+    // The advert's words with something else that wants the user, or only some of them.
+    [`${blinkitApp}<p>Select your delivery location</p>`, "location"],
+    [`${blinkitApp}<input type="text">`, "unverified"],
+    [`${blinkitApp}<button>Sign in</button>`, "login"],
+    [blinkitApp.replace("Continue on web", "Accept"), "unverified"],
+    ["<p>Are you a robot?</p>", "captcha"],
+    ["<p>Access denied</p>", "blocked"],
+  ] as const)
+    for (const beside of ["", blinkitWindow(blinkitApp)])
+      for (const from of [0, 1_500]) {
+        const run = play(t, {
+          provider: "blinkit",
+          late: true,
+          ends: [1_000],
+          marked: (ms) => ms >= from,
+          page: (ms) =>
+            blinkitLists.milk +
+            (ms >= from ? beside + blinkitWindow(inside) : ""),
+        });
+        const name = `${inside}, from ${from}, ${beside && "beside the advert"}`;
+        assert.equal(run.outcome, outcome, name);
+        assert.equal(run.count, 0, name);
+        // A window in words we don't know may still go: it gets the whole wait. The others are told as soon as before.
+        const latest = outcome === "unverified" ? 24_500 : 9_500;
+        assert.ok(run.ms <= latest, `${name} at ${run.ms}`);
+      }
+  const none = play(t, {
+    provider: "blinkit",
+    ends: [1_000],
+    marked: () => true,
+    page: () => blinkitLists.milk,
+  });
+  assert.equal(none.outcome, "unverified", "a mark without a window we know");
+});
+
+test("a window of Blinkit's that goes again costs no price, also on a slow page", (t) => {
+  for (const [end, from, to] of [
+    [1_000, 1_000, 6_000],
+    [1_000, 1_500, 4_000],
+    [17_500, 7_000, 21_000],
+  ] as const) {
+    const open = (ms: number) => ms >= from && ms < to;
+    const run = play(t, {
+      provider: "blinkit",
+      late: true,
+      begins: 1_000,
+      ends: [end],
+      marked: open,
+      page: (ms) =>
+        blinkitLists.eggs +
+        (open(ms) ? blinkitWindow("<p>One moment</p>") : ""),
+    });
+    assert.equal(run.count, 3, `${end}, ${from} to ${to}: ${run.outcome}`);
+    assert.ok(run.ms >= to && run.ms < to + 3_000, `${run.ms}`);
+  }
+});
+
+test("under a mark on the whole body the other stores are read as before", (t) => {
+  for (const [provider, count] of [
+    ["zepto", 0],
+    ["instamart", 2],
+    ["bigbasket", 0],
+    ["flipkart-minutes", 0],
+  ] as const) {
+    const run = play(t, {
+      provider,
+      ends: [1_000],
+      marked: () => true,
+      page: () => listing(provider, 2) + blinkitWindow(blinkitApp),
+    });
+    assert.equal(run.count, count, provider);
+  }
+});
+
+test("the development log says why Blinkit's page showed no cards, in numbers and fixed words only", (t) => {
+  const lines: string[] = [];
+  t.mock.method(console, "log", (line: string) => lines.push(line));
+  Object.assign(globalThis, { __DEV__: true });
+  t.after(() => Reflect.deleteProperty(globalThis, "__DEV__"));
+  const line = (options: Partial<Play>) => {
+    lines.length = 0;
+    play(t, {
+      provider: "blinkit",
+      late: true,
+      ends: [1_000],
+      page: () => "",
+      ...options,
+    });
+    assert.doesNotMatch(lines.join(), /private|199|free delivery/i);
+    return lines[0] ?? "";
+  };
+  const numbers = (text: string) =>
+    text.replace(/^.* · sign-in: /, "").replace(/ · loads.*$/, "");
+  assert.equal(
+    numbers(
+      line({
+        page: () =>
+          '<p>Private Person</p><p>Free delivery above ₹199</p><a href="/cart">₹50</a>',
+      }),
+    ),
+    "none rupee ready-0 loading hidden undrawn 0x0 cards-0 skipped-0 asked-none came-none rows-none basket-1 other-1",
+  );
+  assert.match(
+    line({
+      marked: () => true,
+      page: () => blinkitLists.milk + blinkitWindow("<p>Private</p>"),
+    }),
+    /covered sheet marked unread ready-\d+ .* cards-3 skipped-3 /,
+  );
+  // Told with prices too, where the page is marked: that is the state in question.
+  assert.match(
+    line({
+      marked: () => true,
+      page: () => blinkitLists.milk + blinkitWindow(blinkitApp),
+    }),
+    /3 cards .* marked .* cards-3 skipped-3 /,
+  );
+  // Without a word from the reader: had the page begun at all?
+  assert.match(line({ ends: [200_000] }), / · no response · loads 0$/);
+  assert.match(
+    line({ ends: [200_000], begins: 3_000 }),
+    / · no response · page had begun · loads 0$/,
+  );
 });

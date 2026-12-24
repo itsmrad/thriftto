@@ -8,6 +8,7 @@ import {
 import type { Provider } from "./capture";
 import { hasCity, parseHeader, placeOf } from "./confirm-area";
 import {
+  bodyMarked,
   covers,
   measurable,
   ownPage,
@@ -72,8 +73,8 @@ type Target = {
   /** The user says the place is set. */
   done?: boolean;
   askAccount?: boolean;
-  /** Amazon Now: the user opened this page to set the place. */
-  userOpened?: boolean;
+  /** Amazon Now: a signed-in user may have chosen the place themselves, so amazon.in is only read. */
+  own?: boolean;
   /** The set-up that follows the user's own choice of a place. */
   placed?: boolean;
   /** A test's way past the permission switch. */
@@ -90,6 +91,12 @@ type Target = {
   card?: string;
   /** The slow look after the user's own pick, on the addresses where a place is chosen. */
   watch?: boolean;
+  /** The user sets this store's place on its page: that is only read, and nothing on it is ever pressed. */
+  byUser?: boolean;
+  /** After Done the app asks the user about whatever header can be read. */
+  asks?: boolean;
+  /** The other place that the user has said yes to in this store's header. */
+  yes?: string;
   origin?: string;
   paths?: string[];
 };
@@ -405,19 +412,40 @@ function wholeHeader(el: HTMLElement) {
       })
     : "";
 }
+/** "DLF Phase 3-U Block" is a block and the area it is in. */
+function blockIn(area: string) {
+  const [, around = "", block = ""] =
+    /^(.{4,}) ([a-z0-9]+ block)$/.exec(area) ?? [];
+  return { around, block };
+}
+/**
+ * Zepto's row writes "DLF Phase 3-U Block" as "U Block, DLF Phase 3". Both parts whole and side by side, in either
+ * order, are our area; alone neither is: DLF Phase 2 has a U Block, too.
+ */
+function wholeBlock(parts: string[]) {
+  const { area } = chosenPlace();
+  const { around, block } = blockIn(area);
+  const at = parts.findIndex((part, i) => {
+    const next = parts[i + 1];
+    return (
+      !!block &&
+      ((part === block && next === around) ||
+        (part === around && next === block))
+    );
+  });
+  return at < 0 ? parts : [...parts.slice(0, at), area, ...parts.slice(at + 2)];
+}
 /** The header has the area's name somewhere in it: that finds the header, and proves nothing. */
 function mentionsArea(el: HTMLElement) {
   const text = ` ${words(label(el))} `;
   const pins = text.match(/\b\d{6}\b/g);
   if (pins) return pins.every((pin) => pin === target.pin);
   const { area } = chosenPlace();
-  const block = /^(.{4,}) ([a-z0-9]+ block)$/.exec(area);
+  const { around, block } = blockIn(area);
   return (
     area.length >= 4 &&
     (text.includes(` ${area} `) ||
-      (!!block &&
-        text.includes(` ${block[1]} `) &&
-        text.includes(` ${block[2]} `)))
+      (!!block && text.includes(` ${around} `) && text.includes(` ${block} `)))
   );
 }
 
@@ -516,12 +544,13 @@ function matches(el: HTMLElement, saved = false, deliveryChip = false) {
   // Another PIN refuses wherever it stands. In the header ours is proof only where the user can see it.
   if (pins && !pins.every((pin) => pin === target.pin)) return false;
   if (deliveryChip && target.provider === "instamart") return provesChosen(el);
-  if (deliveryChip ? shownPins(el).length : pins) return true;
-  // Without a PIN a header must name the area and its city: "Sector 5" is in more than one.
+  // Blinkit's header has to name our area also beside our PIN: DLF Phase 1 and DLF Phase 3 share one.
   if (deliveryChip && target.provider === "blinkit") {
     const lines = visible('[class*="LocationBar__Subtitle"]', el);
     return lines.length < 2 && blinkitHeader(lines[0] ?? el);
   }
+  if (deliveryChip ? shownPins(el).length : pins) return true;
+  // Without a PIN a header must name the area and its city: "Sector 5" is in more than one.
   if (deliveryChip && target.provider === "flipkart-minutes")
     return provesChosen(el, minutesParts(el));
   if (deliveryChip && !saved)
@@ -556,7 +585,7 @@ const drawnPlace = (el: HTMLElement) =>
  */
 function rowClear(address: HTMLElement) {
   const { area } = chosenPlace();
-  const place = drawnPlace(address).filter((part) => part !== area);
+  const place = wholeBlock(drawnPlace(address)).filter((part) => part !== area);
   const button = address.closest("button,[role=button]");
   return (
     !!blinkitParts([area, ...place]) &&
@@ -575,13 +604,28 @@ function namesOurs(address: HTMLElement, list: string) {
     shownPlace(row).length === lines
   )
     row = row.parentElement;
-  const [name, ...place] = drawnPlace(row);
+  const [name = "", ...drawn] = drawnPlace(row);
+  const place = list === zeptoPicker ? wholeBlock(drawn) : drawn;
+  // Named by one part of our area, the address has to begin with it and go on with the other.
+  const split = name === drawn[0] && place[0] === area;
   // A label such as "Home" before it makes it an address of the user's own.
-  if (name !== area || !words(label(row)).startsWith(area)) return false;
+  if ((name !== area && !split) || !words(label(row)).startsWith(name))
+    return false;
   // Between the name and the address stands nothing.
-  if (place.length > drawnPlace(address).length) return false;
+  if (drawn.length > drawnPlace(address).length) return false;
   if (place.indexOf("india") !== place.length - 1) return false;
   if (unsureArea() || anotherUnit(place)) return false;
+  // Zepto's header names no phase, so the user couldn't see that such a row was another one.
+  if (
+    list === zeptoPicker &&
+    place.some(
+      (part) =>
+        part !== area &&
+        !within.includes(part) &&
+        /\b(?:phase|stage)\b/.test(part),
+    )
+  )
+    return false;
   if (numbered.test(area) && !within.every((part) => place.includes(part)))
     return false;
   const at = place.findIndex(
@@ -641,8 +685,19 @@ function blinkitHeader(line: HTMLElement) {
     const may = ["india", ...Object.keys(statePrefixes).filter(fitsPin)];
     if (!cut || !may.some((name) => name.startsWith(cut))) return false;
   }
-  const place = blinkitParts(parts);
-  return !!place && provesChosen(line, place);
+  const bare = parts
+    .map((part) => part.replace(` ${target.pin}`, ""))
+    .filter((part) => part !== target.pin);
+  // Beside our PIN a flat or a street may stand before our area, but no other phase or block. Without it nothing may.
+  const at = Math.max(0, bare.indexOf(chosenPlace().area));
+  const before = bare.slice(0, at);
+  // Our area and our PIN need no city between them.
+  const place =
+    blinkitParts(bare.slice(at)) ??
+    (shownPins(line).length ? bare.slice(at) : undefined);
+  return (
+    !!place && !anotherUnit(before) && provesChosen(line, [...before, ...place])
+  );
 }
 
 /**
@@ -1017,6 +1072,8 @@ function namedRow(row: HTMLElement) {
 function zeptoBox(row: HTMLElement) {
   const { area } = chosenPlace();
   let box = row;
+  // A split name begins the address line itself.
+  if (wholeBlock(partsBare(row))[0] === area) return box;
   while (box.parentElement && !words(box.textContent ?? "").startsWith(area))
     box = box.parentElement;
   return box;
@@ -1061,10 +1118,11 @@ function zeptoStood(row: HTMLElement, line: string) {
   const { area, city } = chosenPlace();
   const parts = partsBare(row).map(cityName);
   const place = parts.slice(0, parts.indexOf(cityName(city)) + 1);
-  if (place[0] === area) place.shift();
+  const name = (wholeBlock(place)[0] === area && place[0]) || area;
+  if (place[0] === name) place.shift();
   const address = sameCity(place.join(" (?:, )?"));
   return new RegExp(
-    `(?:^|[^,]) ${sameCity(area)} (?:.{0,40} )?${address} `,
+    `(?:^|[^,]) ${sameCity(name)} (?:.{0,40} )?${address} `,
     "u",
   ).test(line);
 }
@@ -1206,6 +1264,34 @@ function cardBar() {
       (!chip.contains(bar) && !bar.contains(chip) && namesElsewhere(chip)),
   );
   return against ? undefined : bar;
+}
+
+const noDelivery =
+  /(?:\bnot|n['’]t|\bcannot|\bunable to) (?:\w+ ){0,2}deliver|\bun ?serviceable|\bnot (?:yet )?serviceable/i;
+/** Minutes shows no place to ask about: a list of addresses, the map before "Confirm", or that it doesn't deliver. */
+const minutesAsksNothing = () =>
+  minutesWindow() ||
+  minutesMapPage(location.href) ||
+  // biome-ignore lint/performance/useDomNodeTextContent: only what the page shows.
+  noDelivery.test(document.body.innerText ?? "");
+/** The one line that the user is asked about at Minutes, and that each later look compares. Never a hint. */
+function minutesHeader() {
+  if (minutesAsksNothing()) return;
+  const chip = onlyChip(deliveryChips(headerOf(target.provider)));
+  const bar = otherBar(12);
+  // Two words with a comma can be goods as well: a place has our city, a state or a PIN.
+  const line =
+    bar &&
+    (hasOurCity(partsBare(bar)) || addressLine(bar) || shownPins(bar).length)
+      ? bar
+      : undefined;
+  return [chip, line].find(
+    (el) =>
+      el &&
+      leads(el) &&
+      placeOf(target.provider, parseHeader(wholeHeader(el)), target).says !==
+        "nothing",
+  );
 }
 
 /** "Your order comes here" is no order, but a card that agrees, orders or costs is the user's to confirm. */
@@ -1553,7 +1639,7 @@ function zeptoConfirm() {
     ) &&
     !refuses.test(said) &&
     !cardAsks.test(said) &&
-    !/\b(?:sav(?:e|ed|ing)|edit|delete|remove|update|add new|cart|basket|default|conditions|t c|rs)\b/.test(
+    !/\b(?:sav(?:e|ed|ing)|edit|delete|remove|update|add new|cart|basket|default|conditions|t c|rs|receiver|recipient|landmark|(?:phone|mobile) number|complete address|address details|(?:house|flat|floor|door|plot|building|block) (?:no|number|details))\b/.test(
       said,
     ) &&
     !label(box).includes("₹") &&
@@ -1569,13 +1655,13 @@ function zeptoAddress(box: HTMLElement) {
   const { area, city } = chosenPlace();
   const [address, second] = innermost(
     visible("*", box).filter((el) => {
-      const parts = partsBare(el);
+      const parts = wholeBlock(partsBare(el));
       return parts.includes(area) && hasOurCity(parts);
     }),
   );
   if (!address || second) return;
   // As in its list: from our area on only a sector or a street, our city, a state and the country.
-  const parts = partsBare(address);
+  const parts = wholeBlock(partsBare(address));
   const at = parts.indexOf(area);
   const place = blinkitParts(parts.slice(at));
   if (
@@ -1855,7 +1941,14 @@ const headerOf = (provider: Provider) =>
 function headerPlace() {
   // Pages opened for no area have none to compare with.
   if (typeof target === "undefined") return;
-  const [chip, second] = deliveryChips(headerOf(target.provider));
+  const chips = deliveryChips(headerOf(target.provider));
+  const [chip, second] =
+    !chips.length && target.provider === "blinkit" && bodyMarked()
+      ? // Under its open window the header still says where the prices behind it are for.
+        [...document.querySelectorAll<HTMLElement>(headers.blinkit)].filter(
+          (el) => !el.closest("[hidden]") && el.getBoundingClientRect().width,
+        )
+      : chips;
   if (!chip || second) return;
   const place = placeOf(
     target.provider,
@@ -1870,7 +1963,11 @@ function headerPlace() {
       .replaceAll(" ", "")
       .includes(words(text).replaceAll(" ", ""));
   if (place.says === "other" && place.sure)
-    return has(place.shown) ? place.shown : undefined;
+    return !has(place.shown)
+      ? undefined
+      : place.shown === target.yes
+        ? ""
+        : place.shown;
   if (has(target.pin)) return "";
   const { area, city } = chosenPlace();
   // Typed without a city, any city of the PIN's state raises a doubt, and only that.
@@ -2617,6 +2714,47 @@ const needsPin = () =>
   target.provider === "jiomart" ||
   (target.provider === "bigbasket" && !!target.hasPoint);
 
+/** Amazon Now's own page shows the address of an account, or may: only a guest's place is proven by its PIN. */
+const accountMayBeSet = () =>
+  amazonPlacePage(location.href) === "home" &&
+  target.provider === "amazon-now" &&
+  observeSession(document, target.provider, false, true) !== "guest";
+
+/**
+ * After the user's Done, or where only the user sets the place: the store's own header, whatever PIN or area it
+ * names and whatever lies over the page. It proves nothing here, as the user is asked about it. Another place
+ * anywhere in it comes first.
+ */
+function readable() {
+  if (target.provider === "flipkart-minutes") return minutesHeader();
+  const known = headerOf(target.provider);
+  const over = `[hidden],[role=dialog],[aria-modal=true],dialog,${zeptoPicker}`;
+  // An open sheet may mark the page behind it as hidden. The user still sees the header there, and the sheet's own
+  // places are none.
+  const seen = [
+    ...document.querySelectorAll<HTMLElement>(known),
+    ...deliveryChips(known),
+  ].flatMap((el) =>
+    el.closest(over) || !el.getBoundingClientRect().width
+      ? []
+      : [
+          {
+            el,
+            says: placeOf(target.provider, parseHeader(wholeHeader(el)), target)
+              .says,
+          },
+        ],
+  );
+  const own = seen.filter(({ el }) =>
+    el.matches('[data-testid="user-address"]'),
+  );
+  const all = [...own, ...seen];
+  return (
+    all.find(({ says }) => says === "other") ??
+    all.find(({ says }) => says === "place")
+  )?.el;
+}
+
 /**
  * After the user's own pick: a slow look at the header while the store's page is open. It reads that and nothing
  * else: no press, no typing, no load. A header that proves the place for two looks running is told once.
@@ -2672,6 +2810,7 @@ export function watch() {
       if (
         chip &&
         clear &&
+        !accountMayBeSet() &&
         matches(chip, needsPin(), true) &&
         leads(chip) &&
         !namesElsewhere(chip)
@@ -2787,8 +2926,12 @@ export function sync() {
   /** Minutes: a line named our place that may not be the header. */
   let doubted = false;
   let interrupted = false;
-  // amazon.in after Now's home had no place control: nothing is touched before it says guest.
+  // amazon.in after Now's home had no place control: nothing is touched before it says who is there.
   let unread = !!target.askAccount;
+  /** A signed-in user may have set the place there themselves, so it is only read. */
+  let theirs = false;
+  /** What the header said in the look before. */
+  let saidBefore = "";
   const nowHome = amazonPlacePage(target.url) === "home";
   document.addEventListener(
     "pointerdown",
@@ -2800,6 +2943,7 @@ export function sync() {
     { once: true, capture: true },
   );
   let ticks = 0;
+  let toldHeader = "";
   let previous = "";
   function post(state: string) {
     if (target.say) return target.say(state);
@@ -2825,7 +2969,7 @@ export function sync() {
       document,
       target.provider,
       accountPage,
-      unread,
+      target.provider === "amazon-now" && !target.accountOnly,
     );
     // A page that changes its address while it loads may still draw what was there: two looks in a row must agree. That only shortens the risk.
     if (
@@ -2855,8 +2999,11 @@ export function sync() {
       )
         return;
       // A slow store draws its account long after the load: 90 s, as long as the app waits at most.
-      if (!/^(?:signed-in|guest)$/.test(reportSession() ?? "") && ++ticks < 75)
-        setTimeout(checkAccount, 1200);
+      if (/^(?:signed-in|guest)$/.test(reportSession() ?? "")) return;
+      if (++ticks < 75) setTimeout(checkAccount, 1200);
+      // Else a "guest" kept from before would be asked to sign in at every checkout.
+      else if (target.provider === "amazon-now" && !reported)
+        post("session:unclear");
     }
     checkAccount();
     return;
@@ -2902,6 +3049,26 @@ export function sync() {
     if (__DEV__ && target.provider === "instamart" && state !== "synced") {
       const rule = whyNoShare();
       if (rule) trace(`no share, ${rule}`);
+    }
+    // Our steps may end where they found no control of the store's: its header is told all the same.
+    if (minutes && !shown && /^(?:manual|unknown)$/.test(state))
+      shown = minutesHeader();
+    if (theirs && /^(?:manual|unknown)$/.test(state)) {
+      state = "signed-in";
+      // Now can show another place than amazon.in.
+      shown = undefined;
+    } else if (state === "synced" && accountMayBeSet()) state = "unknown";
+    // The user said Done: no reason of ours keeps the question back.
+    else if (
+      target.asks &&
+      /^(?:manual|unknown)$/.test(state) &&
+      (target.provider !== "amazon-now" || accountMayBeSet())
+    ) {
+      shown = readable();
+      if (shown) state = "unknown";
+      else if (!minutes || !minutesAsksNothing())
+        // Where nothing lies over Minutes' page a second Done would read no more: it closes, and nothing counts.
+        state = covered() ? "covered" : minutes ? "unknown" : "unread";
     }
     if (__DEV__) trace(state);
     reportSession();
@@ -2957,6 +3124,7 @@ export function sync() {
     /** Stands beside the control and was read for it. */
     card?: HTMLElement,
   ) {
+    if (target.byUser || accountMayBeSet()) return false;
     if (stopSign() || !known(control)) return false;
     // A check nobody sees is none: the stop sign judged what shows.
     const over = interruption();
@@ -3061,6 +3229,19 @@ export function sync() {
     if (over && over !== "captcha") return finish("manual");
     return finish(covered() ? "manual" : state);
   }
+  /** The header as it stands, once it says the same in two looks. The app asks the user about it. */
+  function byUser() {
+    shown = readable();
+    const says = shown ? wholeHeader(shown) : "";
+    const steady = !!says && says === saidBefore;
+    saidBefore = says;
+    // A page that has only just loaded may draw its header late.
+    if (!steady && ticks < (target.waits ? 32 : 12))
+      return setTimeout(step, 300);
+    if (shown) return finish("unknown");
+    if (visible("input[type=tel]").length) return finish("login");
+    finish(!target.done ? "manual" : covered() ? "covered" : "unread");
+  }
   /**
    * Minutes' map page: "Confirm", once. Where the store doesn't deliver it takes the button away after a second, so
    * it has to stand for longer. Everything else there is the user's.
@@ -3083,19 +3264,50 @@ export function sync() {
     setTimeout(step, 300);
   }
   function step() {
-    if (window !== top || !samePlacePage(location.href, target.url)) return;
+    if (window !== top) return;
+    if (!samePlacePage(location.href, target.url)) {
+      if (!target.asks || target.provider === "amazon-now") return;
+      // Zepto changes its address without a load. The app has checked that it is still the store's.
+      target.url = location.href;
+      target.moved = true;
+    }
     shown = undefined;
+    ticks++;
+    if (
+      target.asks &&
+      (target.provider !== "amazon-now" || accountMayBeSet())
+    ) {
+      // Told now: the app may stop waiting before this look ends.
+      const header = readable();
+      const text = header ? wholeHeader(header) : "";
+      if (text && text !== toldHeader) post(`place:${text}`);
+      toldHeader = text;
+    }
     const stop = stopSign();
-    if (stop) return finish(stop);
+    // The user said Done: a header that can be read is theirs to judge, whatever lies over the page. Only a check or
+    // a refusal comes first: there the store wants something of them.
+    if (
+      target.done &&
+      stop !== "captcha" &&
+      stop !== "blocked" &&
+      (target.byUser ||
+        (accountMayBeSet() &&
+          observeSession(document, target.provider, false, true) ===
+            "signed-in")) &&
+      readable()
+    )
+      return byUser();
+    if (stop && !(target.byUser && stop === "manual")) return finish(stop);
     // A page of signing in proves no place, whatever its header says.
     if (signInRoute.test(location.pathname)) return finish("login");
-    if (interrupted) return finish("manual");
-    ticks++;
+    // Nothing is pressed after Done, so the user's own touch disturbs nothing.
+    if (interrupted && !target.asks && !target.byUser) return finish("manual");
     // Nobody but a sign-in asks for these, whatever address stands beside them.
     if (
       visible("input[type=password],input[autocomplete=one-time-code]").length
     )
       return finish("login");
+    if (target.byUser) return byUser();
     if (minutes && minutesMapPage(location.href)) return onMap();
     if (minutes && target.confirmed) {
       const inWindow = location.pathname === "/hyperlocal-preview-page";
@@ -3105,18 +3317,26 @@ export function sync() {
     }
     if (unread) {
       const who = observeSession(document, target.provider, false, true);
-      if (who === "signed-in") return finish("signed-in");
       // A control may come late. The PIN step then gets only what is left of the time.
-      if (who !== "guest")
+      if (who !== "guest" && who !== "signed-in")
         return ticks > 32 ? finish("unclear") : setTimeout(step, 300);
       unread = false;
+      // Told now: at the end a window may hide the account control.
+      reportSession();
+      if (who === "signed-in" && (target.done || target.own)) theirs = true;
     }
+    // The place of an account is its owner's to set: at Amazon a signed-in user's page is only read.
+    if (
+      target.provider === "amazon-now" &&
+      observeSession(document, target.provider, false, true) === "signed-in"
+    )
+      target.check = true;
     // To a guest the store only offers a sign-in: nothing is chosen for them, the user picks.
     // (Instamart says the same beside its own "Share location", which is not a choice of an address.)
     if (
       saved &&
       !guestPin &&
-      // Now's home sends a guest on to amazon.in, where the PIN needs no account.
+      // Now's home sends everyone on to amazon.in, where the PIN needs no account.
       !nowHome &&
       !target.check &&
       guestCue.test(document.body?.textContent ?? "") &&
@@ -3213,7 +3433,12 @@ export function sync() {
       }
     }
     const chips = deliveryChips(header);
-    pinShown ||= chips.some((el) => /\b\d{6}\b/.test(label(el)));
+    pinShown ||= chips.some(
+      (el) =>
+        /\b\d{6}\b/.test(label(el)) &&
+        // Our PIN proves nothing at Blinkit, and doesn't speak against us either: the user is asked.
+        !(target.provider === "blinkit" && namesChosen(el)),
+    );
     const chip = onlyChip(chips);
     // Without the header nothing there says where the store delivers.
     if (
@@ -3352,21 +3577,12 @@ export function sync() {
       );
     });
     const field = fields[0] as HTMLInputElement | undefined;
-    // Amazon Now lists the user's own addresses. They are never pressed: such a list only says who is signed in.
+    // Amazon Now lists the user's own addresses. They are never pressed.
     const savedShown =
       target.provider === "amazon-now" &&
-      (visible(
+      visible(
         '[data-testid="saved-address"],[data-testid="saved-address-option"],[role=dialog] [role=radio],#GLUXAddressList [data-address-id],[id^="GLUXAddressBlock-"],[data-testid="address-bottom-sheet"] [role=option],[data-testid="address-bottom-sheet"] [role=button]',
-      ).length > 0 ||
-        // Without a mark we know: a house number, more after a comma, then a PIN. A guest's numbered area reads the
-        // same, so only on the page the user opened: from a hidden one amazon.in is asked who is there.
-        (nowHome &&
-          target.userOpened &&
-          dialogs.some((sheet) =>
-            visible("li,label,button,[role=button]", sheet).some((row) =>
-              /\d.*,.*\b[1-9]\d{5}\b/.test(label(row)),
-            ),
-          )));
+      ).length > 0;
     // A password or a one-time code has ended the step above. A phone field can stand beside an address: only a
     // page with nothing else to use asks for a sign-in with it.
     const phones = visible("input[type=tel]").length;
@@ -3384,17 +3600,13 @@ export function sync() {
       minutes &&
       closed &&
       !phones &&
-      !chip &&
       target.check &&
       target.waits &&
       !target.confirmed
-    ) {
-      const line = otherBar(12);
-      shown = line && leads(line) ? line : undefined;
-    }
-    // Now's home couldn't set the place and offers no saved one: a guest would never
-    // get a PIN there, so the app goes on to amazon.in. A connected store that is only
-    // read again stays where it is.
+    )
+      shown = minutesHeader();
+    // Now's home couldn't set the place, and a saved address is the user's to press: the app goes on to amazon.in,
+    // which takes a PIN. A connected store that is only read again stays, and so does what a user has just chosen.
     const give = (state: string) => {
       // Without the area and city in the store's own header "Confirm" proved nothing. The user's "Done" ends it, unconfirmed.
       if (target.confirmed && !target.done) return verdict("manual");
@@ -3402,8 +3614,14 @@ export function sync() {
         !nowHome ||
         target.waits ||
         selected ||
-        savedShown ||
-        observeSession(document, target.provider, false, true) === "signed-in"
+        (target.done &&
+          (savedShown ||
+            observeSession(document, target.provider, false, true) ===
+              "signed-in")) ||
+        // With a place control the owner of an account chooses the address here.
+        (chip &&
+          observeSession(document, target.provider, false, true) ===
+            "signed-in")
       )
         return verdict(state);
       // The header of a page the app leaves is not the user's to judge.
@@ -3617,6 +3835,15 @@ export function sync() {
       held < 2
     )
       return setTimeout(step, 300);
+    // Whose address it is may be drawn late.
+    if (
+      closed &&
+      matched &&
+      ticks < 12 &&
+      nowHome &&
+      !observeSession(document, target.provider, false, true)
+    )
+      return setTimeout(step, 300);
     if (closed && matched) return verdict("synced");
     // Its header then shows no more than one part of the window's address.
     if (
@@ -3680,6 +3907,8 @@ export function sync() {
     if (
       !opened &&
       closed &&
+      // An account's address list is never opened.
+      !accountMayBeSet() &&
       // "Select manually" may open the list by itself: about 3 s for that.
       (!asked || ticks - asked > 10) &&
       !selected &&
@@ -3966,11 +4195,16 @@ export function sync() {
         if (full.length) choices = full.slice(0, 1);
       }
       // Rows with exactly our area's name in our city are one place, whatever sector each shows: the first will do.
-      // A row named by its stage has to be the only one.
-      if (
-        unmarked ||
-        (suggested &&
-          choices.every((row) => shownPlace(row)[0] === chosenPlace().area))
+      // They go before one with our area in two parts. That one, or one named by its stage, has to be the only one.
+      if (unmarked) {
+        const full = choices.filter((row) => {
+          const parts = partsBare(row);
+          return wholeBlock(parts) === parts;
+        });
+        if (full.length) choices = full.slice(0, 1);
+      } else if (
+        suggested &&
+        choices.every((row) => shownPlace(row)[0] === chosenPlace().area)
       )
         choices = choices.slice(0, 1);
       if (choices.length > 1 || (found && !choices.length))

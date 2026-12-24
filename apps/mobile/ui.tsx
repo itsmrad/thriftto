@@ -13,7 +13,6 @@ import {
   Appearance,
   AppState,
   Easing,
-  Image,
   KeyboardAvoidingView,
   Linking,
   Modal,
@@ -24,19 +23,13 @@ import {
   type StyleProp,
   StyleSheet,
   Text,
-  useWindowDimensions,
   View,
   type ViewStyle,
 } from "react-native";
-import {
-  initialWindowMetrics,
-  SafeAreaView,
-  useSafeAreaInsets,
-} from "react-native-safe-area-context";
+import { SafeAreaView } from "react-native-safe-area-context";
 import Svg, { Path } from "react-native-svg";
 import type { Provider } from "./products";
-import { useStoreIcon } from "./store-icons";
-import { motion, radius, space, themes, type } from "./tokens";
+import { radius, space, themes, type } from "./tokens";
 
 const ios = Platform.OS === "ios";
 export const design = {
@@ -150,9 +143,6 @@ export function Bar({ children }: { children: ReactNode }) {
   );
 }
 
-const easeOut = Easing.bezier(...motion.out);
-
-/** Comes up from the bottom edge. With reduced motion it only fades in. */
 export function Sheet({
   children,
   title,
@@ -170,77 +160,27 @@ export function Sheet({
   background?: ReactNode;
   footer?: ReactNode;
 }) {
-  const { height } = useWindowDimensions();
-  const { bottom } = useSafeAreaInsets();
-  // The sheet covers the whole window, but in a tab `bottom` ends above the tab bar.
-  const end = {
-    paddingBottom: Math.max(
-      bottom,
-      initialWindowMetrics?.insets.bottom ?? 0,
-      space.l,
-    ),
-  };
-  const below = useRef(new Animated.Value(reduced ? 0 : 1)).current;
-  // The phone's own fade takes the whole window and shows the page through the rising sheet. An iPhone can use it for closing only; Android would build the window again.
-  const [fades, setFades] = useState(reduced || !ios);
-  useEffect(() => {
-    if (reduced) {
-      below.setValue(0);
-      return;
-    }
-    const rise = Animated.timing(below, {
-      toValue: 0,
-      duration: motion.mid,
-      easing: easeOut,
-      useNativeDriver: true,
-    });
-    rise.start(({ finished }) => finished && setFades(true));
-    return () => rise.stop();
-  }, [below, reduced]);
-  const translateY = below.interpolate({
-    inputRange: [0, 1],
-    outputRange: [0, height],
-  });
   return (
     <Modal
       transparent
       statusBarTranslucent
       navigationBarTranslucent
-      animationType={fades ? "fade" : "none"}
+      animationType={reduced ? "none" : "fade"}
       onRequestClose={close}
     >
-      <KeyboardAvoidingView style={styles.over} behavior={design.keyboard}>
-        <Animated.View
-          style={[
-            StyleSheet.absoluteFill,
-            styles.scrim,
-            {
-              opacity: below.interpolate({
-                inputRange: [0, 1],
-                outputRange: [1, 0],
-              }),
-            },
-          ]}
-        />
+      <KeyboardAvoidingView style={styles.scrim} behavior={design.keyboard}>
         <Pressable
           accessible={false}
           style={StyleSheet.absoluteFill}
           onPress={close}
         />
-        <SafeAreaView
-          edges={["top"]}
-          pointerEvents="box-none"
-          style={styles.inset}
-        >
-          <Animated.View
-            style={[
-              styles.sheet,
-              footer ? end : undefined,
-              { transform: [{ translateY }] },
-            ]}
+        <SafeAreaView pointerEvents="box-none" style={styles.inset}>
+          <View
+            style={styles.sheet}
             accessibilityViewIsModal
             onAccessibilityEscape={close}
           >
+            <Material radius={design.card} />
             <View style={styles.heading}>
               <Text accessibilityRole="header" style={styles.title}>
                 {title}
@@ -256,13 +196,12 @@ export function Sheet({
             <ScrollView
               keyboardShouldPersistTaps="handled"
               keyboardDismissMode="on-drag"
-              // Without a footer the content runs on to the screen's edge.
-              contentContainerStyle={[styles.content, !footer && end]}
+              contentContainerStyle={styles.content}
             >
               {children}
             </ScrollView>
             {footer}
-          </Animated.View>
+          </View>
         </SafeAreaView>
         {background}
       </KeyboardAvoidingView>
@@ -279,7 +218,7 @@ export function Skeleton() {
   );
 }
 
-/** Wordmark initial, brand background, brand ink: what stands for a store until, or unless, its own icon is here. */
+/** Wordmark initial, brand background, brand ink: one squircle per store, never a redrawn logo. */
 const marks: Record<Provider, [string, string, string]> = {
   blinkit: ["b", "#F8CB46", "#1C1C1C"],
   zepto: ["z", "#4B1A8C", "#FFFFFF"],
@@ -300,11 +239,6 @@ export function StoreMark({
   size?: number;
 }) {
   const [mark, backgroundColor, color] = marks[provider];
-  const icon = useStoreIcon(provider);
-  /** The letter stays until the picture has really drawn, and for good if it can't. */
-  const [drawn, setDrawn] = useState<string>();
-  const [broken, setBroken] = useState<string>();
-  const shown = !!icon && drawn === icon;
   return (
     <View
       aria-hidden
@@ -317,35 +251,22 @@ export function StoreMark({
           borderRadius: Math.round(size * 0.28),
         },
         { backgroundColor },
-        shown && styles.icon,
       ]}
     >
-      {!shown && (
-        <Text
-          allowFontScaling={false}
-          style={[
-            styles.mark,
-            { color },
-            mark.length > 1 && { fontSize: 19 },
-            small && { fontSize: mark.length > 1 ? 13 : 16 },
-            size !== undefined && {
-              fontSize: Math.round(size * (mark.length > 1 ? 0.4 : 0.5)),
-            },
-          ]}
-        >
-          {mark}
-        </Text>
-      )}
-      {icon && icon !== broken && (
-        <Image
-          source={{ uri: icon }}
-          resizeMode="contain"
-          fadeDuration={0}
-          onLoad={() => setDrawn(icon)}
-          onError={() => setBroken(icon)}
-          style={[StyleSheet.absoluteFill, !shown && styles.unseen]}
-        />
-      )}
+      <Text
+        allowFontScaling={false}
+        style={[
+          styles.mark,
+          { color },
+          mark.length > 1 && { fontSize: 19 },
+          small && { fontSize: mark.length > 1 ? 13 : 16 },
+          size !== undefined && {
+            fontSize: Math.round(size * (mark.length > 1 ? 0.4 : 0.5)),
+          },
+        ]}
+      >
+        {mark}
+      </Text>
     </View>
   );
 }
@@ -410,61 +331,17 @@ export function Icon({
   );
 }
 
-const PressableView = Animated.createAnimatedComponent(Pressable);
-
-/** Whether the phone asks for less motion: yes until it has answered. Buttons read it here, not each from the phone. */
-let still = true;
-void AccessibilityInfo.isReduceMotionEnabled().then((on) => {
-  still = on;
-});
-AccessibilityInfo.addEventListener("reduceMotionChanged", (on) => {
-  still = on;
-});
-
 export function Button({
   style,
   onPress,
-  onPressIn,
-  onPressOut,
-  ownPress = false,
   ...props
 }: Omit<PressableProps, "style"> & {
   accessibilityLabel: string;
   style?: StyleProp<ViewStyle>;
-  /** The caller shows the press itself, by another ground. */
-  ownPress?: boolean;
 }) {
   const [focused, setFocused] = useState(false);
   const { backgroundColor, borderWidth, borderRadius } =
     StyleSheet.flatten(style) ?? {};
-  const press = useRef(new Animated.Value(0)).current;
-  const move = (toValue: number) => {
-    if (ios && !ownPress)
-      Animated.timing(press, {
-        toValue,
-        duration: motion.press,
-        easing: easeOut,
-        useNativeDriver: true,
-      }).start();
-  };
-  const shrinks = !still && !!(backgroundColor || borderWidth);
-  const pressed = shrinks
-    ? {
-        transform: [
-          {
-            scale: press.interpolate({
-              inputRange: [0, 1],
-              outputRange: [1, 0.97],
-            }),
-          },
-        ],
-      }
-    : {
-        opacity: press.interpolate({
-          inputRange: [0, 1],
-          outputRange: [1, 0.6],
-        }),
-      };
   // Round ends cut words: none without a fill or outline, and a tall pill stops at a card's corner.
   const corner = Math.min(
     Number(
@@ -473,7 +350,7 @@ export function Button({
     28,
   );
   return (
-    <PressableView
+    <Pressable
       accessibilityRole="button"
       android_ripple={{
         color:
@@ -491,20 +368,12 @@ export function Button({
         );
         onPress?.(event);
       }}
-      onPressIn={(event) => {
-        move(1);
-        onPressIn?.(event);
-      }}
-      onPressOut={(event) => {
-        move(0);
-        onPressOut?.(event);
-      }}
-      style={[
+      style={({ pressed }) => [
         styles.button,
-        props.disabled && styles.disabled,
         style,
         { borderRadius: corner },
-        ios && !ownPress && !props.disabled && pressed,
+        pressed && ios && { opacity: 0.7, transform: [{ scale: 0.98 }] },
+        props.disabled && { opacity: 0.5 },
         focused && styles.focus,
       ]}
     />
@@ -581,18 +450,18 @@ export function Reveal({
 }
 
 const styles = StyleSheet.create({
-  over: { flex: 1 },
-  scrim: { backgroundColor: "#000000A3" },
-  inset: { flex: 1, justifyContent: "flex-end" },
+  scrim: { flex: 1, backgroundColor: "#000000A3" },
+  inset: { flex: 1, justifyContent: "flex-end", padding: space.s },
   sheet: {
     alignSelf: "center",
     maxWidth: 640,
     width: "100%",
     maxHeight: "95%",
-    borderTopLeftRadius: radius.xl,
-    borderTopRightRadius: radius.xl,
-    borderCurve: "continuous",
-    backgroundColor: palette.surface,
+    paddingBottom: space.m,
+    borderRadius: radius.xl,
+    boxShadow: "0px 12px 28px #00000066",
+    backgroundColor: ios ? palette.glass : palette.raised,
+    elevation: 8,
     // An outline, not a border: no shadow shows on black, and a border would push the content in.
     outlineWidth: StyleSheet.hairlineWidth,
     outlineColor: palette.edge,
@@ -618,14 +487,6 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   mark: { fontSize: 24, fontWeight: "700", letterSpacing: -1 },
-  // White behind a see-through icon, in dark too; the hairline shows where a white or a black one ends.
-  icon: {
-    backgroundColor: "#FFFFFF",
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: palette.border,
-    overflow: "hidden",
-  },
-  unseen: { opacity: 0 },
   bar: {
     flexDirection: "row",
     alignItems: "center",
@@ -654,12 +515,10 @@ const styles = StyleSheet.create({
     minHeight: design.target,
     maxWidth: "100%",
     borderRadius: design.action,
-    borderCurve: "continuous",
     overflow: "hidden",
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
   },
-  disabled: { opacity: 0.5 },
   focus: { outlineWidth: 2, outlineOffset: 2, outlineColor: palette.focus },
 });

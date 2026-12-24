@@ -74,13 +74,6 @@ export default function Privacy() {
           Instamart waits until you open it.)
         </p>
         <p>
-          To show the stores’ icons, the app asks Apple’s picture server for
-          them, also before you connect a store, and keeps them on your phone.
-          That server sees your phone’s internet address, as with any picture.
-          Nothing about you, your location or your searches is sent with the
-          request.
-        </p>
-        <p>
           A store also sees what you search there and what you add to its cart.
           Its own privacy policy applies. Disconnecting a store in thriftto
           doesn’t sign you out of it.
