@@ -351,6 +351,7 @@ const PER_AMOUNT =
  * Reads the text of a card's elements without the lines whose amount is not the pack's:
  * nutrition, "25 g PROTEIN", and a price per amount, "₹9/100 ml".
  * Only a line with nothing else in it counts, and never the product's own name: "50 g Sugar" is a size.
+ * A line for one piece, "500 ml", reads as the name does when that tells the pack: "500 ml (Pack of 2)".
  */
 export function nowSizeText(card: Element, name: string) {
   const lines = new Set<Node>(
@@ -363,12 +364,16 @@ export function nowSizeText(card: Element, name: string) {
     }),
   );
   const rest = (node: Node): string => {
-    if (lines.has(node)) return "";
+    if (lines.has(node)) return " ";
     if (node.nodeType === 3) return node.textContent ?? "";
     return [...node.childNodes].map(rest).join("");
   };
-  return (el: Element) =>
-    [...lines].some((line) => line.contains(el)) ? "" : rest(el);
+  const pack = packText(name);
+  return (el: Element) => {
+    if ([...lines].some((line) => line.contains(el))) return "";
+    const text = rest(el);
+    return pack?.endsWith(` x ${packText(text)}`) ? name : text;
+  };
 }
 
 export function nowSellingPrice(card: Element) {
