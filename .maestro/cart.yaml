@@ -30,6 +30,7 @@ appId: host.exp.Exponent
 - tapOn: "Add 1 Sample Fresh Milk, .*Blinkit.*"
 - tapOn: "View cart, 2 items"
 # The open cart, for reading its sums: milk ₹32 at Zepto and ₹31 at Blinkit are ₹63 in items. Only warns.
+- waitForAnimationToEnd
 - takeScreenshot: cart-open
 - assertVisible:
     text: ".*₹63.*"
