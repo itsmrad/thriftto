@@ -12918,3 +12918,48 @@ test("at checkout a refused or broken page can't be answered with I checked my c
     }
   assert.deepEqual(wrong, []);
 });
+
+test("at checkout only a good page's own load makes I checked my cart work again, and a good cart stays as it was", () => {
+  const checked = "I checked my cart on Blinkit";
+  for (const ios of [true, false]) {
+    const ui = checkout(ios, { props: { reconcile() {} } });
+    const off = () =>
+      ui.renderer.root.findByProps({ accessibilityLabel: checked }).props
+        .disabled;
+    const fails = (url: string, statusCode: number) => {
+      const error = { nativeEvent: { url, statusCode } };
+      // Android tells the error before it says that the page begins.
+      if (ios) ui.starts(url);
+      act(() => ui.web().onHttpError(error));
+      if (!ios) ui.starts(url);
+      ui.loads(url);
+    };
+    ui.at(ui.uri);
+    assert.equal(off(), false);
+    assert.doesNotMatch(ui.text(), /problem|check you first/);
+    for (const statusCode of [401, 403, 405, 429, 500, 503]) {
+      fails(ui.uri, statusCode);
+      assert.equal(off(), true, `${statusCode}`);
+      assert.match(ui.text(), /This page has a problem\./);
+      // The page that failed moves on itself: that brings no cart.
+      if (!ios) ui.starts(`${ui.uri}#a`);
+      ui.loads(`${ui.uri}#a`);
+      assert.equal(off(), true, `${statusCode}, moved`);
+      ui.at(ui.uri);
+      assert.equal(off(), false, `${statusCode}, then the cart`);
+      assert.doesNotMatch(ui.text(), /problem/);
+    }
+    ui.at("https://blinkit.com/challenge");
+    assert.equal(off(), true);
+    assert.match(ui.text(), /Blinkit wants to check you first\./);
+    ui.at(ui.uri);
+    assert.equal(off(), false);
+    assert.doesNotMatch(ui.text(), /check you first/);
+    // A bank's own check is the payment's, and no trouble.
+    ui.at("https://acs.bank.example/challenge");
+    assert.doesNotMatch(ui.text(), /check you first/);
+    ui.at(ui.uri);
+    assert.equal(off(), false);
+    act(() => ui.renderer.unmount());
+  }
+});

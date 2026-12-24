@@ -1494,6 +1494,8 @@ export function StorePage({
   const [atCart, setAtCart] = useState(true);
   /** At checkout: the page asked for has ended its first load, and is not gone since. Unlike `loaded`, its own later moves, which Android never ends, change nothing. */
   const [there, setThere] = useState(false);
+  /** At checkout: the page there is an error, a refusal or a check, so it shows no cart. Only a good page's own load ends that. */
+  const noCart = useRef(false);
   /** Android ends the load of a page that answered with an error only after it has told the error. */
   const itsOwnLoad = useRef(false);
   const doubt = `If you were paying, check your ${name} orders or your bank before you pay again.`;
@@ -2306,7 +2308,11 @@ export function StorePage({
           },
           onHttpError: ({ nativeEvent }) => {
             clearTimeout(silence.current);
-            if (paying) warn("This page has a problem.", !design.ios);
+            if (paying) {
+              warn("This page has a problem.", !design.ios);
+              noCart.current = true;
+              setThere(false);
+            }
             // Only the main page reports here, wherever on the store it is.
             if (settled.current || paysAt(nativeEvent.url)) return;
             const reason = stopStatus(nativeEvent.statusCode);
@@ -2349,7 +2355,16 @@ export function StorePage({
               // The page is there only once all of it is: on iOS its own moves end a load too.
               if (!(design.ios && event.nativeEvent.loading)) {
                 touched.current ??= false;
-                setThere(true);
+                const { url } = event.nativeEvent;
+                // A step to another place on the page that failed loads nothing.
+                if (freshLoad.current && url !== inPage.current)
+                  noCart.current = false;
+                if (checkRedirect(url) && !paysAt(url)) {
+                  if (!noCart.current)
+                    warn(`${name} wants to check you first.`);
+                  noCart.current = true;
+                }
+                setThere(!noCart.current);
               }
               if (freshLoad.current)
                 setNotice((said) =>
