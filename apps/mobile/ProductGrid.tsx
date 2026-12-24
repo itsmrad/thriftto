@@ -790,7 +790,8 @@ const s = StyleSheet.create({
   skeletons: {
     flexDirection: "row",
     flexWrap: "wrap",
-    gap: space.m,
+    columnGap: space.m,
+    rowGap: space.s,
     marginTop: space.s,
   },
   bone: { flex: 1, backgroundColor: c.press, borderRadius: space.xs },

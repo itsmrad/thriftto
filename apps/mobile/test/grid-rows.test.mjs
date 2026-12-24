@@ -150,7 +150,7 @@ async function grid(t, phone = {}) {
   };
 }
 
-test("three rows of three cards stand under the search bar of a 390 x 844 phone", async (t) => {
+test("three whole rows of three cards stand between the search bar and the tab bar of a 390 x 844 phone", async (t) => {
   const ui = await grid(t);
   await ui.search();
   await ui.capture("blinkit", nine);
@@ -160,16 +160,11 @@ test("three rows of three cards stand under the search bar of a 390 x 844 phone"
   assert.equal(new Set(heights).size, 1, heights.join());
   const [card] = heights;
   const { marginBottom } = styleOf(ui.rows()[0]);
-  assert.equal(Math.round(card + marginBottom), 201);
-
+  // Measured: 583.3 in 588.7.
   const rows = 3 * card + 2 * marginBottom;
   const statusBar = 47;
-  const homeBar = 34;
-  const room = 844 - statusBar - ui.top();
-  assert.ok(rows <= room - homeBar, `${rows} in ${room - homeBar}`);
-  // Measured: 591.3 in 588.7. The bar takes under 3 pt, at the foot of the last row's store names.
-  const besideTabs = room - ui.bar();
-  assert.equal((rows - besideTabs).toFixed(1), "2.7");
+  const room = 844 - statusBar - ui.top() - ui.bar();
+  assert.ok(rows <= room, `${rows} in ${room}`);
 });
 
 test("cards keep their place, pack and height while another store answers", async (t) => {
@@ -206,7 +201,7 @@ for (const [what, phone] of [
       const { width } = styleOf(tile);
       return `${width} x ${high(tile, width).toFixed(2)}`;
     });
-    const { gap } = styleOf(loading);
+    const { columnGap, rowGap } = styleOf(loading);
     await ui.capture("blinkit", nine);
     const [tile] = ui.tiles();
     const { width } = styleOf(tile);
@@ -214,7 +209,7 @@ for (const [what, phone] of [
     assert.ok(sizes.length);
     assert.deepEqual(new Set(sizes), new Set([real]));
     const row = styleOf(ui.rows()[0]);
-    assert.deepEqual([row.gap, row.marginBottom], [gap, gap]);
+    assert.deepEqual([row.gap, row.marginBottom], [columnGap, rowGap]);
   });
 
 test("another pack in the cart is named beside the card's own, and no row gets higher", async (t) => {

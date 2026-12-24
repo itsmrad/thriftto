@@ -2972,7 +2972,7 @@ export default function App() {
 
 const s = StyleSheet.create({
   disclosure: { ...type.body, color: c.ivory },
-  gridRow: { gap: space.m, marginBottom: space.m },
+  gridRow: { gap: space.m, marginBottom: space.s },
   root: { flex: 1, backgroundColor: c.ink },
   grow: { flex: 1 },
   shrink: { flexShrink: 1 },
