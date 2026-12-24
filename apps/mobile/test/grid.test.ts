@@ -231,6 +231,7 @@ function render(component: string, props: Record<string, unknown>) {
     unconfirmed: [],
     missing: [],
     results: {},
+    counts: () => true,
     ...props,
   };
   let renderer!: ReactTestRenderer;
@@ -684,6 +685,29 @@ test("a refused tap on the product page can be repeated", () => {
   act(() => renderer.unmount());
 });
 
+test("a shown card in the searched size keeps its pack when another pack of that size comes", () => {
+  const packs = (...sizes: string[]) => [
+    {
+      key: "milk",
+      packs: groupByPack(
+        sizes.map((pack, i) => quote("zepto", `${50 - i}`, { pack })),
+        [],
+      ),
+    },
+  ];
+  const shown = (query: string, ...before: string[]) =>
+    grid.keepPlaces(
+      packs("500 ml", "1 l", "2 x 500 ml"),
+      packs(...before),
+      query,
+      [],
+    )[0]?.packs[0]?.pack;
+  assert.equal(shown("milk 1 l", "1 l"), "1 l");
+  assert.equal(shown("milk 500ml", "1 l"), "500 ml");
+  assert.equal(shown("milk 200 ml", "500 ml"), "500 ml");
+  assert.equal(shown("milk", "500 ml"), "500 ml");
+});
+
 test("the chosen pack stays chosen when a late store changes the order", () => {
   const litre = quote("zepto", "50", { pack: "1 l" });
   const packs = (...items: ReviewItem[]) => ({
@@ -692,6 +716,8 @@ test("the chosen pack stays chosen when a late store changes the order", () => {
     connected: ["zepto", "blinkit"],
     missing: [],
     unconfirmed: [],
+    results: {},
+    counts: () => true,
     now,
     reduced: true,
   });
