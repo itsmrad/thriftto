@@ -235,7 +235,11 @@ function noteRefusal(provider: Provider, refused: boolean) {
   return true;
 }
 const EMPTY = "about:blank";
-const refusedStatus = (status: number) => [403, 429].includes(status);
+/** What a page's HTTP status alone says: a refusal, or a check, which Instamart shows with a 405. */
+function stopStatus(status: number): "blocked" | "captcha" | undefined {
+  if (status === 405) return "captcha";
+  return [401, 403, 429].includes(status) ? "blocked" : undefined;
+}
 export function instamartBusy() {
   return Date.now() < instamartBlockedUntil;
 }
@@ -1945,9 +1949,14 @@ export function StorePage({
             if (paying) warn("This page has a problem.", !design.ios);
             // Only the main page reports here, wherever on the store it is.
             if (settled.current || paysAt(nativeEvent.url)) return;
-            if (refusedStatus(nativeEvent.statusCode)) {
-              logInstamartBusy(page.provider, nativeEvent.statusCode);
-              return stop("blocked");
+            const reason = stopStatus(nativeEvent.statusCode);
+            if (reason) {
+              // A checkout may answer so before its own sign-in: its page goes on, and only the app stays away.
+              if (paying && [401, 405].includes(nativeEvent.statusCode))
+                return limited?.(reason);
+              if (reason === "blocked")
+                logInstamartBusy(page.provider, nativeEvent.statusCode);
+              return stop(reason);
             }
             // A store too busy to answer isn't asked again by the set-up itself.
             if (nativeEvent.statusCode !== 503) return;
@@ -2540,7 +2549,8 @@ function HiddenPage({
         );
       },
       onHttpError: ({ nativeEvent }) => {
-        if (refusedStatus(nativeEvent.statusCode)) turnBack("blocked");
+        const reason = stopStatus(nativeEvent.statusCode);
+        if (reason) turnBack(reason);
       },
       onLoad: () => {
         if (turnedBack.current) return;
@@ -2916,16 +2926,16 @@ function JobPage({
     onHttpError: ({ nativeEvent }) => {
       if (!channel.allows(nativeEvent.url) || nativeEvent.statusCode < 400)
         return;
-      const refused = refusedStatus(nativeEvent.statusCode);
-      noteRefusal(job.provider, refused);
-      if (refused) logInstamartBusy(job.provider, nativeEvent.statusCode);
+      const reason = stopStatus(nativeEvent.statusCode);
+      if (noteRefusal(job.provider, reason === "blocked"))
+        logInstamartBusy(job.provider, nativeEvent.statusCode);
       diagnostic?.finish("uncertain", "http_error");
       channel.invalidate();
       report(job.id, {
         type: "error",
         url: job.url,
         statusCode: nativeEvent.statusCode,
-        ...(refused ? { reason: "blocked" as const } : {}),
+        ...(reason && { reason }),
       });
     },
     onError: failed,

@@ -4289,10 +4289,10 @@ const failed = async (ui, web) => {
   await act(async () => web.onError({ nativeEvent: { url: web.source.uri } }));
 };
 /** The HTTP refusal, then whatever the refusal page goes on to do. */
-const limited = async (ui, web) => {
+const limited = async (ui, web, statusCode = 429) => {
   await act(async () =>
     web.onHttpError?.({
-      nativeEvent: { url: web.source.uri, statusCode: 429 },
+      nativeEvent: { url: web.source.uri, statusCode },
     }),
   );
   if (ui.webs().some((w) => w.source.uri === web.source.uri))
@@ -4353,10 +4353,44 @@ for (const state of ["captcha", "blocked"])
     if (state === "captcha") rows(ui, check);
     else refused(ui);
   });
-test("a 429 in the place step is not followed by a price check", async (t) => {
-  const ui = await syncEvery(t, limited);
-  assert.deepEqual(loadsByStore(ui), each(1));
-  refused(ui);
+for (const status of [401, 405, 429])
+  test(`a ${status} in the place step is not followed by a price check`, async (t) => {
+    const ui = await syncEvery(t, (ui, web) => limited(ui, web, status));
+    assert.deepEqual(loadsByStore(ui), each(1));
+    if (status === 405) rows(ui, check);
+    else refused(ui);
+  });
+for (const status of [401, 405])
+  test(`a ${status} in the price check is not tried again, and a sync right after it leaves the stores alone`, async (t) => {
+    const ui = await syncEvery(t, placed, async (ui, web) => {
+      await ui.load(web);
+      await limited(ui, web, status);
+    });
+    assert.deepEqual(loadsByStore(ui), each(2));
+    if (status === 405) rows(ui, check);
+    else refused(ui);
+    await ui.press("Sync location to all stores");
+    await runSetup(ui, placed);
+    assert.deepEqual(loadsByStore(ui), each(2));
+  });
+test("Instamart's check page with its 405 stays open for the user, who can solve it", async (t) => {
+  t.mock.method(globalThis, "fetch", async () =>
+    Response.json(null, { status: 404 }),
+  );
+  const ui = await launch(t, false, []);
+  await openStores(ui);
+  await ui.press(/^Instamart, /);
+  await ui.tick(0);
+  const page = pageOf(ui, "swiggy");
+  await act(async () =>
+    page.onHttpError({
+      nativeEvent: { url: page.source.uri, statusCode: 405 },
+    }),
+  );
+  await ui.load(page);
+  assert.ok(pageOf(ui, "swiggy"));
+  assert.match(ui.text(), new RegExp(check));
+  assert.doesNotMatch(ui.text(), /Instamart is busy/);
 });
 for (const page of ["captcha", "blocked"])
   test(`a price page read as "${page}" is not tried again`, async (t) => {
