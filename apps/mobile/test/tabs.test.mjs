@@ -459,6 +459,17 @@ test("long after a trip to Shop a doubt of another kind keeps its own rule", asy
   await ui.search("bread");
   // Asked at once, and its price is marked.
   assert.equal(ui.searching().length, 1);
+  const bread = { ...amazon[0], label: "Bread", variant: "Bread" };
+  await ui.capture("amazon", [bread]);
+  assert.match(ui.chip(), /1 found. Location not confirmed/);
+  // Read in doubt, so a trip to Shop takes it off the results and it is asked once more.
+  await ui.go("Shop");
+  assert.equal(ui.chip(), STILL_TO_COME);
+  assert.doesNotMatch(ui.text(), /₹27/);
+  await ui.go("Grocery");
+  await ui.proven();
+  await ui.capture("amazon", [bread]);
+  assert.equal(ui.chip(), "Amazon Now: 1 found");
 });
 
 test("three stores and a reading never have more than two pages at work", async (t) => {
