@@ -1717,7 +1717,7 @@ test("Zepto's header may put a place between our area's name and its address", (
 
 test("Zepto's header that fills in a second after a restart is enough: its window stays shut", () => {
   const { pressed, state, looks } = setUp(
-    '<header box="0 0 400 60"><button aria-label="DLF Phase 1" aria-haspopup="dialog" class="x_location-eta__button" box="20 10 300 40"><h3 data-testid="user-address" class="x_location-eta__address" id="open" box="20 10 300 40"></h3></button></header><p box="20 100 150 40">Milk ₹27</p>',
+    '<header box="0 0 400 60"><button aria-label="DLF Phase 1" aria-haspopup="dialog" class="x_location-eta__button" box="20 10 300 40"><h3 data-testid="user-address" class="x_location-eta__address" id="open" box="20 10 300 40"></h3></button><i box="330 0 700 60"></i></header><p box="20 100 150 40">Milk ₹27</p>',
     "zepto",
     "DLF Phase 1, Gurgaon",
     undefined,
