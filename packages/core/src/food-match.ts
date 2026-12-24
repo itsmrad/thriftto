@@ -234,7 +234,9 @@ const overlap = (a: string[], b: string[]) =>
   new Set(a.filter((word) => b.includes(word))).size;
 
 const label = (dish: Dish) =>
-  words(`${dish.name} ${dish.portion ?? ""}`).sort().join(" ");
+  words(`${dish.name} ${dish.portion ?? ""}`)
+    .sort()
+    .join(" ");
 
 /** The same name and portion stands twice: which one is meant isn't known. */
 const twice = (menu: MenuPage, dish: Dish) =>
