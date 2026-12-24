@@ -346,10 +346,11 @@ function OwnPage({
         <ScrollView style={s.fill} contentContainerStyle={s.words}>
           {step === "asking" ? (
             <>
+              {/* First, as large text pushes the rest out of sight until it is scrolled. */}
+              <Text style={s.warn}>This can call a real driver.</Text>
               <Text accessibilityRole="header" style={s.title}>
                 {page === "there" ? "Go on on" : "Open"} {name}'s page?
               </Text>
-              <Text style={s.warn}>This can call a real driver.</Text>
               {site.warning && <Text style={s.warn}>{site.warning}</Text>}
               <Text style={s.warn}>
                 {name}'s own price, fees and rules apply. To cancel, use its

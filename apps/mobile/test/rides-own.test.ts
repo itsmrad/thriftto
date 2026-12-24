@@ -336,6 +336,7 @@ test("nothing of ours runs in the page and nothing is read from it", async (t) =
   const folder = new URL("../rides/own/", import.meta.url);
   const code = readdirSync(folder)
     .filter((name) => /\.tsx?$/.test(name))
+    .concat("../addresses.ts")
     .map((name) => readFileSync(new URL(name, folder), "utf8"))
     .join("\n");
   const from = [...code.matchAll(/from "(\.[^"]+)"/g)].map(([, path]) => path);
@@ -346,6 +347,7 @@ test("nothing of ours runs in the page and nothing is read from it", async (t) =
     code,
     /graphql|postMessage|injectJavaScript|fetch\(|reload|goBack/,
   );
+  assert.doesNotMatch(code, /console|\blog\b/, "no trip or address in a log");
 });
 
 test("the page and its window never replace each other, and every link is ours to judge", async (t) => {
@@ -420,7 +422,7 @@ test("the warning says it all, and its buttons don't scroll away with the words"
     const words = inside("Text").map(({ props }) =>
       [props.children].flat().join(""),
     );
-    assert.ok(words.includes(CALLS));
+    assert.equal(words[0], CALLS, "in sight also at the largest text");
     assert.ok(
       words.includes(
         `${name}'s own price, fees and rules apply. To cancel, use its page.`,
