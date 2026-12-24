@@ -3018,7 +3018,7 @@ test("a yes waits when nothing on the store's page can be read after a visit", a
   await visitZepto(ui);
   await shows(ui, "zepto", undefined, "manual");
   await ui.tick(0);
-  ui.label("We can’t read Zepto’s place");
+  ui.label(/^We can’t read Zepto’s place\. Its prices don’t count\./);
   assert.ok(!ui.text().includes(lowestOf2));
   // It counts again once the same place is read.
   await visitZepto(ui);
@@ -3036,7 +3036,7 @@ test("a yes waits when the store's page doesn't answer after a visit", async (t)
     await ui.load(pageOf(ui, "zepto"));
     await ui.tick(60_000);
   }
-  ui.label("We can’t read Zepto’s place");
+  ui.label(/^We can’t read Zepto’s place\. Its prices don’t count\./);
   await visitZepto(ui);
   ui.label("Check Zepto’s place");
   assert.doesNotMatch(ui.text(), /shows a different place/);
@@ -3059,16 +3059,18 @@ test("a cart price read in doubt before a restart doesn't count once the place i
   again.label(/^Zepto, Connected[^,]*$/);
   assert.ok(!JSON.parse(again.saved.get("thriftto.cart"))[0].observedAt);
 });
-test("a yes ends when Minutes changes the address by itself after the user is done", async (t) => {
+test("Done at Minutes with exactly the header of the yes closes its page at once and asks nothing", async (t) => {
   const ui = await yesToMinutes(t);
   await ui.press(/^Flipkart Minutes, Connected/);
   await shows(ui, "flipkart", zeptoPlace, "manual");
   await ui.press("Done with Flipkart Minutes");
   await shows(ui, "flipkart", zeptoPlace, "unknown", sameLoad(ui));
-  await moveMinutes(ui, "flipkart.com/search");
-  await ui.capture("flipkart.com/search", [minutesMilk]);
   await ui.tick(0);
-  assert.equal(JSON.parse(ui.saved.get(access)).byYou, undefined);
+  assert.ok(!ui.webs().some(({ source }) => /flipkart/.test(source.uri ?? "")));
+  assert.equal(
+    JSON.parse(ui.saved.get(access)).byYou["flipkart-minutes"].held,
+    false,
+  );
 });
 for (const [name, parts, stands] of [
   ["counts again after the closed hours, once the same", zeptoPlace, true],
@@ -3141,7 +3143,10 @@ test("a yes waits when only an earlier look on the open page read the place", as
   await ui.press("Done with Zepto");
   await shows(ui, "zepto", undefined, "unread", sameLoad(ui));
   // The page stays open for the user, and nothing counts until a header is read.
-  assert.match(ui.text(), /Can’t read Zepto’s area\. Tap Done again/);
+  assert.match(
+    ui.text(),
+    /We can’t read Zepto’s area, so its prices don’t count/,
+  );
   await ui.press("Close Zepto");
   await shows(ui, "zepto", null, "unknown");
   await ui.tick(0);
@@ -3276,7 +3281,7 @@ test("a yes that ended without a place in the text doesn't speak of another one"
   await visitZepto(ui);
   await shows(ui, "zepto", ["Select Location"]);
   await ui.tick(0);
-  ui.label("We can’t read Zepto’s place");
+  ui.label(/^We can’t read Zepto’s place\. Its prices don’t count\./);
   await visitZepto(ui);
   ui.label("Check Zepto’s place");
   assert.doesNotMatch(ui.text(), /shows a different place/);
@@ -5657,7 +5662,7 @@ test("a list saved under the older place rule doubts Blinkit, Zepto and BigBaske
     assert.ok(!ui.labels().some((label) => /lowest of/i.test(label)));
   }
   await openStores(ui);
-  ui.label("We can’t read Blinkit’s place");
+  ui.label(/^We can’t read Blinkit’s place\. Its prices don’t count\./);
   ui = await restart(t, ui, undefined, dlf);
   await search();
   ui.label(lowest);

@@ -984,8 +984,9 @@ export function StorePage({
     short: `Close the window on ${name}, then tap Done`,
   };
   const unseen: Notice = {
-    text: `Couldn’t read your area on ${name}. Go to its home page, choose ${locality?.split(",")[0]}, then tap Done again.`,
-    short: `Can’t read ${name}’s area. Tap Done again`,
+    text: `We can’t read ${name}’s area, so its prices don’t count. Choose your area here and tap Done, or close this page and go on without ${name}.`,
+    // In the strip, where all of it can be read: why, what to do and the way out.
+    failed: true,
   };
   const saysUnread =
     page.provider === "zepto" || page.provider === "flipkart-minutes";
@@ -1612,7 +1613,12 @@ export function StorePage({
       !background &&
       saidDone.current &&
       pinNotShown &&
-      (byUser || (page.provider === "amazon-now" && !guestSaid.current))
+      (byUser ||
+        (page.provider === "amazon-now" && !guestSaid.current) ||
+        // The words on the map's card are a yes already.
+        (page.provider === "flipkart-minutes" &&
+          header.current &&
+          !byMap.current))
     ) {
       settled.current = true;
       read?.(header.current, byMap.current);
@@ -2111,6 +2117,8 @@ export function StorePage({
                 state === "unknown" &&
                 saidDone.current &&
                 asks &&
+                // Minutes' page closes unconfirmed: the store list then says that its place can't be read.
+                page.provider !== "flipkart-minutes" &&
                 says === "nothing"
               ) {
                 watchPick();
@@ -2540,7 +2548,7 @@ export function StorePage({
       <View style={s.strip}>
         <Text
           accessibilityLiveRegion="polite"
-          numberOfLines={2}
+          numberOfLines={5}
           maxFontSizeMultiplier={1.2}
           style={[s.failure, s.warn]}
         >

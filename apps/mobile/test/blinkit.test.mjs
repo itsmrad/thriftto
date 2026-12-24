@@ -103,7 +103,7 @@ for (const [from, shown] of [
       assert.equal(page.presses.length, presses);
       // Without a place in the header there is nothing to ask about: the page stays open.
       if (place === noPlace)
-        return assert.match(ui.text(), /Can’t read Blinkit’s area/);
+        return assert.match(ui.text(), /We can’t read Blinkit’s area/);
       await milk(ui);
       assert.match(row(ui), /^Blinkit, Connected.*Location not confirmed/);
     });

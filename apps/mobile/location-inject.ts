@@ -1265,6 +1265,34 @@ function cardBar() {
   return against ? undefined : bar;
 }
 
+const noDelivery =
+  /(?:\bnot|n['’]t|\bcannot|\bunable to) (?:\w+ ){0,2}deliver|\bun ?serviceable|\bnot (?:yet )?serviceable/i;
+/** Minutes shows no place to ask about: a list of addresses, the map before "Confirm", or that it doesn't deliver. */
+const minutesAsksNothing = () =>
+  minutesWindow() ||
+  minutesMapPage(location.href) ||
+  // biome-ignore lint/performance/useDomNodeTextContent: only what the page shows.
+  noDelivery.test(document.body.innerText ?? "");
+/** The one line that the user is asked about at Minutes, and that each later look compares. Never a hint. */
+function minutesHeader() {
+  if (minutesAsksNothing()) return;
+  const chip = onlyChip(deliveryChips(headerOf(target.provider)));
+  const bar = otherBar(12);
+  // Two words with a comma can be goods as well: a place has our city, a state or a PIN.
+  const line =
+    bar &&
+    (hasOurCity(partsBare(bar)) || addressLine(bar) || shownPins(bar).length)
+      ? bar
+      : undefined;
+  return [chip, line].find(
+    (el) =>
+      el &&
+      leads(el) &&
+      placeOf(target.provider, parseHeader(wholeHeader(el)), target).says !==
+        "nothing",
+  );
+}
+
 /** "Your order comes here" is no order, but a card that agrees, orders or costs is the user's to confirm. */
 const costs =
   /\b(?:pay|payment|agree|agreeing|accept|accepting|acceptance|consent|consenting|acknowledge|terms|conditions|t cs|t c apply|policy|policies|privacy|buy|purchase|checkout|check out|(?:place|confirm|complete) (?:(?:the|your|this|my) )?order|(?:to|and) order|order now)\b/i;
@@ -2690,6 +2718,7 @@ const accountMayBeSet = () =>
  * anywhere in it comes first.
  */
 function readable() {
+  if (target.provider === "flipkart-minutes") return minutesHeader();
   const known = headerOf(target.provider);
   const over = `[hidden],[role=dialog],[aria-modal=true],dialog,${zeptoPicker}`;
   // An open sheet may mark the page behind it as hidden. The user still sees the header there, and the sheet's own
@@ -3025,7 +3054,10 @@ export function sync() {
       (target.provider !== "amazon-now" || accountMayBeSet())
     ) {
       shown = readable();
-      state = shown ? "unknown" : covered() ? "covered" : "unread";
+      if (shown) state = "unknown";
+      else if (!minutes || !minutesAsksNothing())
+        // Where nothing lies over Minutes' page a second Done would read no more: it closes, and nothing counts.
+        state = covered() ? "covered" : minutes ? "unknown" : "unread";
     }
     if (__DEV__) trace(state);
     reportSession();
@@ -3557,14 +3589,11 @@ export function sync() {
       minutes &&
       closed &&
       !phones &&
-      !chip &&
       target.check &&
       target.waits &&
       !target.confirmed
-    ) {
-      const line = otherBar(12);
-      shown = line && leads(line) ? line : undefined;
-    }
+    )
+      shown = minutesHeader();
     // Now's home couldn't set the place, and a saved address is the user's to press: the app goes on to amazon.in,
     // which takes a PIN. A connected store that is only read again stays, and so does what a user has just chosen.
     const give = (state: string) => {

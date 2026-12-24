@@ -9046,7 +9046,7 @@ test("Done at Zepto that reads no area says so", () => {
   act(() => test.mock.timers.tick(60_000));
   assert.match(
     JSON.stringify(silent.renderer.toJSON()),
-    /Couldn’t read your area on Zepto\. Go to its home page, choose Sample Area, then tap Done again/,
+    /We can’t read Zepto’s area, so its prices don’t count\. Choose your area here and tap Done, or close this page and go on without Zepto\./,
   );
   act(() => silent.renderer.unmount());
   test.mock.timers.reset();

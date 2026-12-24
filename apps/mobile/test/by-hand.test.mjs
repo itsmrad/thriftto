@@ -250,12 +250,12 @@ test("JioMart and BigBasket ask after Done too, and without it work by themselve
     assert.ok(own.presses.length, `${provider} opens its list itself`);
   }
 });
-test("Minutes and Instamart are told nothing of all this", () => {
+test("only Instamart is told nothing of all this", () => {
   assert.deepEqual(
     Object.keys(STORES)
       .filter((provider) => !asksUser(provider))
       .sort(),
-    ["flipkart-minutes", "instamart"],
+    ["instamart"],
   );
   assert.deepEqual([...BY_HAND], ["zepto", "blinkit"]);
 });
@@ -352,7 +352,8 @@ async function done(ui, provider, made) {
 }
 /** The store's page is opened from the store list for the first time, and looks at itself. */
 async function open(t, provider, made, own = area) {
-  const ui = await launch(t, false, ["jiomart"], undefined, { area: own });
+  const other = provider === "jiomart" ? "blinkit" : "jiomart";
+  const ui = await launch(t, false, [other], undefined, { area: own });
   await openStores(ui);
   if (BY_HAND.includes(provider))
     assert.ok(ui.text().includes(`Set your area on ${nameOf(provider)} once`));
@@ -373,12 +374,25 @@ async function restart(t, ui, own = area) {
   return launch(t, false, undefined, undefined, { kept: ui.saved });
 }
 const price = (provider) => ({
-  productUrl:
-    provider === "zepto"
-      ? "https://www.zepto.com/pn/milk/pvid/00000000-0000-4000-8000-000000000001"
-      : "https://blinkit.com/prn/milk/prid/1",
-  productId:
-    provider === "zepto" ? "00000000-0000-4000-8000-000000000001" : "1",
+  productUrl: {
+    zepto:
+      "https://www.zepto.com/pn/milk/pvid/00000000-0000-4000-8000-000000000001",
+    "flipkart-minutes":
+      "https://www.flipkart.com/sample/p/itm0123456789abc?marketplace=HYPERLOCAL&pid=SAMPLE1234567890",
+    blinkit: "https://blinkit.com/prn/milk/prid/1",
+    jiomart: "https://www.jiomart.com/product/sample-milk-abc123-999",
+    bigbasket: "https://www.bigbasket.com/pd/123456/sample-milk",
+    "amazon-now": "https://www.amazon.in/dp/SAMPLE1234",
+  }[provider],
+  productId: {
+    zepto: "00000000-0000-4000-8000-000000000001",
+    "flipkart-minutes": "SAMPLE1234567890",
+    blinkit: "1",
+    jiomart: "999",
+    bigbasket: "123456",
+    "amazon-now": "SAMPLE1234",
+  }[provider],
+  ...(provider === "jiomart" && { quickService: true }),
   storeId: "web",
   label: "Amul Toned Milk",
   variant: "Amul Toned Milk",
@@ -541,11 +555,6 @@ for (const provider of ["zepto", "blinkit"]) {
   });
 }
 
-const amazonPrice = {
-  ...price("blinkit"),
-  productUrl: "https://www.amazon.in/dp/SAMPLE1234",
-  productId: "SAMPLE1234",
-};
 /** The first search after a restart. As the real script does, its page raises the alarm at another PIN it wasn't told of. */
 async function searchPage(ui, provider, place) {
   const web = webOf(ui, provider);
@@ -557,7 +566,7 @@ async function searchPage(ui, provider, place) {
   const data = JSON.stringify({
     type: "thriftto-capture",
     page: "ok",
-    candidates: [provider === "amazon-now" ? amazonPrice : price(provider)],
+    candidates: [price(provider)],
   });
   const away = place !== HERE && !/"yes":"\d{6}"/.test(script);
   await ui.send(
@@ -859,4 +868,233 @@ for (const provider of HANDS)
     await done(ui, provider, made);
     assert.ok(!yesOf(ui), "asked again");
     assert.equal(saved(ui).byYou?.[provider]?.held, false);
+  });
+
+/*
+ * Flipkart Minutes: its map's "Confirm" may prove the place. Where that wasn't seen, the user is asked after Done, too.
+ * Its header is often nothing but boxes, the time over the place.
+ */
+const MINUTES = "flipkart-minutes";
+const OURS = "Tower 7, Sample Greens, Gurugram, Haryana, India";
+const boxes = (place, time = "10 mins") =>
+  `<div id="bar" box="0 0 400 56"><div box="10 4 200 20">${time}</div><div box="10 28 200 20">${place}</div></div>`;
+heads[MINUTES] = (place) => boxes(place);
+const goodsAt = (text) =>
+  `<div box="0 80 400 60" style="position:fixed;z-index:9;background-color:rgb(255, 255, 255)"><div box="20 100 300 20">${text}</div></div>`;
+
+for (const place of [OURS, OTHER_PIN, OTHER_AREA])
+  for (const over of ["", bar])
+    test(`Minutes: "${place}" ${over && "with a bar below "}is asked about after Done, and only the yes connects`, async (t) => {
+      const made = page(MINUTES, null, { over });
+      const ui = await open(t, MINUTES, made);
+      made.show(place);
+      const before = made.presses.length;
+      await done(ui, MINUTES, made);
+      assert.ok(!webOf(ui, MINUTES), "its page is closed");
+      const asked = yesOf(ui);
+      assert.ok(asked?.includes(spot(place)), ui.text());
+      assert.ok(saved(ui).unshown.includes(MINUTES), "nothing counts yet");
+      assert.equal(saved(ui).byYou?.[MINUTES], undefined);
+      await ui.press(asked);
+      await ui.tick(0);
+      assert.equal(saved(ui).byYou[MINUTES].held, false);
+      assert.equal(made.presses.length, before, "nothing pressed after Done");
+    });
+test("Minutes: Done with a header that can't be read closes the page, and the store list says so each time", async (t) => {
+  const made = page(MINUTES, null);
+  const ui = await open(t, MINUTES, made);
+  for (let i = 0; i < 2; i++) {
+    await ui.press("Done with Flipkart Minutes");
+    await tell(ui, MINUTES, made);
+    // As before, its prices are looked at, as there is nothing to ask about.
+    await ui.capture("flipkart.com/search", [price(MINUTES)]);
+    await ui.tick(1000);
+    assert.ok(!webOf(ui, MINUTES), "its page is closed");
+    assert.ok(!yesOf(ui));
+    assert.match(
+      ui.text(),
+      /We can’t read Flipkart Minutes’s place \| Its prices don’t count\. Open it and choose your area, or go on without it\./,
+    );
+    assert.ok(ui.list().unshown.includes(MINUTES), "nothing counts");
+    await ui.press("Open Flipkart Minutes to check its place");
+    await answer(ui, MINUTES, made);
+  }
+  made.show(OURS);
+  await done(ui, MINUTES, made);
+  assert.ok(yesOf(ui), "asked once it can be read");
+});
+
+/** What stands on Minutes' pages and is no header. */
+const SAVED_ROW =
+  '<div box="0 60 400 640" style="position:fixed;z-index:9;background-color:rgb(255, 255, 255)"><div box="10 100 380 40">Select delivery address</div><div box="10 160 380 20">Saved addresses</div><div box="10 190 380 50"><div box="10 190 380 20">Home</div><div box="10 212 380 20">9 Quibble Street, Sushant Lok, Gurugram, Haryana, India</div></div></div>';
+for (const [what, body] of Object.entries({
+  "only the delivery time": boxes(""),
+  "two delivery times": boxes("Delivery in 10 mins, 20 mins"),
+  "an empty header and a product": boxes("") + goodsAt("Amul Milk, Bread"),
+  "an empty header and a hint with an area":
+    boxes("") + goodsAt("Deliver to Karol Bagh, New Delhi, Delhi"),
+  "a product right under the time": boxes("Amul Milk, Brown Bread"),
+  "an offer right under the time": boxes("Milk, Bread 20% off"),
+  "a price right under the time": boxes("Milk, Bread ₹40"),
+  "an offer in words": boxes("Free delivery, today only"),
+  "a saved address alone": SAVED_ROW,
+  "a saved address over the page": boxes(OURS) + SAVED_ROW,
+  "a saved address under an empty header": boxes("") + SAVED_ROW,
+  "a refusal right under the time": boxes(
+    "Sorry, we don't deliver here, Gurugram",
+  ),
+  "a refusal below a readable header":
+    boxes(OURS) + goodsAt("We don’t deliver to this location yet"),
+  "a refusal in other words":
+    boxes(OURS) + goodsAt("This location is not serviceable"),
+  "no header at all": goodsAt("Milk"),
+}))
+  test(`Minutes: ${what} is never taken for the user's area, and no yes is offered`, async (t) => {
+    const made = page(MINUTES, "", { head: () => body });
+    for (const target of [
+      {},
+      { waits: true },
+      { done: false, asks: false, waits: true },
+    ]) {
+      const { state, place } = look(MINUTES, made, target);
+      assert.equal(place, undefined, JSON.stringify(target));
+      assert.doesNotMatch(state, /synced|mapped/);
+    }
+    assert.deepEqual(made.presses, []);
+    // The same through the app.
+    const ui = await open(t, MINUTES, page(MINUTES, null));
+    await ui.press("Done with Flipkart Minutes");
+    await tell(ui, MINUTES, made);
+    if (ui.webs().some(({ source }) => /\/search\?/.test(source.uri ?? "")))
+      await ui.capture("flipkart.com/search", [price(MINUTES)]);
+    await ui.tick(1000);
+    assert.ok(!yesOf(ui), yesOf(ui));
+    assert.equal(saved(ui).byYou, undefined);
+  });
+test("Minutes: a plain header by itself never connects: unless it names our area and PIN it is only asked about", () => {
+  for (const place of [OURS, OTHER_PIN, OTHER_AREA])
+    for (const target of [{}, { waits: true }, { done: false, waits: true }])
+      assert.equal(
+        look(MINUTES, page(MINUTES, place), target).state,
+        "unknown",
+      );
+});
+test("Minutes: the map page and a window over the store's page lead to no question", () => {
+  const map = "https://www.flipkart.com/address-map/changeShippingAddress/add";
+  const said = page(MINUTES, OURS).run(locationScript, map, {
+    target: {
+      provider: MINUTES,
+      ...area,
+      url: map,
+      token: "t",
+      check: true,
+      done: true,
+      asks: true,
+    },
+  });
+  assert.deepEqual(said, ["thriftto-location:t:manual"]);
+  const { state, place } = look(MINUTES, page(MINUTES, OURS, { over: dimmed }));
+  assert.deepEqual([state, place], ["covered", undefined]);
+});
+
+for (const place of [OURS, OTHER_PIN, OTHER_AREA]) {
+  test(`Minutes: the yes to "${place}" stands after a restart, and its prices count`, async (t) => {
+    const { ui, made } = await set(t, MINUTES, place);
+    const again = await restart(t, ui);
+    await again.search();
+    await searchPage(again, MINUTES, place === OURS ? HERE : place);
+    await answer(again, MINUTES, made);
+    await again.tick(1000);
+    assert.equal(saved(again).byYou[MINUTES].held, false);
+    assert.equal(again.hasPriceTile(), true);
+    await openStores(again);
+    assert.ok(!yesOf(again), "not asked twice");
+  });
+}
+for (const how of [
+  "no header",
+  "no answer",
+  "a robot check",
+  "a refusal",
+  "we don't deliver",
+])
+  test(`Minutes: after ${how} the yes waits and nothing counts, until the same header is read`, async (t) => {
+    const { ui, made } = await set(t, MINUTES, OURS);
+    const again = await restart(t, ui);
+    await again.search();
+    await searchPage(again, MINUTES, HERE);
+    if (how === "no answer")
+      for (let i = 0; i < 12; i++) await again.tick(20_000);
+    else if (how === "a refusal") {
+      const { onHttpError, source } = webOf(again, MINUTES);
+      await again.tick(0);
+      onHttpError({ nativeEvent: { url: source.uri, statusCode: 403 } });
+    } else
+      await answer(
+        again,
+        MINUTES,
+        page(MINUTES, how === "no header" ? null : OURS, {
+          over: {
+            "a robot check": robot,
+            "we don't deliver": goodsAt("We don't deliver here yet"),
+          }[how],
+        }),
+      );
+    await again.tick(1000);
+    assert.equal(saved(again).byYou?.[MINUTES]?.held, true);
+    await openStores(again);
+    assert.ok(again.list().unshown.includes(MINUTES), "nothing counts");
+    const third = await restart(t, again);
+    await third.search();
+    await searchPage(third, MINUTES, HERE);
+    await answer(third, MINUTES, made);
+    await third.tick(1000);
+    assert.equal(saved(third).byYou?.[MINUTES]?.held, false);
+    assert.equal(third.hasPriceTile(), true);
+  });
+test("Minutes: the yes ends when its header names another place", async (t) => {
+  const { ui, made } = await set(t, MINUTES, OURS);
+  made.show(OTHER_AREA);
+  const again = await restart(t, ui);
+  await again.search();
+  await searchPage(again, MINUTES, HERE);
+  await answer(again, MINUTES, made);
+  await again.tick(1000);
+  assert.equal(saved(again).byYou, undefined);
+  assert.equal(again.hasPriceTile(), false);
+});
+test("Minutes: the yes ends when the user changes the area in thriftto", async (t) => {
+  const { ui } = await set(t, MINUTES, OURS);
+  await ui.press(/^Edit default delivery location/);
+  await ui.press("Enter address manually");
+  await ui.change("Area or locality", "Sushant Lok");
+  await ui.press("Sync to stores");
+  await ui.tick(0);
+  assert.equal(saved(ui).byYou, undefined);
+});
+
+for (const provider of HANDS)
+  test(`${provider}: an area that can't be read says why, what to do and the way out, and closing keeps the other stores' prices`, async (t) => {
+    const made = page(provider, null);
+    const ui = await launch(t, false, ["jiomart"], undefined, { area });
+    await ui.search();
+    await ui.capture("jiomart", [price("jiomart")]);
+    assert.equal(ui.hasPriceTile(), true);
+    await openStores(ui);
+    await ui.press(new RegExp(`^${nameOf(provider)}, Set location`));
+    await answer(ui, provider, made);
+    for (let i = 0; i < 2; i++) await done(ui, provider, made);
+    const name = nameOf(provider);
+    assert.ok(
+      ui
+        .text()
+        .includes(
+          `We can’t read ${name}’s area, so its prices don’t count. Choose your area here and tap Done, or close this page and go on without ${name}.`,
+        ),
+      ui.text(),
+    );
+    await ui.press(`Close ${name}`);
+    assert.ok(!webOf(ui, provider), "its page is closed");
+    if (has(ui, "Close store list")) await ui.press("Close store list");
+    assert.equal(ui.hasPriceTile(), true, "JioMart's price is still there");
   });

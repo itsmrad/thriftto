@@ -20,8 +20,7 @@ export const BY_HAND: readonly Provider[] = ["zepto", "blinkit"];
 export const userSets = (provider: Provider) =>
   BY_HAND.includes(provider) || provider === "amazon-now";
 /** After the user's Done these stores ask about whatever their header says. */
-export const asksUser = (provider: Provider) =>
-  provider !== "instamart" && provider !== "flipkart-minutes";
+export const asksUser = (provider: Provider) => provider !== "instamart";
 
 /** What a store's page shows as its place. It can hold a home address: never log, save or send it. */
 export type Header = {

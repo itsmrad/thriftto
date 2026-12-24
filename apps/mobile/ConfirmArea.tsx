@@ -190,7 +190,14 @@ export function ConfirmArea({
       };
     if (place.says === "nothing")
       return {
-        lines: [`We can’t read ${name}’s place`],
+        lines: [
+          `We can’t read ${name}’s place`,
+          ...(asksUser(provider)
+            ? [
+                "Its prices don’t count. Open it and choose your area, or go on without it.",
+              ]
+            : []),
+        ],
         actions: [["Open", `Open ${name} to check its place`, open]],
       };
     return {
