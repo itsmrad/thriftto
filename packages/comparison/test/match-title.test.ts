@@ -482,6 +482,176 @@ for (const [name, words, pair] of LISTS)
     assert.deepEqual(same, []);
   });
 
+/** The same words, and another product: what an amount belongs to is swapped.
+ *  Brand, then the two titles, with an equal model number and colour. */
+const SWAPPED = `
+Lenovo|IdeaPad Gaming 3 Laptop (Black, 8GB RAM, 4GB Graphics, 512GB SSD)|IdeaPad Gaming 3 Laptop (Black, 4GB RAM, 8GB Graphics, 512GB SSD)
+Lenovo|IdeaPad Gaming 3 Laptop (Black, 8GB RAM, 256GB SSD, 1TB HDD)|IdeaPad Gaming 3 Laptop (Black, 8GB RAM, 1TB SSD, 256GB HDD)
+Lenovo|IdeaPad Gaming 3 Laptop (Black, 8GB RAM, 256GB SSD, 1TB HDD)|IdeaPad Gaming 3 Laptop (Black, 8GB RAM, 1024GB SSD, 256GB HDD)
+Lenovo|IdeaPad Gaming 3 Laptop (Black, RAM 8GB, Graphics 4GB, SSD 512GB)|IdeaPad Gaming 3 Laptop (Black, RAM 4GB, Graphics 8GB, SSD 512GB)
+Lenovo|IdeaPad Gaming 3 Laptop (Black, 8GB RAM, 4GB Graphics, 512GB SSD)|IdeaPad Gaming 3 Laptop (Black, 4GB RAM 8GB Graphics, 512GB SSD)
+Lenovo|IdeaPad Gaming 3 Laptop (Black, RAM: 8GB, Graphics: 4GB, SSD: 512GB)|IdeaPad Gaming 3 Laptop (Black, Graphics: 8GB, RAM: 4GB, SSD: 512GB)
+Lenovo|IdeaPad Gaming 3 Laptop (Black, RAM (8GB), Graphics (4GB), SSD 512GB)|IdeaPad Gaming 3 Laptop (Black, Graphics (8GB), RAM (4GB), SSD 512GB)
+Lenovo|IdeaPad Gaming 3 Laptop (Black, RAM, 8GB, Graphics, 4GB, 512GB SSD)|IdeaPad Gaming 3 Laptop (Black, Graphics, 8GB, RAM, 4GB, 512GB SSD)
+Lenovo|IdeaPad Gaming 3 Laptop (Black, 16GB, 4GB, 512GB SSD, RAM, Graphics)|IdeaPad Gaming 3 Laptop (Black, 4GB, 16GB, 512GB SSD, RAM, Graphics)
+Lenovo|IdeaPad Gaming 3 Laptop (Black, 8GB RAM + 4GB Graphics, 512GB SSD)|IdeaPad Gaming 3 Laptop (Black, 4GB RAM + 8GB Graphics, 512GB SSD)
+Lenovo|IdeaPad Gaming 3 Laptop (Black, 8GB RAM/4GB Graphics/512GB SSD)|IdeaPad Gaming 3 Laptop (Black, 4GB RAM/8GB Graphics/512GB SSD)
+Samsung|Galaxy S24 5G (Black, 8GB RAM, 128GB Storage, Expandable 512GB)|Galaxy S24 5G (Black, 8GB RAM, 512GB Storage, Expandable 128GB)
+Samsung|Galaxy S24 5G (Black, 8GB RAM, 128GB) 50MP Front 12MP Back Camera|Galaxy S24 5G (Black, 8GB RAM, 128GB) 12MP Front 50MP Back Camera
+Samsung|Galaxy S24 5G (Black, 8GB RAM, 128GB) 50MP Front Camera, 12MP Back Camera|Galaxy S24 5G (Black, 8GB RAM, 128GB) 50MP Back Camera, 12MP Front Camera
+Samsung|Galaxy S24 5G (Black, 8GB RAM, 128GB, Front: 50MP, Back: 12MP)|Galaxy S24 5G (Black, 8GB RAM, 128GB, Back: 50MP, Front: 12MP)
+Samsung|Galaxy S24 5G (Black, 8GB RAM, 128GB, Front - 50MP - Back - 12MP)|Galaxy S24 5G (Black, 8GB RAM, 128GB, Back - 50MP - Front - 12MP)
+Samsung|Galaxy S24 5G (Black, 8GB RAM, 128GB, 50MP Front Camera and Back Light)|Galaxy S24 5G (Black, 8GB RAM, 128GB, 50MP Back Camera and Front Light)
+Samsung|Galaxy S24 5G (Black, 8GB RAM, 128GB, 25W Wired, 15W Wireless)|Galaxy S24 5G (Black, 8GB RAM, 128GB, 15W Wired, 25W Wireless)
+Samsung|Galaxy S24 5G (Black, 8GB RAM, 128GB) with Cable without Adapter in box|Galaxy S24 5G (Black, 8GB RAM, 128GB) with Adapter without Cable in box
+Samsung|Galaxy S24 5G (Black, 8GB RAM, 128GB, 6.7 inch Main, 3.4 inch Cover Display)|Galaxy S24 5G (Black, 8GB RAM, 128GB, 3.4 inch Main, 6.7 inch Cover Display)
+boAt|Airdopes 141, 40H Playback, 10H Battery, Earbuds (Black)|Airdopes 141, 10H Playback, 40H Battery, Earbuds (Black)
+boAt|Airdopes 141, 40H Playback with 10H Battery, Earbuds (Black)|Airdopes 141, 10H Playback with 40H Battery, Earbuds (Black)
+boAt|Airdopes 141, 40H Playback, 10H, Earbuds (Black)|Airdopes 141, 40H, 10H Playback, Earbuds (Black)
+boAt|Airdopes 141, 40H Playback, 10H Battery, Earbuds (Black)|Airdopes 141, 40H Battery, 10H, Earbuds (Black)
+boAt|Airdopes 141, 40H Total, 10H Buds (Black)|Airdopes 141, 10H Total, 40H Buds (Black)
+boAt|Airdopes 141 Earbuds, 10mm Driver, 6mm Tweeter (Black)|Airdopes 141 Earbuds, 6mm Driver, 10mm Tweeter (Black)
+boAt|Airdopes 141 Earbuds, 10 Min Charge, 90 Min Play (Black)|Airdopes 141 Earbuds, 90 Min Charge, 10 Min Play (Black)
+boAt|Airdopes 141 Earbuds, 30H Bluetooth, 40H Wired (Black)|Airdopes 141 Earbuds, 40H Bluetooth, 30H Wired (Black)
+boAt|Airdopes 141 Earbuds, 42dB ANC, 32dB ENC (Black)|Airdopes 141 Earbuds, 32dB ANC, 42dB ENC (Black)
+boAt|Airdopes 141 Earbuds, 42H with ANC, without ENC (Black)|Airdopes 141 Earbuds, 42H with ENC, without ANC (Black)
+JBL|Go 3 Speaker (Black, 20W RMS, 40W Peak)|Go 3 Speaker (Black, 40W RMS, 20W Peak)
+JBL|Go 3 Speaker (Black, Bluetooth 5.3, WiFi 6)|Go 3 Speaker (Black, Bluetooth 6, WiFi 5.3)
+JBL|Go 3 Speaker Black Body Red Grille|Go 3 Speaker Red Body Black Grille
+Mi|Power Bank 20000mAh 3i, 22.5W Output, 18W Input (Black)|Power Bank 20000mAh 3i, 18W Output, 22.5W Input (Black)
+Mi|Power Bank 20000mAh Rated, 12000mAh Typical (Black)|Power Bank 12000mAh Rated, 20000mAh Typical (Black)
+Dell|Monitor 27 inch 60Hz to 144Hz Black|Monitor 27 inch 144Hz to 60Hz Black
+Philips|Trimmer Black 60 min Use 90 min Charge|Trimmer Black 90 min Use 60 min Charge
+Philips|Trimmer Black 4 Combs 2 Blades|Trimmer Black 2 Combs 4 Blades
+Prestige|Cookware Black 24 cm Tawa, 20 cm Kadai|Cookware Black 20 cm Tawa, 24 cm Kadai
+Godrej|Table Black 120 cm Width 60 cm Length|Table Black 60 cm Width 120 cm Length
+Godrej|Table Black Width 120 cm Length 60 cm|Table Black Length 120 cm Width 60 cm
+Godrej|Table (Black, W 120 cm, L 60 cm)|Table (Black, L 120 cm, W 60 cm)
+Godrej|Table Black 120cm x 60cm|Table Black 60cm x 120cm
+Godrej|Table (Black, 120cm, 60cm)|Table (Black, 60cm, 120cm)
+Spigen|Black Case for Galaxy S24 not for Galaxy S23|Black Case for Galaxy S23 not for Galaxy S24
+Logitech|Wired Keyboard and Wireless Mouse Black|Wireless Keyboard and Wired Mouse Black
+Syska|Bulb White 9W 2 Pieces 12W 1|Bulb White 12W 2 Pieces 9W 1
+boAt|Rockerz 255, 30H Headphones, Charging Case (Black)|Rockerz 255, Headphones, 30H Charging Case (Black)
+boAt|Rockerz 255, 30H Neckband, Adapter Dock (Black)|Rockerz 255, Neckband, 30H Adapter Dock (Black)
+boAt|Rockerz 255 Earbuds, 40H Playback, 10H Battery (Black)|Rockerz 255 Earbuds, 40H, 10H Battery (Black)
+boAt|Airdopes 141 Earbuds, 30H Bluetooth, Wired (Black)|Airdopes 141 Earbuds, 30H Wired, Bluetooth (Black)
+Samsung|Galaxy S24 5G (Black, 8GB RAM, 128GB, 4GB Virtual)|Galaxy S24 5G (Black, 8GB, 128GB, 4GB Virtual RAM)
+Samsung|Galaxy S24 5G (Black, 8GB RAM, 128GB) 45W Charging, 5000mAh Power Mode|Galaxy S24 5G (Black, 8GB RAM, 128GB) 45W Power Mode, 5000mAh Charging
+Lenovo|IdeaPad Gaming 3 Laptop (Black, 1.5TB SSD, 2.5TB HDD, 8GB RAM)|IdeaPad Gaming 3 Laptop (Black, 2.5TB SSD, 1.5TB HDD, 8GB RAM)
+`;
+/** Two groceries, "title;pack line", each with and without an equal barcode. */
+const SWAPPED_PACKS = `
+Tata Tea Gold 500 g with Cup|Tata Tea Gold with Cup 500 g
+Tata Tea Gold 500 g with Cup|Tata Tea Gold with Cup;500 g
+Tata Tea Gold 1 kg with Cup|Tata Tea Gold with Cup 1000 g
+Tata Tea Gold 500 g, Sugar|Tata Tea Gold, Sugar 500 g
+Tata Tea Gold 500 g Pack of 2 with Cup|Tata Tea Gold 500 g with Cup Pack of 2
+Tata Tea Gold Pack of 2 & Cup;500 g|Tata Tea Gold & Cup Pack of 2;500 g
+Tata Tea Gold Set of 2 Jar Spoon 500 g|Tata Tea Gold Jar Set of 2 Spoon 500 g
+Pears Pure Bathing Soap;100 g free 50 g|Pears Pure Bathing Soap;free 100 g 50 g
+Pears Pure Bathing Soap 100 g free 50 g|Pears Pure Bathing Soap free 100 g 50 g
+Pears Pure Bathing Soap 50 g free with 100 g|Pears Pure Bathing Soap free 50 g with 100 g
+Amul Whey Protein 24 g Protein 5 g BCAA 1 kg|Amul Whey Protein 5 g Protein 24 g BCAA 1 kg
+Tata Tea Gold 2 Cups 3 Spoons 500 g|Tata Tea Gold 3 Cups 2 Spoons 500 g
+Tata Tea Gold Leaf;250 g Jar, Refill|Tata Tea Gold Leaf;Jar, 250 g Refill
+Tata Tea Gold Leaf;-2 kg|Tata Tea Gold Leaf;2 kg
+Amul Taaza Milk 3% Fat 8% SNF 500 ml|Amul Taaza Milk 8% Fat 3% SNF 500 ml
+`;
+const lines = (text: string) =>
+  text
+    .trim()
+    .split("\n")
+    .map((line) => line.split("|") as [string, string, string]);
+for (const [brand, one, two] of lines(SWAPPED))
+  test(`swapped: ${one} / ${two}`, () => {
+    const extra = { brand, modelNumber: "82XQ00BPIN", colour: "Black" };
+    // Gray, white and red stand in the titles themselves.
+    if (!/black/i.test(one))
+      extra.colour = /gray/i.test(one) ? "Gray" : "White";
+    const [a, b] = [`${brand} ${one}`, `${brand} ${two}`];
+    assert.doesNotMatch(both(amazon(a, extra), flipkart(b, extra)), /^same/);
+  });
+for (const [one, two] of lines(SWAPPED_PACKS))
+  test(`swapped: ${one} / ${two}`, () => {
+    for (const gtin of [null, "8901030865278"]) {
+      const [a, b] = [one, two].map((line, i) => {
+        const [title = "", packText = null] = line.split(";");
+        const store = i ? "flipkart-minutes" : "jiomart";
+        return offer(store, title, { packText, gtin });
+      }) as [Offer, Offer];
+      assert.doesNotMatch(both(a, b), /^same/);
+    }
+  });
+
+const GAMING = "Lenovo IdeaPad Gaming 3 Laptop";
+const gaming = (store: Store, title: string, extra: Extra = {}) =>
+  offer(store, title, {
+    brand: "Lenovo",
+    modelNumber: "82XQ00BPIN",
+    ...extra,
+  });
+const JOBS = "Black, 8GB RAM, 4GB Graphics, 512GB SSD";
+const OTHER_JOBS = "Black, 4GB RAM, 8GB Graphics, 512GB SSD";
+const SWAPPED_FIELDS: [string, Offer, Offer][] = [
+  [
+    "in the variant line and in the title",
+    gaming("amazon", GAMING, { variantText: JOBS }),
+    gaming("flipkart", `${GAMING} (${OTHER_JOBS})`),
+  ],
+  [
+    "in both variant lines",
+    gaming("amazon", GAMING, { variantText: JOBS }),
+    gaming("flipkart", GAMING, { variantText: OTHER_JOBS }),
+  ],
+  [
+    "in a model field against its own title",
+    gaming("amazon", `${GAMING} (${JOBS})`, {
+      model: "IdeaPad Gaming 3 4GB RAM 8GB Graphics",
+    }),
+    gaming("flipkart", `${GAMING} (${JOBS})`),
+  ],
+  [
+    "the weight of the tea, or of tea and cup",
+    milk("jiomart", "Tata Tea Gold 500 g with Cup"),
+    offer("flipkart-minutes", "Tata Tea Gold with Cup", {
+      pack: { amount: 500, unit: "g", count: 1 },
+    }),
+  ],
+];
+for (const [name, a, b] of SWAPPED_FIELDS)
+  test(`swapped: ${name}`, () => assert.doesNotMatch(both(a, b), /^same/));
+
+/** An amount that names its own job may stand anywhere. */
+const MOVED: [string, Offer, Offer][] = [
+  [
+    "a laptop's parts",
+    gaming("amazon", `${GAMING} (${JOBS})`),
+    gaming(
+      "flipkart",
+      `${GAMING} (8 GB RAM, 512 GB SSD, 4 GB Graphics, Black)`,
+    ),
+  ],
+  [
+    "a phone's storage and RAM",
+    amazon("Samsung Galaxy S24 5G (Black, 8GB+256GB)"),
+    phone("Samsung Galaxy S24 5G Smartphone (256 GB, 8 GB RAM, Black)"),
+  ],
+  [
+    "a pack line and a count",
+    milk("jiomart", "Amul Taaza Toned Milk, 2 x 500 ml"),
+    milk("flipkart-minutes", "Amul Taaza Toned Milk", "500 ml x 2"),
+  ],
+  [
+    "one weight for a name of two things",
+    milk("jiomart", "Lays Salt & Pepper Chips 50 g"),
+    milk("flipkart-minutes", "Lays Salt & Pepper Chips", "50 g"),
+  ],
+];
+for (const [name, a, b] of MOVED)
+  test(`the same in another order: ${name}`, () =>
+    assert.match(both(a, b), /^same/));
+
 /** What an offer says and no rule can use is a doubt, never nothing. */
 const DOUBTS: [string, Offer, Offer][] = [
   [

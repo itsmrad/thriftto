@@ -29,6 +29,35 @@ const NUMBER_UNIT = RegExp(
 );
 const NUMBERS = ["two", "three", "four", "five", "six"];
 
+/** A number with its unit; "s24" and "1000xm5" are names. */
+const VALUE = /^(\d+(?:\.\d+)?)([a-z]+)$/;
+const LARGE: Record<string, [string, number]> = {
+  tb: ["gb", 1024],
+  l: ["ml", 1000],
+  kg: ["gm", 1000],
+};
+/** The words in their order, "1kg" and "1000gm" as one word. */
+const inOrder = (text: string) =>
+  wordsOf(text).map((word) => {
+    const [, n, unit = ""] = VALUE.exec(word) ?? [];
+    const [small, times] = LARGE[unit] ?? [];
+    if (word === "wireless") return "bluetooth";
+    return small && times
+      ? `${Math.round(Number(n) * times * 1000) / 1000}${small}`
+      : word;
+  });
+/** Does one unit stand there with two values, as in "8gb ram 4gb graphics"? */
+export function repeatsUnit(words: string[]) {
+  const units = new Map<string, string>();
+  return words.some((word) => {
+    const [, n = "", unit = ""] = VALUE.exec(word) ?? [];
+    if (UNITS.get(unit) !== unit) return false;
+    const before = units.get(unit) ?? n;
+    units.set(unit, n);
+    return before !== n;
+  });
+}
+
 /** Lower case, one spelling for units, "+" as the word "plus". */
 function clean(raw: string) {
   return raw
@@ -131,6 +160,7 @@ const AMOUNT =
   /(?<![\w.])(?:(\d+) ?[x*] ?)?(\d+(?:\.\d+)?)(ml|l|mg|gm|kg|pc)\b(?: ?[x*] ?(\d+)\b)?/g;
 const COUNT =
   /\b(?:pack|set|box|lot|case)(?: of|-)? ?(\d+)\b|(?<![\w.])(\d+)[ -]?(?:packs?|pk|sets?|pairs?)\b|^(\d+) ?x |\((?:x ?(\d+)|(\d+) ?x)\)|\b(?:qty|quantity)[: ]*(\d+)\b/g;
+const COUNT_OR_AMOUNT = RegExp(`${AMOUNT.source}|${COUNT.source}`);
 type Known = string | undefined;
 /** How many words from `start` on spell the text; 0 when they don't. */
 export function spells(words: string[], wanted: string, start = 0) {
@@ -298,13 +328,14 @@ function packOf({ attributes: { pack }, packText }: Offer, title: string) {
   ]);
   const rest = line.replace(AMOUNT, " ").replace(COUNT, " ");
   // "2 (500 ml)", "500 ml + 500 ml": a pack line only half understood.
-  if (/\d|\bplus\b/.test(rest)) counts.add(0);
+  if (/\d|\bplus\b/.test(rest) || line.startsWith("-")) counts.add(0);
   const pieces = titleAmounts.flatMap(({ unit, size }) =>
     unit === "pc" ? size : [],
   );
   const named = (all: { size: number; unit: string }[]) =>
     all.map(({ size, unit }) => `${size}${unit}`);
   const told = named(lineAmounts);
+  const words = wordsOf(rest);
   const more = [
     ...told,
     ...named(field ? [field] : []).filter((one) => !told.includes(one)),
@@ -318,9 +349,22 @@ function packOf({ attributes: { pack }, packText }: Offer, title: string) {
     /** What the pack says besides one weight or volume and a count. */
     unread: [
       ...(weighed && more.length === 1 ? [] : more),
-      ...new Set([...wordsOf(rest), ...(title.match(/\bpouch\b/g) ?? [])]),
+      ...new Set([...words, ...(title.match(/\bpouch\b/g) ?? [])]),
+      // "100 g, 50 g free" is not "50 g, 100 g free".
+      ...(words.length > 1 || told.length > 1 ? inOrder(line) : []),
     ],
     counts,
+    /** Words after the amount or the count: it may belong to them. */
+    shared:
+      titleAmounts.length > 1 ||
+      /\p{L}/u.test(
+        title
+          .slice(COUNT_OR_AMOUNT.exec(title)?.index ?? title.length)
+          .replace(AMOUNT, " ")
+          .replace(COUNT, " ")
+          .replace(/\bpouch\b/g, " "),
+      ),
+    line: inOrder(line),
     nameText: (inTitle && inTitle.unit === first?.unit
       ? title.replace(inTitle.raw, " ")
       : title
@@ -340,6 +384,25 @@ function codeOf(raw: string | null): Known {
   return own.length >= 5 && /\d/.test(own) && /\p{L}/u.test(own)
     ? code
     : undefined;
+}
+
+/** What the listing says, part by part, each part in its own order. */
+function partsOf({ attributes }: Offer, title: string, line: string) {
+  const split = (text: string) =>
+    text
+      .split(/[,;|()[\]{}]/)
+      .map((part) => inOrder(part).join(" "))
+      .filter(Boolean);
+  const said = ` ${inOrder(title).join(" ")} `;
+  const model = inOrder(clean(attributes.model ?? ""));
+  return [
+    ...split(title),
+    // Said again in the same words, it adds nothing.
+    ...[
+      ...split(line),
+      ...(repeatsUnit(model) ? [model.join(" ")] : []),
+    ].filter((part) => !said.includes(` ${part} `)),
+  ];
 }
 
 /** One part of "WH-1000XM5" or "SRS-XB13" mixes letters and digits the way a
@@ -427,6 +490,7 @@ function read(offer: Offer) {
     saysNoBrand: NO_BRAND.has(brand),
     kind,
     pack,
+    parts: partsOf(offer, title, line),
     specs,
     storageGb: agree(
       "storageGb",

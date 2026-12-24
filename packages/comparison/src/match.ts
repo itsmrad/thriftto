@@ -13,6 +13,7 @@ import {
   MODEL_WORDS,
   NOISE,
   readOnce,
+  repeatsUnit,
   type Side,
   spells,
   within,
@@ -254,6 +255,64 @@ function lacks(a: Side, b: Side, kind: string) {
   );
 }
 
+/** An amount whose part names its job, such as "4gb graphics". */
+const OWN_JOB =
+  /^\d+(?:\.\d+)?gb ((?:ddr\d )?(?:ram|rom|storage|ssd|hdd|emmc|graphics))$/;
+
+/** Changes no other word's meaning, wherever it stands. */
+const FILLER = /^(?:with|smartphone|in|on|over|the|ear)$/;
+
+/** What a side says, without the parts that mean the same in any place. */
+function wordsInPlace(side: Side, other: Side, kind: string) {
+  const jobs = side.parts.map((part) => OWN_JOB.exec(part)?.[1]);
+  // The storage and RAM of a phone are told apart by their size.
+  const settled =
+    ["phone", "tablet"].includes(kind) &&
+    [side, other].every(
+      ({ storageGb, ramGb = "0" }) => storageGb && Number(ramGb) < 32,
+    );
+  const free = (part: string, i: number) =>
+    part === side.colour ||
+    (settled && /^(?:\d+gb(?: ram| rom| storage)?(?: |$))+$/.test(part)) ||
+    (jobs[i] &&
+      jobs.indexOf(jobs[i]) === jobs.lastIndexOf(jobs[i]) &&
+      other.parts.includes(part));
+  return side.parts
+    .filter((part, i) => !free(part, i))
+    .concat(kind === "packed" ? side.pack.line : [])
+    .flatMap((part) => part.split(" "));
+}
+
+/** Do the words that both say stand in another order? "8GB RAM, 4GB Graphics"
+ *  has every word of "4GB RAM, 8GB Graphics", so an amount only counts together
+ *  with its place. */
+function ordersDiffer(a: Side, b: Side, kind: string) {
+  const shared = kind === "packed" && (a.pack.shared || b.pack.shared);
+  // One weight and one count of one thing: the pack rule compares them.
+  const plain = kind === "packed" && !shared;
+  const one = plain ? wordsOf(a.pack.nameText) : wordsInPlace(a, b, kind);
+  const two = plain ? wordsOf(b.pack.nameText) : wordsInPlace(b, a, kind);
+  // Two amounts of one unit: a word that only one side says may be their job.
+  const exact = shared || repeatsUnit(one) || repeatsUnit(two);
+  const loose =
+    kind === "earphones" &&
+    !exact &&
+    ![one, two].some((words) =>
+      /\bwired\b|(?<!\S)v?\d+\.\d+(?!\S)/.test(words.join(" ")),
+    );
+  const compared = (words: string[], others: string[]) =>
+    words
+      .filter(
+        (word) =>
+          !FILLER.test(word) &&
+          !(loose && word === "bluetooth") &&
+          (exact || others.includes(word)),
+      )
+      .filter((word, i, all) => word !== all[i - 1])
+      .join(" ");
+  return compared(one, two) !== compared(two, one);
+}
+
 const detailsMissing: Rule = (a, b, kind) => {
   const names = new Set<AttributeName>();
   // Said by one side only counts for every kind of product.
@@ -285,7 +344,13 @@ const detailsMissing: Rule = (a, b, kind) => {
   // Two used items or two bundles are not alike by that word alone.
   if (a.condition !== "new") names.add("condition");
   if (a.bundle) names.add("bundle");
-  if (a.cut || b.cut || lacks(a, b, kind) || lacks(b, a, kind))
+  if (
+    a.cut ||
+    b.cut ||
+    lacks(a, b, kind) ||
+    lacks(b, a, kind) ||
+    ordersDiffer(a, b, kind)
+  )
     names.add("specs");
   return names.size ? missing(...names) : undefined;
 };
