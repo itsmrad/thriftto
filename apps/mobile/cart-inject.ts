@@ -39,9 +39,9 @@ type CartWindow = Window & {
 /** shortcut: ADD and + controls are found by visible label text; unverified on every store until a phone test. */
 const ADD =
   /^(?:add|add to cart|add to basket|add to bag|add item|add item to cart)$/i;
-/** Words that name an amount, whether packText can tell the size from them or not. */
+/** Words that name an amount or several pieces, whether packText can tell the size from them or not. */
 const AMOUNT =
-  /\bpack\s+of\s+\d|\d\s*(?:ml|millilit(?:re|er)s?|l|ltrs?|lit(?:re|er)s?|g|gms?|grams?|kgs?|kilograms?|pcs?|pieces?|packs?|units?)\b/i;
+  /(?:\b(?:pack|combo|set)\s+of|\bx|×)\s*(?!1\b)[1-9]|[1-9][\d.]*\s*(?:ml|millilit(?:re|er)s?|l|ltrs?|lit(?:re|er)s?|g|gms?|grams?|kgs?|kilograms?|pcs?|pieces?|packs?|units?)\b/i;
 const PLUS =
   /^(?:\+|increase(?: item)?(?: quantity)?|increment(?: quantity)?|add one(?: more)?|plus|add one item)$/i;
 const MINUS =
@@ -609,6 +609,20 @@ function scopedListing(id: string, readback: boolean) {
       .map((el) => packText(sizeText(el)))
       .filter(Boolean),
   );
+  // A size beside "Pack of 2" is one piece only, unless the name says the same. Leaves only: joined text can't be trusted.
+  if (
+    provider === "amazon-now" &&
+    fields.some((el) => {
+      const line = sizeText(el).trim().replace(/\s+/g, " ");
+      return (
+        !el.childElementCount &&
+        AMOUNT.test(line) &&
+        !packText(line) &&
+        !params.label.toLowerCase().includes(line.toLowerCase())
+      );
+    })
+  )
+    return lose("pack_differs");
   // As the search does: a card that shows no size has it in its name, which can be the photo's text only.
   // Not while the card names another amount, or one we can't read: "Pack of 2" is not the one piece we saved.
   if (provider === "amazon-now" && !sizes.size) {
