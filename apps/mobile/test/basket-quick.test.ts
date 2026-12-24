@@ -610,6 +610,20 @@ test("JioMart: a piece that is on our card already is told at once, and nothing 
       '<button class="add-button__addButtonWithOptions">+</button>',
     ),
     html.replace("<button>+</button>", "<button>+</button><p>2 options</p>"),
+    // Any other number, too, and an Add of its own beside the button with the sizes.
+    html
+      .replace("<span>1</span>", "<span>2</span>")
+      .replace(
+        "<button>+</button>",
+        '<button class="add-button__addButtonWithOptions">+</button>',
+      ),
+    html
+      .replace("<span>1</span>", "<span>2</span>")
+      .replace("<button>+</button>", "<button>+ 2 options</button>"),
+    jiomartPage.replace(
+      /<button[^>]*add-button__addButton[\s\S]*?<\/button>/,
+      "$&<button>2 options</button>",
+    ),
   ]) {
     assert.notEqual(sized, html);
     const asked = await add("jiomart", { html: sized });

@@ -642,18 +642,21 @@ function scopedListing(id: string, readback: boolean) {
         // Found, so that it can be told. It is never pressed.
         (asksSize(el) && ADD.test(label(el).replace(OPTIONS, ""))),
   );
-  const button = adds[0];
+  // Any button that asks for the size comes first, whatever stands beside it: no number and no Add there is surely ours.
+  const sized = readback ? undefined : buttons.find(asksSize);
+  const button = sized ?? adds[0];
   // At JioMart a piece that is there before our press is read as well, so that it can be told.
-  if (!readback && (adds.length || provider !== "jiomart")) {
+  if (!readback && (button || provider !== "jiomart")) {
     if (
       !button ||
-      adds.length !== 1 ||
-      (provider === "amazon-now" && buttons.length !== 1) ||
-      button.closest("a[href],[disabled],[aria-disabled=true]") ||
-      (provider === "amazon-now" &&
-        button.getAttribute("data-csa-c-content-id") !==
-          `AsinFaceout-AddToCart-${id}`) ||
-      buttons.some((el) => PLUS.test(label(el)) || MINUS.test(label(el)))
+      (!sized &&
+        (adds.length !== 1 ||
+          (provider === "amazon-now" && buttons.length !== 1) ||
+          button.closest("a[href],[disabled],[aria-disabled=true]") ||
+          (provider === "amazon-now" &&
+            button.getAttribute("data-csa-c-content-id") !==
+              `AsinFaceout-AddToCart-${id}`) ||
+          buttons.some((el) => PLUS.test(label(el)) || MINUS.test(label(el)))))
     )
       return;
     if (provider !== "amazon-now" && !markedQuick(element, id)) {

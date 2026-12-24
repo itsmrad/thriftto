@@ -30,13 +30,13 @@ import {
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { Assistant } from "./Assistant";
 import { useBack } from "./back";
-import { CartSheet, checkoutPage, useCart } from "./Cart.tsx";
+import { askOrdered, CartSheet, checkoutPage, useCart } from "./Cart.tsx";
 import { PROVIDERS, type Provider, type ReviewItem, STORES } from "./capture";
 import {
   type CartItem,
   type Drops,
   dropped,
-  needsReview,
+  maybeOrdered,
   type Outcome,
   reconcileStore,
   setPinned,
@@ -659,11 +659,13 @@ function Compare({
     startNewCart,
   } = useCart();
   // It holds only for the line it was learned for, so not after a new price, quantity or place, nor once that was deleted.
+  // Nor for one that may have been ordered: it would invite the user to buy it a second time.
   useEffect(() => {
     const kept = Object.entries(asks).filter(([key, { item }]) =>
       cart.some(
         (line) =>
           line.key === key &&
+          !maybeOrdered(line) &&
           line.pin === item.pin &&
           line.storeId === item.storeId &&
           line.priceInr === item.priceInr &&
@@ -2741,7 +2743,8 @@ function Compare({
           reconcile={
             page.mode === "checkout" &&
             cart.some(
-              (entry) => entry.provider === page.provider && needsReview(entry),
+              (entry) =>
+                entry.provider === page.provider && maybeOrdered(entry),
             )
               ? () => {
                   const resolve = (decision: "empty" | "finished") => {
@@ -2753,20 +2756,17 @@ function Compare({
                     setPage(undefined);
                     setCartOpen(true);
                   };
-                  Alert.alert(
-                    `Checked ${STORES[page.provider].name}?`,
-                    "Only clear the lock if what you added here is no longer in the store's cart, or if you finished the order. This does not change the store cart.",
-                    [
-                      { text: "Keep locked", style: "cancel" },
-                      {
-                        text: "My items aren't in it",
-                        onPress: () => resolve("empty"),
-                      },
-                      {
-                        text: "Order completed",
-                        onPress: () => resolve("finished"),
-                      },
-                    ],
+                  const { name } = STORES[page.provider];
+                  askOrdered(
+                    page.provider,
+                    `Your cart there is also empty after you pay. If you may have paid, first check your orders on ${name}, or your bank. If you're not sure, keep your items locked, so you don't pay twice.`,
+                    "Keep locked",
+                    () => resolve("finished"),
+                    // False for whoever paid: an empty cart alone would be true for them too.
+                    {
+                      text: "No order, not in cart",
+                      onPress: () => resolve("empty"),
+                    },
                   );
                 }
               : undefined

@@ -1,7 +1,15 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as SecureStore from "expo-secure-store";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
-import { Linking, StyleSheet, Text, View } from "react-native";
+import {
+  Alert,
+  type AlertButton,
+  Linking,
+  Platform,
+  StyleSheet,
+  Text,
+  View,
+} from "react-native";
 import { feeNote, startRecheck } from "./basket";
 import {
   PROVIDERS,
@@ -18,12 +26,15 @@ import {
   CHECKOUT_PAGES,
   cleanCartImage,
   clearStore,
+  maybeOrdered,
   needsReview,
   type Outcome,
+  openStore,
   PIN_KEY,
   paise,
   parseCart,
   readWhole,
+  reconcileStore,
   restoredPin,
   setPinned,
   setQuantity,
@@ -343,6 +354,25 @@ export function checkoutPage(provider: Provider): Visible {
   return { provider, uri: CHECKOUT_PAGES[provider].url, mode: "checkout" };
 }
 
+export function askOrdered(
+  provider: Provider,
+  note: string,
+  stay: string,
+  finished: () => void,
+  other: AlertButton,
+) {
+  const answers: AlertButton[] = [
+    { text: "Order completed", onPress: finished },
+    other,
+  ];
+  // Android gives the last button the main place, iOS the first.
+  if (Platform.OS === "android") answers.reverse();
+  Alert.alert(`Did you order on ${STORES[provider].name}?`, note, [
+    { text: stay, style: "cancel" },
+    ...answers,
+  ]);
+}
+
 export function CartSheet({
   consent,
   listingAdd,
@@ -482,7 +512,13 @@ export function CartSheet({
   const note = totalNote(counted, doubtful);
   const without = notInTotal(cart, elsewhere);
   const { suggestion, stale, plan } =
-    busy || orders || review || expired || counted.length < cart.length
+    busy ||
+    orders ||
+    review ||
+    expired ||
+    counted.length < cart.length ||
+    // Moved to another store, it could be bought twice.
+    cart.some((item) => item.opened)
       ? { suggestion: undefined, stale: [] as string[], plan: undefined }
       : basketAdvice(
           cart,
@@ -680,7 +716,7 @@ export function CartSheet({
     const pending = cart.filter(
       (entry) =>
         entry.provider === provider &&
-        !needsReview(entry) &&
+        !maybeOrdered(entry) &&
         (!step || (step.key === entry.key && entry.quantity === 1)),
     );
     if (!pending.length)
@@ -808,11 +844,37 @@ export function CartSheet({
   }
 
   function proceed(provider: Provider) {
-    setReview(undefined);
-    open({
-      ...checkoutPage(provider),
-      ...(orderTitle ? { orderTitle } : {}),
+    // Saved first: the phone may end the app while the user pays.
+    void update((current) => openStore(current, provider)).then(() => {
+      setReview(undefined);
+      open({
+        ...checkoutPage(provider),
+        ...(orderTitle ? { orderTitle } : {}),
+      });
     });
+  }
+
+  function finish(provider: Provider) {
+    update((current) => reconcileStore(current, provider, "finished"));
+    if (orders) {
+      setMessage("");
+      setOrders(following);
+    }
+  }
+
+  function askCheckout(provider: Provider) {
+    const items = cart.filter((item) => item.provider === provider);
+    const next = () =>
+      items.every(maybeOrdered) ? proceed(provider) : setApproval({ provider });
+    if (!items.some((item) => item.opened)) return next();
+    const { name } = STORES[provider];
+    askOrdered(
+      provider,
+      `If you may have paid, first check your orders on ${name}, or your bank. What you added there may still be in its cart, so thriftto won't add it again.`,
+      "Cancel",
+      () => finish(provider),
+      { text: "Not ordered, go to checkout", onPress: next },
+    );
   }
 
   const blocked = review?.outcomes.find(
@@ -1559,7 +1621,7 @@ export function CartSheet({
                     }
                     disabled={busy || !pin || (!locked && !ready)}
                     onPress={() =>
-                      locked ? proceed(provider) : setApproval({ provider })
+                      locked ? proceed(provider) : askCheckout(provider)
                     }
                     style={[s.primary, !solo && s.secondary]}
                   >
