@@ -258,7 +258,7 @@ export function priceHistory(storage: Storage, now: () => number = Date.now) {
                   : "failed",
           }
         : null,
-      fall: standing(latest(item, now())?.line, now()),
+      fall: standing(item, now()),
     };
   };
 
@@ -319,7 +319,7 @@ export function priceHistory(storage: Storage, now: () => number = Date.now) {
       // line by line, so that signing in or out is no news.
       const seen = latest(item ?? undefined, now());
       const had = seen && before.lines[seen.name]?.fall;
-      if (item?.watched && !had && standing(seen?.line, now()))
+      if (item?.watched && !had && standing(item, now()))
         fallen.push(view(item));
     }
     return fallen;

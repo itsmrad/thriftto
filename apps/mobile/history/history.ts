@@ -169,6 +169,7 @@ export function record(item: Item, offer: Offer, now: number): boolean {
   // `!(<=)` also drops a time that can't be read.
   if (!name || !(at <= now + CLOCK_SLACK_MS)) return false;
   for (const line of Object.values(item.lines)) settle(line, now);
+  const newest = latest(item, now)?.at ?? 0;
   if (!priced(offer)) {
     if (offer.inStock !== false || offer.pricePaise !== null) return false;
     // With no price the reader gives no audience: it is about the line seen last.
@@ -194,10 +195,9 @@ export function record(item: Item, offer: Offer, now: number): boolean {
   if (
     last &&
     last[2] === price &&
-    // A page that doesn't say breaks nothing, unless it was sold out since.
-    ((stock === -1 && !soldSince) ||
-      stock === last[3] ||
-      (last[3] === -1 && stock === 1)) &&
+    // Sold out in between ends the stretch; a page that doesn't say doesn't.
+    !soldSince &&
+    (stock === -1 || stock === last[3] || (last[3] === -1 && stock === 1)) &&
     at - last[1] <= GAP_MS
   ) {
     last[1] = at;
@@ -208,19 +208,23 @@ export function record(item: Item, offer: Offer, now: number): boolean {
   if (stock !== -1 || !gone) delete line.soldOutAt;
   item.lines[name] = line;
   trim(item);
-  if (stock !== 0) notice(item, line, [at, at, price, stock, 0], now);
+  // Older than what the other line has seen: like a stock that isn't known.
+  const told = at < newest ? -1 : stock;
+  if (stock !== 0) notice(item, line, [at, at, price, told, 0], now);
   return true;
 }
 
 /** The notice to show now: only while its price is still the latest one. */
-export function standing(line: Line | undefined, now: number): Fall | null {
-  const last = sane(line?.points ?? [], now).at(-1);
-  const fall = line?.fall;
+export function standing(item: Item | undefined, now: number): Fall | null {
+  const seen = latest(item, now);
+  const last = seen?.points.at(-1);
+  const fall = seen?.line.fall;
   const holds =
     fall &&
     last?.[2] === fall.paise &&
     last[3] !== 0 &&
-    !(soldAt(line, now) > fall.at);
+    // Sold out on either line is the product.
+    !Object.values(item?.lines ?? {}).some((l) => soldAt(l, now) > fall.at);
   return holds ? fall : null;
 }
 

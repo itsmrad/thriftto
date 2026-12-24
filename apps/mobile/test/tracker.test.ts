@@ -767,6 +767,40 @@ test("a page that doesn't say never brings a sold-out product back", async () =>
   assert.equal((await h.story(other)).current?.inStock, null);
 });
 
+test("a fall ends when the other line is sold out", async () => {
+  const h = setup();
+  await h.tracker.watch(h.at(T0));
+  await h.see(T0 + 1000, { pricePaise: 90_000 });
+  await h.see(T0 + HOUR, signedIn);
+  await h.see(T0 + 2 * HOUR, soldOut);
+  await h.see(T0 + 3 * HOUR, { pricePaise: 90_000, inStock: null });
+  assert.equal((await h.one()).fall, null);
+});
+
+test("a stretch in stock ends where the product was sold out", async () => {
+  const h = setup();
+  await h.see(T0);
+  await h.see(T0 + HOUR, soldOut);
+  await h.see(T0 + 2 * HOUR);
+  assert.deepEqual(await h.points(), [
+    [0, 0, 100_000],
+    [2 * HOUR, 2 * HOUR, 100_000],
+  ]);
+});
+
+test("a sighting older than the other line's does not use up the target", async () => {
+  const h = setup();
+  await h.tracker.watch(h.at(T0), 90_000);
+  await h.see(T0 + HOUR + 1000, signedIn);
+  // Under the target, but late: the signed-in price is the newer one.
+  await h.tracker.save([offer(T0 + HOUR, { pricePaise: 80_000 })]);
+  assert.equal((await h.one()).fall, null);
+  // Seen now, it is news.
+  const now = h.at(T0 + 2 * HOUR, { pricePaise: 80_000 });
+  const fallen = await h.tracker.checkWatched(async () => found(now));
+  assert.equal(fallen[0]?.fall?.paise, 80_000);
+});
+
 test("a sold-out mark from a fast clock is ignored", async () => {
   const h = setup();
   await h.see(T0 + 400 * DAY, { audience: null });
