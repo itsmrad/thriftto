@@ -4333,10 +4333,10 @@ const failed = async (ui, web) => {
   await act(async () => web.onError({ nativeEvent: { url: web.source.uri } }));
 };
 /** The HTTP refusal, then whatever the refusal page goes on to do. */
-const limited = async (ui, web) => {
+const limited = async (ui, web, statusCode = 429) => {
   await act(async () =>
     web.onHttpError?.({
-      nativeEvent: { url: web.source.uri, statusCode: 429 },
+      nativeEvent: { url: web.source.uri, statusCode },
     }),
   );
   if (ui.webs().some((w) => w.source.uri === web.source.uri))
@@ -4397,10 +4397,44 @@ for (const state of ["captcha", "blocked"])
     if (state === "captcha") rows(ui, check);
     else refused(ui);
   });
-test("a 429 in the place step is not followed by a price check", async (t) => {
-  const ui = await syncEvery(t, limited);
-  assert.deepEqual(loadsByStore(ui), each(1));
-  refused(ui);
+for (const status of [401, 405, 429])
+  test(`a ${status} in the place step is not followed by a price check`, async (t) => {
+    const ui = await syncEvery(t, (ui, web) => limited(ui, web, status));
+    assert.deepEqual(loadsByStore(ui), each(1));
+    if (status === 405) rows(ui, check);
+    else refused(ui);
+  });
+for (const status of [401, 405])
+  test(`a ${status} in the price check is not tried again, and a sync right after it leaves the stores alone`, async (t) => {
+    const ui = await syncEvery(t, placed, async (ui, web) => {
+      await ui.load(web);
+      await limited(ui, web, status);
+    });
+    assert.deepEqual(loadsByStore(ui), each(2));
+    if (status === 405) rows(ui, check);
+    else refused(ui);
+    await ui.press("Sync location to all stores");
+    await runSetup(ui, placed);
+    assert.deepEqual(loadsByStore(ui), each(2));
+  });
+test("Instamart's check page with its 405 stays open for the user, who can solve it", async (t) => {
+  t.mock.method(globalThis, "fetch", async () =>
+    Response.json(null, { status: 404 }),
+  );
+  const ui = await launch(t, false, []);
+  await openStores(ui);
+  await ui.press(/^Instamart, /);
+  await ui.tick(0);
+  const page = pageOf(ui, "swiggy");
+  await act(async () =>
+    page.onHttpError({
+      nativeEvent: { url: page.source.uri, statusCode: 405 },
+    }),
+  );
+  await ui.load(page);
+  assert.ok(pageOf(ui, "swiggy"));
+  assert.match(ui.text(), new RegExp(check));
+  assert.doesNotMatch(ui.text(), /Instamart is busy/);
 });
 for (const page of ["captcha", "blocked"])
   test(`a price page read as "${page}" is not tried again`, async (t) => {
@@ -5010,6 +5044,20 @@ test("after a check in an open page's price check, Retry checks the prices once 
     await openStores(ui);
     ui.label(/^Zepto, Connected/);
   }
+});
+test("an account page that answers a guest with 401 is read, and is no refusal", async (t) => {
+  const ui = await results(t);
+  await ownPages["its account page"](ui);
+  const [web] = ui.webs();
+  await act(async () =>
+    web.onHttpError({ nativeEvent: { url: web.source.uri, statusCode: 401 } }),
+  );
+  await placed(ui, web, "session:guest");
+  assert.match(ui.text(), /Guest/);
+  await ui.press("Close Blinkit");
+  await storeList(ui);
+  ui.label(/^Blinkit, /);
+  assert.ok(!ui.labels().some((label) => label.includes(refusal)));
 });
 test("Try again on a refused account page reads it again", async (t) => {
   const ui = await results(t);
@@ -7832,6 +7880,42 @@ for (const [end, fails] of [
       await runSetup(ui, place, milkPrice);
       assert.match(ui.text(), named);
     });
+
+for (const [what, words, again, ...answers] of [
+  ["was refused in its setup", refusal, "", limited],
+  [
+    "met a check in its setup",
+    check,
+    "",
+    (ui, web) => placed(ui, web, "captcha"),
+  ],
+  [
+    "was refused in its setup's price check",
+    refusal,
+    "Retry ",
+    placed,
+    priced("blocked"),
+  ],
+])
+  test(`the search results say why a store that ${what} shows no prices`, async (t) => {
+    const ui = await syncEvery(t, ...answers);
+    const loads = ui.loads.length;
+    await ui.press("Close store list");
+    await ui.search();
+    const text = ui.text();
+    assert.match(text, /Your stores/);
+    assert.doesNotMatch(text, /Set location|Sign in to Flipkart/);
+    for (const provider of PROVIDERS) {
+      const { name } = STORES[provider];
+      const busy = provider === "instamart" && words === refusal;
+      const said = busy
+        ? "Instamart is busy. Retry in a minute"
+        : `${name}: ${words}`;
+      assert.ok(text.includes(said), said);
+      ui.label(again && !busy ? `${again}${name}. ${words}` : said);
+    }
+    assert.equal(ui.loads.length, loads, "the search asks none of them");
+  });
 
 test("a new area doesn't load a store that just showed a check", async (t) => {
   const ui = await syncEvery(t, (ui, web) => placed(ui, web, "captcha"));

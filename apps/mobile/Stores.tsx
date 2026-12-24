@@ -249,7 +249,11 @@ const noPage = (url: string) =>
   !design.ios &&
   /^[a-z][a-z\d+.-]*:/i.test(url) &&
   !/^(?:https?|about):/i.test(url);
-const refusedStatus = (status: number) => [403, 429].includes(status);
+/** What a page's HTTP status alone says: a refusal, or a check, which Instamart shows with a 405. */
+function stopStatus(status: number): "blocked" | "captcha" | undefined {
+  if (status === 405) return "captcha";
+  return [401, 403, 429].includes(status) ? "blocked" : undefined;
+}
 export function instamartBusy() {
   return Date.now() < instamartBlockedUntil;
 }
@@ -2033,9 +2037,17 @@ export function StorePage({
             if (paying) warn("This page has a problem.", !design.ios);
             // Only the main page reports here, wherever on the store it is.
             if (settled.current || paysAt(nativeEvent.url)) return;
-            if (refusedStatus(nativeEvent.statusCode)) {
-              logInstamartBusy(page.provider, nativeEvent.statusCode);
-              return stop("blocked");
+            const reason = stopStatus(nativeEvent.statusCode);
+            if (reason) {
+              // A checkout or an account page may answer a guest so: it goes on, and after a checkout the app stays away.
+              if (
+                (paying || accountOnly) &&
+                [401, 405].includes(nativeEvent.statusCode)
+              )
+                return paying ? limited?.(reason) : undefined;
+              if (reason === "blocked")
+                logInstamartBusy(page.provider, nativeEvent.statusCode);
+              return stop(reason);
             }
             // A store too busy to answer isn't asked again by the set-up itself.
             if (nativeEvent.statusCode !== 503) return;
@@ -2645,7 +2657,8 @@ function HiddenPage({
         );
       },
       onHttpError: ({ nativeEvent }) => {
-        if (refusedStatus(nativeEvent.statusCode)) turnBack("blocked");
+        const reason = stopStatus(nativeEvent.statusCode);
+        if (reason) turnBack(reason);
       },
       onLoad: ({ nativeEvent }) => {
         if (turnedBack.current || noPage(nativeEvent.url)) return;
@@ -3024,16 +3037,16 @@ function JobPage({
     onHttpError: ({ nativeEvent }) => {
       if (!channel.allows(nativeEvent.url) || nativeEvent.statusCode < 400)
         return;
-      const refused = refusedStatus(nativeEvent.statusCode);
-      noteRefusal(job.provider, refused);
-      if (refused) logInstamartBusy(job.provider, nativeEvent.statusCode);
+      const reason = stopStatus(nativeEvent.statusCode);
+      if (noteRefusal(job.provider, reason === "blocked"))
+        logInstamartBusy(job.provider, nativeEvent.statusCode);
       diagnostic?.finish("uncertain", "http_error");
       channel.invalidate();
       report(job.id, {
         type: "error",
         url: job.url,
         statusCode: nativeEvent.statusCode,
-        ...(refused ? { reason: "blocked" as const } : {}),
+        ...(reason && { reason }),
       });
     },
     onError: failed,
@@ -3733,7 +3746,7 @@ export function Results({
                 : STATUS_TEXT.loading
               : moved
                 ? anotherPlace(provider)
-                : on && issue
+                : issue && (on || stopped(result))
                   ? (issue.address ??
                     (result?.status === "timed_out"
                       ? `${name} didn’t load. Open to check`
@@ -3760,7 +3773,9 @@ export function Results({
             : unreadable
               ? `${name}: couldn’t read this store’s results. Opens ${name}.`
               : (issue?.address ??
-                (access === "retry" && !retrySetup ? `Retry ${name}` : state));
+                (access === "retry" && !retrySetup
+                  ? `Retry ${name}${issue && stopped(result) ? `. ${issue.hint}` : ""}`
+                  : state));
           const check = `${moved ? "Change it" : "Check"} in ${name}`;
           const content = (
             <>
@@ -3782,7 +3797,7 @@ export function Results({
                   ? "Sign in to Flipkart"
                   : retrySetup
                     ? `${name} · Prices unverified`
-                    : !on && access === "address"
+                    : !on && !stopped(result) && access === "address"
                       ? `${name} · Set location`
                       : on && !issue && result && result !== "loading"
                         ? // Only the mark tells the store otherwise.
