@@ -654,7 +654,7 @@ export function startCheckout(options: {
     );
     // After a restart the offer is gone. Amazon's own product page is not Amazon Now's, and Zepto's has no card to press, so their search is asked again.
     const listing =
-      item.quantity !== 1
+      item.quantity !== 1 && item.provider !== "zepto"
         ? undefined
         : ((offer && listingFor(offer)) ??
           (item.provider === "amazon-now"

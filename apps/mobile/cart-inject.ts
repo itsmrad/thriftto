@@ -821,7 +821,7 @@ function listingTarget(id: string, readback: boolean) {
   const provider = hostProvider(url);
   if (
     !params?.label ||
-    params.quantity !== 1 ||
+    (params.quantity !== 1 && provider !== "zepto") ||
     (provider !== "zepto" && provider !== "flipkart-minutes") ||
     (url.pathname !== "/search" &&
       !(provider === "flipkart-minutes" && url.pathname === "/hyperlocal/pr"))
@@ -932,27 +932,37 @@ function listingTarget(id: string, readback: boolean) {
       return;
     return { element, button, count: 0, priceInr, minus: undefined };
   }
-  if (counts.length !== 1 || stepperCount(button) !== 1) return;
+  const count = stepperCount(button);
+  // One piece leaves a 1 and nothing else; further ones are pressed on the plus beside the number.
+  if (counts.length !== 1 || !count || (params.quantity === 1 && count !== 1))
+    return;
   let group = button.parentElement;
   for (
     let depth = 0;
     group && depth < 3 && element.contains(group);
     depth++, group = group.parentElement
   ) {
-    if (group.textContent?.trim() !== "1") return;
+    if (group.textContent?.trim() !== `${count}`) return;
     const icons = group.querySelectorAll("svg");
     const controls = [...group.querySelectorAll("button")];
+    const plus = controls.find((el) => PLUS.test(label(el)));
     if (
       provider === "zepto"
         ? controls.length === 2 &&
           controls.every(visible) &&
           controls.some((el) => MINUS.test(label(el))) &&
-          controls.some((el) => PLUS.test(label(el)))
+          plus
         : group.children.length === 3 &&
           icons.length === 2 &&
           [...icons].every(visible)
     )
-      return { element, button, count: 1, priceInr, minus: undefined };
+      return {
+        element,
+        button: params.quantity === 1 || !plus ? button : plus,
+        count,
+        priceInr,
+        minus: undefined,
+      };
   }
 }
 
