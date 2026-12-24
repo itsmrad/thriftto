@@ -391,7 +391,12 @@ export async function launch(
                 injected(s, props.source.uri);
               },
             }
-          : { scrollToOffset: noop, focus: noop, measure: noop },
+          : {
+              scrollTo: noop,
+              scrollToOffset: noop,
+              focus: noop,
+              measure: noop,
+            },
     });
   });
   t.after(async () => act(async () => root.unmount()));

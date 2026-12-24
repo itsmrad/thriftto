@@ -89,7 +89,7 @@ test("the real Rides in the real bar keeps its fares through a change of tabs, a
     );
   const loaded = () =>
     ui.loads.filter((url) => url.startsWith(`${ORIGIN}/c/`)).length;
-  const rows = () => ui.labels().filter((label) => label.includes("Read "));
+  const rows = () => ui.labels().filter((label) => label.includes("Seen "));
   assert.equal(rows().length, 3);
   assert.match(rows()[0], /Lowest shown/);
   assert.equal(loaded(), 3);
