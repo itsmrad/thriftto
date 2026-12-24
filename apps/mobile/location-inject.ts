@@ -1198,7 +1198,14 @@ function cardBar() {
   const [bar, other] = innermost(
     visible("body *").filter((el) => words(label(el)) === target.card),
   );
-  return bar && !other && leads(bar) ? bar : undefined;
+  if (!bar || other || !leads(bar)) return;
+  // The store's own delivery control beside it may still say another place.
+  const against = deliveryChips(headerOf(target.provider)).some(
+    (chip) =>
+      shownPins(chip).some((pin) => pin !== target.pin) ||
+      (!chip.contains(bar) && !bar.contains(chip) && namesElsewhere(chip)),
+  );
+  return against ? undefined : bar;
 }
 
 /** "Your order comes here" is no order, but a card that agrees, orders or costs is the user's to confirm. */
