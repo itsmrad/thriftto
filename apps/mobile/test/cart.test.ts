@@ -35,7 +35,7 @@ import {
 } from "../cart.ts";
 import { cartDiagnostic, safeNodes } from "../cart-diagnostic.ts";
 import { sensitivePath } from "../paths.ts";
-import type { Job, JobEvent } from "../search.ts";
+import { type Job, type JobEvent, settleMs } from "../search.ts";
 import { layout } from "./layout.ts";
 
 const pvid = "2a231315-2b07-4de0-af4a-3a4f9c48ad0c";
@@ -3037,5 +3037,170 @@ test("Minutes: every product the reader shows on the saved page can be added, ea
     });
     assert.deepEqual(pressed, [label]);
     assert.equal(result.reason ?? result.status, "added", label);
+  }
+});
+
+/**
+ * Zepto's card in its search: the name, the price beside the struck one, the pack and one ADD. Hand-written.
+ * `more` stands on the card, the cards come at `comes`, and `counter` draws what a press leaves.
+ */
+async function zeptoAdd({
+  more = "",
+  comes = 0,
+  quantity = 1,
+  ours = true,
+  counter = (count: number) =>
+    `<button aria-label="Decrease quantity"></button><span>${count}</span><button aria-label="Increase quantity"></button>`,
+} = {}) {
+  const { document } = parseHTML("<html><body></body></html>");
+  for (const tag of ["a", "span", "div", "button", "img", "s"])
+    Object.getPrototypeOf(document.createElement(tag)).getBoundingClientRect =
+      () => ({ width: 40, height: 20 });
+  const pressed: string[] = [];
+  const reports: unknown[] = [];
+  let count = 0;
+  let now = 0;
+  let pressedAt = 0;
+  let drawn = false;
+  const draw = (time: number) => {
+    now = time;
+    if (drawn || now < comes) return;
+    drawn = true;
+    document.body.innerHTML = `<a data-testid="product-card" href="${url(ours ? pvid : pvid2)}"><div><img alt="Toned Milk"><div id="slot"><button>ADD</button></div><div><span>₹27</span><s>₹31</s></div>${more}<span>Toned Milk</span><span>500 ml</span></div></a>`;
+    const slot = document.getElementById("slot");
+    assert.ok(slot);
+    slot.addEventListener("click", (event) => {
+      const button = (event.target as HTMLElement).closest("button");
+      pressed.push(
+        button?.getAttribute("aria-label") ?? button?.textContent ?? "none",
+      );
+      pressedAt ||= now;
+      slot.innerHTML = counter(++count);
+    });
+  };
+  draw(0);
+  const { status, reason, added, observed } = await runCart(
+    document,
+    "https://www.zepto.com/search?query=milk",
+    { ...target, quantity, label: "Toned Milk" },
+    reports,
+    undefined,
+    draw,
+  );
+  return {
+    pressed,
+    status,
+    reason,
+    added,
+    observed,
+    progress: reports.length,
+    pressedAt,
+    endedAt: now,
+  };
+}
+const oneAdded = { pressed: ["ADD"], status: "added", added: 1 };
+
+test("a normal Zepto card is added as strictly and as quickly as ever", async () => {
+  const { pressedAt, endedAt, ...plain } = await zeptoAdd();
+  assert.partialDeepStrictEqual(plain, oneAdded);
+  assert.ok(pressedAt <= 2_250, `${pressedAt}`);
+  assert.ok(endedAt - pressedAt <= 6_500, `${endedAt - pressedAt}`);
+  // Other products stand there and ours doesn't: no longer wait than before.
+  const missing = await zeptoAdd({ ours: false });
+  assert.partialDeepStrictEqual(missing, {
+    pressed: [],
+    status: "failed",
+    reason: "price_unreadable",
+  });
+  assert.ok(missing.endedAt <= 8_250, `${missing.endedAt}`);
+});
+
+test("a Zepto card with its savings badge beside the price is added, as its search reads it", async () => {
+  // The search takes the same card for ₹27: "Zepto split price nodes exclude the separate savings badge".
+  for (const badge of ["₹4", "₹4 OFF"])
+    assert.partialDeepStrictEqual(
+      await zeptoAdd({ more: `<div><span>${badge}</span></div>` }),
+      oneAdded,
+      badge,
+    );
+});
+
+test("a Zepto add waits for products as long as its search does", async () => {
+  // Its search gives them 13 s after the page (settleMs).
+  for (const comes of [6_000, 11_000])
+    assert.partialDeepStrictEqual(await zeptoAdd({ comes }), oneAdded);
+  const never = await zeptoAdd({ comes: 60_000 });
+  assert.partialDeepStrictEqual(never, {
+    pressed: [],
+    reason: "price_unreadable",
+  });
+  assert.ok(never.endedAt <= settleMs("zepto") + 250, `${never.endedAt}`);
+});
+
+test("a second amount on a Zepto card that is not exactly its saving stops the add", async () => {
+  for (const more of [
+    "<div><span>₹5</span></div>",
+    "<div><span>₹4 extra</span></div>",
+    "<span>₹4</span><s>₹31</s>",
+    "<div><span>₹4</span></div><div><span>₹4</span><s>₹31</s></div>",
+  ])
+    assert.partialDeepStrictEqual(
+      await zeptoAdd({ more }),
+      { pressed: [], status: "failed", reason: "price_unreadable" },
+      more,
+    );
+});
+
+test("more than one at Zepto goes to its search, where one is already added", () => {
+  const one = addToCart([], review(pvid, { label: "Toned Milk" }));
+  const [first] = fakeCheckout(one).loads;
+  const [job] = fakeCheckout(setQuantity(one, `zepto:${pvid}`, 3)).loads;
+  assert.equal(job?.url, first?.url);
+  assert.match(job?.url ?? "", /^https:\/\/www\.zepto\.com\/search\?/);
+  assert.ok(job?.kind === "cart");
+  assert.deepEqual([job.label, job.quantity], ["Toned Milk", 3]);
+});
+
+test("further pieces at Zepto are pressed one by one on the card's own plus, each after the last one counts", async () => {
+  const plus = "Increase quantity";
+  assert.partialDeepStrictEqual(await zeptoAdd({ quantity: 3 }), {
+    pressed: ["ADD", plus, plus],
+    status: "added",
+    added: 3,
+    progress: 2,
+  });
+});
+
+test("a Zepto counter that can't be read, or doesn't count by one, is not pressed again", async () => {
+  const named = (count: number, less: string, more: string) =>
+    `<button aria-label="${less}"></button><span>${count}</span><button aria-label="${more}"></button>`;
+  const less = "Decrease quantity";
+  const plus = "Increase quantity";
+  for (const [name, counter, expected] of [
+    ["no names", (n: number) => named(n, "", ""), [["ADD"], 0, undefined]],
+    ["no plus", (n: number) => named(n, less, ""), [["ADD"], 0, undefined]],
+    ["no number", () => "<button>Added</button>", [["ADD"], 0, undefined]],
+    ["two at once", (n: number) => named(n * 2, less, plus), [["ADD"], 0, 2]],
+    ["stays at one", () => named(1, less, plus), [["ADD", plus], 1, undefined]],
+    ["jumps", (n: number) => named(n * n, less, plus), [["ADD", plus], 1, 4]],
+    [
+      "unreadable at two",
+      (n: number) => (n > 1 ? "<i>…</i>" : named(n, less, plus)),
+      [["ADD", plus], 1, undefined],
+    ],
+  ] as const) {
+    const [pressed, added, observed] = expected;
+    const result = await zeptoAdd({ quantity: 3, counter });
+    assert.partialDeepStrictEqual(
+      { ...result, observed: result.observed ?? "none" },
+      {
+        pressed: [...pressed],
+        added,
+        status: "failed",
+        reason: "not_confirmed",
+        observed: observed ?? "none",
+      },
+      name,
+    );
   }
 });
