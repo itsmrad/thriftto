@@ -629,18 +629,18 @@ function blinkitHeader(line: HTMLElement) {
  */
 function zeptoNamed(el: HTMLElement) {
   const { area, city } = chosenPlace();
+  // The dash is an element of its own, or bare text. Any other build of the header is refused.
+  const [name, dash, address, more] = [...el.childNodes].filter(
+    (node) =>
+      node.nodeType === 1 || (node.nodeType === 3 && node.textContent?.trim()),
+  ) as HTMLElement[];
   // Not by `visible`: the screen may cut the address off before its middle.
-  const [name, address, more] = [...el.children] as HTMLElement[];
-  const dash = [...el.childNodes]
-    .map((node) => (node.nodeType === 3 ? node.textContent : ""))
-    .join("")
-    .trim();
   if (
     !el.matches('[data-testid="user-address"]') ||
-    !name ||
-    !address ||
+    name?.nodeType !== 1 ||
+    dash?.textContent?.trim() !== "-" ||
+    address?.nodeType !== 1 ||
     more ||
-    dash !== "-" ||
     drawnPlace(name).join() !== area ||
     shownPlace(name).join() !== area
   )
