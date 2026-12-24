@@ -4809,10 +4809,15 @@ test("signed in on amazon.in only the PIN link, the PIN and Apply are used, and 
     assert.notEqual(kept.last, "synced", who);
     assert.ok(kept.tapped.every((id) => steps.includes(id)));
   }
-  const { said } = amazonWindow(account("Zorblax ›"));
-  assert.deepEqual(said.slice(-2), ["session:signed-in", "synced"]);
-  // Told before anything is pressed, as a window may hide the account control later.
-  assert.equal(said[0], "session:signed-in");
+  for (const [who, session] of [
+    [account("Zorblax ›"), "session:signed-in"],
+    [signIn, "session:guest"],
+  ] as const) {
+    const { said } = amazonWindow(who);
+    assert.deepEqual(said.slice(-2), [session, "synced"]);
+    // Told before anything is pressed, as a window may hide the account control later.
+    assert.deepEqual(said.slice(0, 2), [session, session]);
+  }
 });
 test("beside a name another sign-in on amazon.in makes nobody a guest, asked for or not", () => {
   const page = `${account("Hello, Zorblax")}<a id="nav-button-avatar">Sign in</a>`;
