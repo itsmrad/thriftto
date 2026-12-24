@@ -2173,7 +2173,7 @@ export function StorePage({
               return false;
             }
             // iOS asks before it sends a form once more, whether the user or the page goes back. Android never sends it
-            // on the way back, but does when a payment page loads itself again, and doesn't ask us.
+            // on the way back. A known limit: it does when a payment page loads itself again, and doesn't ask us.
             if (paying && request.navigationType === "formresubmit") {
               warn(
                 "Going back could send your payment again, so it was stopped.",
@@ -2225,11 +2225,13 @@ export function StorePage({
                 short: "Sign in to check out",
               }
           : {
-              text: `Check your ${name} cart, choose payment and pay on ${name}.${page.provider === "blinkit" || page.provider === "amazon-now" ? " If the cart stays closed, tap the store’s cart button." : page.provider === "jiomart" ? " If JioMart asks you to sign in, do that first." : ""}`,
+              text: `Check your ${name} cart, choose payment and pay on ${name}.${page.provider === "blinkit" || page.provider === "amazon-now" ? " If the cart stays closed, tap the store’s cart button." : page.provider === "jiomart" ? " If JioMart asks you to sign in, do that first. If the page stays empty, close it and open it again." : ""}`,
               short:
                 page.provider === "blinkit" || page.provider === "amazon-now"
                   ? "Cart closed? Tap the cart button"
-                  : "Check your cart, then pay",
+                  : page.provider === "jiomart"
+                    ? "Page blank? Reopen it"
+                    : "Check your cart, then pay",
             }
         : chooseAddress
           ? {
