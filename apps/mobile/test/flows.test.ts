@@ -8430,6 +8430,62 @@ test("a cart line that comes later now says when, can't grow and stays out of th
   act(() => renderer.unmount());
 });
 
+test("Shop says of each good that comes later why it was not saved", () => {
+  const url = "https://www.bigbasket.com/pd/40175764/milk";
+  for (const also of [false, true]) {
+    const { renderer, find, press } = renderScreen(
+      "Shop",
+      { initialPin: "" },
+      {},
+      "default",
+      false,
+      { injectJavaScript() {} },
+    );
+    act(() => find("web").props.onLoad({ nativeEvent: { url } }));
+    press("Save prices on this page");
+    const row = (productId: string, label: string, change: object) => ({
+      productId,
+      productUrl: `https://www.bigbasket.com/pd/${productId}/milk`,
+      label,
+      variant: label,
+      pack: "500 ml",
+      priceInr: "20",
+      available: true,
+      ...change,
+    });
+    const slow = { quickService: false, later: "in about 10 hours" };
+    const data = JSON.stringify({
+      type: "thriftto-capture",
+      candidates: [
+        row("40175764", "Slow Milk", slow),
+        row("40175765", "Slow Curd", { ...slow, later: "later" }),
+        ...(also ? [row("40175766", "Fast Milk", { quickService: true })] : []),
+      ],
+    });
+    act(() =>
+      find("web").props.onMessage({
+        nativeEvent: {
+          url,
+          data: JSON.stringify({ operation: "job", href: url, data }),
+        },
+      }),
+    );
+    const shown = JSON.stringify(renderer.toJSON());
+    for (const label of ["Slow Milk", "Slow Curd"])
+      assert.ok(
+        shown.includes(`${label} was not saved: not a quick-delivery offer.`),
+        label,
+      );
+    assert.ok(
+      shown.includes(
+        also ? "Saved 1 price." : "Nothing from this page was saved.",
+      ),
+    );
+    assert.equal(shown.includes("Label for Slow"), false);
+    act(() => renderer.unmount());
+  }
+});
+
 test("a search that finds a cart line later tells the cart and its offers", () => {
   let search!: Parameters<typeof startSearch>[0];
   let current = cart.addToCart([], milkLine);

@@ -31,6 +31,7 @@ import {
   confirmPin,
   type Dropped,
   ingestEndpoint,
+  notQuickReason,
   PROVIDERS,
   type Provider,
   pageProvider,
@@ -240,9 +241,14 @@ export default function Shop({
       setMessage(result.error);
       return;
     }
-    setDropped(result.dropped);
     // Only quick prices are saved here.
     const read = result.items.filter((item) => !item.later);
+    setDropped([
+      ...result.dropped,
+      ...result.items
+        .filter((item) => item.later)
+        .map(({ id, label }) => ({ id, label, reason: notQuickReason(label) })),
+    ]);
     if (read.length) {
       setItems((current) => [...current, ...read]);
     }
