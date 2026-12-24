@@ -71,6 +71,8 @@ const BUSY =
   '[role="progressbar"]:not([aria-valuenow]),[class*="skeleton" i],[class*="shimmer" i],[class*="spinner" i]';
 const BASKET =
   '[data-testid="cart-bar"],[data-testid="cart-button"],a[href^="/cart"],a[href^="/viewcart"],a[href="/instamart/cart"],a[href^="/basket"]';
+/** Zepto's products are waited for as long as in its search (settleMs). */
+const ZEPTO_MS = 13_000;
 const CARDS =
   '[data-testid="item-collection-card-full"],[data-testid="buttonpair-add"]';
 
@@ -755,18 +757,38 @@ function scopedListing(id: string, readback: boolean) {
   }
 }
 
+const struck = (el: Element) =>
+  !!el.closest("del,s,strike") ||
+  !!getComputedStyle(el).textDecorationLine?.includes("line-through");
+
 /** A price to pay on a listing card: not struck out, and not what only Flipkart's "XtraSaver" offers it for. */
 function payable(el: Element) {
-  if (
-    !el.textContent?.includes("₹") ||
-    el.closest("del,s,strike") ||
-    getComputedStyle(el).textDecorationLine?.includes("line-through")
-  )
-    return false;
+  if (!el.textContent?.includes("₹") || struck(el)) return false;
   let box: Element | null = el;
   while (box && box.textContent?.trim() === el.textContent.trim())
     box = box.parentElement;
   return !/^₹[\d,.\s]+XtraSaver$/i.test(box?.textContent?.trim() ?? "");
+}
+
+/** Zepto shows in a badge what a product saves: "₹4", exactly the struck price less the one beside it, or "₹4 OFF". */
+function withoutSaving(prices: HTMLElement[], old: HTMLElement[]) {
+  const text = (el: Element) => el.textContent?.trim() ?? "";
+  const left = prices.filter((el) => !/^₹\s*[\d,.]+\s*off$/i.test(text(el)));
+  const pairs = left.flatMap((price) =>
+    old
+      .filter((el) => price.parentElement?.contains(el))
+      .map((el) => ({ price, old: el })),
+  );
+  const [pair] = pairs;
+  if (!pair || pairs.length !== 1) return left;
+  const saving =
+    paise(parseInr(text(pair.old)) ?? "") -
+    paise(parseInr(text(pair.price)) ?? "");
+  // The badge can stand beside the struck price instead: then the "saving" is the price the user agreed to.
+  if (saving === paise(params?.priceInr ?? "")) return left;
+  return left.filter(
+    (el) => el === pair.price || paise(parseInr(text(el)) ?? "") !== saving,
+  );
 }
 
 /**
@@ -801,7 +823,7 @@ function listingTarget(id: string, readback: boolean) {
   const provider = hostProvider(url);
   if (
     !params?.label ||
-    params.quantity !== 1 ||
+    (params.quantity !== 1 && provider !== "zepto") ||
     (provider !== "zepto" && provider !== "flipkart-minutes") ||
     (url.pathname !== "/search" &&
       !(provider === "flipkart-minutes" && url.pathname === "/hyperlocal/pr"))
@@ -867,7 +889,12 @@ function listingTarget(id: string, readback: boolean) {
       ),
     );
   const packs = fields.filter((el) => packText(el.textContent));
-  const prices = fields.filter(payable);
+  let prices = fields.filter(payable);
+  if (provider === "zepto")
+    prices = withoutSaving(
+      prices,
+      fields.filter((el) => el.textContent?.includes("₹") && struck(el)),
+    );
   const price = prices[0];
   const priceInr = price && parseInr(price.textContent);
   const pack = packs[0];
@@ -907,27 +934,37 @@ function listingTarget(id: string, readback: boolean) {
       return;
     return { element, button, count: 0, priceInr, minus: undefined };
   }
-  if (counts.length !== 1 || stepperCount(button) !== 1) return;
+  const count = stepperCount(button);
+  // One piece leaves a 1 and nothing else; further ones are pressed on the plus beside the number.
+  if (counts.length !== 1 || !count || (params.quantity === 1 && count !== 1))
+    return;
   let group = button.parentElement;
   for (
     let depth = 0;
     group && depth < 3 && element.contains(group);
     depth++, group = group.parentElement
   ) {
-    if (group.textContent?.trim() !== "1") return;
+    if (group.textContent?.trim() !== `${count}`) return;
     const icons = group.querySelectorAll("svg");
     const controls = [...group.querySelectorAll("button")];
+    const plus = controls.find((el) => PLUS.test(label(el)));
     if (
       provider === "zepto"
         ? controls.length === 2 &&
           controls.every(visible) &&
           controls.some((el) => MINUS.test(label(el))) &&
-          controls.some((el) => PLUS.test(label(el)))
+          plus
         : group.children.length === 3 &&
           icons.length === 2 &&
           [...icons].every(visible)
     )
-      return { element, button, count: 1, priceInr, minus: undefined };
+      return {
+        element,
+        button: params.quantity === 1 || !plus ? button : plus,
+        count,
+        priceInr,
+        minus: undefined,
+      };
   }
 }
 
@@ -1371,7 +1408,8 @@ async function run(id: string, quantity: number, expected: string) {
   const late =
     !!params?.label &&
     ["bigbasket", "jiomart"].includes(hostProvider(url) ?? "");
-  const limit = slow ? SLOW_MS : late ? LATE_MS : SETTLE_MS;
+  const zepto = !!params?.label && hostProvider(url) === "zepto";
+  const limit = slow ? SLOW_MS : late ? LATE_MS : zepto ? ZEPTO_MS : SETTLE_MS;
   const began = Date.now();
   let drawn: number | undefined;
   /** Our card's "Add" and price, for how long they stand there, and when we last looked. */
@@ -1409,7 +1447,8 @@ async function run(id: string, quantity: number, expected: string) {
         return ms >= STEADY_MS ? found : undefined;
       }
       // Products stand there: ours gets the usual time from then on.
-      if (slow ? document.querySelector(CARDS) : late && listed())
+      const cards = slow ? CARDS : zepto && '[data-testid="product-card"]';
+      if (cards ? document.querySelector(cards) : late && listed())
         drawn ??= Date.now();
       return Date.now() - began >= limit ||
         (drawn !== undefined && Date.now() - drawn >= SETTLE_MS)

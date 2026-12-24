@@ -333,7 +333,11 @@ export function availabilityFromSchema(value: unknown): boolean | undefined {
 const NOT_IN_STOCK =
   /(?:\bnot|no\s+longer)\s+in\s+stock\b|back\s+in\s+stock\s+soon\b/g;
 
-export function availabilityFromText(text: string): boolean | undefined {
+/** `wholePage`: "not in stock" may be a policy line's or a neighbour's, so on its own it says nothing. */
+export function availabilityFromText(
+  text: string,
+  wholePage = false,
+): boolean | undefined {
   // Some stores' text comes glued: "500 mlNot in stock". A "Garlic Knot" is no "not".
   const lower = text.replace(/([a-z\d])Not\b/g, "$1 not").toLowerCase();
   const rest = lower.replace(NOT_IN_STOCK, " ");
@@ -342,9 +346,27 @@ export function availabilityFromText(text: string): boolean | undefined {
     /out of stock|sold out|currently unavailable|not available|unavailable|notify me when available/.test(
       lower,
     ) ||
-    (!inn && rest !== lower);
+    (!wholePage && !inn && rest !== lower);
   if (out === inn) return undefined;
   return !out;
+}
+
+/** A card with any of these words is not in stock by its counter alone. */
+export const SAYS_NO =
+  /notify me|sold out|out of stock|unavailable|not available|(?:not|no longer) in stock|back in stock soon/i;
+
+/** "− 1 +" or a number between two buttons with pictures only: what stands where ADD was, once it is in the basket. */
+function isCounter(el: Element) {
+  const [less, count, more, extra] = el.children;
+  if (!less || !count || !more || extra || count.childElementCount)
+    return false;
+  const signs = [less, more].map((b) => b.textContent?.trim() ?? "").join("");
+  return (
+    less.matches("button,[role=button]") &&
+    more.matches("button,[role=button]") &&
+    /^[1-9]\d?$/.test(count.textContent?.trim() ?? "") &&
+    /^(?:[-−]\+)?$/.test(signs)
+  );
 }
 
 export function explicitStock(
@@ -390,7 +412,8 @@ function plainSize(value: string): string | undefined {
       (_, before, part, at, all) => {
         const left = all.slice(0, at) + before;
         mixed ||=
-          /\d\s*(?:&|and)?[\s-]+$/i.test(left) &&
+          // A whole number: the "2" of "A2 1/2 L" is part of a word.
+          /(?<![a-z\d])\d+\s*(?:&|and)?[\s-]+$/i.test(left) &&
           !/(?:₹|\brs\.?|\binr)\s*[\d,]+(?:\.\d+)?\s+$/i.test(left);
         return before + HALVES[part];
       },
@@ -581,7 +604,7 @@ export function domPdp(doc: Document): DomPdp {
   const label = textField(h1?.textContent ?? "");
   const pack = packText(h1?.textContent ?? "") ?? packFromClass(doc);
   const { priceInr, ambiguous } = pickPrice(collectPrices(doc));
-  const available = availabilityFromText(visibleText(doc));
+  const available = availabilityFromText(visibleText(doc), true);
   const row: DomPdp = { ambiguous };
   if (label) row.label = label;
   if (pack) row.pack = pack;
@@ -942,7 +965,11 @@ export function domListing(
     const add = [...card.querySelectorAll("button, [role=button]")].some(
       (el) =>
         !el.matches('[disabled],[aria-disabled="true"],[hidden]') &&
-        /^\s*add(?: to cart)?\s*$/i.test(el.textContent ?? ""),
+        (/^\s*add(?: to cart)?\s*$/i.test(el.textContent ?? "") ||
+          // Blinkit's "ADD" over "2 options", one button.
+          (provider === "blinkit" &&
+            !SAYS_NO.test(text) &&
+            /^\s*add\s*[2-9]\s*options\s*$/i.test(el.textContent ?? ""))),
     );
     const offer: ParsedOffer = {
       productUrl: link.href,
@@ -955,7 +982,16 @@ export function domListing(
     if (pack) offer.pack = pack;
     if (price.priceInr) offer.priceInr = price.priceInr;
     if (price.minMrp) offer.mrpInr = price.minMrp;
-    const available = availabilityFromText(text) ?? (add ? true : undefined);
+    // Only where the card is the element itself: a box found round a link can hold the page's cart.
+    const inBasket =
+      provider === "blinkit" &&
+      !anchor &&
+      !SAYS_NO.test(text) &&
+      [...card.querySelectorAll("*")].filter(
+        (el) => !hidden(el) && isCounter(el),
+      ).length === 1;
+    const available =
+      availabilityFromText(text) ?? (add || inBasket ? true : undefined);
     if (available !== undefined) offer.available = available;
     const image = productImage(card, url);
     if (image) offer.imageUrl = image;

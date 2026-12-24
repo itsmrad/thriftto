@@ -32,7 +32,7 @@ import {
   sections,
   setQuantity,
 } from "./cart.ts";
-import { packSize, quoteAge } from "./quotes.ts";
+import { packKey, packSize, quoteAge } from "./quotes.ts";
 import { groupByPack, type PackGroup, QUERY_SIZE } from "./search.ts";
 
 export type ProductPacks = { key: string; packs: PackGroup[] };
@@ -193,8 +193,11 @@ export function refreshPrices(
   const same = (offer: ReviewItem, item: CartItem) =>
     offer.pin === item.pin &&
     offer.label.toLowerCase() === item.label.toLowerCase() &&
-    offer.pack.toLowerCase().replace(/\s/g, "") ===
-      item.pack.toLowerCase().replace(/\s/g, "") &&
+    // At its own store the line's text is what the add looks for, so there it must still be written so.
+    (offer.provider === item.provider
+      ? offer.pack.toLowerCase().replace(/\s/g, "") ===
+        item.pack.toLowerCase().replace(/\s/g, "")
+      : packKey(offer.pack) === packKey(item.pack)) &&
     (item.variant === undefined || offer.variant === item.variant) &&
     (offer.provider !== item.provider ||
       offer.storeId ===
