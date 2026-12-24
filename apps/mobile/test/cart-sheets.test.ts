@@ -398,7 +398,12 @@ test("what stops us without BigBasket's advert stops us with it, marked as a win
     assert.deepEqual(await behind(put), inDoubt, `${name}, behind the advert`);
     assert.deepEqual(
       await behind((page) =>
-        append(page, `<div aria-hidden="true">${html}</div>`),
+        page
+          .querySelector("#advert")
+          ?.insertAdjacentHTML(
+            "beforebegin",
+            `<div aria-hidden="true">${html}</div>`,
+          ),
       ),
       inDoubt,
       `${name}, beside the advert`,
@@ -411,6 +416,17 @@ test("what stops us without BigBasket's advert stops us with it, marked as a win
     inDoubt,
     "on the advert",
   );
+  assert.deepEqual(
+    await behind(
+      (page) =>
+        page
+          .querySelector("#app")
+          ?.insertAdjacentHTML("beforeend", sheet("", most, "")),
+      appAdvert.replace("rgba(0, 0, 0, 0.5)", "rgba(0, 0, 0, 0)"),
+    ),
+    inDoubt,
+    "no words, and the advert dims nothing",
+  );
   // A small one is a window all the same.
   assert.deepEqual(
     await behind((page) =>
@@ -422,6 +438,13 @@ test("what stops us without BigBasket's advert stops us with it, marked as a win
         ),
     ),
     inDoubt,
+  );
+  assert.deepEqual(
+    await behind((page) =>
+      append(page, sheet('role="dialog"', "20 100 300 100", "New offers")),
+    ),
+    inDoubt,
+    "a harmless window beside the advert",
   );
   assert.deepEqual(
     await behind((page) => append(page, appAdvert)),
