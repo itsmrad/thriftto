@@ -1221,6 +1221,10 @@ async function site(
     next = STORE,
     /** What stands behind the store's address, once "Confirm" was pressed. */
     home = STORE,
+    /** Each window that is opened afresh has the place of before. */
+    forgets = false,
+    /** Minutes was connected before the app was opened. */
+    restarted,
     at: chosen = area,
   } = {},
 ) {
@@ -1238,6 +1242,7 @@ async function site(
     if (uri !== STORE || !page) return;
     page.context.setTimeout = () => {};
     page = undefined;
+    if (forgets) place = before;
   };
   const web = () => ui.webs().find(({ source }) => source.uri === STORE);
   const native = (href, loading) => ({ nativeEvent: { url: href, loading } });
@@ -1332,12 +1337,13 @@ async function site(
   }
   ui = await launch(t, false, stores, undefined, {
     area: chosen,
+    restarted,
     WebView: StoreWeb,
     injected: (script, uri) => {
       if (uri === STORE && page) runInContext(script, page.context);
     },
   });
-  await ui.press(/^Connect your stores\./);
+  if (!restarted) await ui.press(/^Connect your stores\./);
   return {
     ui,
     seen,
@@ -1447,6 +1453,57 @@ const paths = (...hrefs) => hrefs.map((href) => new URL(href).pathname);
 const stageList = [OTHERS[0], ["Stage 1", `Indiranagar ${END}`], OTHERS[1]]
   .map(([name, line], i) => row(i, name, line))
   .join("");
+
+const shownUris = (it) => it.ui.webs().map(({ source }) => source.uri ?? "");
+for (const os of ["ios", "android"])
+  for (const [name, forgets] of [
+    ["the place is gone", true],
+    ["the place is there, under the card's title", false],
+  ])
+    test(`Minutes: a silent price check gets a second try without a second Confirm, on ${os}, ${name}`, async (t) => {
+      const it = await site(t, {
+        os,
+        at: { ...area, ...STAGE },
+        list: stageList,
+        map: seenMap({ ...READ, more: TWO }),
+        after: `${READ.title}, ${READ.line.replace(", 560038", "")}`,
+        forgets,
+      });
+      await it.ui.press("Sync location to all stores");
+      let checks = 0;
+      let open = false;
+      // The other stores come first, and each waits out its own time.
+      for (let i = 0; i < 200; i++) {
+        await it.run(2_000);
+        const now = shownUris(it).some((uri) => /flipkart.*search/.test(uri));
+        if (now && !open) checks++;
+        open = now;
+      }
+      assert.deepEqual(it.seen.pressed, ["bar", "row1", "confirm"]);
+      // Its own page was read again. Prices are asked for only where it proves the place.
+      assert.ok(it.seen.loads.length > 4, it.seen.loads.join());
+      assert.equal(checks, forgets ? 1 : 2);
+    });
+
+test('Minutes: a place lost since the app was opened gets one Confirm, also when the phone cuts that off, and "Set location" is the user\'s', async (t) => {
+  const it = await site(t, { restarted: true, forgets: true });
+  const confirms = () =>
+    it.seen.pressed.filter((id) => id === "confirm").length;
+  await it.ui.search();
+  for (let i = 0; i < 60 && !confirms(); i++) await it.run(1_000);
+  assert.equal(confirms(), 1);
+  await it.ui.appState("background");
+  await it.ui.tick(60_000);
+  await it.ui.appState("active");
+  await it.run(200_000);
+  await it.ui.search();
+  await it.run(200_000);
+  assert.equal(confirms(), 1);
+  await it.ui.press(/^Connect your stores\./);
+  await it.ui.press(/^Flipkart Minutes, (?:Set|Location|Retry)/);
+  await it.run(30_000);
+  assert.equal(confirms(), 2);
+});
 
 for (const os of ["ios", "android"])
   for (const loads of [true, false])

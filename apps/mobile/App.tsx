@@ -597,6 +597,8 @@ function Compare({
   /** Stores whose lost place is set again by itself: one try, and what fails is the user's to finish. */
   const [placing, setPlacing] = useState<Provider[]>([]);
   const placedAgain = useRef(new Set<Provider>());
+  /** What Minutes' card said when thriftto pressed "Confirm" there by itself, and for which area. Until the user starts a new set-up there is no second press. */
+  const minutesCard = useRef<{ card: string; area: Area }>(undefined);
   /** How often the user came back after the phone may have stopped a page: those that read or set a place again start anew. */
   const [returns, setReturns] = useState(0);
   /** Stores whose place was read again since the app was opened, or is to be. */
@@ -1671,6 +1673,7 @@ function Compare({
   /** `placed`: the user has just set this place, so a store's location question may be answered. */
   function syncStores(first?: Visible, next = area, placed = false) {
     cancel();
+    minutesCard.current = undefined;
     setRetried([]);
     const at = Date.now();
     placedRun.current = { run: placed ? syncRun.current : -1, at };
@@ -2578,6 +2581,16 @@ function Compare({
                 complete();
                 if (moved) setDoubted((stores) => [...stores, provider]);
               }}
+              confirming={(card) => {
+                minutesCard.current = { card, area };
+              }}
+              confirmedCard={
+                provider === "flipkart-minutes" &&
+                minutesCard.current?.area.pin === area.pin &&
+                minutesCard.current.area.locality === area.locality
+                  ? minutesCard.current.card
+                  : undefined
+              }
               answering={() => shared.current.add(`${runId}:${provider}`)}
               accepted={(missing) =>
                 located.current.set(`${runId}:${provider}`, missing)

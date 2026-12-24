@@ -814,6 +814,8 @@ export function StorePage({
   answering,
   accepted,
   located,
+  confirming,
+  confirmedCard,
   checkOnly = false,
   keepsOwn = false,
   movedAway,
@@ -845,6 +847,10 @@ export function StorePage({
   accepted?: (pinNotShown: boolean) => void;
   /** Set on a retry after that, to skip the location page. */
   located?: boolean | undefined;
+  /** Minutes' "Confirm" is about to be pressed, on a card that says this. */
+  confirming?: (card: string) => void;
+  /** Set once this set-up has pressed it, on an earlier page: then the place is only read. */
+  confirmedCard?: string | undefined;
   /** Only reads whether the store still shows the chosen place. It changes nothing there and searches nothing. */
   checkOnly?: boolean;
   /** A lost place is set again unseen. It may be the user's own choice, so a signed-in user's amazon.in is only read. */
@@ -887,7 +893,7 @@ export function StorePage({
   /** Zepto and Minutes: that header was proven by the store's map. */
   const byMap = useRef(false);
   /** What Minutes' card said at the last "Confirm" on its map page. Like the header it is never logged or saved. */
-  const card = useRef("");
+  const card = useRef(confirmedCard ?? "");
   // biome-ignore lint/correctness/useExhaustiveDependencies: it proved the place it was read for, and no other.
   useEffect(
     () => () => {
@@ -970,9 +976,11 @@ export function StorePage({
   const chose = useRef(false);
   const activeUrl = useRef(page.uri);
   /** Flipkart Minutes: how far thriftto's own steps came. "over": from here on the user picks. */
-  const leg = useRef<"start" | "row" | "map" | "over">("start");
-  /** Minutes' "Confirm" was pressed. There is no second time on this page, whatever comes after it. */
-  const confirmed = useRef(false);
+  const leg = useRef<"start" | "row" | "map" | "over">(
+    confirmedCard === undefined ? "start" : "map",
+  );
+  /** Minutes' "Confirm" was pressed. There is no second time in this set-up, whatever comes after it. */
+  const confirmed = useRef(confirmedCard !== undefined);
   /** Minutes came back to its window after "Confirm", and its own page was opened for that, once. */
   const wentHome = useRef(false);
   /** The script for a page that was only about to come: that page gets it again when it is there. */
@@ -1981,6 +1989,7 @@ export function StorePage({
               }
               if (state === "confirming") {
                 confirmed.current = true;
+                confirming?.(card.current);
                 return;
               }
               if (state === "yours") {
