@@ -601,8 +601,9 @@ function scopedListing(id: string, readback: boolean) {
       listing.pack !== params.pack)
   )
     return lose("listing_differs");
+  const title = params.label;
   const sizeText =
-    provider === "amazon-now" ? nowSizeText(element, params.label) : text;
+    provider === "amazon-now" ? nowSizeText(element, title) : text;
   const sizes = new Set(
     fields
       .filter((el) => !el.childElementCount)
@@ -618,7 +619,7 @@ function scopedListing(id: string, readback: boolean) {
         !el.childElementCount &&
         AMOUNT.test(line) &&
         !packText(line) &&
-        !params.label.toLowerCase().includes(line.toLowerCase())
+        !title.toLowerCase().includes(line.toLowerCase())
       );
     })
   )
@@ -626,7 +627,7 @@ function scopedListing(id: string, readback: boolean) {
   // As the search does: a card that shows no size has it in its name, which can be the photo's text only.
   // Not while the card names another amount, or one we can't read: "Pack of 2" is not the one piece we saved.
   if (provider === "amazon-now" && !sizes.size) {
-    const named = packText(params.label);
+    const named = packText(title);
     if (
       named &&
       !fields.some((el) => {
@@ -667,7 +668,6 @@ function scopedListing(id: string, readback: boolean) {
           : "no_price",
     );
   const buttons = fields.filter((el) => el.matches("button"));
-  const title = params.label;
   const adds = buttons.filter((el) =>
     provider === "amazon-now"
       ? nowAddLabel(label(el), title)
