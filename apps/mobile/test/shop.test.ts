@@ -94,6 +94,7 @@ function load(mock?: string, extra: readonly object[] = others) {
     },
     "react-native-safe-area-context": { SafeAreaView: "SafeArea" },
     "react-native-webview": { WebView: "web" },
+    "react-native-svg": {},
     "expo-crypto": { randomUUID: () => `code-${++ids}` },
     "@react-native-async-storage/async-storage": {
       default: {
