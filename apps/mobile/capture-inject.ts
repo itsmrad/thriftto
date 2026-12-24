@@ -25,6 +25,7 @@ import {
   jiomartWindow,
   type Page,
   pageState,
+  placeComes,
 } from "./page-state";
 import { capturePath } from "./paths";
 import { press } from "./press";
@@ -325,10 +326,12 @@ function poll() {
   const covered = page === "covered";
   if (provider === "jiomart" && gate === "location")
     over = { since: over?.since ?? Date.now(), what: jiomartWindow() };
+  const placeless = !gate && placeComes(page);
   // The store's words don't end the wait: "0 Items" may be the basket's counter.
   const pending =
     covered ||
     page === "ok" ||
+    placeless ||
     (!gate && blinkit && page === "location" && elapsed < 1500) ||
     (!!over &&
       gate === "location" &&
@@ -336,6 +339,7 @@ function poll() {
       Date.now() - over.since < WINDOW_MS);
   const waitingForCards =
     !rows.length ||
+    placeless ||
     // Its long wait is for a page without products: goods that only come later are told as soon as before.
     (url.hostname === "www.bigbasket.com" &&
       elapsed < 8_000 &&
@@ -425,7 +429,8 @@ function poll() {
   }
   // A check seen once is the answer: cards read after it don't take it back.
   if (page === "captcha" || !rows.length || !wait) return post(message);
-  const cards = `${rows.length}/${report?.cardsSeen ?? 0}`;
+  // What stood there without a place must hold still again under one.
+  const cards = `${page} ${rows.length}/${report?.cardsSeen ?? 0}`;
   if (steady?.cards === cards) steady.message = message;
   else {
     if (told && !steady) until = Date.now() + full;

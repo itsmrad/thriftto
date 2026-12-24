@@ -6,9 +6,29 @@
 export const dialogs =
   '[role="dialog"],[aria-modal="true"],dialog[open],[data-testid*="bottom-sheet" i]';
 
+/** A window that marks the whole page behind it as hidden, though it is there. */
+let past: Element | undefined;
+/** Only for one that is known to be harmless, and only until the next look. */
+export const lookPast = (window: Element | undefined) => {
+  past = window;
+};
+/** Marked as not there for a screen reader, and not only because the window we look past lies over the page. */
+export function unread(element: Element) {
+  if (element.closest("[inert]")) return true;
+  for (
+    let mark = element.closest('[aria-hidden="true"]');
+    mark;
+    mark = mark.parentElement?.closest('[aria-hidden="true"]') ?? null
+  )
+    if (!past || mark.contains(past) || !mark.parentElement?.contains(past))
+      return true;
+  return false;
+}
+
 export function visible(element: Element) {
   return (
-    !element.closest('[hidden],[aria-hidden="true"],[inert]') &&
+    !element.closest("[hidden]") &&
+    !unread(element) &&
     (!element.getClientRects || element.getClientRects().length > 0) &&
     (typeof getComputedStyle !== "function" ||
       getComputedStyle(element).visibility === "visible")
@@ -55,6 +75,15 @@ function paints(element: Element) {
       ? 1
       : Number(alpha?.[1] ?? 1);
   return strength * opacity(element) >= 0.1;
+}
+
+/** Whether an element itself paints the whole screen, as what dims a page does. */
+export function fills(element: Element) {
+  const { left, top, right, bottom } = element.getBoundingClientRect();
+  return (
+    Math.max(left, top, innerWidth - right, innerHeight - bottom) <= 1 &&
+    paints(element)
+  );
 }
 
 /** How high a branch is painted beside its siblings. In the page's flow it lies below everything that is positioned. */
