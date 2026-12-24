@@ -2911,7 +2911,7 @@ test("connected stores with unconfirmed location keep prices but do not inflate 
   const chooser = renderScreen("Stores", props, {}, "ConnectStores");
   assert.ok(
     chooser.renderer.root.findByProps({
-      children: "Location synced on 1 of 2 connected stores",
+      children: "Location synced on 1 of 2 stores. Not synced: Zepto",
     }),
   );
   const zepto = chooser.renderer.root.findByProps({
@@ -2932,6 +2932,55 @@ test("connected stores with unconfirmed location keep prices but do not inflate 
     }),
   );
   act(() => results.renderer.unmount());
+});
+
+test("the synced count names a store that was set up without its place, not one that was disconnected or is closed", () => {
+  const six = PROVIDERS.filter((provider) => provider !== "jiomart");
+  const says = (connected: Provider[], states: object) => {
+    const { renderer } = renderScreen(
+      "Stores",
+      {
+        states: {
+          ...Object.fromEntries(connected.map((p) => [p, "connected"])),
+          ...states,
+        },
+        area: { locality: "Sample Area", pin: offer.pin },
+        results: {},
+        connected,
+        reduced: true,
+      },
+      {},
+      "ConnectStores",
+    );
+    const [line] = renderer.root.findAll(
+      (node) =>
+        String(node.type) === "Text" &&
+        String(node.props.children).startsWith("Location synced on "),
+    );
+    const text = line?.props.children;
+    act(() => renderer.unmount());
+    return text;
+  };
+  for (const state of ["address", "login", "retry"])
+    assert.equal(
+      says(six, { jiomart: state }),
+      "Location synced on 6 of 7 stores. Not synced: JioMart",
+    );
+  assert.equal(says(six, {}), "Location synced on 6 of 6 connected stores");
+  // A first set-up that was cut short: the others were never tried.
+  assert.equal(
+    says(["blinkit"], {}),
+    "Location synced on 1 of 1 connected stores",
+  );
+  assert.equal(
+    says([...PROVIDERS], {}),
+    "Location synced on 7 of 7 connected stores",
+  );
+  const open = PROVIDERS.filter((provider) => provider !== "flipkart-minutes");
+  assert.equal(
+    says(open, { "flipkart-minutes": { opens: "6 AM" } }),
+    "Location synced on 6 of 6 connected stores",
+  );
 });
 
 test("a store's shown place can be read in large text, and a tap keeps the screen reader there", () => {

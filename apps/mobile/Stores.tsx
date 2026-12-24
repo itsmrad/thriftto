@@ -777,7 +777,8 @@ export function StorePage({
   background?: boolean;
   /** Another store waits: a set-up page that stays silent gives up its place early. */
   hurry?: boolean;
-  synced?: () => void;
+  /** The place was read: whether the page proved it. */
+  synced?: (proven: boolean) => void;
   /** The page's own location question is about to be answered. */
   answering?: () => void;
   /** The store took the location; only its prices are left to check. */
@@ -1301,7 +1302,7 @@ export function StorePage({
       return done(pinNotShown);
     }
     if (sync) accepted?.(pinNotShown);
-    if (sync && !pinNotShown) synced?.();
+    if (sync) synced?.(!pinNotShown);
     pricesAway.current = false;
     setRetry(false);
     setAskedAt(undefined);
@@ -2860,6 +2861,7 @@ export function ConnectStores({
   look: (provider: Provider) => void;
   confirmArea: (provider: Provider) => void;
   takeBack: (provider: Provider) => void;
+  /** Their place was confirmed since the last sync, and nothing spoke against it. */
   synced?: readonly Provider[];
   area?: Area | undefined;
   editLocation: () => void;
@@ -2882,9 +2884,22 @@ export function ConnectStores({
     (provider) =>
       !connected.includes(provider) && typeof states[provider] !== "object",
   );
-  const verified = connected.filter(
-    (provider) => !uncounted.includes(provider) && !byYou.includes(provider),
-  ).length;
+  /** Its place is confirmed. A failed price check, or a check at a later search, takes nothing from that. */
+  const isSynced = (provider: Provider) =>
+    connected.includes(provider)
+      ? !uncounted.includes(provider) &&
+        (!byYou.includes(provider) || byMap.includes(provider))
+      : synced.includes(provider) &&
+        (states[provider] === "retry" || sessions[provider] === "price-gate");
+  const verified = PROVIDERS.filter(isSynced);
+  // Every set-up leaves a state. What a store's own page said is no set-up.
+  const unsynced = PROVIDERS.filter(
+    (provider) =>
+      states[provider] &&
+      typeof states[provider] !== "object" &&
+      !verified.includes(provider),
+  );
+  const tried = verified.length + unsynced.length;
   // Not read yet since the start: no claim about the place, and no warning either.
   const unshown = uncounted.filter((provider) => !waking.includes(provider));
   const [asking, setAsking] = useState<Provider>();
@@ -2977,7 +2992,7 @@ export function ConnectStores({
         {pending.length
           ? `Syncing locations · ${PROVIDERS.length - pending.length} of ${PROVIDERS.length}`
           : area?.locality && !waking.length
-            ? `Location synced on ${verified} of ${connected.length} connected stores`
+            ? `Location synced on ${verified.length} of ${tried} ${unsynced.length || tried > connected.length ? "stores" : "connected stores"}${unsynced.length ? `. Not synced: ${unsynced.map((provider) => STORES[provider].name).join(", ")}` : ""}`
             : `${connected.length} of ${openStoreCount(states)} connected`}
       </Text>
       <Button
@@ -3106,10 +3121,7 @@ export function ConnectStores({
                         ? INSTAMART_BUSY
                         : on && unshown.includes(provider)
                           ? UNCONFIRMED
-                          : on ||
-                              (synced.includes(provider) &&
-                                (access === "retry" ||
-                                  session === "price-gate"))
+                          : isSynced(provider)
                             ? `Location synced · ${area.locality}`
                             : session === "price-gate"
                               ? UNCONFIRMED
