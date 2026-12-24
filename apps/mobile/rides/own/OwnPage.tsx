@@ -178,8 +178,12 @@ function OwnPage({
     return () => listener.remove();
   }, [active]);
 
-  /** The extra window ended by itself. The page stays. */
+  /**
+   * The extra window ended by itself. The page stays, but covered: a finger that was on the window
+   * would tap what stands under it.
+   */
   function lost() {
+    dispatch({ type: "cover" });
     close();
     setNotice(FAILED);
   }

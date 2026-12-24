@@ -989,6 +989,11 @@ test("a new window is covered with the page, and ends without harm to it", async
   ]) {
     await app.tell(event, { nativeEvent: {} }, 1);
     assert.equal(app.pages(), 1, event);
+    // The second half of a double tap on the window finds no page.
+    app.reachable(false);
+    assert.match(app.words(), /doesn't cancel a ride/, event);
+    await app.press(/^Go on on Uber's page/);
+    await app.confirm();
     app.reachable(true);
     assert.match(app.words(), /That didn't load/, event);
     await app.window(help);
