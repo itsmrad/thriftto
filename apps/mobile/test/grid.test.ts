@@ -947,3 +947,119 @@ test("tiles and sheets label an unconfirmed price, give it no badge and say it o
   assert.ok(confirmed.texts.includes("Save ₹5 vs the most expensive store"));
   assert.equal(confirmed.texts.filter((text) => text === "Lowest").length, 1);
 });
+
+const slow = (price: string, extra: Partial<ReviewItem> = {}) =>
+  quote("bigbasket", price, { later: "in about 10 hours", ...extra });
+
+const shownIn = (component: string, props: Record<string, unknown>) => {
+  const { renderer, texts } = render(component, {
+    cart: [],
+    now,
+    reduced: true,
+    width: 160,
+    ...props,
+  });
+  const shown = texts();
+  act(() => renderer.unmount());
+  return shown;
+};
+
+test("a tile names the quick price; with later ones only it shows the time and leads to the stores, not to ADD", () => {
+  const connected = ["blinkit", "bigbasket"];
+  const both = shownIn("ProductTile", {
+    product: product([slow("20"), quote("blinkit", "30")]),
+    connected,
+  });
+  assert.ok(both.includes("₹30"));
+  assert.ok(both.includes("Lowest quick"));
+  assert.ok(both.includes("ADD"));
+  for (const [later, line] of [
+    ["in about 10 hours", "Comes in about 10 hours"],
+    ["later", "Comes later"],
+  ] as const) {
+    const details = test.mock.fn();
+    const { renderer, label, texts } = render("ProductTile", {
+      product: product([slow("20", { later })]),
+      cart: [],
+      connected,
+      now,
+      width: 120,
+      open: () => assert.fail("nothing to add"),
+      details,
+      step: () => {},
+      refresh: () => {},
+    });
+    for (const text of ["₹20", "BigBasket", line, "VIEW"])
+      assert.ok(texts().includes(text), text);
+    assert.doesNotMatch(texts().join(), /Lowest|ADD/);
+    assert.match(
+      label(/^Amul Taaza/).props.accessibilityLabel,
+      new RegExp(`₹20, on BigBasket, ${line.toLowerCase()}`),
+    );
+    const view = label(`View Amul Taaza Toned Milk, ${line.toLowerCase()}`);
+    assert.ok(!view.props.disabled);
+    act(() => view.props.onPress());
+    assert.equal(details.mock.callCount(), 1);
+    act(() => renderer.unmount());
+  }
+});
+
+test("both sheets show the later price with its time and open its store where Add would be", () => {
+  const connected = ["blinkit", "bigbasket"];
+  for (const only of [false, true]) {
+    const items = [slow("20"), ...(only ? [] : [quote("blinkit", "30")])];
+    for (const component of ["AddSheet", "ProductSheet"]) {
+      const add = test.mock.fn(() => true);
+      const buy = test.mock.fn();
+      const close = test.mock.fn();
+      const { renderer, label, texts } = render(component, {
+        product: product(items),
+        cart: [],
+        connected,
+        now,
+        reduced: true,
+        close,
+        add,
+        buy,
+        step: () => {},
+        refresh: () => {},
+      });
+      const row = label(/^BigBasket, ₹20, .*[Cc]omes in about 10 hours/);
+      assert.ok(!row.props.disabled, component);
+      assert.ok(texts().includes("₹20"));
+      assert.ok(
+        texts().some((text) => text.startsWith("Comes in about 10 hours")),
+      );
+      assert.doesNotMatch(texts().join(), /Save |Only on/);
+      if (only) assert.doesNotMatch(texts().join(), /Lowest/);
+      // The quick price is the default.
+      else {
+        const first = label(/^Add .*Amul Taaza/);
+        assert.ok(!first.props.disabled);
+        act(() => row.props.onPress());
+      }
+      const open = label("Open Amul Taaza Toned Milk on BigBasket");
+      assert.ok(!open.props.disabled);
+      act(() => open.props.onPress());
+      assert.equal(close.mock.callCount(), 1);
+      assert.deepEqual(
+        buy.mock.calls.map((call) => (call.arguments as unknown[])[0]),
+        [items[0]],
+      );
+      assert.equal(add.mock.callCount(), 0);
+      act(() => renderer.unmount());
+    }
+  }
+});
+
+test("a later price has no part in what the user saves", () => {
+  const texts = shownIn("ProductSheet", {
+    product: product([
+      slow("90"),
+      quote("blinkit", "30"),
+      quote("zepto", "35"),
+    ]),
+    connected: ["blinkit", "zepto", "bigbasket"],
+  });
+  assert.ok(texts.includes("Save ₹5 vs the most expensive store"));
+});
