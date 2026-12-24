@@ -39,9 +39,11 @@ type CartWindow = Window & {
 /** shortcut: ADD and + controls are found by visible label text; unverified on every store until a phone test. */
 const ADD =
   /^(?:add|add to cart|add to basket|add to bag|add item|add item to cart)$/i;
-/** Words that name an amount or several pieces, whether packText can tell the size from them or not. */
+/** Words that mean several pieces: "Pack of 2", "x 2". */
+const PIECES = /(?:\b(?:pack|combo|set)\s+of|\bx|×)\s*(?!1\b)[1-9]/i;
+/** Words that name an amount, whether packText can tell the size from them or not. */
 const AMOUNT =
-  /(?:\b(?:pack|combo|set)\s+of|\bx|×)\s*(?!1\b)[1-9]|[1-9][\d.]*\s*(?:ml|millilit(?:re|er)s?|l|ltrs?|lit(?:re|er)s?|g|gms?|grams?|kgs?|kilograms?|pcs?|pieces?|packs?|units?)\b/i;
+  /\d\s*(?:ml|millilit(?:re|er)s?|l|ltrs?|lit(?:re|er)s?|g|gms?|grams?|kgs?|kilograms?|pcs?|pieces?|packs?|units?)\b/i;
 const PLUS =
   /^(?:\+|increase(?: item)?(?: quantity)?|increment(?: quantity)?|add one(?: more)?|plus|add one item)$/i;
 const MINUS =
@@ -617,7 +619,7 @@ function scopedListing(id: string, readback: boolean) {
       const line = sizeText(el).trim().replace(/\s+/g, " ");
       return (
         !el.childElementCount &&
-        AMOUNT.test(line) &&
+        PIECES.test(line) &&
         !packText(line) &&
         !title.toLowerCase().includes(line.toLowerCase())
       );
@@ -632,7 +634,9 @@ function scopedListing(id: string, readback: boolean) {
       named &&
       !fields.some((el) => {
         const line = sizeText(el);
-        return AMOUNT.test(line) && packText(line) !== named;
+        return (
+          (PIECES.test(line) || AMOUNT.test(line)) && packText(line) !== named
+        );
       })
     )
       sizes.add(named);
