@@ -1271,6 +1271,23 @@ const anyUnit =
 /** How far away the place is, in these words only: its exact words were never read. */
 const distanceLine =
   /^(?:(?:you|your|are|is|this|the|it|current|selected|delivery|location|address|pin|map|away|far|distance|from|to|of|at|here|about|approximately|around|\d+|k?ms?|met(?:er|re)s?|kilomet(?:er|re)s?)(?: |$))+$/;
+/** Words as they stand around the card on the real page. None of them names a place. */
+const besideCard = new Set([
+  "confirm",
+  "deliver to",
+  "place pin on the exact location",
+  "use my current location",
+  "set delivery location",
+]);
+/** What is left of the first list, each entry of the second taken out once. */
+function without(all: string[], taken: string[]) {
+  const left = [...taken];
+  return all.filter((part) => {
+    const at = left.indexOf(part);
+    if (at >= 0) left.splice(at, 1);
+    return at < 0;
+  });
+}
 /**
  * The card's address in one line, for a stage of an area: "5th Main Road, Indira Nagar 1st Stage, Indiranagar,
  * Stage 1, Some Fruits, Bengaluru, Karnataka, 560038". Gives our area and what follows from the city on, if the line
@@ -1295,12 +1312,9 @@ function stageLine(card: HTMLElement) {
   const at = parts.findIndex((part) => cityName(part) === cityName(city));
   const before = parts.slice(0, Math.max(at, 0));
   const shown = partsBare(card);
-  const left = [...parts];
-  const [title = "", another] = shown.filter((part) => {
-    const at = left.indexOf(part);
-    if (at >= 0) left.splice(at, 1);
-    return at < 0 && !mapCardWords.has(part) && !distanceLine.test(part);
-  });
+  const [title = "", another] = without(shown, parts).filter(
+    (part) => !mapCardWords.has(part) && !distanceLine.test(part),
+  );
   return before.some(
     (part, i) =>
       ourStage(part) &&
@@ -1336,14 +1350,27 @@ function minutesConfirm() {
     (field && !mapSearch(field))
   )
     return;
-  // Its own card, by the heading. A box around it, with the field or the map in it, may show another card's place.
-  let card = button.parentElement;
-  while (card && !/\bdeliver to\b/i.test(label(card)))
-    card = card.parentElement;
+  // On the page the map, the field, the card and "Confirm" stand side by side in one box. The card is the smallest box
+  // with the heading and the address, and it belongs to "Confirm" only if nothing else in theirs may name a place.
+  const headed = (el: HTMLElement) =>
+    label(el).match(/\bdeliver to\b/gi)?.length ?? 0;
+  let box = button.parentElement;
+  while (box && !headed(box)) box = box.parentElement;
+  if (!box || box.matches("body,html") || headed(box) > 1) return;
+  const [card, other] = innermost(
+    [...box.querySelectorAll<HTMLElement>("*")].filter(
+      (el) => headed(el) && label(el).includes(target.pin),
+    ),
+  );
   if (
     !card ||
-    card.matches("body,html") ||
+    other ||
+    card.contains(button) ||
     card.querySelector(`input,${mapBox}`) ||
+    without(shownPlace(box), [
+      ...shownPlace(card),
+      ...[...box.querySelectorAll(mapBox)].flatMap(shownPlace),
+    ]).some((part) => !besideCard.has(part)) ||
     /\b(?:home|work|office)\b/.test(boxSays(card))
   )
     return;
@@ -1364,7 +1391,7 @@ function minutesConfirm() {
     parts &&
     shownPins(card).length === 1 &&
     provesChosen(card, parts)
-    ? button
+    ? { button, card }
     : undefined;
 }
 /**
@@ -2845,6 +2872,8 @@ export function sync() {
     control: HTMLElement,
     kind: "opener" | "step" | "close" | "permission" | "confirm",
     before?: () => void,
+    /** Stands beside the control and was read for it. */
+    card?: HTMLElement,
   ) {
     if (stopSign() || !known(control)) return false;
     // A check nobody sees is none: the stop sign judged what shows.
@@ -2870,7 +2899,7 @@ export function sync() {
         [
           ...pageLayers().filter((layer) => !ownPage(layer)),
           ...standing(sheets).filter(covers),
-        ].some((layer) => !layer.contains(control)))
+        ].some((layer) => !layer.contains(control) && layer !== card))
     )
       return false;
     if (kind === "opener" && covered()) return false;
@@ -2955,15 +2984,13 @@ export function sync() {
    * it has to stand for longer. Everything else there is the user's.
    */
   function onMap() {
-    const button =
-      target.picked && !target.check && !confirmed
-        ? minutesConfirm()
-        : undefined;
+    const { button, card } =
+      (target.picked && !target.check && !confirmed && minutesConfirm()) || {};
     agreed = button && button === stable ? agreed + 1 : 0;
     if (button && agreed >= 5 && pressable(button)) {
       confirmed = true;
       if (__DEV__) trace("confirm");
-      if (!press(button, "confirm", () => post("confirming")))
+      if (!press(button, "confirm", () => post("confirming"), card))
         return finish("manual");
     }
     stable = button;

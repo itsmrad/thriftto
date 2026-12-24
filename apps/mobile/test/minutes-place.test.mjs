@@ -53,9 +53,12 @@ const card = (
   place = "<div box='20 600 200 20'>Indiranagar</div><div box='20 625 200 20'>Bengaluru, 560038</div>",
   more = "",
 ) =>
-  `<div id="card" box="0 560 400 240" style="position:fixed;z-index:5;background-color:rgb(255, 255, 255)"><div box="20 570 200 20">Deliver To</div>${place}${more}<div id="change" box="300 600 80 20"><div>Change</div></div><div box="20 720 360 50"><div id="confirm">Confirm</div></div></div>`;
-const mapPage = (inside = card(), more = "") =>
-  `<div box="0 0 400 800"><div box="0 0 400 50">Set Delivery location</div><div id="map" box="0 50 400 500"></div>${more}${inside}</div>`;
+  `<div id="card" box="0 560 400 150" style="position:fixed;z-index:5;background-color:rgb(255, 255, 255)"><div box="20 570 200 20">Deliver To</div>${place}${more}<div id="change" box="300 600 80 20"><div>Change</div></div></div>`;
+const CONFIRM =
+  '<div id="button" box="20 720 360 50"><div id="confirm">Confirm</div></div>';
+/** Map, field, card and "Confirm" stand side by side in one box, as on the phone. */
+const mapPage = (inside = card(), more = "", around = "", button = CONFIRM) =>
+  `<div box="0 0 400 800"><div box="0 0 400 50">Set Delivery location</div>${around}<div id="box" box="0 50 400 750"><div id="map" box="0 50 400 500"><div box="20 55 300 20">Place pin on the exact location</div></div>${more}${inside}${button}</div></div>`;
 
 /** A page in which the app's script runs. */
 function open(body, href, more = {}) {
@@ -391,6 +394,12 @@ test("Minutes: a stage on the map card or in the header proves nothing without o
 const SEARCH =
   '<input id="search" placeholder="Search by area, name, street." box="20 60 360 40">';
 const SHOP = "Bangalore Horticulture Fruits And Vegetables";
+/** The card as it was read word for word, by hand. */
+const READ = {
+  title: "Binnamangala",
+  line: "1st Main Road, Stage 1, Indiranagar, Bengaluru, Karnataka, 560038",
+  more: "<div>1.2 kms away from your current location</div>",
+};
 const LINE = `5th Main Road, Indira Nagar 1st Stage, Indiranagar, Stage 1, ${SHOP}, Bengaluru, Karnataka, 560038`;
 const AWAY = "You are 1.2 km away from this location";
 const seenMap = ({
@@ -411,6 +420,12 @@ test('Minutes: "Confirm" is pressed on the map page as it was seen, for our stag
   const pressed = (page, more) =>
     onMap(seenMap(page), { ...STAGE, ...more }).pressed;
   assert.deepEqual(pressed(), ["confirm"]);
+  assert.deepEqual(pressed(READ), ["confirm"]);
+  // Whether the card lies over the page wasn't read.
+  assert.deepEqual(
+    onMap(seenMap(READ).replace("position:fixed;", ""), STAGE).pressed,
+    ["confirm"],
+  );
   assert.deepEqual(pressed({ more: `<div>${AWAY}</div>` }), ["confirm"]);
   for (const line of [
     "5th Main Road, Indiranagar 1st Stage, Bengaluru, Karnataka, 560038",
@@ -512,6 +527,47 @@ test('Minutes: only the card that "Confirm" belongs to proves the place, no box 
         assert.deepEqual(pressed, [], `${name}, ${where}`);
       }
     }
+});
+
+test('Minutes: anything else beside the card in the box of "Confirm" keeps it for the user', () => {
+  const page = seenMap(READ);
+  const beside = (more) => page.replace(CONFIRM, `${more}${CONFIRM}`);
+  assert.deepEqual(onMap(page, STAGE).pressed, ["confirm"]);
+  const second = card(
+    "<div>Domlur</div><div>7 Other Road, Domlur, Bengaluru</div>",
+  ).replace('id="card"', 'id="second"');
+  for (const [name, body] of [
+    ["a name", beside("<div>Domlur</div>")],
+    ["our own area once more", beside("<div>Indiranagar</div>")],
+    [
+      "a second address",
+      beside("<div>7 Other Road, Koramangala, Bengaluru</div>"),
+    ],
+    ["our PIN", beside("<div>560038</div>")],
+    ["another PIN", beside("<div>560071</div>")],
+    ["any words", beside("<div>Near the lake</div>")],
+    ["a second card", beside(second)],
+    [
+      "a second card before it",
+      page.replace('<div id="card"', `${second}<div id="card"`),
+    ],
+    ["a second heading", beside("<div>Deliver To</div>")],
+    [
+      "a second heading on the card",
+      page.replace("Deliver To", "Deliver To</div><div>Deliver To"),
+    ],
+    ["our card twice", beside(card(`<div>${READ.line}</div>`))],
+    [
+      "a card without the address, which stands beside it",
+      seenMap({ ...READ, line: "Domlur, Bengaluru" }).replace(
+        CONFIRM,
+        `<div>${READ.line}</div>${CONFIRM}`,
+      ),
+    ],
+    ["an empty card", mapPage(card(""), `${SEARCH}<div>${READ.line}</div>`)],
+    ["the field on the card", seenMap({ ...READ, field: "", more: SEARCH })],
+  ])
+    assert.deepEqual(onMap(body, STAGE).pressed, [], name);
 });
 
 test("Minutes: beside the map only its own search field is let through, and only one", () => {
@@ -752,7 +808,9 @@ test('Minutes: a "Confirm" that the store takes away after a second is not press
   const page = onMap(mapPage(), {
     wait: (n, page) => {
       // Looks are 300 ms apart.
-      if (n === 4) page.document.querySelector("#card").outerHTML = sorry;
+      if (n !== 4) return;
+      page.document.querySelector("#button").remove();
+      page.document.querySelector("#card").outerHTML = sorry;
     },
   });
   assert.deepEqual(page.pressed, []);
@@ -775,7 +833,7 @@ test('Minutes: a "Confirm" that the store takes away after a second is not press
     );
   // Words that only sound like it.
   const current = `<div box="0 60 300 20">Current delivery location</div>`;
-  assert.deepEqual(onMap(mapPage(card(), current)).pressed, ["confirm"]);
+  assert.deepEqual(onMap(mapPage(card(), "", current)).pressed, ["confirm"]);
 });
 
 test('Minutes: a card that shows anything else keeps "Confirm" for the user', () => {
@@ -861,7 +919,12 @@ test('Minutes: whatever the page asks for beside the place keeps "Confirm" for t
 
 test('Minutes: "Confirm" is known by its exact word and stands there once', () => {
   const swap = (button) =>
-    mapPage(card().replace('<div id="confirm">Confirm</div>', button));
+    mapPage(
+      card(),
+      "",
+      "",
+      CONFIRM.replace('<div id="confirm">Confirm</div>', button),
+    );
   for (const button of [
     '<div id="confirm">Confirm location</div>',
     '<div id="confirm">Confirm order</div>',
