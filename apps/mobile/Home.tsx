@@ -1,6 +1,8 @@
 import { Image, ScrollView, StyleSheet, Text, View } from "react-native";
 import { mediaUrl, PROVIDERS, type Provider, STORES } from "./capture";
 import { groceries, type RecentItem } from "./products";
+import { RIDES_ON } from "./rides/switch.ts";
+import { RidesTestEntry } from "./rides/test-tab.tsx";
 import { type Connections, openStoreCount } from "./search";
 import { radius, space, type as t } from "./tokens";
 import { Button, palette as c, Icon, StoreMark } from "./ui";
@@ -179,6 +181,7 @@ export function Home({
   const tile = Math.floor((width - GAP * (COLUMNS - 1)) / COLUMNS);
   return (
     <View style={s.home}>
+      {RIDES_ON && <RidesTestEntry />}
       {connected.length ? (
         <StoreStrip
           states={states}
