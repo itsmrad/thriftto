@@ -65,6 +65,12 @@ function app(saved: Map<string, string>, answer: Answer, address = URL_) {
         hairlineWidth: 0.5,
       },
       Easing: { out: () => undefined, bezier: () => undefined },
+      // `ui.tsx` asks for both as it loads, for its Button.
+      Animated: { createAnimatedComponent: (component: unknown) => component },
+      AccessibilityInfo: {
+        isReduceMotionEnabled: async () => true,
+        addEventListener: () => ({ remove() {} }),
+      },
     },
     "expo-system-ui": { setBackgroundColorAsync: async () => {} },
     "expo-glass-effect": {},
