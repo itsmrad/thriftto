@@ -4239,6 +4239,9 @@ test("JioMart's cart says one clear line about signing in, whatever way JioMart 
   };
   // A sign-in sheet inside the cart page changes no address.
   shows(uri, /If JioMart asks you to sign in, do that first\./);
+  // Seen on the real page: its cart stayed empty at the first opening and was there at the second.
+  shows(uri, /If the page stays empty, close it and open it again\./);
+  shows(uri, /"Page stays empty\? Open it again"/);
   shows("https://www.jiomart.com/login", /You'll sign in on JioMart/);
   act(() => renderer.unmount());
 });
