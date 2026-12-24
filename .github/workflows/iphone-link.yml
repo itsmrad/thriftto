@@ -14,7 +14,7 @@ defaults:
     shell: bash
 
 concurrency:
-  group: iphone-link
+  group: iphone-link-${{ github.sha }}
   cancel-in-progress: true
 
 env:
