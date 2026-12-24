@@ -1324,6 +1324,19 @@ export function StorePage({
   };
   /** At checkout: the page isn't the store's, so the bar names its host. */
   const foreign = paying && !!shownHost && !ownHost(page.provider, shownHost);
+  /** At checkout the bar follows the page that is there: `sure` unless the system may still give this one up. */
+  function shows(url: string, sure: boolean) {
+    // Another address, such as about:blank or an app link, doesn't tell whose page it is.
+    const web = URL.parse(url);
+    if (!web || !/^https?:$/.test(web.protocol)) return;
+    const own = !paysAt(url);
+    if (!own) setPaid(true);
+    setShownHost((shown) =>
+      !sure && own && shown && !ownHost(page.provider, shown)
+        ? shown
+        : web.hostname,
+    );
+  }
   /** The one way back from paying: the store's page, asked for anew. Going back a page could send a payment again. */
   function backToStore() {
     itsOwnLoad.current = false;
@@ -1567,23 +1580,12 @@ export function StorePage({
           ...(page.mode === "checkout" && {
             onContentProcessDidTerminate: ended,
             onRenderProcessGone: ended,
-            onNavigationStateChange: ({ url }: { url: string }) => {
-              // Another address, such as about:blank or an app link, doesn't tell whose page it is.
-              const web = URL.parse(url);
-              if (!web || !/^https?:$/.test(web.protocol)) return;
-              const own = !paysAt(url);
-              if (!own) setPaid(true);
-              // iOS says so before anything loads, and never says that a page stopped it: the store's name waits for the load.
-              setShownHost((shown) =>
-                design.ios && own && shown && !ownHost(page.provider, shown)
-                  ? shown
-                  : web.hostname,
-              );
-            },
           }),
           onLoadStart: function begin({ nativeEvent }, same?: boolean) {
             if (same) return sameStart(nativeEvent.url);
             freshLoad.current = true;
+            // Android says so once the page is there. iOS before anything loads, and never says that a page stopped it.
+            if (paying) shows(nativeEvent.url, !design.ios);
             if (nativeEvent.url && !paysAt(nativeEvent.url)) {
               const { url } = nativeEvent;
               // Opened after all, by the user: its end counts.
@@ -1857,8 +1859,7 @@ export function StorePage({
             if (page.mode === "checkout") {
               setLoaded(false);
               // iOS names the page before, which is the one still seen.
-              const seen = URL.parse(event.nativeEvent.url)?.hostname;
-              if (seen) setShownHost(seen);
+              shows(event.nativeEvent.url, true);
               return warn("This page didn’t load.");
             }
             verification.current?.cancel();
@@ -1896,15 +1897,16 @@ export function StorePage({
               return;
             }
             if (paying) {
+              // Android ends a load that was refused too, under the address that never opened.
+              if (!/^(?:https?|about):/i.test(event.nativeEvent.url)) return;
               // iOS says so for a mere change of address too, without a start.
               if (itsOwnLoad.current) freshLoad.current = false;
               itsOwnLoad.current = false;
               if (freshLoad.current)
                 setNotice((said) => (said.unsure ? QUIET : said));
               // While iOS is still loading, the address may be that of a page that never comes.
-              const host = URL.parse(event.nativeEvent.url)?.hostname;
-              if (host && !(design.ios && event.nativeEvent.loading))
-                setShownHost(host);
+              if (design.ios)
+                shows(event.nativeEvent.url, !event.nativeEvent.loading);
             }
             if (paysAt(event.nativeEvent.url)) {
               setCheckoutLogin(false);

@@ -4111,8 +4111,12 @@ test("at checkout the bar names the real host of a page that isnâ€™t the storeâ€
     {},
     "StorePage",
   );
-  const bar = (url: string) => {
-    act(() => find("web").props.onNavigationStateChange({ url }));
+  const bar = (url: string, begins = true) => {
+    const web = () => find("web").props;
+    const nativeEvent = { url };
+    if (begins) act(() => web().onLoadStart({ nativeEvent }));
+    act(() => web().onLoad({ nativeEvent }));
+    act(() => web().onNavigationStateChange?.({ url }));
     const title = renderer.root.findByProps({ accessibilityRole: "header" });
     // Nothing of a long host is cut off.
     assert.equal(title.props.numberOfLines, undefined);
@@ -4142,9 +4146,9 @@ test("at checkout the bar names the real host of a page that isnâ€™t the storeâ€
     renderer.root.findByProps({ children: "For your Zepto order" });
   }
   const links = ["about:blank", "upi://pay?am=1", "intent://pay#Intent;end"];
-  for (const url of links) assert.equal(bar(url), "www.blinkit.com");
+  for (const url of links) assert.equal(bar(url, false), "www.blinkit.com");
   assert.equal(bar("https://www.zepto.com/"), pay);
-  for (const url of links) assert.equal(bar(url), pay);
+  for (const url of links) assert.equal(bar(url, false), pay);
   act(() => renderer.unmount());
 });
 
@@ -4290,11 +4294,12 @@ function checkout(
   const web = () => find("web").props;
   const starts = (url: string) => {
     act(() => web().onLoadStart({ nativeEvent: { url } }));
-    act(() => web().onNavigationStateChange({ url }));
+    // react-native-webview passes both on to this one too.
+    act(() => web().onNavigationStateChange?.({ url }));
   };
   const loads = (url: string, loading = false) => {
     act(() => web().onLoad({ nativeEvent: { url, loading } }));
-    act(() => web().onNavigationStateChange({ url }));
+    act(() => web().onNavigationStateChange?.({ url }));
   };
   return {
     ...screen,
@@ -4497,6 +4502,44 @@ test("on iPhone a foreign page gets the store's name only when the store's page 
   act(() => ui.renderer.unmount());
 });
 
+test("on Android a load that was refused or stopped renames nothing and takes nothing away", () => {
+  const ui = checkout(false, { props: { reconcile() {} } });
+  // Android ends a load it never opened under that load's own address, without a start.
+  const never = [
+    "upi://pay?am=1",
+    "upi://blinkit.com/x",
+    "tel://blinkit.com",
+    "tez://gateway.example/pay",
+  ];
+  ui.at(ui.uri);
+  for (const url of [...never, "https://gateway.example/204"]) {
+    ui.loads(url);
+    assert.equal(ui.title(), "Pay on Blinkit", url);
+    assert.doesNotMatch(ui.text(), /Back to|For your/, url);
+    const { disabled } = ui.renderer.root.findByProps({
+      accessibilityLabel: "I checked my cart on Blinkit",
+    }).props;
+    assert.equal(disabled, false, url);
+  }
+  // Android's back still leads out, and the page stays.
+  const old = ui.page();
+  act(() => ui.find("Modal").props.onRequestClose());
+  assert.deepEqual(ui.calls, ["close"]);
+  assert.equal(ui.page(), old);
+  ui.at(GATEWAY);
+  for (const url of [...never, ui.uri]) {
+    ui.loads(url);
+    assert.equal(ui.title(), "gateway.example", url);
+  }
+  // Loaded without a question, as the app was too slow to answer: it can't be shown.
+  const url = "upi://blinkit.com/x";
+  act(() => ui.web().onError({ nativeEvent: { url } }));
+  assert.equal(ui.title(), "gateway.example");
+  ui.at(ui.uri);
+  assert.equal(ui.title(), "Pay on Blinkit");
+  act(() => ui.renderer.unmount());
+});
+
 test("thriftto reads and presses nothing on a payment page, keeps no word of it, and blames no store for it", () => {
   const secret = "private-marker";
   const says = (["log", "info", "warn", "error"] as const).map((name) =>
@@ -4547,7 +4590,7 @@ test("thriftto reads and presses nothing on a payment page, keeps no word of it,
       const nativeEvent = { url };
       web().onShouldStartLoadWithRequest({ url, isTopFrame: true });
       act(() => web().onLoadStart({ nativeEvent }));
-      act(() => web().onNavigationStateChange({ url, canGoBack: true }));
+      act(() => web().onNavigationStateChange?.({ url, canGoBack: true }));
       act(() => web().onLoad({ nativeEvent }));
       for (const statusCode of [403, 429, 503])
         act(() => web().onHttpError({ nativeEvent: { url, statusCode } }));
@@ -11110,7 +11153,7 @@ test("another site's address in the bar stays whole at the largest text", () => 
     { injectJavaScript: () => {} },
   );
   act(() =>
-    find("web").props.onNavigationStateChange({ url: `https://${host}/` }),
+    find("web").props.onLoadStart({ nativeEvent: { url: `https://${host}/` } }),
   );
   const title = renderer.root.findByProps({ accessibilityRole: "header" });
   assert.equal(title.props.children, host);
