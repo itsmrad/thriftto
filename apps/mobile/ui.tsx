@@ -341,6 +341,7 @@ export function StoreMark({
           source={{ uri: icon }}
           resizeMode="contain"
           fadeDuration={0}
+          accessibilityIgnoresInvertColors
           onLoad={() => setDrawn(icon)}
           onError={() => setBroken(icon)}
           style={[StyleSheet.absoluteFill, !shown && styles.unseen]}

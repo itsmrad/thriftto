@@ -148,6 +148,7 @@ test("the list is one plain picture-server address for each of the seven stores"
     assert.equal(url.origin, "https://is1-ssl.mzstatic.com", address);
     assert.equal(url.search + url.hash + url.username + url.password, "");
   }
+  assert.equal(new Set(Object.values(list)).size, 7, "no two share an icon");
 });
 
 test("an address on any other host is never asked", async (t) => {
@@ -176,6 +177,7 @@ test("the letter stands until the icon has drawn, in the same outer size", async
   const image = mark.all("Image")[0];
   assert.ok(mark.letter());
   assert.match(image?.props.source.uri, /^data:image\/png;base64,iVBORw0K/);
+  assert.equal(image?.props.accessibilityIgnoresInvertColors, true);
   const before = mark.style();
   await act(async () => image?.props.onLoad());
   assert.ok(!mark.letter());

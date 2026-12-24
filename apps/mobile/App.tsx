@@ -2313,6 +2313,10 @@ function Compare({
                     states={states}
                     connected={connected}
                     unconfirmed={unshown}
+                    pending={queue}
+                    elsewhere={elsewhere}
+                    waking={waking}
+                    stops={stops}
                     recent={recentItems.items}
                     search={(name) => submit(name)}
                     focus={() => input.current?.focus()}

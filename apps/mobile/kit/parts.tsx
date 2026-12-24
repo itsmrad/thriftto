@@ -71,13 +71,16 @@ export function Action({
 
 export function Chip({
   label,
-  chosen,
+  spoken = label,
+  chosen = false,
   onPress,
   icon,
   role = "button",
 }: {
   label: string;
-  chosen: boolean;
+  /** What a screen reader says, if the words alone don't tell what a press does. */
+  spoken?: string;
+  chosen?: boolean;
   onPress: () => void;
   icon?: IconName;
   role?: "radio" | "button";
@@ -88,7 +91,7 @@ export function Chip({
     <Button
       {...touch}
       ownPress
-      accessibilityLabel={label}
+      accessibilityLabel={spoken}
       accessibilityRole={role}
       accessibilityState={
         role === "radio" ? { checked: chosen } : { selected: chosen }
@@ -102,72 +105,24 @@ export function Chip({
   );
 }
 
-/** Words on a small ground, never a button. */
-export function Tag({
-  label,
-  kind,
-}: {
-  label: string;
-  kind: "low" | "plain" | "warn";
-}) {
-  const sign = t.caption.lineHeight * useWindowDimensions().fontScale;
+/** The amber sign, always beside words. */
+export function Warning({ size }: { size: number }) {
   return (
-    <View style={[s.tag, kind === "low" && s.low]}>
-      {kind === "warn" && (
-        <Svg width={sign} height={sign} viewBox="0 0 24 24">
-          <Path
-            fill={c.amber}
-            fillRule="evenodd"
-            d="M12 2.6c.7 0 1.3.35 1.65.95l8.7 15.2c.7 1.25-.2 2.75-1.65 2.75H3.3c-1.45 0-2.35-1.5-1.65-2.75l8.7-15.2c.35-.6.95-.95 1.65-.95ZM11 9v5.2h2V9h-2Zm1 6.7a1.25 1.25 0 1 0 0 2.5 1.25 1.25 0 0 0 0-2.5Z"
-          />
-        </Svg>
-      )}
-      <Text style={[s.tagText, kind === "low" && s.lowText]}>{label}</Text>
-    </View>
+    <Svg width={size} height={size} viewBox="0 0 24 24">
+      <Path
+        fill={c.amber}
+        fillRule="evenodd"
+        d="M12 2.6c.7 0 1.3.35 1.65.95l8.7 15.2c.7 1.25-.2 2.75-1.65 2.75H3.3c-1.45 0-2.35-1.5-1.65-2.75l8.7-15.2c.35-.6.95-.95 1.65-.95ZM11 9v5.2h2V9h-2Zm1 6.7a1.25 1.25 0 1 0 0 2.5 1.25 1.25 0 0 0 0-2.5Z"
+      />
+    </Svg>
   );
 }
 
-/** A square to press with its name under it. Its parent wraps: with large text two stand side by side, or one if a word needs the width. */
-export function Tile({
-  label,
-  spoken = label,
-  onPress,
-  children,
-  width,
-}: {
-  label: string;
-  /** What a screen reader says, if the name alone doesn't tell what a press does. */
-  spoken?: string;
-  onPress: () => void;
-  children: ReactNode;
-  width: number;
-}) {
-  const { down, touch } = usePress();
-  const { fontScale } = useWindowDimensions();
-  const large = fontScale >= LARGE_TEXT;
-  return (
-    <Button
-      {...touch}
-      ownPress
-      accessibilityLabel={spoken}
-      onPress={onPress}
-      style={[
-        s.tile,
-        large
-          ? [s.tileLarge, { minWidth: space.xxl * 2 * fontScale }]
-          : { width },
-      ]}
-    >
-      <View style={[s.square, { width }, down && s.pressed]}>{children}</View>
-      <Text style={[s.tileText, large && s.beside]}>{label}</Text>
-    </Button>
-  );
-}
-
-/** With `onPress` the whole row is one button, so `end` only shows something; without it, `end` may be a control. */
+/** With `onPress` the whole row is one button with an arrow, or with `end`, which then only shows something; without it, `end` may be a control. */
 export function Row({
   title,
   detail,
+  spoken,
   end,
   lead,
   onPress,
@@ -175,6 +130,8 @@ export function Row({
 }: {
   title: string;
   detail?: string;
+  /** Without it the phone reads every word in the row, also in `end`. */
+  spoken?: string;
   end?: ReactNode;
   lead?: ReactNode;
   onPress?: () => void;
@@ -192,6 +149,7 @@ export function Row({
         {large && end}
       </View>
       {!large && end}
+      {onPress && !end && <Icon name="next" size={space.l} color={c.muted} />}
     </>
   );
   if (!onPress) return <View style={style}>{content}</View>;
@@ -199,8 +157,7 @@ export function Row({
     <Button
       {...touch}
       ownPress
-      // No label of its own: the phone then reads every word in the row, a tag in `end` too.
-      accessibilityLabel={undefined as unknown as string}
+      accessibilityLabel={spoken as string}
       onPress={onPress}
       style={style}
     >
@@ -236,50 +193,6 @@ const s = StyleSheet.create({
   chosen: { backgroundColor: c.ivory, borderColor: c.ivory },
   chipText: { ...t.label, flexShrink: 1, textAlign: "center" },
   pressed: { backgroundColor: c.press },
-  tag: {
-    flexDirection: "row",
-    alignItems: "center",
-    alignSelf: "flex-start",
-    maxWidth: "100%",
-    flexShrink: 1,
-    gap: space.xs,
-    paddingHorizontal: space.s,
-    paddingVertical: space.xs,
-    // Round ends on one line; `pill` would cut the words of a tag with several.
-    borderRadius: radius.m,
-    backgroundColor: c.band,
-  },
-  tagText: {
-    ...t.caption,
-    fontWeight: weights.semibold,
-    color: c.ivory,
-    flexShrink: 1,
-  },
-  low: { backgroundColor: c.ivory },
-  lowText: { color: c.ink },
-  tile: {
-    flexDirection: "column",
-    justifyContent: "flex-start",
-    gap: space.s,
-    borderRadius: 0,
-  },
-  tileLarge: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    flexGrow: 1,
-    flexBasis: "40%",
-  },
-  square: {
-    aspectRatio: 1,
-    alignItems: "center",
-    justifyContent: "center",
-    borderRadius: radius.xl,
-    borderCurve: "continuous",
-    overflow: "hidden",
-    backgroundColor: c.tile,
-  },
-  tileText: { ...t.label, color: c.ivory, textAlign: "center" },
-  beside: { flexShrink: 1, textAlign: "left" },
   row: {
     flexDirection: "row",
     alignItems: "center",
@@ -293,7 +206,7 @@ const s = StyleSheet.create({
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: c.border,
   },
-  // A long tag beside it wraps before the title gets less than this.
+  // What stands beside it wraps before the title gets less than this.
   words: { flex: 1, minWidth: "40%", gap: space.xs },
   title: { ...t.bodyStrong, color: c.ivory },
   detail: { ...t.meta, color: c.muted },

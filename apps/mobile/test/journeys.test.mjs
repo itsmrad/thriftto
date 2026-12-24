@@ -1210,6 +1210,27 @@ test("a search during the setup for a new area names the stores that aren't set 
   assert.match(ui.text(), /Not compared: Zepto, /);
   assert.deepEqual(claims(ui), []);
 });
+test("stores being set up for a new area need nothing from the user on Home", async (t) => {
+  const ui = await launch(t);
+  await openStores(ui);
+  await ui.press(/^Edit default delivery location/);
+  await ui.send(
+    ui.webs().find((w) => w.source.html),
+    JSON.stringify({ lat: 12, lng: 77 }),
+  );
+  await ui.tick(401);
+  await ui.press("Confirm location");
+  const web = ui.webs().find((w) => w.source.uri.includes("blinkit"));
+  const script = await ui.load(web);
+  const { token } = JSON.parse(/const target=(.*?);/.exec(script)[1]);
+  await ui.send(web, `thriftto-location:${token}:synced`);
+  await ui.capture("blinkit", [milk("blinkit", 0, 29)]);
+  await ui.press("Close store list");
+  // Zepto was connected for the old area. "Your stores" is there as soon as one store is set up.
+  ui.label("Blinkit, connected");
+  ui.label("Zepto, syncing");
+  assert.doesNotMatch(ui.text(), /needs? attention/);
+});
 const hostOf = (web) => web.source.uri && new URL(web.source.uri).hostname;
 /** The pages that set a store's location, by host. No store may have two pages of any kind. */
 function syncing(ui) {
@@ -6118,6 +6139,27 @@ test("“Blinkit needs attention” leads to the page where its place is changed
   });
   await ui.press("Blinkit needs attention");
   assert.match(ui.text(), /Set your delivery location on Blinkit to PIN/);
+});
+
+test("a store that asks for a sign-in at a search has no tick on Home, and says so", async (t) => {
+  const ui = await launch(t);
+  await ui.search();
+  await ui.capture("blinkit", [milk("blinkit", 0, 29)]);
+  await ui.capture("zepto", [], "login");
+  assert.ok(await ui.back());
+  ui.label("Blinkit, connected");
+  ui.label("Zepto, needs attention. Sign in on the store");
+  assert.match(ui.text(), /Zepto needs attention \| Sign in to Zepto/);
+  // It is still connected: the store list counts it.
+  assert.equal(count(ui), "Connect your stores. 2 of 7 connected");
+});
+
+test("Home says at once that a store showed another place", async (t) => {
+  const ui = await inGurugram(t);
+  await visitBlinkit(ui, bagh);
+  ui.label("Blinkit, needs attention");
+  ui.label("Zepto, connected");
+  assert.match(ui.text(), /Blinkit needs attention/);
 });
 
 const colony = ["Sample Colony"];
