@@ -1,9 +1,10 @@
 import type { ShopStore } from "@thriftto/core/shop";
 import type { Story, Watched } from "../history/index.ts";
+import { recent } from "../history/tracker.ts";
 import { rupees } from "./words.ts";
 
 const MONTHS = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(" ");
-const SHOPS: Record<ShopStore, string> = {
+export const SHOPS: Record<ShopStore, string> = {
   amazon: "Amazon",
   flipkart: "Flipkart",
   meesho: "Meesho",
@@ -70,11 +71,32 @@ export function fallText(item: Watched, now: Date): string | undefined {
   return item.signedIn ? `${text}. ${NOT_EVERYONES}` : text;
 }
 
-/** How the last look on opening went. */
-export function checkText({ check, key }: Watched, now: Date): string {
+type Check = NonNullable<Watched["check"]>;
+
+function whyText(why: Check["why"], shop: string) {
+  return {
+    empty: `${shop} showed no price for it.`,
+    "needs-user": `${shop} wants a quick check or a sign-in on its page.`,
+    blocked: `${shop} refused.`,
+    changed: `We can’t read ${shop}’s page.`,
+    unreached: `${shop} didn’t answer.`,
+  }[why ?? "unreached"];
+}
+
+/** How the last look on opening went. `rest` is the look, at any product, after
+ *  which the shop is left alone. */
+export function checkText(item: Watched, now: Date, rest?: Check): string {
+  const { check, key } = item;
+  const text = lookText(item, now);
+  if (!rest || (check && recent(check.at, now.getTime()))) return text;
+  const why = whyText(rest.why, SHOPS[key.store as ShopStore]);
+  return `${text.replace(/\.$/, "")}. No check for now: ${why}`;
+}
+
+function lookText({ check, key }: Watched, now: Date): string {
   if (!check) return "Not checked yet";
-  const at = when(check.at, now);
   const shop = SHOPS[key.store as ShopStore];
+  const at = when(check.at, now);
   switch (check.state) {
     case "checking":
       return "Checking";
@@ -82,22 +104,14 @@ export function checkText({ check, key }: Watched, now: Date): string {
       return `The check ${at} was cut short`;
     case "ok":
       return `Checked ${at}`;
-    case "failed": {
-      const why = {
-        empty: `${shop} showed no price for it.`,
-        "needs-user": `${shop} wants a quick check or a sign-in on its page.`,
-        blocked: `${shop} refused.`,
-        changed: `We can’t read ${shop}’s page.`,
-        unreached: `${shop} didn’t answer.`,
-      }[check.why ?? "unreached"];
-      return `Couldn’t check ${at}. ${why}`;
-    }
+    case "failed":
+      return `Couldn’t check ${at}. ${whyText(check.why, shop)}`;
   }
 }
 
 /** The lines above the chart: the lowest price, since when, and how thin it is. */
 export function storyText(story: Story, now: Date): string[] {
-  const { lowest, trackingSince, days, words, cut } = story;
+  const { lowest, trackingSince, days, words, cut, apart, signedIn } = story;
   if (!trackingSince) return [];
   const since = dayText(trackingSince, now);
   return [
@@ -106,5 +120,10 @@ export function storyText(story: Story, now: Date): string[] {
     // Thin: no word on whether a price is good.
     `Tracking since ${since}${words ? `. ${words}` : `, seen on ${days} days`}`,
     cut && `Prices before ${since} were dropped to save space`,
+    // The page doesn't always prove a sign-in, so none is claimed.
+    apart &&
+      (signedIn
+        ? "Prices for everyone aren’t counted here."
+        : "Prices that may not be the same for everyone aren’t counted here."),
   ].filter((line): line is string => !!line);
 }

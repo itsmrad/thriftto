@@ -294,5 +294,9 @@ export function story(item: Item | undefined, now: number) {
         : null,
     /** Older prices were dropped: "since" and "lowest" are of what is left. */
     cut: seen?.line.cut === true,
+    /** The other line has prices too, and none of the above counts them. */
+    apart: Object.values(item?.lines ?? {}).some(
+      (line) => line !== seen?.line && sane(line.points, now).length > 0,
+    ),
   };
 }

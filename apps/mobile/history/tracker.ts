@@ -123,12 +123,42 @@ export type Watched = Watch & {
   fall: Fall | null;
 };
 
+/** A look this young still counts. One from a fast clock doesn't. */
+export const recent = (at: string, now: number) => {
+  const since = now - Date.parse(at);
+  return since > -CLOCK_SLACK_MS && since < CHECK_EVERY_MS;
+};
+
+const STOPS: readonly (Unread | null)[] = ["needs-user", "blocked", "changed"];
+
+/** The shops to leave alone, each with the look that ended there: they refused,
+ *  asked for the user or couldn't be read, so none of their products is due. */
+export function resting(list: readonly Watched[], now: number) {
+  const shops = new Map<string, NonNullable<Watched["check"]>>();
+  for (const { key, check } of list)
+    if (check && STOPS.includes(check.why) && recent(check.at, now))
+      shops.set(key.store, check);
+  return shops;
+}
+
+/** Whether a round may load the product's page. */
+export const isDue = (
+  { key, check }: Watched,
+  rests: ReturnType<typeof resting>,
+  now: number,
+) => !rests.has(key.store) && !(check && recent(check.at, now));
+
 export type Tracker = ReturnType<typeof priceHistory>;
 
 export function priceHistory(storage: Storage, now: () => number = Date.now) {
   const listeners = new Set<() => void>();
   const tell = () => {
-    for (const listener of listeners) listener();
+    for (const listener of listeners)
+      try {
+        listener();
+      } catch {
+        // The value is saved: a screen's fault neither undoes that nor stops the others.
+      }
   };
 
   // One job at a time. A job that fails gives its fallback.
@@ -286,14 +316,14 @@ export function priceHistory(storage: Storage, now: () => number = Date.now) {
   async function round(readProduct: ReadProduct) {
     offline = false;
     const fallen: Watched[] = [];
-    const stopped = new Set<string>();
     const list = (await watched()) ?? [];
+    const rests = resting(list, now());
+    const stopped = new Set<string>();
     // Longest unchecked first, so a stopped round doesn't always starve the same.
     list.sort((a, b) => (a.check?.at ?? "").localeCompare(b.check?.at ?? ""));
-    for (const { key, check } of list) {
-      if (stopped.has(key.store)) continue;
-      const since = now() - Date.parse(check?.at ?? "");
-      if (since > -CLOCK_SLACK_MS && since < CHECK_EVERY_MS) continue;
+    for (const listed of list) {
+      const { key } = listed;
+      if (stopped.has(key.store) || !isDue(listed, rests, now())) continue;
       // Marked before the read: with no mark saved, no page is read.
       let old: Item["check"];
       const before = await edit(key, (it) => {

@@ -1,8 +1,9 @@
+import type { ShopStore } from "@thriftto/core/shop";
 import { useEffect, useEffectEvent, useState } from "react";
 import { BackHandler, ScrollView, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import type { Watched } from "../history";
-import { CHECK_EVERY_MS } from "../history/tracker";
+import { isDue, resting } from "../history/tracker";
 import { ProductImage } from "../ProductImage";
 import { numerals, space, type as t } from "../tokens";
 import { Button, palette as c, Icon, Skeleton, useQuoteTime } from "../ui";
@@ -11,6 +12,7 @@ import {
   checkText,
   fallText,
   NOT_EVERYONES,
+  SHOPS,
   seenText,
   soldOut,
 } from "./price-words";
@@ -49,11 +51,8 @@ export function WatchList({
   }, []);
   const list = found?.list;
   const status = found?.status;
-  const due = list?.some(
-    (item) =>
-      !item.check ||
-      Math.abs(now.getTime() - Date.parse(item.check.at)) >= CHECK_EVERY_MS,
-  );
+  const rests = resting(list ?? [], now.getTime());
+  const due = list?.some((item) => isDue(item, rests, now.getTime()));
   return (
     <SafeAreaView style={s.root}>
       <View style={s.bar}>
@@ -97,6 +96,7 @@ export function WatchList({
               <Row
                 key={JSON.stringify(item.key)}
                 item={item}
+                rest={rests.get(item.key.store)}
                 now={now}
                 open={() => open(item)}
                 drop={() =>
@@ -131,11 +131,13 @@ export function WatchList({
 
 function Row({
   item,
+  rest,
   now,
   open,
   drop,
 }: {
   item: Watched;
+  rest: Watched["check"] | undefined;
   now: Date;
   open: () => void;
   drop: () => void;
@@ -143,7 +145,8 @@ function Row({
   const price = item.current && rupees(item.current.pricePaise);
   const gone = !!soldOut(item);
   const fall = fallText(item, now);
-  const look = checkText(item, now);
+  const look = checkText(item, now, rest ?? undefined);
+  const shop = SHOPS[item.key.store as ShopStore];
   const lines = [
     seenText(item, now),
     // The notice of a fall says it itself.
@@ -157,6 +160,7 @@ function Row({
       <Button
         accessibilityLabel={[
           item.title,
+          shop,
           price && (gone ? `last price ${price}` : price),
           fall,
           ...lines,
@@ -173,6 +177,7 @@ function Row({
             <Text style={s.name}>{item.title}</Text>
             {price && <Text style={[s.price, gone && s.gone]}>{price}</Text>}
           </View>
+          <Text style={s.note}>{shop}</Text>
           {fall && <Text style={s.fall}>{fall}</Text>}
           {lines.map((line) => (
             <Text key={line} style={s.note}>
@@ -184,7 +189,10 @@ function Row({
           </Text>
         </View>
       </Button>
-      <Button accessibilityLabel={`Stop watching ${item.title}`} onPress={drop}>
+      <Button
+        accessibilityLabel={`Stop watching ${item.title}, ${shop}`}
+        onPress={drop}
+      >
         <Icon name="close" size={18} color={c.muted} />
       </Button>
     </View>
