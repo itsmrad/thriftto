@@ -340,10 +340,19 @@ export function useConnected(ready: boolean, area: Area | undefined) {
   const [sessions, setSessions] = useState<
     Partial<Record<Provider, Session | "price-gate">>
   >({});
+  /** The last that Amazon's page said clearly: nobody is signed in. */
+  const [amazonGuest, setAmazonGuest] = useState(false);
   function observe(
     provider: Provider,
     session: Session | "price-gate" | undefined | "recheck",
+    /** The page was read, and its account proves neither. A page that only opens says nothing. */
+    read = false,
   ) {
+    if (
+      provider === "amazon-now" &&
+      (read || (session && !["recheck", "price-gate"].includes(session)))
+    )
+      setAmazonGuest(session === "guest");
     // Looking at the store again drops what was read, not what a price check asked for.
     if (session === "recheck")
       setSessions(({ [provider]: old, ...rest }) =>
@@ -565,6 +574,7 @@ export function useConnected(ready: boolean, area: Area | undefined) {
   return {
     connected,
     sessions,
+    amazonGuest,
     observe,
     firstRun,
     off,
@@ -672,6 +682,7 @@ export function useConnected(ready: boolean, area: Area | undefined) {
       moved.current = !forget && list !== "read";
       setList(moved.current ? undefined : "read");
       setSessions({});
+      setAmazonGuest(false);
       setUnshown([]);
       setYes({});
       setDiffers([]);
@@ -1860,7 +1871,7 @@ export function StorePage({
                 // Elsewhere a guest may have only an account icon, which proves nothing.
                 if (["zepto", "jiomart"].includes(page.provider))
                   setAccountShown(true);
-                return observe?.(page.provider, "recheck");
+                return observe?.(page.provider, "recheck", true);
               }
               if (state === "session:guest" || state === "session:signed-in") {
                 setKnownSignedIn(state === "session:signed-in");

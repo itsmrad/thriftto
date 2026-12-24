@@ -413,15 +413,19 @@ function askOrdered(
   ]);
 }
 
-let lockAsked = 0;
+let lastAsked = 0;
+/** A tap twice brings one question. */
+function askedTwice() {
+  if (Math.abs(Date.now() - lastAsked) < 1000) return true;
+  lastAsked = Date.now();
+  return false;
+}
 /** The way out of a store's lock. It needs no page of the store, only what the user knows. */
 export function askLocked(
   provider: Provider,
   resolve: (decision: Decision) => void,
 ) {
-  // A tap twice brings one question.
-  if (Math.abs(Date.now() - lockAsked) < 1000) return;
-  lockAsked = Date.now();
+  if (askedTwice()) return;
   const { name } = STORES[provider];
   askOrdered(
     provider,
@@ -999,9 +1003,10 @@ export function CartSheet({
       if (items.every(maybeOrdered)) return proceed(provider);
       if (provider !== "amazon-now" || !amazonGuest)
         return setApproval({ provider });
+      if (askedTwice()) return;
       Alert.alert(
         "Sign in at Amazon first",
-        "Amazon Now has no cart without a sign-in, so nothing was added. Sign in on Amazon’s page, close it, then check out from your cart here.",
+        "Amazon opens your cart only after you sign in, so thriftto hasn’t added anything yet. Sign in on Amazon’s page, close it, then check out from your cart here.",
         [
           { text: "Cancel", style: "cancel" },
           {

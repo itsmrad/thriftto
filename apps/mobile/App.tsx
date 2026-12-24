@@ -679,6 +679,7 @@ function Compare({
     connected,
     states = {},
     sessions,
+    amazonGuest = false,
     observe,
     record,
     connect,
@@ -2722,7 +2723,7 @@ function Compare({
           connected={counting}
           elsewhere={elsewhere}
           unconfirmed={unshown}
-          amazonGuest={sessions?.["amazon-now"] === "guest"}
+          amazonGuest={amazonGuest}
           rechecking={[...doubted, ...waking]}
           waking={waking}
           reading={reading}

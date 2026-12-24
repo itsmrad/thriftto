@@ -7407,7 +7407,7 @@ test("two of a product at Amazon Now: the app says it can't add them, opens no p
   assert.deepEqual(asked, [two.key, one.key]);
 });
 
-test("Amazon Now keeps no cart for a guest: the app asks for the sign-in before it adds anything", async () => {
+test("Amazon opens no cart for a guest: the app asks for the sign-in before it adds anything", async () => {
   const [line] = lines;
   assert.ok(line);
   const now = {
@@ -7420,6 +7420,7 @@ test("Amazon Now keeps no cart for a guest: the app asks for the sign-in before 
     added: 0,
   };
   type Button = { text: string; onPress?: () => void };
+  const notes: string[] = [];
   const run = (item: typeof now, amazonGuest?: boolean) => {
     const asked: { title: string; buttons: Button[] }[] = [];
     const opened: unknown[] = [];
@@ -7436,8 +7437,10 @@ test("Amazon Now keeps no cart for a guest: the app asks for the sign-in before 
       },
       {
         "./session": require("../session.ts"),
-        alert: (title: string, _note: string, buttons: Button[]) =>
-          asked.push({ title, buttons }),
+        alert: (title: string, note: string, buttons: Button[]) => {
+          notes.push(note);
+          asked.push({ title, buttons });
+        },
       },
     );
     const adds = () =>
@@ -7447,6 +7450,13 @@ test("Amazon Now keeps no cart for a guest: the app asks for the sign-in before 
   };
   const guest = run(now, true);
   guest.press("Checkout on Amazon Now");
+  // A quick second tap brings no second question.
+  guest.press("Checkout on Amazon Now");
+  assert.equal(guest.asked.length, 1);
+  assert.match(
+    notes[0] ?? "",
+    /^Amazon opens your cart only after you sign in/,
+  );
   assert.equal(guest.adds(), false);
   assert.equal(guest.asked[0]?.title, "Sign in at Amazon first");
   assert.deepEqual(
@@ -10303,6 +10313,62 @@ test("a later check that asks for no sign-in ends Sign in required, and nothing 
     { blinkit: "guest", jiomart: "signed-in", bigbasket: "price-gate" },
   );
   act(() => renderer.unmount());
+});
+
+test("a guest at Amazon who opens its page and gives up stays one, until the page reads otherwise", () => {
+  const { renderer, find } = renderScreen(
+    "Stores",
+    { area: { scope: "a", pin: "400001" } },
+    {
+      "@react-native-async-storage/async-storage": {
+        multiGet: async () => [],
+        setItem: async () => {},
+      },
+    },
+    "useConnected",
+  );
+  const store = () => find("store-state").props;
+  const observe = (...what: unknown[]) =>
+    act(() => store().observe("amazon-now", ...what));
+  assert.equal(store().amazonGuest, false);
+  // Read and unclear, as Amazon's bare name with an arrow is, or signed in.
+  for (const [ends, read] of [
+    ["signed-in", undefined],
+    ["unclear", undefined],
+    ["recheck", true],
+  ] as const) {
+    observe("guest");
+    assert.equal(store().amazonGuest, true);
+    // Its page opens, a sign-in page comes, a price check asks for a sign-in or reads nothing.
+    for (const nothing of ["recheck", "price-gate", undefined]) {
+      observe(nothing);
+      assert.equal(store().amazonGuest, true, String(nothing));
+    }
+    act(() => store().observe("blinkit", "signed-in"));
+    assert.equal(store().amazonGuest, true, "another store");
+    observe(ends, read);
+    assert.equal(store().amazonGuest, false, ends);
+  }
+  observe("guest");
+  act(() => store().reset(true));
+  assert.equal(store().amazonGuest, false);
+  act(() => renderer.unmount());
+});
+
+test("Amazon's own page tells an account it can't tell from a page it only opens", () => {
+  const observe = test.mock.fn();
+  const page = { provider: "amazon-now", uri: amazonIn, mode: "session" };
+  const now = nowSetup({ page, background: false, observe }, undefined, {
+    "./session": require("../session.ts"),
+  });
+  now.event("onLoadStart", amazonIn);
+  now.load(amazonIn);
+  const said = () => observe.mock.calls.map((call) => [...call.arguments]);
+  assert.ok(said().length);
+  assert.ok(said().every(([, what, read]) => what === "recheck" && !read));
+  now.say("session:unclear");
+  assert.deepEqual(said().at(-1), ["amazon-now", "recheck", true]);
+  act(() => now.renderer.unmount());
 });
 
 test("the technical search line is never shown or spoken, even in development with debug on", () => {
