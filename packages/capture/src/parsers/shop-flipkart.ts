@@ -25,7 +25,8 @@ const own = (value: unknown, key: string | number): unknown =>
     ? Object.getOwnPropertyDescriptor(value, key)?.value
     : undefined;
 
-const at = (value: unknown, ...keys: string[]) => keys.reduce(own, value);
+const deep = (value: unknown, ...keys: string[]) =>
+  keys.reduce<unknown>(own, value);
 
 const list = (value: unknown, max: number): unknown[] =>
   Array.isArray(value)
@@ -120,6 +121,7 @@ function picture(value: unknown): string | null {
   );
   return url &&
     plain(url, PICTURES) &&
+    (url.origin + url.pathname).length <= 2048 &&
     // A place still to be filled in.
     !/[{}]|%7[bd]|\.svgz?$/i.test(url.pathname)
     ? url.origin + url.pathname
@@ -148,9 +150,8 @@ function offer(
   read: Partial<Offer> & { brand?: string | null },
 ): Offer {
   const { brand, ...said } = read;
-  const price = said.inStock === false ? null : (said.pricePaise ?? null);
+  const price = said.pricePaise ?? null;
   const mrp = said.mrpPaise ?? null;
-  const less = said.withOffers ?? null;
   return {
     variantText: null,
     variants: null,
@@ -175,6 +176,7 @@ function offer(
     delivery: null,
     extras: null,
     sponsored: null,
+    withOffers: null,
     ...said,
     key: { store: "flipkart", storeProductId: pid, variantKey: "" },
     // As packages/core/src/links.ts writes it.
@@ -184,10 +186,6 @@ function offer(
     // What a signed-out page shows has not been seen.
     audience: null,
     mrpPaise: price !== null && mrp !== null && mrp > price ? mrp : null,
-    withOffers:
-      less && said.inStock !== false && (price === null || less.paise < price)
-        ? less
-        : null,
     place: null,
     seen: { at: time, by: "this-phone", page, method },
   };
@@ -214,11 +212,15 @@ function gate(
  * The texts under a node, each as its own element draws it: "₹111" and "₹222"
  * stay apart, and an amount with its digits in two elements is in two cells.
  */
-function cellsOf(root: Node, max: number, skip?: Element | null): string[] {
+function cellsOf(
+  root: Node,
+  max: number,
+  skip: (node: Element) => boolean = () => false,
+): string[] {
   const cells: string[] = [];
   let nodes = 0;
   const walk = (node: Node) => {
-    if (node === skip || cells.length >= max || nodes++ > MAX_NODES) return;
+    if (cells.length >= max || nodes++ > MAX_NODES) return;
     if (/^(?:script|style|svg|noscript|template)$/i.test(node.nodeName)) return;
     const children = [...node.childNodes];
     // Words beside elements: one text, or a number could lose its rest.
@@ -226,7 +228,9 @@ function cellsOf(root: Node, max: number, skip?: Element | null): string[] {
       (child) => child.nodeType === 3 && drawn(child.textContent),
     );
     if (mixed) cells.push(drawn(node.textContent));
-    else for (const child of children) if (child.nodeType === 1) walk(child);
+    else
+      for (const child of children)
+        if (child.nodeType === 1 && !skip(child as Element)) walk(child);
   };
   walk(root);
   return cells.filter(Boolean);
@@ -240,15 +244,17 @@ const OFFERED =
 const OTHER_AMOUNT =
   /^(?:up ?to|extra|flat|save|get|bank offer|exchange|no cost emi|emi)\b[^%]*$|^₹ ?[\d,.]+ (?:off|delivery|cashback)\b[^%]*$/i;
 const BOUND_BEFORE =
-  /(?:\b(?:from|starting(?: at)?|up ?to|save|extra|flat|emi|exchange|delivery|price)|₹|[-–—+])$/i;
+  /(?:\b(?:from|starting(?: at)?|up ?to|save|extra|flat|emi|exchange|delivery|m\.?r\.?p\.?)|₹|[-–—+]):?$/i;
 const BOUND_AFTER =
   /^(?:[\d,.]|₹|[-–—+/%]|(?:onwards|off|per|lakh|crore|delivery|cashback|month|x)\b)/i;
 
+type Less = NonNullable<Offer["withOffers"]>;
 type Drawn = {
   price: number | null;
   mrp: number | null;
-  withOffers: Offer["withOffers"];
-  /** The page names two amounts, or one that needs an offer. */
+  /** What it costs with an offer. */
+  less: Less[];
+  /** Two amounts, or offer words that may mean this one: there is no price. */
   doubt: boolean;
 };
 
@@ -264,13 +270,13 @@ function pairIn(cells: readonly string[]) {
       const said = PERCENT.exec(cell ?? "")?.[1];
       return said && Math.abs((1 - price / mrp) * 100 - Number(said)) < 1;
     });
-    if (off) return { price, mrp, at: i };
+    if (off) return { price, mrp };
   }
 }
 
 /** The price a card draws. Whatever isn't understood leaves it out. */
 function priceIn(all: readonly string[]): Drawn {
-  const less: { paise: number; text: string }[] = [];
+  const less: Less[] = [];
   let doubt = false;
   const cells = all.filter((cell, i) => {
     const after = all[i + 1] ?? "";
@@ -288,37 +294,25 @@ function priceIn(all: readonly string[]): Drawn {
       doubt = true;
     return !found;
   });
-  const withOffers =
-    only(less.map((one) => one.paise)) === undefined ? null : (less[0] ?? null);
   const amounts = cells.filter((cell) => amount(cell));
   const strange = cells.some(
     (cell) => cell.includes("₹") && !amount(cell) && !OTHER_AMOUNT.test(cell),
   );
-  const none = { price: null, mrp: null, withOffers };
-  // An offer's amount that is also the price: one of the two is misread.
-  const clash = (price: number) => less.some((one) => one.paise >= price);
-  if (doubt || amounts.length > 2) return { ...none, doubt: true };
-  if (strange) return { ...none, doubt };
-  const pair = pairIn(cells);
-  if (amounts.length === 2 && pair) {
-    const { price, mrp } = pair;
-    return clash(price)
-      ? { ...none, doubt: true }
-      : { price, mrp, withOffers, doubt };
-  }
-  if (amounts.length === 2) return { ...none, doubt: true };
   const i = cells.findIndex((cell) => amount(cell));
-  const price = amount(cells[i]);
-  return price &&
-    !clash(price) &&
+  const alone =
     !cells.some((cell) => PERCENT.test(cell)) &&
     !BOUND_BEFORE.test(cells[i - 1] ?? "") &&
-    !BOUND_AFTER.test(cells[i + 1] ?? "")
-    ? { price, mrp: null, withOffers, doubt }
-    : { ...none, doubt };
+    !BOUND_AFTER.test(cells[i + 1] ?? "");
+  const pair = amounts.length === 2 ? pairIn(cells) : undefined;
+  return {
+    price: strange ? null : (pair?.price ?? (alone ? amount(cells[i]) : null)),
+    mrp: pair?.mrp ?? null,
+    less,
+    doubt: doubt || (amounts.length > 1 && !pair),
+  };
 }
 
-type Row = { offer: Offer; doubt: boolean; words: string };
+type Row = { offer: Offer; less: Less[]; doubt: boolean; words: string };
 
 /** One drawn card. */
 function card(node: Element, url: URL, time: IsoTime): Row | undefined {
@@ -333,8 +327,12 @@ function card(node: Element, url: URL, time: IsoTime): Row | undefined {
     cut(named?.getAttribute("title")) ?? cut(image?.getAttribute("alt"));
   if (!title) return;
   // Not the name: it may hold any words.
-  const cells = cellsOf(node, MAX_CELLS, named).filter((cell) => cell !== title);
-  const { price, mrp, withOffers, doubt } = priceIn(cells);
+  const cells = cellsOf(
+    node,
+    MAX_CELLS,
+    (part) => part === named && !part.textContent?.includes("₹"),
+  ).filter((cell) => cell !== title);
+  const { price, mrp, less, doubt } = priceIn(cells);
   const stars = node.querySelector('[id^="productRating_"]');
   const outOf5 = drawn(stars?.textContent);
   const count = /^\(([\d,]{1,12})\)$/.exec(
@@ -354,13 +352,13 @@ function card(node: Element, url: URL, time: IsoTime): Row | undefined {
       imageUrl: picture(image?.getAttribute("src")),
       pricePaise: price,
       mrpPaise: mrp,
-      withOffers,
       inStock: gone ? false : null,
       rating: /^[1-5](?:\.\d)?$/.test(outOf5)
         ? rating(Number(outOf5), count && Number(count.replaceAll(",", "")))
         : null,
       sponsored: ad ? true : null,
     }),
+    less,
     doubt,
     words: [title, ...cells].join(" "),
   };
@@ -384,16 +382,16 @@ function scriptState(doc: Document): unknown {
 
 /** The only place that knows the way to the products in the page's data. */
 function productsIn(state: unknown): unknown[] {
-  const data = at(state, "pageDataV4", "page", "data");
+  const data = deep(state, "pageDataV4", "page", "data");
   const parts = data && typeof data === "object" ? Object.keys(data) : [];
   return [
-    ...list(at(state, "multiWidgetState", "widgetsData", "slots"), 200).map(
+    ...list(deep(state, "multiWidgetState", "widgetsData", "slots"), 200).map(
       (slot) => own(slot, "slotData"),
     ),
     ...parts.slice(0, 200).flatMap((key) => list(own(data, key), 200)),
   ]
     .flatMap((slot) =>
-      list(at(slot, "widget", "data", "products"), MAX_ROWS + 1),
+      list(deep(slot, "widget", "data", "products"), MAX_ROWS + 1),
     )
     .slice(0, MAX_ROWS);
 }
@@ -413,10 +411,10 @@ function dataPrice(pricing: unknown) {
     (selling.length > 0 && selling.every((part) => part.value === shown));
   const old = parts.filter((part) => part.struck);
   return {
-    price: agreed ? shown : null,
+    price: shown,
     mrp:
       !old.length || old.some((part) => part.value === struck) ? struck : null,
-    doubt: shown !== null && !agreed,
+    doubt: !agreed,
   };
 }
 
@@ -436,9 +434,9 @@ function dataRow(item: unknown, url: URL, time: IsoTime): Row | undefined {
   );
   if (!title) return;
   const { price, mrp, doubt } = dataPrice(own(value, "pricing"));
-  const stock = at(value, "availability", "displayState");
+  const stock = deep(value, "availability", "displayState");
   const stars = own(value, "rating");
-  const image = list(at(value, "media", "images"), 1)[0];
+  const image = list(deep(value, "media", "images"), 1)[0];
   return {
     offer: offer(pid, "search", "embedded", time, title, {
       imageUrl: picture(own(image, "url")),
@@ -451,6 +449,7 @@ function dataRow(item: unknown, url: URL, time: IsoTime): Row | undefined {
         ? true
         : null,
     }),
+    less: [],
     doubt,
     words: [title, clean(own(titles, "subtitle"))].join(" "),
   };
@@ -458,9 +457,11 @@ function dataRow(item: unknown, url: URL, time: IsoTime): Row | undefined {
 
 /** Words that say nothing of what is looked for. */
 const EMPTY_WORDS = new Set(
-  "a an and at below best buy by for from in latest men mens new of offer offers on online or pack price sale set the to under with women womens boy boys girl girls kid kids".split(
-    " ",
-  ),
+  (
+    "a an and at below best buy by for from in latest new of offer offers on " +
+    "online or pack price sale set the to under with " +
+    "boy boys girl girls kid kids man men mens woman women womens"
+  ).split(" "),
 );
 const wordsOf = (text: string) =>
   text
@@ -472,7 +473,10 @@ const wordsOf = (text: string) =>
  * Whether a product's own text fits the words asked for: at least half of the
  * telling ones. Flipkart answers words nobody sells with goods that have nothing
  * to do with them, and says nothing of it. A word of four letters or more may be
- * part of another ("earbud" in "earbuds"), a shorter one or a number may not.
+ * part of another ("phone" in "iPhone") or written apart ("tshirt", "T-shirt"); a
+ * shorter one or a number may not.
+ * shortcut: a kind of goods that names leave out ("mobile") finds nothing, until a
+ * real page shows where Flipkart says the kind.
  */
 function fitter(asked: string) {
   const all = [...new Set(wordsOf(asked))].slice(0, 20);
@@ -481,13 +485,20 @@ function fitter(asked: string) {
   const words = telling.length ? telling : named.length ? named : all;
   return (text: string) => {
     const parts = wordsOf(text);
-    const whole = new Set(parts);
-    const joined = parts.join("");
-    const hits = words.filter((word) =>
-      word.length < 4 || /^\d+$/.test(word)
-        ? whole.has(word)
-        : joined.includes(word.replace(/(?<=...)(?:e?s)$/, "")),
-    );
+    const hits = words.filter((word) => {
+      const stem = word.replace(/(?<=ss|sh|ch|x)es$|(?<=[^s]{3}[^s])s$/, "");
+      return stem.length < 4 || /^\d+$/.test(word)
+        ? parts.includes(word)
+        : parts.some(
+            (part, i) =>
+              part.includes(stem) ||
+              (part.length < stem.length &&
+                parts
+                  .slice(i, i + 4)
+                  .join("")
+                  .startsWith(stem)),
+          );
+    });
     return hits.length > 0 && hits.length * 2 >= words.length;
   };
 }
@@ -497,10 +508,16 @@ function merge(same: readonly Row[]) {
   const priced = same.filter((row) => row.offer.pricePaise !== null);
   const [best] = priced.length ? priced : same;
   if (!best) return;
-  const two = new Set(priced.map((row) => row.offer.pricePaise)).size > 1;
-  const clash = two || same.some((row) => row.doubt);
   const gone = same.some((row) => row.offer.inStock === false);
-  const less = same.flatMap((row) => row.offer.withOffers ?? []);
+  const less = same.flatMap((row) => row.less);
+  // An offer on one card counts for the product: its amount is no plain price.
+  const clash =
+    new Set(priced.map((row) => row.offer.pricePaise)).size > 1 ||
+    same.some((row) => row.doubt) ||
+    less.some(
+      ({ paise }) =>
+        best.offer.pricePaise !== null && paise >= best.offer.pricePaise,
+    );
   return {
     clash,
     offer: {
@@ -516,6 +533,8 @@ function merge(same: readonly Row[]) {
   };
 }
 
+const NONE = /^(?:sorry[,.!]? )?no (?:results?|products?) found\b/i;
+
 /** `state` is the page's `window.__INITIAL_STATE__`. */
 export function readFlipkartSearch(
   doc: Document,
@@ -523,8 +542,10 @@ export function readFlipkartSearch(
   time: IsoTime,
   state?: unknown,
 ): FlipkartRead {
+  const isCard = (node: Element) =>
+    PID.test(node.getAttribute("data-id")?.toUpperCase() ?? "");
   const cards = [...doc.querySelectorAll("[data-id]")]
-    .filter((node) => PID.test(node.getAttribute("data-id")?.toUpperCase() ?? ""))
+    .filter(isCard)
     .slice(0, MAX_ROWS);
   const onWindow = productsIn(state);
   const items = onWindow.length ? onWindow : productsIn(scriptState(doc));
@@ -535,7 +556,7 @@ export function readFlipkartSearch(
     return { state: "changed", code: "notSearch" };
   // The page of a search without results has not been seen, and goods may follow
   // such words. They are never read as results, nor as "empty".
-  if (cellsOf(doc.body, MAX_CELLS).some((cell) => NONE.test(cell)))
+  if (cellsOf(doc.body, MAX_CELLS, isCard).some((cell) => NONE.test(cell)))
     return { state: "changed", code: "looksEmpty" };
 
   const rows = [
@@ -579,7 +600,6 @@ export function readFlipkartSearch(
     data: { offers, flags, cardsSeen: byPid.size + unread },
   };
 }
-const NONE = /^(?:sorry[,.!]? )?no (?:results?|products?) found\b/i;
 
 /** The ld+json objects that call themselves a product. */
 function schemas(doc: Document): unknown[] {
@@ -605,22 +625,22 @@ function headPrice(doc: Document) {
   const cells: string[] = [];
   let node: Element | null = doc.querySelector("h1");
   for (; node && node !== doc.body; node = node.parentElement)
-    for (let next = node.nextElementSibling; next; next = next.nextElementSibling)
-      if (cells.length < MAX_CELLS)
-        cells.push(...cellsOf(next, MAX_CELLS - cells.length));
+    for (let next = node.nextElementSibling; next; ) {
+      cells.push(...cellsOf(next, MAX_CELLS - cells.length));
+      next = next.nextElementSibling;
+    }
   const i = cells.findIndex((cell) => amount(cell));
   if (i < 0) return;
-  const near = cells.slice(Math.max(0, i - 1), i + 4);
-  const pair = pairIn(near.slice(0, 4));
-  // Only the amounts that belong to the first one: others follow further down.
-  if (pair) return { ...pair, offered: OFFERED.test(near.join(" ")) };
+  // The first amount with the pieces beside it. Other goods follow further down.
+  const from = Math.max(0, i - 1);
   const alone =
     !BOUND_BEFORE.test(cells[i - 1] ?? "") &&
     !BOUND_AFTER.test(cells[i + 1] ?? "");
   return {
     price: alone ? amount(cells[i]) : null,
     mrp: null,
-    offered: OFFERED.test(near.join(" ")),
+    ...pairIn(cells.slice(from, i + 3)),
+    offered: OFFERED.test(cells.slice(from, i + 4).join(" ")),
   };
 }
 
@@ -651,7 +671,9 @@ export function readFlipkartProduct(
   const stock = only(
     sold.map((one) => {
       const said = own(one, "availability");
-      return typeof said === "string" ? availabilityFromSchema(said) : undefined;
+      return typeof said === "string"
+        ? availabilityFromSchema(said)
+        : undefined;
     }),
   );
   const stated = only(
@@ -666,8 +688,7 @@ export function readFlipkartProduct(
   const flags: PageFlag[] = [];
   let price: number | null = null;
   if (stock !== false) {
-    if (!stated || !shown?.price)
-      return { state: "changed", code: "noPrice" };
+    if (!stated || !shown?.price) return { state: "changed", code: "noPrice" };
     if (stated === shown.price && !shown.offered) price = stated;
     else flags.push({ code: "priceAmbiguous", detail: `${pid}: two prices` });
   }
@@ -681,7 +702,7 @@ export function readFlipkartProduct(
   const data: PageRead = {
     offers: [
       offer(pid, "product", "jsonld", time, title, {
-        brand: clean(at(item, "brand", "name")),
+        brand: clean(deep(item, "brand", "name")),
         imageUrl: picture(Array.isArray(image) ? own(image, 0) : image),
         pricePaise: price,
         mrpPaise: price === null ? null : (shown?.mrp ?? null),
