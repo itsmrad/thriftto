@@ -8,7 +8,6 @@ import type {
   UnsureReason,
 } from "@thriftto/core/shop";
 import {
-  HARMLESS,
   join,
   MODEL_END,
   MODEL_WORDS,
@@ -68,12 +67,14 @@ function shared(a: Side, b: Side) {
 function brands(a: Side, b: Side): "same" | "different" | "unknown" {
   if (a.brand && b.brand) return a.brand === b.brand ? "same" : "different";
   const brand = a.brand || b.brand;
-  if (!brand) {
-    if (a.kind !== "packed" || b.kind !== "packed") return "unknown";
-    return a.words[0] && a.words[0] === b.words[0] ? "same" : "different";
-  }
-  const at = brandAt((a.brand ? b : a).words, brand);
-  return at === 0 ? "same" : at > 0 ? "unknown" : "different";
+  let at = 1;
+  if (brand) at = brandAt((a.brand ? b : a).words, brand);
+  // Packed goods start with their brand.
+  else if (a.kind === "packed" && b.kind === "packed")
+    at = a.words[0] && a.words[0] === b.words[0] ? 0 : -1;
+  if (at < 0) return "different";
+  // "Generic" on a title that starts with the brand may be a copy.
+  return at > 0 || a.saysNoBrand || b.saysNoBrand ? "unknown" : "same";
 }
 
 function isAccessory(side: Side, other: Side) {
@@ -87,7 +88,8 @@ function isAccessory(side: Side, other: Side) {
     );
 }
 
-const equalCode = (a: Side, b: Side) => !!a.code && a.code === b.code;
+const equalCode = (a: Side, b: Side) =>
+  a.codeProves && b.codeProves && a.code === b.code;
 const equalGtin = (a: Side, b: Side) => !!a.gtin && a.gtin === b.gtin;
 
 function modelWords(side: Side, brand: string, packed: boolean) {
@@ -115,7 +117,7 @@ function compareModels(a: Side, b: Side, packed: boolean) {
     equal,
     /** A name of one or two words, such as "Amul Milk", fits several goods. */
     enough: packed
-      ? one.length + (brand ? 1 : 0) >= 3
+      ? Math.min(one.length, two.length) + (brand ? 1 : 0) >= 3
       : specific(one) && specific(two),
     other:
       !equal &&
@@ -249,10 +251,10 @@ function lacks(a: Side, b: Side, kind: string) {
     ...(compareModels(a, b, packed).equal ? modelWords(a, brand, packed) : []),
     ...a.words.slice(0, spells(a.words, brand)),
   ]);
-  return a.said.some(
+  // The model field only adds doubt: it never makes up for a shorter title.
+  return [...a.said, ...a.unsaid].some(
     (word) =>
       !known.has(word) &&
-      !HARMLESS.has(word) &&
       !/^\d+[gt]b$/.test(word) &&
       // Only wired earphones are sold with and without one.
       !(word === "mic" && a.said.includes("bluetooth")),
@@ -263,14 +265,20 @@ const detailsMissing: Rule = (a, b, kind) => {
   const names = new Set<AttributeName>();
   // Said by one side only counts for every kind of product.
   for (const name of DETAILS) if (!a[name] !== !b[name]) names.add(name);
+  if (a.colour === "" || b.colour === "") names.add("colour");
   const need = (name: (typeof DETAILS)[number]) => {
     if (!a[name] || !b[name]) names.add(name);
   };
-  if (kind === "phone" || kind === "tablet") {
+  // "S24 with Case" on both sides counts as an accessory and is a phone too.
+  const is = (...kinds: string[]) =>
+    [a, b].some((side) => kinds.includes(side.kind ?? ""));
+  if (is("phone", "tablet")) {
     need("storageGb");
-    if ((a.brand || b.brand) !== "apple") need("ramGb"); // Apple never says it
+    // An iPhone's name and storage settle its RAM, which Apple never says.
+    if ((a.brand || b.brand) !== "apple" || !a.words.includes("iphone"))
+      need("ramGb");
   }
-  if (kind === "fashion") need("size");
+  if (is("fashion")) need("size");
   if (kind !== "packed") need("colour");
   else if (!a.pack.amount || !b.pack.amount) names.add("pack");
   // Two used items or two bundles are not alike by that word alone.

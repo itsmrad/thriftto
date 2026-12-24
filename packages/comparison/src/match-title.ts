@@ -69,57 +69,64 @@ export const join = (words: string[]) =>
     .replace(/ /g, "");
 
 const KINDS: [string, RegExp][] = [
-  ["laptop", /\blaptops?\b/],
+  [
+    "laptop",
+    /\b(?:laptops?|(?:mac|note|chrome|ultra)book|ssd|hdd|windows 1[01])\b/,
+  ],
   ["tablet", /\b(?:tablets?|ipad)\b/],
   [
     "earphones",
     /\b(?:earphones?|headphones?|headsets?|earbuds?|buds|neckband|true wireless|(?:in|on)[ -]the[ -]ear)\b/,
   ],
   ["speaker", /\bspeakers?\b/],
-  ["fashion", /\b(?:t-?shirts?|shirts?|kurt[ai]s?|shoes?|sneakers?)\b/],
+  [
+    "fashion",
+    /\b(?:t-?shirts?|shirts?|kurt[ai]s?|shoes?|sneakers?|footwear|sandals?|slippers?|flip flops|loafers?|boots|heels|socks|jeans|trousers|pants|shorts|leggings|joggers|tracksuits?|dress(?:es)?|gowns?|sarees?|tees?|tops?(?! load)|sweaters?|sweatshirts?|hoodies?|jackets?|blazers?|bras?|briefs|gloves|helmets?|caps?|belts?|rings?)\b/,
+  ],
 ];
 const PHONE = /\b(?:smart ?phones?|mobiles?|phones?|iphone)\b/;
 /** A word that makes another model of the same name. */
 export const MODEL_WORDS = new Set(
   "pro plus max ultra lite mini fe se anc 4g 5g".split(" "),
 );
-/** Words that may stand on one side only, because they tell no two products
- *  apart. Every other word that one side lacks makes the pair "unsure", so this
- *  list only grows on hand-checked real pairs. */
-export const HARMLESS = new Set(
-  "with in on over the ear neckband earphones headphones headset battery life playback playtime fast charge dual pair low latency magnetic buds app support ipx7 smartphone ram storage men sneakers".split(
-    " ",
-  ),
-);
+/** What may stand on one side only, because it tells no two products apart.
+ *  Every other word that one side lacks makes the pair "unsure", so this list
+ *  only grows on hand-checked real pairs. */
+const HARMLESS: Record<string, RegExp> = {
+  phone: /\b(?:with|smartphone|ram|(?<=gb )storage)\b/g,
+  tablet: /\b(?:with|ram|(?<=gb )storage)\b/g,
+  earphones:
+    /\b(?:with|(?:in|on|over)(?: the)?[ -]ear|neckband|earphones|headphones|headset|battery life|(?<=\dh )battery|playback|playtime|fast charge|dual pair|low latency|magnetic buds|app support|ipx7)\b/g,
+  // Also when no kind is known: "Nike Men Court Vision Low".
+  fashion: /\b(?:men|sneakers|low)\b/g,
+};
 const ACCESSORY =
-  /\b(?:(?<!charging )cases?|covers?|cables?|straps?|chargers?|adapters?|protectors?|screen guard|tempered|ear ?pads?|ear ?tips|replacement|(?<!\d(?:h|mah) )batter(?:y|ies)(?! life))\b/;
+  /\b(?:(?<!charging )cases?|covers?|cables?|straps?|chargers?|adapters?|protectors?|screen guard|tempered|ear ?(?:pads?|tips|cups|hooks?)|cushions?|replacement|spares?|pouch|sleeves?|skins?|stickers?|stands?|holders?|housing|dummy|replica|clone|(?:first|master) copy|sample|tester|service|repair|protection plan|(?:left|right|box|warranty) only|(?<!\d(?:h|mah) )batter(?:y|ies)(?! life))\b/;
 const IN_THE_BOX =
   /\b(?:chargers?|cables?|adapters?)(?: is)? (?:in(?: the)? box|included)\b/g;
+// The "+" of "S24+ Smartphone" adds nothing, the one of "Earbuds + Speaker" does.
 const BUNDLE =
-  /\b(?:combo|bundle|hamper|free gift|gift (?:pack|set|box)|with free|get \d|bogo|1 plus 1)\b/;
+  /\b(?:combos?|bundles?|hamper|kit|freebies?|free gift|gift (?:pack|set|box)|get (?:\d|one)|bogo|\d plus \d)\b|\bplus *(?:a )?free\b|(?:\b(?:with|and)|&|(?<=(?:\b(?:smart|ear|head)?phones?|\bearbuds|\bspeaker|[)\]]) *)plus) *(?:(?:a )?free|(?:smart ?)?(?:watch|phone|speaker|buds|earbuds|earphones|headphones|headset|neckband))\b/;
 const CONDITION =
-  /\b(?:(renewed|refurbished|refurb)|used|pre ?-?owned|open ?-?box|unboxed|second ?-?hand|like new)\b/;
+  /\b(?:(renewed|refurbished|refurb|reconditioned|remanufactured)|used|pre ?-?(?:owned|loved)|open ?-?box|unboxed|(?:second|2nd) ?-?hand|like new|demo|display (?:unit|piece)|grade [a-d]|damaged|defective|faulty|scratched|not working|for parts)\b/;
 const COLOUR =
   /\b(?:black|white|blue|navy|red|green|gray|silver|gold|pink|purple|yellow|orange|brown|fury|smoke|lilac)\b/;
 const NOT_A_COLOUR =
   /\d|\b(?:multi ?-?colou?r(?:ed)?|multi|assorted|others?|na|as shown|standard|default|wireless|wired|ear|mic|size|pack)\b/;
+/** Fills a colour field without naming a colour. */
+const VAGUE =
+  /\b(?:bluetooth|wi ?-?fi|lte|cellular|neckband|earbuds?|(?:ear|head)phones?|type|regular|free|x*[sml]|men|women|kids|unisex|new|single|dual|tone|printed|solid|plain|mixed|any|random|image|picture|specified|available|unknown|nil|null|none|no|not|only|with|without|pro|edition|version)\b/;
+/** Written without spaces, as brands are compared. */
 const NO_BRAND = new Set(
-  [
-    "generic",
-    "unbranded",
-    "nobrand",
-    "na",
-    "none",
-    "local",
-    "other",
-    "oem",
-  ].concat(["others", "brand", "notapplicable", "notspecified", "unknown"]),
+  "generic genericbrand unbranded unbrandedgeneric nonbranded nobrand noname brand local oem imported privatelabel whitelabel other others assorted multi various new no na nil null none notapplicable notavailable notspecified notknown unknown asperimage".split(
+    " ",
+  ),
 );
 export const MODEL_END =
-  /[,;:|()[\]{}–—]| - |(?<![\w.])\d+(?:\.\d+)?(?:h|min|db|mm|cm|inch|mah|hz|w|mp|gb|tb|mg|gm|kg|ml|l|pc)\b|\b(?:with|upto|up to|bluetooth|wireless|true|tws|wired|smart ?phones?|mobiles?|earphones?|headphones?|headsets?|earbuds?|neckband|speakers?|in ear|over ear|on ear|for|renewed|refurbished)\b/;
-/** Digits that name no model: a year, "3d", "v5.3", "2 in 1", "5g". */
+  /[,;:|()[\]{}–—]| - |(?<![\w.])\d+(?:\.\d+)?(?: ?%|(?:h|min|db|mm|cm|inch|mah|hz|w|mp|gb|tb|mg|gm|kg|ml|l|pc)\b)|\b(?:with|upto|up to|bluetooth|wireless|true|tws|wired|smart ?phones?|mobiles?|earphones?|headphones?|headsets?|earbuds?|neckband|speakers?|in ear|over ear|on ear|for|renewed|refurbished)\b/;
+/** Digits that name no model: a year, "3d", "v5.3", "2 in 1", "5g", "ipx7". */
 export const NOISE =
-  /\b(?:(?:19|20)\d\d|\d+d|v ?\d+(?:\.\d+)?|\d+ in \d+|[2-6]g|\d+ ?x)\b/g;
+  /\b(?:(?:19|20)\d\d|\d+\.\d+|\d+ in \d+|\d+ ?x ?\d*|360|ipx?\d+|\d+ ?(?:[dgkmv]|bit|ft|ohms?|mics?|way|channel|drivers?|buttons?|star|series|years?|yrs?|months?|days?|st|nd|rd|th)|(?:v|bt|usb|type c|class|no|number) ?\d+(?:\.\d+)?)\b/g;
 const AMOUNT =
   /(?<![\w.])(?:(\d+) ?[x*] ?)?(\d+(?:\.\d+)?)(ml|l|mg|gm|kg|pc)\b(?: ?[x*] ?(\d+)\b)?/g;
 const COUNT =
@@ -151,6 +158,7 @@ function memory(text: string) {
   };
 }
 
+/** "": a colour field that names no colour. */
 function colourOf({ attributes, variantText }: Offer, title: string): Known {
   const known = (text: string) =>
     text && !NOT_A_COLOUR.test(text) ? wordsOf(text).join(" ") : undefined;
@@ -168,6 +176,7 @@ function colourOf({ attributes, variantText }: Offer, title: string): Known {
   let colour: Known;
   for (const next of [field, line, ...named]) {
     if (!next) continue;
+    if (VAGUE.test(next) && !COLOUR.test(next)) return "";
     if (!colour || within(colour, next)) colour = next;
     else if (!within(next, colour)) return undefined;
   }
@@ -209,6 +218,9 @@ function packOf({ attributes: { pack }, packText }: Offer, title: string) {
   for (const text of [line, title])
     for (const found of text.matchAll(COUNT))
       counts.add(Number(found.slice(1).find(Boolean)));
+  // "2 (500 ml)", "500 ml + 500 ml": a pack line only half understood.
+  if (/\d|\bplus\b/.test(line.replace(AMOUNT, " ").replace(COUNT, " ")))
+    counts.add(0);
   const pieces = amounts(title).filter(({ unit }) => unit === "pc");
   return {
     amount: first && !clash ? `${first.size}${first.unit}` : undefined,
@@ -275,16 +287,24 @@ function read(offer: Offer) {
   ))
     if (n && unit && UNITS.get(unit) === unit && !/^(?:[gt]b|pc)$/.test(unit))
       note(unit, String(Number(n)));
+  for (const [, where] of text.matchAll(/\b(in|on|over)(?: the)?[ -]ear\b/g))
+    note("ear", where === "in" ? "in" : "on");
   const size = clean(attributes.size ?? "").replace(/^size /, "");
   const told =
     /\bsize[: ]*((?:uk|us|eu|ind)? ?\d+(?:\.\d+)?|xs|s|m|x*l)\b/.exec(
       text,
     )?.[1];
+  /** A model field that says more than the title, such as "S24 Ultra". */
+  const model = wordsOf(clean(attributes.model ?? ""));
+  const unsaid = join(words).includes(join(model))
+    ? []
+    : model.filter((word) => !words.includes(word));
   const conditions = CONDITION.exec(text);
   return {
     title,
     words,
     brand: NO_BRAND.has(brand) ? "" : brand,
+    saysNoBrand: NO_BRAND.has(brand),
     kind,
     pack,
     specs,
@@ -293,6 +313,10 @@ function read(offer: Offer) {
     colour: colourOf(offer, kind === "packed" ? "" : title),
     size: agree(join(wordsOf(size)), told && join(wordsOf(told))),
     code: codeOf(attributes.modelNumber),
+    /** "Wireless 2.0" is no number, even when both sides say it. */
+    codeProves: clean(attributes.modelNumber ?? "")
+      .split(" ")
+      .some((word) => word.length >= 5 && codeOf(word)),
     gtin: gtinOf(attributes.gtin),
     condition:
       attributes.condition && attributes.condition !== "new"
@@ -304,10 +328,14 @@ function read(offer: Offer) {
           : "new",
     bundle: attributes.bundle === true || BUNDLE.test(text),
     extra: ACCESSORY.test(text.replace(IN_THE_BOX, " ")),
-    /** Every word but the pack, for the last look at what one side lacks. */
+    /** Every word that may matter, for the last look at what one side lacks. */
     said: wordsOf(
-      `${kind === "packed" ? pack.nameText : title.replace(COUNT, " ")} | ${line}`,
+      `${kind === "packed" ? pack.nameText : title.replace(COUNT, (all) => (kind !== "earphones" && all.includes("pair") ? all : " "))} | ${line}`.replace(
+        HARMLESS[kind ?? "fashion"] ?? /$^/,
+        " ",
+      ),
     ).map((word) => (word === "wireless" ? "bluetooth" : word)),
+    unsaid,
     // Core allows 300 characters, so a title that long was probably cut.
     cut: offer.title.length >= 300,
     pricePaise: offer.pricePaise,

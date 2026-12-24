@@ -107,6 +107,13 @@ const BUDS = "boAt Airdopes 141, 42H Playtime, Earbuds (Black)";
 const grocery = (a: string, b: string, packA?: string, packB?: string) =>
   [milk("jiomart", a, packA), milk("flipkart-minutes", b, packB)] as const;
 
+const sony = (words: string) => `Sony ${words} (Black)`;
+/** Both sides say the same title: is the one thing it doesn't say noticed? */
+const twice = (title: string, brand: string, extra: Extra = {}) =>
+  [amazon(title, extra), flipkart(title, { brand, ...extra })] as const;
+const onOneSide = (title: string, words: string, brand: string) =>
+  [amazon(`${title} ${words}`), flipkart(title, { brand })] as const;
+
 /** Made up, each one built to get a wrong "same" by the way a title is read. */
 const TRAPS: [string, Offer, Offer][] = [
   ["1 TB / 256 GB", amazon(PHONE), phone(PHONE.replace("256GB", "1TB"))],
@@ -276,6 +283,46 @@ const TRAPS: [string, Offer, Offer][] = [
       brand: "SanDisk",
     }),
   ],
+  [
+    "over the ear / in the ear",
+    amazon(sony("X100 Over Ear Headphones")),
+    flipkart(sony("X100 In Ear Headphones"), { brand: "Sony" }),
+  ],
+  [
+    "a phone with a case, storage on neither side",
+    ...twice("Samsung Galaxy S24 5G with Case (Black)", "Samsung", {
+      modelNumber: "SM-S921B",
+    }),
+  ],
+  [
+    "Generic on a title that starts with the brand",
+    buds(BUDS, { brand: "Generic" }),
+    budsF(BUDS),
+  ],
+  [
+    "short name on one side",
+    ...grocery("Amul Gold 500 ml", "Amul Taaza Full Milk 500 ml"),
+  ],
+  [
+    "a word only in the other side's model field",
+    buds("40mm Earbuds (Black)", { brand: "boAt", gtin: "614141000036" }),
+    flipkart("boAt Earbuds (Black)", { model: "40mm", gtin: "614141000036" }),
+  ],
+  [
+    "imported milk",
+    offer("jiomart", "Amul Taaza Toned Milk 500 ml", { brand: "Imported" }),
+    milk("flipkart-minutes", "Amul Taaza Toned Milk 500 ml"),
+  ],
+  [
+    "a colour field without a colour on packed goods",
+    offer("jiomart", "Amul Taaza Toned Milk 500 ml", { colour: "Printed" }),
+    milk("flipkart-minutes", "Amul Taaza Toned Milk 500 ml"),
+  ],
+  [
+    "+ free after the name",
+    ...twice("boAt Airdopes 141 + Free Pen, 42H Earbuds (Black)", "boAt"),
+  ],
+  ["a pair of speakers", ...onOneSide(sony("X100 Speaker"), "1 Pair", "Sony")],
 ];
 
 for (const [name, a, b] of TRAPS)
@@ -284,6 +331,113 @@ for (const [name, a, b] of TRAPS)
     offerSchema.parse(b);
     assert.doesNotMatch(both(a, b), /^same/);
   });
+
+/** One word of a list at a time, each in a pair that must not be the same. */
+const LISTS: [string, string, (word: string) => readonly [Offer, Offer]][] = [
+  [
+    "a condition on both sides",
+    "Renewed|Refurbished|Refurb|Reconditioned|Remanufactured|Used|Pre-owned|Pre-loved|Preloved|Open Box|Unboxed|Second Hand|2nd Hand|Like New|Demo Unit|Display Unit|Display Piece|Grade A|Damaged|Defective|Faulty|Scratched|Not Working|For Parts",
+    (word) => twice(`${BUDS} ${word}`, "boAt"),
+  ],
+  [
+    "a bundle on both sides",
+    "Combo|Combos|Bundle|Hamper|Kit|Freebie|Free Gift|Gift Pack|Gift Set|Gift Box|with free Pen|& Free Pen|+ Free Pen|Get 1|Buy one get one|BOGO|1+1|2+1|with Smartwatch|+ Smartwatch|& Watch|and Speaker|with Phone|and Headphones|with Buds|with Earbuds|with Earphones|with Headset|with Neckband",
+    (word) => twice(`${BUDS} ${word}`, "boAt"),
+  ],
+  [
+    "something for it on both sides",
+    "Case|Cover|Battery|Batteries|Screen Protector|Cable|Strap|Charger|Adapter|Screen Guard|Tempered Glass|Ear Pads|Ear Tips|Ear Cups|Ear Hooks|Cushions|Replacement|Spare|Pouch|Sleeve|Skin|Sticker|Stand|Holder|Housing|Dummy|Replica|Clone|First Copy|Master Copy|Sample|Tester|Service|Repair|Protection Plan|Left Only|Right Only|Box Only|Warranty Only",
+    (word) => twice(`${BUDS} ${word}`, "boAt"),
+  ],
+  [
+    "one more thing with the phone",
+    "with Buds|& Buds|, Headphones|with Headset|Neckband|Dual|Pair|Magnetic|Storage|Support|Life|Over|Men Sneakers",
+    (word) => onOneSide(PHONE, word, "Samsung"),
+  ],
+  [
+    "one more thing with the earbuds",
+    "with Neckband|& Neckband|& Headphones|Buds|Dual|Pair|App|Pack of ten|1 Dozen",
+    (word) => onOneSide(BUDS, word, "boAt"),
+  ],
+  [
+    "a digit that names no model",
+    "Bluetooth 5|Wireless 5|True 5|TWS 5|Wired 5|With 5|Upto 5|Up to 5|In Ear 5|Over Ear 5|On Ear 5|Smartphone 5|Mobile 5|Headset 5|Neckband 5|Earphones 5|Headphones 5|Earbuds 5|Speaker 5|For 5|40mm|40 min|35 dB|5 cm|5 inch|500 mAh|50 Hz|20 W|48 MP|16GB|1TB|5 mg|5 gm|5 kg|5 ml|5 L|1 pc|5 hrs|100% Bass|2025|3D|V5|BT5.3|7.1|2 in 1|5G|10x|24x7|360|IPX7|IP67|4K|10m|12V|32 bit|6 ft|32 Ohm|4 Mic|2 Way|5 Channel|2 Driver|3 Button|5 Star|1000 Series|2 Year Warranty|1 yr|6 Month|7 Day|1st|2nd|3rd|4th|USB 3|Type C 2|Class 1|No 1|Number 1",
+    (word) => twice(sony(`${word} Speaker`), "Sony"),
+  ],
+  [
+    "a brand field that names no brand",
+    "Generic|Generic Brand|Unbranded|Unbranded/Generic|Non-Branded|No Brand|No Name|Brand|Local|OEM|Imported|Private Label|White Label|Other|Others|Assorted|Multi|Various|New|No|NA|N/A|Nil|Null|None|Not Applicable|Not Available|Not Specified|Not Known|Unknown|As per image",
+    (brand) => twice("Airdopes 141, 42H Earbuds (Black)", brand, { brand }),
+  ],
+  [
+    "a colour line that names no colour",
+    "Multicolour|Multi|Assorted|Other|Others|NA|As shown|Standard|Default|Wireless|Wired|In the Ear|With Mic|Size M|Pack|64GB|Dual|Two Tone|Free|With Pouch|Without Pouch|As Specified|Bluetooth|WiFi|Wi-Fi|LTE|Cellular|Neckband|Earbuds|Headphones|Type C|Regular|Free Size|XL|Men|Women|Kids|Unisex|New|Single|Dual Tone|Printed|Solid|Plain|Mixed|Any|Random|As per image|See Picture|Not Specified|Not Available|Unknown|Nil|Null|None|No|Only|With Charger|Without Charger|Pro|Special Edition|Global Version",
+    (variantText) =>
+      twice("boAt Airdopes 141 Earbuds", "boAt", { variantText }),
+  ],
+  [
+    "wear without a size",
+    "T-shirt|Shirt|Kurti|Shoes|Sneakers|Footwear|Sandals|Slippers|Flip Flops|Loafers|Boots|Heels|Socks|Jeans|Trousers|Pants|Shorts|Leggings|Joggers|Tracksuit|Dress|Gown|Saree|Tee|Top|Sweater|Sweatshirt|Hoodie|Jacket|Blazer|Bra|Briefs|Gloves|Helmet|Cap|Belt|Ring",
+    (word) =>
+      twice(`Puma Court ${word} (Blue)`, "Puma", { modelNumber: "PU-12345-A" }),
+  ],
+  [
+    "a number field that holds no number",
+    "Wireless 2.0|Type C 3.0|In-Ear 2|5G Black|Black 2|Series 5|Speaker 1|1 Year Warranty",
+    (modelNumber) => twice(sony("Speaker"), "Sony", { modelNumber }),
+  ],
+  [
+    "one thing + another",
+    "Earbuds|Earphones|Headphones|Speaker|Phone|Smartphone|Earbuds & Speaker",
+    (word) => twice(sony(`X100 ${word} + Headset`), "Sony"),
+  ],
+  [
+    "a pack line half understood",
+    "500 ml each, 2|500 ml/2|2 (500 ml)|2 Pouches x 500 ml|500 ml + 500 ml|2 x 500 ml|500 ml x 2|500 ml (Pack of 2)|500 ml, 2 pcs",
+    (line) =>
+      grocery("Amul Taaza Toned Milk", "Amul Taaza Toned Milk", line, "500 ml"),
+  ],
+  [
+    "a laptop that isn't called one",
+    "Apple MacBook Air M2 (Silver, 8GB RAM, 256GB)|HP Pavilion 15 (Silver, 16GB RAM, 512GB SSD)|HP Pavilion 15 (Silver, 16GB RAM, 1TB HDD)|HP Chromebook 15 (Silver, 8GB RAM, 128GB)|HP Notebook 15 (Silver, 8GB RAM, 256GB)|Asus Ultrabook 15 (Silver, 8GB RAM, 256GB)|HP Pavilion 15 Windows 11 (Silver, 16GB RAM, 512GB)",
+    (title) => twice(title, title.split(" ")[0] ?? ""),
+  ],
+  [
+    "Apple, but no iPhone",
+    "Watch Series 10 (Black, 64GB)|TV 4K 2 (Black, 64GB)|iPad Air 11 (Blue, 128GB)",
+    (title) => twice(`Apple ${title}`, "Apple"),
+  ],
+  [
+    "a model field that says more than the title",
+    "Galaxy S24 Ultra|Galaxy S23|S24 FE",
+    (model) => [amazon(PHONE, { model }), phone(PHONE)],
+  ],
+];
+for (const [name, words, pair] of LISTS)
+  test(`never the same: ${name}`, () => {
+    const same = words.split("|").filter((word) => {
+      const [a, b] = pair(word);
+      offerSchema.parse(a);
+      offerSchema.parse(b);
+      return both(a, b).startsWith("same");
+    });
+    assert.deepEqual(same, []);
+  });
+
+test("a count on one side is another pack", () => {
+  const words =
+    "Pack of 2|Pack-2|Set of 2|Set 2|Lot of 2|Box of 2|2 Pack|2-Pack|2 pk|2 Sets|2 Pairs|(x2)|(2x)|Qty 2|Quantity: 2|Twin Pack|Double Pack|Duo Pack|Pack of two|Dozen|2 pcs|2 Pieces|2 Units|2 Nos|2N";
+  const other = words.split("|").filter((word) => {
+    const verdict = both(...onOneSide(BUDS, word, "boAt"));
+    return verdict !== "similar different-pack pack";
+  });
+  assert.deepEqual(other, []);
+  const milks = grocery(
+    "Amul Taaza Toned Milk 500 ml (Case of 2)",
+    "Amul Taaza Toned Milk 500 ml",
+  );
+  assert.equal(both(...milks), "similar different-pack pack");
+});
 
 /** Without these the traps above would prove nothing. */
 const SAME: [string, Offer, Offer][] = [
@@ -307,6 +461,11 @@ const SAME: [string, Offer, Offer][] = [
       "Amul 25g Protein Buffalo Milk 450 ml",
       "Amul 25g Protein Buffalo Milk 450 ml",
     ),
+  ],
+  [
+    "the plus of a name is no bundle",
+    amazon("boAt Rockerz 255 Pro+ Neckband, 60H (Black)"),
+    budsF("boAt Rockerz 255 Pro+ Neckband, 60H (Black)"),
   ],
   [
     "one barcode, written with 12 and 13 digits",
