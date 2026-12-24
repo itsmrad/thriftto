@@ -4488,7 +4488,6 @@ test("after leaving a payment the store's fresh page says to check first, until 
     ui.touches();
     ui.loads(ui.uri);
     moves(`${ui.uri}?cart=open`);
-    ui.loads(`${ui.uri}?cart=open`);
     assert.match(ui.text(), DOUBT);
     assert.doesNotMatch(ui.text(), /Back to|didn’t load|has a problem/);
     ui.renderer.root.findByProps({

@@ -1335,8 +1335,8 @@ export function StorePage({
   };
   /** At checkout: the page isn't the store's, so the bar names its host. */
   const foreign = paying && !!shownHost && !ownHost(page.provider, shownHost);
-  /** The user has touched the store's page that was asked for anew: where they go next is their own step. */
-  const touched = useRef(false);
+  /** The user has touched the store's page that was asked for anew: where they go next is their own step. Unset until it is there. */
+  const touched = useRef<boolean>(undefined);
   /** At checkout the bar follows the page that is there: `sure` unless the system may still give this one up. */
   function shows(url: string, sure: boolean) {
     // Another address, such as about:blank or an app link, doesn't tell whose page it is.
@@ -1354,7 +1354,7 @@ export function StorePage({
   /** The one way back from paying: the store's page, asked for anew. Going back a page could send a payment again. */
   function backToStore() {
     itsOwnLoad.current = false;
-    touched.current = false;
+    touched.current = undefined;
     setShownHost("");
     reload();
     if (paid)
@@ -1605,7 +1605,7 @@ export function StorePage({
         style={s.grow}
         {...(paying && {
           onTouchStart: () => {
-            if (loaded) touched.current = true;
+            if (touched.current === false) touched.current = true;
           },
         })}
       >
@@ -1957,6 +1957,7 @@ export function StorePage({
               // iOS says so for a mere change of address too, without a start.
               if (itsOwnLoad.current) freshLoad.current = false;
               itsOwnLoad.current = false;
+              touched.current ??= false;
               if (freshLoad.current)
                 setNotice((said) =>
                   said.unsure && !said.stays ? QUIET : said,
