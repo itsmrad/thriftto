@@ -6,6 +6,7 @@ import { parseHTML } from "linkedom";
 import { amazonKnows } from "../amazon-press.ts";
 import { locationDebugScript, locationScript } from "../capture.bundle.ts";
 import { PROVIDERS, type Provider } from "../capture.ts";
+import { placeOf } from "../confirm-area.ts";
 import { lowest } from "../grid.ts";
 import { restoreArea } from "../location.ts";
 import { logByYou, logLocationTrace } from "../location-trace.ts";
@@ -1886,6 +1887,178 @@ test("Zepto's header proves our place once the row is pressed and its window is 
     run(zeptoHeader(), undefined, false, zeptoSheet).state,
     "synced",
   );
+});
+
+/** Tester A's look of 24 Dec 2026: Zepto splits our "DLF Phase 3-U Block" into the block and the phase. */
+const uBlock = [
+  "U Block",
+  "U Block, DLF Phase 3, Sector 24, Gurgaon, Haryana, India",
+];
+const splitRun = (
+  found: string[][],
+  header: string,
+  {
+    locality = "DLF Phase 3-U Block, Gurgaon",
+    pin = "122002",
+    /** An address of the user's own, line by line, that stands there before we type. */
+    own = [] as string[],
+    /** The address in Zepto's last window, if it shows one. */
+    asks = "",
+  } = {},
+) => {
+  const { pressed, state } = setUp(
+    zeptoPage("Select Location"),
+    "zepto",
+    locality,
+    undefined,
+    {
+      target: { pin, check: false },
+      start: (page) => Object.assign(page, { readyState: "complete" }),
+      look: (page) => {
+        const sheet = page.querySelector("[data-testid=address-modal]");
+        if (
+          sheet?.querySelector("input")?.value &&
+          !page.querySelector("#row0")
+        )
+          sheet.insertAdjacentHTML(
+            "beforeend",
+            found
+              .map(
+                ([name, address], i) =>
+                  `<div box="20 ${200 + 80 * i} 360 60"><p box="20 ${200 + 80 * i} 300 20">${name}</p><p id="row${i}" box="20 ${225 + 80 * i} 300 20">${address}</p></div>`,
+              )
+              .join(""),
+          );
+      },
+      after: (id, page) => {
+        if (id === "open")
+          page.body.insertAdjacentHTML(
+            "beforeend",
+            zeptoSheet.replace(
+              /<\/div>$/,
+              `${own.map((line, i) => `<p box="20 ${100 + 25 * i} 300 20">${line}</p>`).join("")}</div>`,
+            ),
+          );
+        if (!/^(?:row|last)/.test(id)) return;
+        page.querySelector("[data-testid=address-modal]")?.remove();
+        page.querySelector("[role=dialog]")?.remove();
+        if (asks && id !== "last")
+          return page.body.insertAdjacentHTML(
+            "beforeend",
+            `<div role="dialog" box="0 400 400 400" style="position:fixed;background-color:rgb(255, 255, 255);z-index:10"><p box="20 420 360 20">Order will be delivered here</p><p box="20 450 360 20">${asks}</p><button id="last" box="20 720 360 50">Confirm Action</button></div>`,
+          );
+        const chip = page.querySelector("#open");
+        if (chip) chip.innerHTML = header;
+      },
+    },
+  );
+  return [pressed.filter((id) => /^(?:row|last)/.test(id)), state];
+};
+/** Zepto's header after a hand's press on that row: it names no phase, and DLF Phase 2 has a U Block, too. */
+const uHeader = zeptoNamed("U Block", "U Block, Gurugram, Haryana");
+
+test("Zepto's row may split our area into its block and its phase, and its header then leaves the place to the user", () => {
+  const others = [
+    ["U Block", "U Block, DLF Phase 2, Sector 24, Gurgaon, Haryana, India"],
+    [
+      "U block",
+      "U block, U Block, DLF Phase 3, Sector 24, Gurgaon, Haryana, India",
+    ],
+    ["DLF", "DLF, U Block, DLF Phase 3, Sector 24, Gurgaon, Haryana, India"],
+  ];
+  assert.deepEqual(splitRun([uBlock, ...others], uHeader), [
+    ["row0"],
+    "unknown",
+  ]);
+  // Wherever it stands in the list, and never one of the others.
+  assert.deepEqual(splitRun([...others, uBlock], uHeader), [
+    ["row3"],
+    "unknown",
+  ]);
+  assert.deepEqual(splitRun(others, uHeader), [[], "manual"]);
+  // Signed in, with addresses of the user's own somewhere else.
+  const own = [
+    "Home",
+    "Flat 3, Sample Street, DLF Phase 1, Gurgaon, Haryana, India",
+  ];
+  assert.deepEqual(splitRun([uBlock, ...others], uHeader, { own }), [
+    ["row0"],
+    "unknown",
+  ]);
+  // Zepto's last window writes it in the same way, or names another place. The header's "U Block" alone proves nothing.
+  assert.deepEqual(splitRun([uBlock], "U Block", { asks: uBlock[1] }), [
+    ["row0", "last"],
+    "unknown",
+  ]);
+  assert.deepEqual(splitRun([uBlock], uHeader, { asks: uBlock[1] }), [
+    ["row0", "last"],
+    "unknown",
+  ]);
+  for (const asks of [
+    "U Block, DLF Phase 2, Sector 24, Gurgaon, Haryana, India",
+    "V Block, DLF Phase 3, Sector 24, Gurgaon, Haryana, India",
+  ])
+    assert.deepEqual(splitRun([uBlock], uHeader, { asks }), [
+      ["row0"],
+      "manual",
+    ]);
+  // The other way round, too.
+  const turned = "DLF Phase 3, U Block, Sector 24, Gurgaon, Haryana, India";
+  assert.deepEqual(splitRun([["DLF Phase 3", turned]], uHeader), [
+    ["row0"],
+    "unknown",
+  ]);
+  // Two that fit: none is chosen.
+  assert.deepEqual(splitRun([uBlock, uBlock], uHeader), [[], "manual"]);
+  assert.deepEqual(splitRun([uBlock, ["DLF Phase 3", turned]], uHeader), [
+    [],
+    "manual",
+  ]);
+  // The question is asked with the header as it stands, and a yes is offered.
+  assert.equal(
+    placeOf(
+      "zepto",
+      {
+        text: "U Block - U Block, Gurugram, Haryana",
+        label: "",
+        parts: ["U Block", " - ", "U Block, Gurugram, Haryana"],
+      },
+      { pin: "122002", locality: "DLF Phase 3-U Block, Gurgaon" },
+    ).says,
+    "place",
+  );
+});
+
+test("a split name is ours only with exactly our block, our phase and our city", () => {
+  for (const [name, address] of [
+    ["U Block", "U Block, DLF Phase 2, Sector 24, Gurgaon, Haryana, India"],
+    ["V Block", "V Block, DLF Phase 3, Sector 24, Gurgaon, Haryana, India"],
+    ["U Block", "V Block, DLF Phase 3, Sector 24, Gurgaon, Haryana, India"],
+    ["U Block", "U Block, Sector 24, Gurgaon, Haryana, India"],
+    ["U Block", "U Block, DLF Phase 3, Sector 24, Noida, Uttar Pradesh, India"],
+    ["U Block", "U Block, DLF Phase 3, DLF Phase 2, Gurgaon, Haryana, India"],
+    ["U Block", "U Block, DLF Phase 2, DLF Phase 3, Gurgaon, Haryana, India"],
+    ["U Block", "U Block, Block C, DLF Phase 3, Gurgaon, Haryana, India"],
+    ["U Block", "U Block, DLF Phase 31, Gurgaon, Haryana, India"],
+    ["U Block Market", "U Block, DLF Phase 3, Gurgaon, Haryana, India"],
+    ["Home", "U Block, DLF Phase 3, Sector 24, Gurgaon, Haryana, India"],
+    ["DLF Phase 3", "DLF Phase 3, Sector 24, Gurgaon, Haryana, India"],
+  ])
+    assert.deepEqual(
+      splitRun([[name ?? "", address ?? ""]], uHeader),
+      [[], "manual"],
+      `${name} | ${address}`,
+    );
+  // Another area's name isn't split: the user's "DLF Phase 3" is no block, and "Sector 5" is in more than one place.
+  for (const locality of ["DLF Phase 3, Gurgaon", "Sector 5 U Block, Gurgaon"])
+    assert.deepEqual(splitRun([uBlock], uHeader, { locality }), [[], "manual"]);
+  // An address of the user's own that reads the same stood there before we typed.
+  for (const own of [
+    [...uBlock],
+    ["Home", ...uBlock.slice(1)],
+    ["U Block", "2 km", ...uBlock.slice(1)],
+  ])
+    assert.deepEqual(splitRun([uBlock], uHeader, { own }), [[], "manual"]);
 });
 
 test("a block needs the user's own sector in the header: each sector can have one", () => {

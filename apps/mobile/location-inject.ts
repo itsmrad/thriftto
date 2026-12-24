@@ -405,19 +405,40 @@ function wholeHeader(el: HTMLElement) {
       })
     : "";
 }
+/** "DLF Phase 3-U Block" is a block and the area it is in. */
+function blockIn(area: string) {
+  const [, around = "", block = ""] =
+    /^(.{4,}) ([a-z0-9]+ block)$/.exec(area) ?? [];
+  return { around, block };
+}
+/**
+ * Zepto's row writes "DLF Phase 3-U Block" as "U Block, DLF Phase 3". Both parts whole and side by side, in either
+ * order, are our area; alone neither is: DLF Phase 2 has a U Block, too.
+ */
+function wholeBlock(parts: string[]) {
+  const { area } = chosenPlace();
+  const { around, block } = blockIn(area);
+  const at = parts.findIndex((part, i) => {
+    const next = parts[i + 1];
+    return (
+      !!block &&
+      ((part === block && next === around) ||
+        (part === around && next === block))
+    );
+  });
+  return at < 0 ? parts : [...parts.slice(0, at), area, ...parts.slice(at + 2)];
+}
 /** The header has the area's name somewhere in it: that finds the header, and proves nothing. */
 function mentionsArea(el: HTMLElement) {
   const text = ` ${words(label(el))} `;
   const pins = text.match(/\b\d{6}\b/g);
   if (pins) return pins.every((pin) => pin === target.pin);
   const { area } = chosenPlace();
-  const block = /^(.{4,}) ([a-z0-9]+ block)$/.exec(area);
+  const { around, block } = blockIn(area);
   return (
     area.length >= 4 &&
     (text.includes(` ${area} `) ||
-      (!!block &&
-        text.includes(` ${block[1]} `) &&
-        text.includes(` ${block[2]} `)))
+      (!!block && text.includes(` ${around} `) && text.includes(` ${block} `)))
   );
 }
 
@@ -556,7 +577,7 @@ const drawnPlace = (el: HTMLElement) =>
  */
 function rowClear(address: HTMLElement) {
   const { area } = chosenPlace();
-  const place = drawnPlace(address).filter((part) => part !== area);
+  const place = wholeBlock(drawnPlace(address)).filter((part) => part !== area);
   const button = address.closest("button,[role=button]");
   return (
     !!blinkitParts([area, ...place]) &&
@@ -575,11 +596,15 @@ function namesOurs(address: HTMLElement, list: string) {
     shownPlace(row).length === lines
   )
     row = row.parentElement;
-  const [name, ...place] = drawnPlace(row);
+  const [name = "", ...drawn] = drawnPlace(row);
+  const place = list === zeptoPicker ? wholeBlock(drawn) : drawn;
+  // Named by one part of our area, the address has to begin with it and go on with the other.
+  const split = name === drawn[0] && place[0] === area;
   // A label such as "Home" before it makes it an address of the user's own.
-  if (name !== area || !words(label(row)).startsWith(area)) return false;
+  if ((name !== area && !split) || !words(label(row)).startsWith(name))
+    return false;
   // Between the name and the address stands nothing.
-  if (place.length > drawnPlace(address).length) return false;
+  if (drawn.length > drawnPlace(address).length) return false;
   if (place.indexOf("india") !== place.length - 1) return false;
   if (unsureArea() || anotherUnit(place)) return false;
   if (numbered.test(area) && !within.every((part) => place.includes(part)))
@@ -1017,6 +1042,8 @@ function namedRow(row: HTMLElement) {
 function zeptoBox(row: HTMLElement) {
   const { area } = chosenPlace();
   let box = row;
+  // A split name begins the address line itself.
+  if (wholeBlock(partsBare(row))[0] === area) return box;
   while (box.parentElement && !words(box.textContent ?? "").startsWith(area))
     box = box.parentElement;
   return box;
@@ -1061,10 +1088,11 @@ function zeptoStood(row: HTMLElement, line: string) {
   const { area, city } = chosenPlace();
   const parts = partsBare(row).map(cityName);
   const place = parts.slice(0, parts.indexOf(cityName(city)) + 1);
-  if (place[0] === area) place.shift();
+  const name = (wholeBlock(place)[0] === area && place[0]) || area;
+  if (place[0] === name) place.shift();
   const address = sameCity(place.join(" (?:, )?"));
   return new RegExp(
-    `(?:^|[^,]) ${sameCity(area)} (?:.{0,40} )?${address} `,
+    `(?:^|[^,]) ${sameCity(name)} (?:.{0,40} )?${address} `,
     "u",
   ).test(line);
 }
@@ -1569,13 +1597,13 @@ function zeptoAddress(box: HTMLElement) {
   const { area, city } = chosenPlace();
   const [address, second] = innermost(
     visible("*", box).filter((el) => {
-      const parts = partsBare(el);
+      const parts = wholeBlock(partsBare(el));
       return parts.includes(area) && hasOurCity(parts);
     }),
   );
   if (!address || second) return;
   // As in its list: from our area on only a sector or a street, our city, a state and the country.
-  const parts = partsBare(address);
+  const parts = wholeBlock(partsBare(address));
   const at = parts.indexOf(area);
   const place = blinkitParts(parts.slice(at));
   if (
@@ -3971,9 +3999,13 @@ export function sync() {
         if (full.length) choices = full.slice(0, 1);
       }
       // Rows with exactly our area's name in our city are one place, whatever sector each shows: the first will do.
-      // A row named by its stage has to be the only one.
+      // A row named by its stage, or with our area in two parts, has to be the only one.
       if (
-        unmarked ||
+        (unmarked &&
+          choices.every((row) => {
+            const parts = partsBare(row);
+            return wholeBlock(parts) === parts;
+          })) ||
         (suggested &&
           choices.every((row) => shownPlace(row)[0] === chosenPlace().area))
       )
