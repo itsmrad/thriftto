@@ -5717,6 +5717,207 @@ test("JioMart's cart can't be opened anew where that could cost a payment, a sig
   act(() => other.renderer.unmount());
 });
 
+const OPENING = /Opening JioMart’s cart…/;
+/** Both of the app's screens over one clock: `hides` shows hidden pages, `opens` a store's checkout. */
+function afterHidden(t: import("node:test").TestContext, ios: boolean) {
+  const clock = t.mock.timers;
+  clock.reset();
+  clock.enable({ apis: ["setTimeout", "Date"], now: 1_000_000 });
+  const cleared = t.mock.method(globalThis, "clearTimeout").mock;
+  const { HiddenPages, StorePage } = loadScreen("Stores", {
+    "./ui": {
+      design: { ios },
+      palette: {},
+      Button: "button",
+      Bar: "bar",
+      Icon: "icon",
+    },
+    "./session": require("../session.ts"),
+    alert: (...[, , buttons]: { text: string; onPress?: () => void }[][]) =>
+      buttons?.find(({ text }) => text === "Leave")?.onPress?.(),
+  });
+  assert.ok(HiddenPages && StorePage);
+  let hidden: Provider | undefined;
+  let open: Provider | undefined;
+  const screen = () => {
+    const jobs = hidden
+      ? [
+          {
+            kind: "cart",
+            id: "job",
+            provider: hidden,
+            url:
+              hidden === "jiomart"
+                ? "https://www.jiomart.com/product/amul-gold-milk-mffn9u-123"
+                : "https://blinkit.com/prn/milk/prid/123",
+            productId: "123",
+            pack: "500 ml",
+            quantity: 1,
+            priceInr: "38",
+          },
+        ]
+      : [];
+    const page = open && {
+      provider: open,
+      mode: "checkout",
+      uri: cart.CHECKOUT_PAGES[open].url,
+    };
+    return createElement(
+      "app",
+      null,
+      createElement(
+        "hidden",
+        null,
+        createElement(HiddenPages, { jobs, report() {} } as object),
+      ),
+      page && createElement(StorePage, { page, reconcile() {} } as object),
+    );
+  };
+  let renderer!: ReactTestRenderer;
+  act(() => {
+    renderer = create(screen(), {
+      createNodeMock: () => ({ injectJavaScript() {} }),
+    });
+  });
+  const draw = () => act(() => renderer.update(screen()));
+  const webs = (inside?: "hidden") =>
+    renderer.root.findAll((node) => {
+      if (String(node.type) !== "web") return false;
+      let up = node.parent;
+      while (up && String(up.type) !== "hidden") up = up.parent;
+      return !!up === !!inside;
+    });
+  return {
+    cleared,
+    webs,
+    hides(provider: Provider) {
+      hidden = provider;
+      draw();
+      assert.equal(webs("hidden").length, 1);
+      hidden = undefined;
+      draw();
+      assert.equal(webs("hidden").length, 0);
+    },
+    opens(provider?: Provider) {
+      open = provider;
+      draw();
+    },
+    later: (ms: number) => act(() => clock.tick(ms)),
+    at: (url: string) =>
+      act(() => {
+        const web = webs()[0]?.props;
+        web?.onLoadStart({ nativeEvent: { url } });
+        web?.onLoad({ nativeEvent: { url, loading: false } });
+      }),
+    press: (accessibilityLabel: string) =>
+      act(() =>
+        renderer.root.findByProps({ accessibilityLabel }).props.onPress(),
+      ),
+    text: () => JSON.stringify(renderer.toJSON()),
+    ends: () => act(() => renderer.unmount()),
+  };
+}
+
+test("JioMart's cart opens once, and only 33 s after its last hidden page ended", (t) => {
+  const uri = cart.CHECKOUT_PAGES.jiomart.url;
+  for (const ios of [true, false]) {
+    const ui = afterHidden(t, ios);
+    ui.hides("jiomart");
+    // The user reads for 20 s: only the rest is left to wait.
+    ui.later(20_000);
+    ui.opens("jiomart");
+    assert.equal(ui.webs().length, 0, "too soon: JioMart leaves it blank");
+    assert.match(ui.text(), OPENING);
+    ui.later(12_999);
+    assert.equal(ui.webs().length, 0);
+    ui.later(1);
+    const [web] = ui.webs();
+    assert.equal(web?.props.source.uri, uri);
+    assert.equal(web?.props.onMessage, undefined);
+    assert.equal(web?.props.injectedJavaScript, undefined);
+    assert.doesNotMatch(ui.text(), OPENING);
+    ui.at(uri);
+    ui.later(120_000);
+    assert.deepEqual(ui.webs(), [web], "never a second load");
+    ui.ends();
+  }
+});
+
+test("JioMart's cart waits for nothing it needn't, and no other store waits for JioMart", (t) => {
+  const opensAtOnce = (
+    store: Provider,
+    before?: [store: Provider, ms: number],
+  ) => {
+    const ui = afterHidden(t, true);
+    if (before) {
+      ui.hides(before[0]);
+      ui.later(before[1]);
+    }
+    ui.opens(store);
+    assert.equal(ui.webs().length, 1, `${store} after ${before}`);
+    assert.doesNotMatch(ui.text(), OPENING);
+    ui.ends();
+  };
+  opensAtOnce("jiomart");
+  opensAtOnce("jiomart", ["jiomart", 33_000]);
+  opensAtOnce("jiomart", ["blinkit", 0]);
+  for (const store of Object.keys(cart.CHECKOUT_PAGES) as Provider[])
+    if (store !== "jiomart") opensAtOnce(store, ["jiomart", 0]);
+});
+
+test("closing JioMart's cart while it waits ends the wait", (t) => {
+  const ui = afterHidden(t, true);
+  ui.hides("jiomart");
+  ui.opens("jiomart");
+  assert.match(ui.text(), OPENING);
+  const before = ui.cleared.callCount();
+  ui.opens();
+  assert.ok(ui.cleared.callCount() > before);
+  ui.later(60_000);
+  assert.equal(ui.webs().length, 0);
+  ui.opens("jiomart");
+  assert.equal(ui.webs().length, 1);
+  ui.ends();
+});
+
+test("a hidden JioMart page that ends later moves the wait, but never touches a page that is open", (t) => {
+  const uri = cart.CHECKOUT_PAGES.jiomart.url;
+  const ui = afterHidden(t, true);
+  ui.hides("jiomart");
+  ui.opens("jiomart");
+  ui.later(20_000);
+  ui.hides("jiomart");
+  ui.later(32_999);
+  assert.equal(ui.webs().length, 0);
+  ui.later(1);
+  assert.equal(ui.webs().length, 1);
+  // The button obeys the same rule.
+  ui.at(uri);
+  ui.hides("jiomart");
+  assert.equal(ui.webs().length, 1, "the open cart stays");
+  ui.press(AGAIN);
+  assert.equal(ui.webs().length, 0);
+  assert.match(ui.text(), OPENING);
+  ui.later(33_000);
+  assert.equal(ui.webs().length, 1);
+  // An address or a payment page stays as it is, and only the user's own way back waits.
+  for (const url of ["https://www.jiomart.com/checkout/address", GATEWAY]) {
+    ui.at(url);
+    const [web] = ui.webs();
+    ui.hides("jiomart");
+    ui.later(1000);
+    assert.deepEqual(ui.webs(), [web], url);
+    assert.doesNotMatch(ui.text(), OPENING);
+  }
+  ui.press("Back to JioMart");
+  assert.equal(ui.webs().length, 0);
+  assert.match(ui.text(), OPENING);
+  assert.match(ui.text(), /check your JioMart orders or your bank/);
+  ui.later(32_000);
+  assert.equal(ui.webs()[0]?.props.source.uri, uri);
+  ui.ends();
+});
+
 test("Amazon guest verification starts directly on the public listing after PIN sync", () => {
   const page = require("../search.ts").setupPage("amazon-now", "address");
   const { renderer, find } = renderScreen(
