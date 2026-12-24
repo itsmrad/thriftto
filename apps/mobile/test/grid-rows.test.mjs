@@ -303,9 +303,7 @@ test("another pack in the cart has a line of its own on a 360 pt phone, and no r
   };
   await ui.search();
   await ui.capture("blinkit", nine);
-  await ui.capture("zepto", [
-    milk("zepto", "201", names[0], 60, "200 ml"),
-  ]);
+  await ui.capture("zepto", [milk("zepto", "201", names[0], 60, "200 ml")]);
   assert.equal(ui.cards()[0], `${names[0]}, 500 ml`);
   const heights = ui.heights();
   assert.ok(words().includes(" · 2 options"));
