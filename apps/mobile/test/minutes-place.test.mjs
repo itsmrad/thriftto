@@ -574,6 +574,35 @@ test('Minutes: anything else beside the card in the box of "Confirm" keeps it fo
     assert.deepEqual(onMap(body, STAGE).pressed, [], name);
 });
 
+test("Minutes: the bubble on the map may repeat the card's own title, and no other name", () => {
+  // The map page as it was read on an Android phone.
+  const page = seenMap({ ...READ, more: TWO });
+  const bubble = (...texts) =>
+    page.replace(
+      '<div id="gps"',
+      `${texts.map((text) => `<div box="139 140 82 18">${text}</div>`).join("")}<div id="gps"`,
+    );
+  assert.deepEqual(onMap(bubble(READ.title), STAGE).pressed, ["confirm"]);
+  for (const texts of [
+    ["Domlur"],
+    ["Indiranagar"],
+    ["Binnamangala 2nd Stage"],
+    ["Binnamangala, Domlur"],
+    ["Binnamangala", "Binnamangala"],
+    ["Binnamangala", "Domlur"],
+    ["We don't deliver here"],
+  ])
+    assert.deepEqual(onMap(bubble(...texts), STAGE).pressed, [], texts.join());
+  // The title twice proves nothing: the address line still has to be ours.
+  const wrong = bubble(READ.title);
+  for (const [from, to] of [
+    ["Stage 1", "Stage 2"],
+    ["560038", "560008"],
+    ["Bengaluru", "Mysuru"],
+  ])
+    assert.deepEqual(onMap(wrong.replace(from, to), STAGE).pressed, [], to);
+});
+
 test('Minutes: a high card beside "Confirm" is no layer that hides it', () => {
   const high = seenMap(READ).replace(
     'box="0 560 400 150"',

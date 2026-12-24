@@ -1434,6 +1434,8 @@ function minutesConfirm() {
     card.querySelector(`input,${mapBox}`) ||
     without(shownPlace(box), [
       ...shownPlace(card),
+      // The bubble on the map says the card's title once more.
+      ...shownPlace(card).slice(0, 1),
       ...[...box.querySelectorAll(mapBox)].flatMap(shownPlace),
     ]).some((part) => !besideCard.has(part)) ||
     /\b(?:home|work|office)\b/.test(boxSays(card))
