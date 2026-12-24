@@ -7407,6 +7407,76 @@ test("two of a product at Amazon Now: the app says it can't add them, opens no p
   assert.deepEqual(asked, [two.key, one.key]);
 });
 
+test("Amazon Now keeps no cart for a guest: the app asks for the sign-in before it adds anything", async () => {
+  const [line] = lines;
+  assert.ok(line);
+  const now = {
+    ...line,
+    provider: "amazon-now" as const,
+    productId: "B0ZORBLAX1",
+    key: "amazon-now:B0ZORBLAX1",
+    productUrl: "https://www.amazon.in/dp/B0ZORBLAX1",
+    quantity: 1,
+    added: 0,
+  };
+  type Button = { text: string; onPress?: () => void };
+  const run = (item: typeof now, amazonGuest?: boolean) => {
+    const asked: { title: string; buttons: Button[] }[] = [];
+    const opened: unknown[] = [];
+    const screen = renderScreen(
+      "Cart",
+      {
+        cart: [item],
+        connected: ["amazon-now", "blinkit"],
+        offers: [],
+        update: async () => assert.fail("Nothing is being added"),
+        // The screen's objects come from another realm.
+        open: (next: object) => opened.push({ ...next }),
+        amazonGuest,
+      },
+      {
+        "./session": require("../session.ts"),
+        alert: (title: string, _note: string, buttons: Button[]) =>
+          asked.push({ title, buttons }),
+      },
+    );
+    const adds = () =>
+      screen.renderer.root.findAll((node) => String(node.type) === "approval")
+        .length > 0;
+    return { ...screen, asked, opened, adds };
+  };
+  const guest = run(now, true);
+  guest.press("Checkout on Amazon Now");
+  assert.equal(guest.adds(), false);
+  assert.equal(guest.asked[0]?.title, "Sign in at Amazon first");
+  assert.deepEqual(
+    Array.from(guest.asked[0]?.buttons ?? [], ({ text }) => text),
+    ["Cancel", "Open Amazon"],
+  );
+  act(() => guest.asked[0]?.buttons[1]?.onPress?.());
+  assert.deepEqual(guest.opened, [
+    {
+      provider: "amazon-now",
+      uri: "https://www.amazon.in/",
+      mode: "session",
+    },
+  ]);
+  act(() => guest.renderer.unmount());
+  // Signed in or not known, and any other store: as before.
+  const other = { ...now, provider: "blinkit" as const, key: "blinkit:1" };
+  for (const [item, amazonGuest] of [
+    [now, false],
+    [now, undefined],
+    [other, true],
+  ] as const) {
+    const free = run(item as typeof now, amazonGuest);
+    free.press(`Checkout on ${item === other ? "Blinkit" : "Amazon Now"}`);
+    assert.equal(free.asked.length, 0);
+    assert.equal(free.adds(), true);
+    act(() => free.renderer.unmount());
+  }
+});
+
 test("a stale uncertain line never blocks a fresh sibling or gets replayed", async () => {
   let current = lines.map((item, index) =>
     index === 0

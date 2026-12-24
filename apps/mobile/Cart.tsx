@@ -75,6 +75,7 @@ import {
   stoppedSince,
   walled,
 } from "./search";
+import { accountPages } from "./session";
 import {
   anotherPlace,
   answeredAll,
@@ -468,6 +469,7 @@ export function CartSheet({
   connected,
   elsewhere = [],
   unconfirmed,
+  amazonGuest = false,
   rechecking = [],
   waking = [],
   reading = [],
@@ -491,6 +493,8 @@ export function CartSheet({
   setOrders: (next: OrderSession | undefined) => void;
   cart: CartItem[];
   answered?: (provider: Provider, outcome?: StoreResult) => void;
+  /** Amazon's page said nobody is signed in there. Not known is no guest. */
+  amazonGuest?: boolean;
   /** The user's tap is about to load these stores again. */
   asked?: (providers: readonly Provider[]) => void;
   moved?: (provider: Provider) => void;
@@ -991,8 +995,27 @@ export function CartSheet({
 
   function askCheckout(provider: Provider) {
     const items = cart.filter((item) => item.provider === provider);
-    const next = () =>
-      items.every(maybeOrdered) ? proceed(provider) : setApproval({ provider });
+    const next = () => {
+      if (items.every(maybeOrdered)) return proceed(provider);
+      if (provider !== "amazon-now" || !amazonGuest)
+        return setApproval({ provider });
+      Alert.alert(
+        "Sign in at Amazon first",
+        "Amazon Now has no cart without a sign-in, so nothing was added. Sign in on Amazon’s page, close it, then check out from your cart here.",
+        [
+          { text: "Cancel", style: "cancel" },
+          {
+            text: "Open Amazon",
+            onPress: () =>
+              open({
+                provider,
+                uri: accountPages[provider] ?? STORES[provider].start,
+                mode: "session",
+              }),
+          },
+        ],
+      );
+    };
     if (!items.some((item) => item.opened)) return next();
     const { name } = STORES[provider];
     askOrdered(

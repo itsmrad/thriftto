@@ -2722,6 +2722,7 @@ function Compare({
           connected={counting}
           elsewhere={elsewhere}
           unconfirmed={unshown}
+          amazonGuest={sessions?.["amazon-now"] === "guest"}
           rechecking={[...doubted, ...waking]}
           waking={waking}
           reading={reading}
