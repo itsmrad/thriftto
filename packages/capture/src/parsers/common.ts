@@ -960,7 +960,11 @@ export function domListing(
     const add = [...card.querySelectorAll("button, [role=button]")].some(
       (el) =>
         !el.matches('[disabled],[aria-disabled="true"],[hidden]') &&
-        /^\s*add(?: to cart)?\s*$/i.test(el.textContent ?? ""),
+        (/^\s*add(?: to cart)?\s*$/i.test(el.textContent ?? "") ||
+          // Blinkit's "ADD" over "2 options", one button.
+          (provider === "blinkit" &&
+            !SAYS_NO.test(text) &&
+            /^\s*add\s*[2-9]\s*options\s*$/i.test(el.textContent ?? ""))),
     );
     const offer: ParsedOffer = {
       productUrl: link.href,

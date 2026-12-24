@@ -60,3 +60,15 @@ test("another store's card with a counter reads as before", () => {
   );
   assert.equal(zepto.candidates.length, 0);
 });
+
+const OPTIONS = '<div role="button" data-pf="">ADD<div>2 options</div></div>';
+
+test('Blinkit: "ADD / 2 options" in one button is in stock', () => {
+  assert.deepEqual(read(card(OPTIONS)), KEPT);
+  assert.notEqual(blinkit(card(OPTIONS, "Sold out"))[0]?.available, true);
+  assert.notEqual(blinkit(card(OPTIONS, "Notify me"))[0]?.available, true);
+  // Only this wording, only an enabled button, only inside the card.
+  assert.deepEqual(read(card("<button>See 2 options</button>")), []);
+  assert.deepEqual(read(card("<button disabled>ADD 2 options</button>")), []);
+  assert.deepEqual(read(`${card("")}${OPTIONS}`), []);
+});
