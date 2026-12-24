@@ -332,6 +332,7 @@ function outcomeText(item: CartItem, result: AddResult | undefined) {
           "Not added: couldn’t read the price in time. Try again.",
         not_quick: `Not added: ${STORES[item.provider].name} doesn’t show quick delivery for this item now.`,
         two_alike: `Not added: ${STORES[item.provider].name} shows more than one of these at ${price(paise(item.priceInr))}, and thriftto can’t tell them apart. Add yours on ${STORES[item.provider].name}.`,
+        pick_size: `Not added: ${STORES[item.provider].name} asks you to choose the size. Add ${item.pack} on its page.`,
         too_slow: `Not added: ${STORES[item.provider].name} was too slow. Try again.`,
         timed_out: "Quantity not confirmed.",
       }[result.reason];
@@ -940,6 +941,23 @@ export function CartSheet({
                   style={s.left}
                 >
                   <Text style={s.action}>Use the new price</Text>
+                </Button>
+              )}
+              {result?.status === "failed" && result.reason === "pick_size" && (
+                <Button
+                  accessibilityLabel={`Choose the size of ${item.label} on ${STORES[item.provider].name}`}
+                  onPress={() =>
+                    open({
+                      provider: item.provider,
+                      uri: item.productUrl,
+                      mode: "buy",
+                    })
+                  }
+                  style={s.left}
+                >
+                  <Text style={s.action}>
+                    Choose the size on {STORES[item.provider].name}
+                  </Text>
                 </Button>
               )}
             </View>

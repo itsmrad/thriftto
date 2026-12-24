@@ -1051,6 +1051,18 @@ const basketKnown = () =>
       ),
   );
 
+/** JioMart's "ADD / 2 options": it opens a window with the sizes and adds nothing by itself. */
+const asksSize = (button: Element) =>
+  hostProvider(url) === "jiomart" &&
+  (button.matches('[class*="addButtonWithOptions"]') ||
+    /\d\s*options?\b/i.test(button.textContent ?? ""));
+/** That window. It says nowhere that it is a dialog. */
+const sizeWindow = () =>
+  hostProvider(url) === "jiomart" &&
+  [...document.querySelectorAll(".ProductOptionsDialog__visible")].some(
+    visible,
+  );
+
 /**
  * Taps once and decides whether the store took it. Every confirmed quantity comes from here.
  * Stores draw a new quantity before their server accepts it and may take it back, so it must hold.
@@ -1105,6 +1117,16 @@ async function tap(
       if (__DEV__ && away !== undefined) note("unread", "away");
       if (away !== undefined)
         return away >= SURE_MS ? { away: true as const } : undefined;
+      if (sizeWindow()) {
+        if (__DEV__) note("unread", "sheet");
+        // Nothing went in only if our card still offers its "Add".
+        return {
+          reason:
+            !drawn && target(id)?.count === 0
+              ? ("pick_size" as const)
+              : ("not_confirmed" as const),
+        };
+      }
       const lines = notices(card);
       const fresh = lines.filter((el) => old.get(el) !== el.textContent);
       const reason = rejection(minutes ? lines : fresh, card);
@@ -1329,6 +1351,8 @@ async function run(id: string, quantity: number, expected: string) {
     // Changed since the look above, and nothing was pressed yet.
     if (late && !added && unmarked)
       return post({ status: "failed", reason: "not_quick", added }, untapped);
+    if (current && asksSize(current.button))
+      return post({ status: "failed", reason: "pick_size", added }, untapped);
     if (late && !added && current && paise(current.priceInr) !== paise(seen))
       return post(
         { status: "price_changed", added, priceInr: current.priceInr },

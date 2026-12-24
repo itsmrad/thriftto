@@ -385,6 +385,8 @@ export type AddResult =
         | "not_quick"
         /** Several cards show this name, size and price. */
         | "two_alike"
+        /** The store asks which size first. */
+        | "pick_size"
         | "timed_out"
         | "too_slow"
         | "not_deliverable"
@@ -399,6 +401,7 @@ const REASONS = [
   "price_unreadable",
   "not_quick",
   "two_alike",
+  "pick_size",
   "too_slow",
   "not_deliverable",
   "another_place",
@@ -659,6 +662,7 @@ export function untouched(result: AddResult | undefined) {
       "price_unreadable",
       "not_quick",
       "two_alike",
+      "pick_size",
       "another_place",
     ].includes(result.reason)
   );

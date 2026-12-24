@@ -8588,12 +8588,18 @@ test("a cart line stays free after a page too slow to tap, and locked when a tap
       true,
       "Not added: Blinkit shows more than one of these at ₹30, and thriftto can’t tell them apart. Add yours on Blinkit.",
     ],
+    [
+      "pick_size",
+      true,
+      "Not added: Blinkit asks you to choose the size. Add 500 ml on its page.",
+    ],
     ["timed_out", false, "Quantity not confirmed."],
     ["not_confirmed", false, "Quantity not confirmed."],
     ["quantity_limit", false, "Blinkit: quantity limit reached."],
     ["not_deliverable", false, "Blinkit: not deliverable to this location."],
   ] as const) {
     let current = lines;
+    const opened: object[] = [];
     let options!: Parameters<typeof cart.startCheckout>[0];
     const { renderer, find, press } = renderScreen(
       "Cart",
@@ -8601,6 +8607,7 @@ test("a cart line stays free after a page too slow to tap, and locked when a tap
         cart: current,
         connected: stores,
         offers: [],
+        open: (page: object) => opened.push(page),
         update: async (change: (previous: typeof lines) => typeof lines) => {
           current = change(current);
           return true;
@@ -8633,6 +8640,13 @@ test("a cart line stays free after a page too slow to tap, and locked when a tap
     assert.equal(current[0]?.uncertain, free ? undefined : true);
     assert.equal(current[0]?.added, 0);
     renderer.root.findByProps({ children: text });
+    if (reason === "pick_size") {
+      press(`Choose the size of ${item.label} on Blinkit`);
+      assert.deepEqual(
+        opened.map((page) => ({ ...page })),
+        [{ provider: "blinkit", uri: item.productUrl, mode: "buy" }],
+      );
+    }
     act(() => renderer.unmount());
   }
 });
