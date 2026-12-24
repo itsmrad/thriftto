@@ -94,14 +94,18 @@ for (const [what, end, shown] of [
   [
     "a refusal",
     (ui) => ui.capture("swiggy", [], "blocked"),
-    /^Instamart is busy/,
+    /^Instamart doesn’t open/,
   ],
   [
     "a sign-in",
     (ui) => ui.capture("swiggy", [], "login"),
     /^Instamart: Sign in on the store$/,
   ],
-  ["a check", (ui) => ui.capture("swiggy", [], "captcha"), /^Retry Instamart$/],
+  [
+    "a check",
+    (ui) => ui.capture("swiggy", [], "captcha"),
+    /^Retry Instamart\. The store wants you to complete a check$/,
+  ],
   [
     "the background",
     (ui) => ui.appState("background"),

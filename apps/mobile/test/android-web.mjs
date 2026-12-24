@@ -143,13 +143,16 @@ export async function phone(t, stores, { ios = false, cart } = {}) {
       return yes;
     },
     /** A frame in the page wants an address that is no web page: the only ones Android asks about. */
-    frame: (part, url) =>
-      act(async () => {
-        web(part).onShouldStartLoadWithRequest({
+    async frame(part, url) {
+      let yes;
+      await act(async () => {
+        yes = web(part).onShouldStartLoadWithRequest({
           url,
           ...(ios && { isTopFrame: false }),
         });
-      }),
+      });
+      return yes;
+    },
     async until(part) {
       for (let i = 0; i < 400 && !web(part); i++) await ui.tick(1_000);
       assert.ok(web(part), `${part} never opened`);

@@ -26,7 +26,7 @@ const cards: Record<Provider, string> = {
   bigbasket:
     '<li><a href="/pd/123/milk/">Sample Milk</a><span>500 ml</span><span>₹27</span><button>Add</button></li>',
   jiomart:
-    '<div class="product-listing__searchResultGrid"><div data-product-slug="milk-abc123-123"><h3>Sample Milk</h3><span>500 ml</span><span class="PriceContainer__currentPrice">₹27</span><button aria-label="Add to cart">Add</button></div></div>',
+    '<div class="product-listing__searchResultGrid"><div data-product-slug="milk-abc123-123"><div class="productCard__cardWrapper quickDelivery"><h3 class="productCard__productTitle">Sample Milk</h3><span class="productCard__sizeSpan">500 ml</span><span class="PriceContainer__currentPrice">₹27</span><button id="add" aria-label="Add to cart">Add</button></div></div></div>',
   "amazon-now":
     '<div data-csa-c-search-result-count="1"><div role="button"><img alt="Sample Milk"><p>500 ml</p><p>₹<span>27</span></p><button data-csa-c-content-id="AsinFaceout-AddToCart-SAMPLE1234">Add</button></div></div>',
   "flipkart-minutes":
@@ -81,13 +81,16 @@ function play(t: TestContext, options: Play) {
     elementFromPoint: (_: number, y: number) => all[Math.floor(y)],
   });
   let taps = 0;
-  const button = document.getElementById("add");
-  if (button)
-    button.onclick = () => {
-      taps++;
-      button.outerHTML =
-        '<div><button aria-label="Decrease quantity"></button><span>1</span><button aria-label="Increase quantity"></button></div>';
-    };
+  const wire = () => {
+    const button = document.getElementById("add");
+    if (button)
+      button.onclick = () => {
+        taps++;
+        button.outerHTML =
+          '<div><button aria-label="Decrease quantity"></button><span>1</span><button aria-label="Increase quantity"></button></div>';
+      };
+  };
+  wire();
   const posted: { text: string; ms: number }[] = [];
   const start = Date.now();
   let shown: string | undefined;
@@ -99,6 +102,7 @@ function play(t: TestContext, options: Play) {
     if (options.cards && Date.now() - start >= options.cards) {
       options.cards = undefined;
       main.innerHTML = cards[provider];
+      wire();
     }
     if (Date.now() - start >= (options.window ?? Infinity))
       document.getElementById("over")?.remove();
@@ -474,4 +478,174 @@ test("an answer without its prices keeps a check, a refusal and the sign-in", ()
     },
   );
   assert.equal(unpriced("REDACTED"), "REDACTED");
+});
+
+const asks = "Select your location";
+const atJiomart = { ...add, productId: "123" };
+
+test("JioMart's header that asks for a place before it shows the user's ends neither the search nor the add", async (t) => {
+  // The products stand there at the first look, or come before the place, with it or after it.
+  for (const until of [1_000, 3_000, 4_500])
+    for (const cards of [undefined, 500, until, until + 1_000]) {
+      const options = (): Play => ({
+        provider: "jiomart",
+        header: (ms) => (ms < until ? asks : ours),
+        cards,
+      });
+      const name = `place at ${until} ms, products at ${cards} ms`;
+      const search = await read(t, options());
+      assert.equal(search.report.page, "ok", name);
+      assert.equal(search.report.candidates.length, 1, name);
+      assert.equal(search.away, false, name);
+      assert.ok(search.ms >= until + 1_200, `${name}: read at ${search.ms}`);
+      const basket = await read(t, { ...options(), add: atJiomart });
+      assert.equal(basket.report.status, "added", name);
+      assert.deepEqual([basket.taps, basket.away], [1, false], name);
+      assert.ok(basket.ms >= until + 2_000, `${name}: added at ${basket.ms}`);
+    }
+});
+
+test("JioMart's header that goes on without a place gives no price and no add", async (t) => {
+  for (const after of [
+    asks,
+    "",
+    "Delivery in 10 mins",
+    "Quick delivery in 10 mins",
+    "Please wait",
+    "Location not set",
+    "Select a location",
+  ])
+    for (const cards of [undefined, 1_000, Infinity]) {
+      const options = (): Play => ({
+        provider: "jiomart",
+        header: (ms) => (ms < 1_000 ? asks : after),
+        cards,
+      });
+      const name = `"${after}", products at ${cards} ms`;
+      const search = await read(t, options());
+      assert.equal(search.report.page, "location", name);
+      assert.deepEqual(search.report.candidates, [], name);
+      assert.ok(search.ms >= 5_000 && search.ms <= 7_000, `${search.ms}`);
+      const basket = await read(t, { ...options(), add: atJiomart });
+      assert.equal(basket.report.status, "attention", name);
+      assert.equal(basket.report.page, "location", name);
+      assert.equal(basket.taps, 0, name);
+      assert.ok(basket.ms >= 5_000 && basket.ms <= 5_500, `${basket.ms}`);
+    }
+  // JioMart's own question waits for an answer, and no other store gets this time.
+  for (const [provider, header] of [
+    ["jiomart", `${asks}<button>Select manually</button>`],
+    ["zepto", asks],
+  ] as const)
+    for (const item of [undefined, provider === "zepto" ? add : atJiomart]) {
+      const { report, ms } = await read(t, {
+        provider,
+        header: () => header,
+        cards: Infinity,
+        ...(item && { add: item }),
+      });
+      assert.equal(report.page, "location", provider);
+      assert.ok(ms <= 500, `${provider}: ${ms}`);
+    }
+});
+
+test("JioMart's header that asks again after it showed the user's place is waited for again", async (t) => {
+  for (const until of [3_000, Infinity]) {
+    const options = (): Play => ({
+      provider: "jiomart",
+      header: (ms) => (ms < 1_000 || (ms >= 1_800 && ms < until) ? asks : ours),
+      cards: 1_000,
+    });
+    const search = await read(t, options());
+    const basket = await read(t, { ...options(), add: atJiomart });
+    if (until === Infinity) {
+      assert.equal(search.report.page, "location");
+      assert.deepEqual(search.report.candidates, []);
+      assert.equal(basket.report.page, "location");
+      assert.equal(basket.taps, 0);
+      continue;
+    }
+    assert.equal(search.report.candidates.length, 1);
+    assert.ok(search.ms >= until + 1_200, `read at ${search.ms}`);
+    assert.equal(basket.report.status, "added");
+    assert.equal(basket.taps, 1);
+    assert.ok(basket.ms >= until + 2_000, `added at ${basket.ms}`);
+  }
+});
+
+test("a place in JioMart's header that the set-up's rule doesn't know costs the wait, not the answer", async (t) => {
+  for (const cards of [undefined, 1_000]) {
+    const options = (): Play => ({
+      provider: "jiomart",
+      header: (ms) => (ms < 1_000 ? asks : "Example Park"),
+      cards,
+    });
+    const search = await read(t, options());
+    assert.equal(search.report.page, "ok");
+    assert.equal(search.report.candidates.length, 1);
+    assert.equal(search.away, false);
+    assert.ok(search.ms >= 5_000 && search.ms <= 7_000, `${search.ms}`);
+    const basket = await read(t, { ...options(), add: atJiomart });
+    assert.equal(basket.report.status, "added");
+    assert.deepEqual([basket.taps, basket.away], [1, false]);
+    assert.ok(basket.ms >= 7_000, `${basket.ms}`);
+  }
+  // The user's area by its name alone is known, and costs nothing more.
+  const known = await read(t, {
+    provider: "jiomart",
+    header: (ms) => (ms < 1_000 ? asks : "Sample Nagar"),
+    cards: 1_000,
+  });
+  assert.equal(known.report.candidates.length, 1);
+  assert.ok(known.ms < 4_000, `${known.ms}`);
+});
+
+test("another place that JioMart's header shows after its question still counts", async (t) => {
+  for (const cards of [500, Infinity]) {
+    const options = (): Play => ({
+      provider: "jiomart",
+      header: (ms) => (ms < 1_000 ? asks : other),
+      cards,
+    });
+    const search = await read(t, options());
+    assert.equal(search.away, true);
+    assert.deepEqual(search.report.candidates, []);
+    const basket = await read(t, { ...options(), add: atJiomart });
+    assert.equal(basket.away, true);
+    assert.equal(basket.report.reason, "another_place");
+    assert.equal(basket.taps, 0);
+    assert.ok(basket.ms <= 5_500, `${basket.ms}`);
+  }
+});
+
+test("JioMart's default place over a page still without products doesn't mark the store as elsewhere", async (t) => {
+  for (const until of [1_000, 2_500, 4_500])
+    for (const cards of [until, until + 1_000]) {
+      const { away, report, taps } = await read(t, {
+        provider: "jiomart",
+        header: (ms) => (ms < until ? other : ours),
+        cards,
+        add: atJiomart,
+      });
+      const name = `place at ${until} ms, products at ${cards} ms`;
+      assert.equal(report.status, "added", name);
+      assert.deepEqual([taps, away], [1, false], name);
+    }
+  // One that stays is another place. With products under it that is as sure as before after two seconds.
+  for (const [cards, latest] of [
+    [undefined, 2_500],
+    [1_000, 2_500],
+    [Infinity, 5_500],
+  ] as const) {
+    const { away, report, taps, ms } = await read(t, {
+      provider: "jiomart",
+      header: () => other,
+      cards,
+      add: atJiomart,
+    });
+    assert.equal(away, true);
+    assert.equal(report.reason, "another_place");
+    assert.equal(taps, 0);
+    assert.ok(ms <= latest, `products at ${cards} ms: ${ms}`);
+  }
 });
