@@ -71,6 +71,8 @@ if b"http://127.0.0.1:9199" not in bundle:
 # A mock or pilot store is reached by its address. The one such address the app itself
 # has is the default for sending prices, which a release refuses.
 text = bundle.decode("latin-1").replace("http://127.0.0.1:3000/v2/observations", "").replace("http://127.0.0.1:9199", "")
+# As in the user's check: the hidden Rides screen's rule, its two choices side by side as plain text.
+text = re.sub(r"http://127\.0\.0\.1(?=[^a-z]{1,8}https://localhost)", "", text)
 for url in sorted(
     set(
         re.findall(
