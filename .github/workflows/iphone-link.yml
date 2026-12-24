@@ -93,7 +93,7 @@ jobs:
       - name: Walk the app
         timeout-minutes: 20
         run: |
-          flows=user; [[ ${{ matrix.program }} == madeup ]] && flows="chips"
+          flows=user; [[ ${{ matrix.program }} == madeup ]] && flows="chips chips2 chips3"
           bash iphone-link/walk.sh "$RUNNER_TEMP/results" $flows
 
       - name: Still blocked, then lift the block
