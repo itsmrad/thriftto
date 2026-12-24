@@ -121,6 +121,7 @@ test("every shop has its row, whatever it said", () => {
     [empty, /Flipkart found nothing/],
     [ok(), /Nothing similar at Flipkart/],
     [{ state: "blocked", retryAt }, /Flipkart refused this request/],
+    [{ state: "no-search" }, /Flipkart can’t be searched for this/],
     [{ state: "unreached", why: "offline" }, /You’re offline/],
     [{ state: "unreached", why: "timeout" }, /Flipkart didn’t answer in time/],
     [{ state: "needs-user", why: "sign-in" }, /Flipkart asks you to sign in/],
