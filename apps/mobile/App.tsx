@@ -2633,59 +2633,76 @@ function Compare({
                   : undefined
               }
               unverified={(state, outcome, answer) => {
-                if (syncRun.current !== runId) return;
-                // Only a store that never answered gets a second round: the same answer isn't loaded twice.
-                const silent =
-                  outcome?.status === "timed_out" ||
-                  (outcome?.status === "attention" &&
-                    outcome.reason === "error" &&
-                    !outcome.busy);
-                // The phone may have stopped the page, so its silence says nothing: it gets its new try on return.
-                const again = placing.includes(provider);
-                if (silent && gone()) return;
-                // Instamart's price check has waited two minutes already.
-                const waited =
-                  outcome?.status === "timed_out" &&
-                  provider === "instamart" &&
-                  located.current.has(`${runId}:${provider}`);
-                if (silent && !retry && !waited) return complete(true);
-                if (recheck) {
-                  noteStop(provider, outcome);
-                  if (!answer && typeof state !== "object")
-                    void readPlace(provider, null);
-                  // Whatever the reason, the store stays, as "Location not confirmed".
-                  if (typeof state === "object") record(provider, state);
-                  else if (instamartRefused(provider, outcome))
-                    answered(provider, outcome);
-                  return void looked(
+                const ended = () => {
+                  if (syncRun.current !== runId) return;
+                  // Only a store that never answered gets a second round: the same answer isn't loaded twice.
+                  const silent =
+                    outcome?.status === "timed_out" ||
+                    (outcome?.status === "attention" &&
+                      outcome.reason === "error" &&
+                      !outcome.busy);
+                  // The phone may have stopped the page, so its silence says nothing: it gets its new try on return.
+                  const again = placing.includes(provider);
+                  if (silent && gone()) return;
+                  // Instamart's price check has waited two minutes already.
+                  const waited =
+                    outcome?.status === "timed_out" &&
+                    provider === "instamart" &&
+                    located.current.has(`${runId}:${provider}`);
+                  if (silent && !retry && !waited) return complete(true);
+                  if (recheck) {
+                    noteStop(provider, outcome);
+                    if (!answer && typeof state !== "object")
+                      void readPlace(provider, null);
+                    // Whatever the reason, the store stays, as "Location not confirmed".
+                    if (typeof state === "object") record(provider, state);
+                    else if (instamartRefused(provider, outcome))
+                      answered(provider, outcome);
+                    return void looked(
+                      state === "address" &&
+                        outcome?.status === "attention" &&
+                        outcome.reason === "location" &&
+                        !outcome.share,
+                    );
+                  }
+                  // A renamed area cannot prove itself twice: its header no longer changes.
+                  const keep =
+                    !again &&
+                    answer &&
                     state === "address" &&
-                      outcome?.status === "attention" &&
-                      outcome.reason === "location" &&
-                      !outcome.share,
-                  );
-                }
-                // A renamed area cannot prove itself twice: its header no longer changes.
-                const keep =
-                  !again &&
+                    provider === "instamart" &&
+                    states.instamart === "connected" &&
+                    unshown.includes(provider) &&
+                    !turnedAway.current;
+                  answered(provider, keep ? undefined : outcome);
+                  noteUnset(provider);
+                  // Its place is lost for good, so a price from before the app was opened doesn't come back.
+                  if (again) dropPrices(provider);
+                  if (!keep && !instamartRefused(provider, outcome))
+                    failStore(
+                      provider,
+                      again && state === "retry" && !synced.includes(provider)
+                        ? "address"
+                        : state,
+                      outcome,
+                    );
+                  complete();
+                };
+                // It read a header at its end: is that exactly the one of the user's yes? Then nothing else is wrong.
+                const same =
+                  !recheck &&
                   answer &&
                   state === "address" &&
-                  provider === "instamart" &&
-                  states.instamart === "connected" &&
-                  unshown.includes(provider) &&
-                  !turnedAway.current;
-                answered(provider, keep ? undefined : outcome);
-                noteUnset(provider);
-                // Its place is lost for good, so a price from before the app was opened doesn't come back.
-                if (again) dropPrices(provider);
-                if (!keep && !instamartRefused(provider, outcome))
-                  failStore(
-                    provider,
-                    again && state === "retry" && !synced.includes(provider)
-                      ? "address"
-                      : state,
-                    outcome,
-                  );
-                complete();
+                  saidYes.includes(provider) &&
+                  latestPlaces.current[provider] &&
+                  sameAsYes.current[provider];
+                if (!same) return ended();
+                void same.then((it) => {
+                  if (!it || syncRun.current !== runId) return ended();
+                  answered(provider);
+                  connectStore(provider, true);
+                  complete();
+                });
               }}
             />
           );
