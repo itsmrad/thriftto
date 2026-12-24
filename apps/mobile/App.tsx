@@ -722,6 +722,11 @@ function Compare({
   const [cartOpen, setCartOpen] = useState(false);
   const [listSearching, setListSearching] = useState(false);
   const [cartWorking, setCartWorking] = useState(false);
+  /** The open cart waits for the places of `waking`, until it has store pages of its own at work. */
+  const [cartWaits, setCartWaits] = useState(false);
+  useEffect(() => {
+    if (!cartOpen || cartWorking) setCartWaits(false);
+  }, [cartOpen, cartWorking]);
   // Never a look on its own at a store that refused, wanted a check or asked for a sign-in.
   const rechecks = doubted.filter(
     (provider) =>
@@ -738,12 +743,18 @@ function Compare({
   /**
    * A sync waits for a search, the cart and a store's own page, so that no store has two pages at work.
    * The stores it was busy with start again after that.
-   * A place that is only read again, or lost and set again, also goes on behind the cart, where its prices count.
+   * A place that is only read again, or lost and set again, also goes on behind the cart, where its prices count,
+   * and so does one that the cart's refresh waits for.
    * After a trip to Shop it is also read beside a search, where that leaves a page free.
    */
   const wanted = [
     ...rechecks,
-    ...queue.filter((store) => !cartOpen || placing.includes(store)),
+    ...queue.filter(
+      (store) =>
+        !cartOpen ||
+        placing.includes(store) ||
+        (cartWaits && waking.includes(store)),
+    ),
   ].filter(
     // They wait for the late page, not for a place: JioMart's setup stays alone, also beside it.
     (store) =>
@@ -2685,7 +2696,10 @@ function Compare({
           rechecking={[...doubted, ...waking]}
           waking={waking}
           reading={reading}
-          wake={() => void wake()}
+          wake={() => {
+            wake();
+            setCartWaits(true);
+          }}
           working={setCartWorking}
           open={(next) => {
             setCartOpen(false);
