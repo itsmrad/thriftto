@@ -90,7 +90,10 @@ type Row = Omit<RideFare, "id"> & {
   rule?: string;
 };
 
-function priceOf(row: Element, name: Element) {
+function priceOf(
+  row: Element,
+  name: Element,
+): Omit<Row, "vehicle" | "waitMin"> {
   const [slot, second] = row.querySelectorAll(".price");
   const [value, waiting, more] = slot?.children ?? [];
   const text = value?.textContent?.trim();
