@@ -1659,6 +1659,8 @@ export function StorePage({
         // The store was reached, only its place is wrong: the row says so, and nothing is loaded again for it.
         if (pricesAway.current && state === "retry" && !stopped(outcome)) {
           settled.current = true;
+          // The header read at the user's Done is what they are asked about.
+          if (!background && pinNotShown) read?.(header.current, byMap.current);
           return done(true);
         }
         observe?.(provider, state === "login" ? "price-gate" : outcome.session);
