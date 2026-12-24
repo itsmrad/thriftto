@@ -63,8 +63,10 @@ import {
   onFirstPage,
   PRODUCTION_PARALLEL,
   replied,
+  type Stops,
   type StoreResult,
   setupPage,
+  stoppedSince,
   walled,
 } from "./search";
 import {
@@ -396,7 +398,9 @@ export function CartSheet({
   rechecking = [],
   waking = [],
   reading = [],
+  stops = {},
   wake,
+  waits,
   working,
   open,
   close,
@@ -432,8 +436,12 @@ export function CartSheet({
   waking?: readonly Provider[];
   /** Those of `waking` whose place is being read or set now. A refresh waits for them. */
   reading?: readonly Provider[];
+  /** What the stores said that stopped the app. */
+  stops?: Stops;
   /** Has the places of all of `waking` read. */
   wake?: () => void;
+  /** Whether a refresh waits for those places. */
+  waits?: (on: boolean) => void;
   /** Whether the cart has store pages of its own at work. */
   working?: (on: boolean) => void;
   open: (page: Visible) => void;
@@ -473,7 +481,14 @@ export function CartSheet({
   const isCurrent = (item: CartItem, at = now) =>
     !waking.includes(item.provider) && currentPrice(item, pin, at);
   /** A refresh that waits for the stores' places. */
-  const [waiting, setWaiting] = useState<RecheckJob[]>();
+  const [waiting, setWaiting] = useState<{
+    jobs: RecheckJob[];
+    before: Stops;
+  }>();
+  useEffect(() => {
+    waits?.(!!waiting);
+    return () => waits?.(false);
+  }, [waiting, waits]);
   const counted = cart.filter((item) => !elsewhere.includes(item.provider));
   // A store may turn out to be elsewhere while the question is open: nothing is loaded there, or for its lines.
   const refreshable =
@@ -571,20 +586,34 @@ export function CartSheet({
       return refresh(queue);
     setMessage("");
     wake?.();
-    setWaiting(queue);
+    setWaiting({ jobs: queue, before: stops });
   }
   const placesRead = useEffectEvent(() => {
     if (!waiting) return;
     setWaiting(undefined);
-    refresh(waiting.filter((job) => connected.includes(job.provider)));
+    const { jobs, before } = waiting;
+    // A store that stopped the app meanwhile isn't loaded for this tap any more.
+    const { left, why } = stoppedSince(
+      before,
+      stops,
+      jobs.map((job) => job.provider),
+    );
+    refresh(
+      jobs.filter(
+        ({ provider }) =>
+          connected.includes(provider) && !left.includes(provider),
+      ),
+      why,
+    );
   });
-  const held = !!waiting?.some((job) => reading.includes(job.provider));
+  const held = !!waiting?.jobs.some((job) => reading.includes(job.provider));
   useEffect(() => {
     if (waiting && !held) placesRead();
   }, [waiting, held]);
-  function refresh(queue: RecheckJob[]) {
-    if (run.current || !queue.length || !pin) return;
-    setMessage("");
+  function refresh(queue: RecheckJob[], why = "") {
+    if (run.current || !pin) return;
+    setMessage(why);
+    if (!queue.length) return;
     const batch = queue.slice(0, RECHECK_LIMIT);
     const completed = new Set<string>();
     const partial: ReviewItem[] = [];
@@ -616,6 +645,7 @@ export function CartSheet({
       );
       setMessage(
         [
+          why,
           result.unavailable.length
             ? `Out of stock: ${result.unavailable.join(", ")}.`
             : "",

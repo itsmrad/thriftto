@@ -5001,6 +5001,20 @@ test("after a check in an open page's price check, Retry checks the prices once 
     ui.label(/^Zepto, Connected/);
   }
 });
+test("an account page that answers a guest with 401 is read, and is no refusal", async (t) => {
+  const ui = await results(t);
+  await ownPages["its account page"](ui);
+  const [web] = ui.webs();
+  await act(async () =>
+    web.onHttpError({ nativeEvent: { url: web.source.uri, statusCode: 401 } }),
+  );
+  await placed(ui, web, "session:guest");
+  assert.match(ui.text(), /Guest/);
+  await ui.press("Close Blinkit");
+  await storeList(ui);
+  ui.label(/^Blinkit, /);
+  assert.ok(!ui.labels().some((label) => label.includes(refusal)));
+});
 test("Try again on a refused account page reads it again", async (t) => {
   const ui = await results(t);
   await ownPages["its account page"](ui);
@@ -7386,12 +7400,24 @@ for (const [end, fails] of [
       assert.match(ui.text(), named);
     });
 
-for (const [what, stop, words] of [
-  ["was refused", limited, refusal],
-  ["met a check", (ui, web) => placed(ui, web, "captcha"), check],
+for (const [what, words, again, ...answers] of [
+  ["was refused in its setup", refusal, "", limited],
+  [
+    "met a check in its setup",
+    check,
+    "",
+    (ui, web) => placed(ui, web, "captcha"),
+  ],
+  [
+    "was refused in its setup's price check",
+    refusal,
+    "Retry ",
+    placed,
+    priced("blocked"),
+  ],
 ])
-  test(`the search results say why a store that ${what} in its setup shows no prices`, async (t) => {
-    const ui = await syncEvery(t, stop);
+  test(`the search results say why a store that ${what} shows no prices`, async (t) => {
+    const ui = await syncEvery(t, ...answers);
     const loads = ui.loads.length;
     await ui.press("Close store list");
     await ui.search();
@@ -7400,12 +7426,12 @@ for (const [what, stop, words] of [
     assert.doesNotMatch(text, /Set location|Sign in to Flipkart/);
     for (const provider of PROVIDERS) {
       const { name } = STORES[provider];
-      const said =
-        provider === "instamart" && words === refusal
-          ? "Instamart is busy. Retry in a minute"
-          : `${name}: ${words}`;
+      const busy = provider === "instamart" && words === refusal;
+      const said = busy
+        ? "Instamart is busy. Retry in a minute"
+        : `${name}: ${words}`;
       assert.ok(text.includes(said), said);
-      ui.label(said);
+      ui.label(again && !busy ? `${again}${name}. ${words}` : said);
     }
     assert.equal(ui.loads.length, loads, "the search asks none of them");
   });

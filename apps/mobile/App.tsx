@@ -722,11 +722,8 @@ function Compare({
   const [cartOpen, setCartOpen] = useState(false);
   const [listSearching, setListSearching] = useState(false);
   const [cartWorking, setCartWorking] = useState(false);
-  /** The open cart waits for the places of `waking`, until it has store pages of its own at work. */
+  /** A refresh in the open cart waits for the places of `waking`. */
   const [cartWaits, setCartWaits] = useState(false);
-  useEffect(() => {
-    if (!cartOpen || cartWorking) setCartWaits(false);
-  }, [cartOpen, cartWorking]);
   // Never a look on its own at a store that refused, wanted a check or asked for a sign-in.
   const rechecks = doubted.filter(
     (provider) =>
@@ -2310,6 +2307,7 @@ function Compare({
               rechecking={[...doubted, ...waking]}
               waking={waking}
               reading={reading}
+              stops={stops}
               wake={() => void wake()}
               reduced={reduced}
               searching={working}
@@ -2701,10 +2699,9 @@ function Compare({
           rechecking={[...doubted, ...waking]}
           waking={waking}
           reading={reading}
-          wake={() => {
-            wake();
-            setCartWaits(true);
-          }}
+          stops={stops}
+          wake={() => void wake()}
+          waits={setCartWaits}
           working={setCartWorking}
           open={(next) => {
             setCartOpen(false);

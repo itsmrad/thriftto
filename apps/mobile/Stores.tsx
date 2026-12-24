@@ -1951,9 +1951,12 @@ export function StorePage({
             if (settled.current || paysAt(nativeEvent.url)) return;
             const reason = stopStatus(nativeEvent.statusCode);
             if (reason) {
-              // A checkout may answer so before its own sign-in: its page goes on, and only the app stays away.
-              if (paying && [401, 405].includes(nativeEvent.statusCode))
-                return limited?.(reason);
+              // A checkout or an account page may answer a guest so: it goes on, and after a checkout the app stays away.
+              if (
+                (paying || accountOnly) &&
+                [401, 405].includes(nativeEvent.statusCode)
+              )
+                return paying ? limited?.(reason) : undefined;
               if (reason === "blocked")
                 logInstamartBusy(page.provider, nativeEvent.statusCode);
               return stop(reason);
@@ -3662,7 +3665,9 @@ export function Results({
             : unreadable
               ? `${name}: couldn’t read this store’s results. Opens ${name}.`
               : (issue?.address ??
-                (access === "retry" && !retrySetup ? `Retry ${name}` : state));
+                (access === "retry" && !retrySetup
+                  ? `Retry ${name}${issue && stopped(result) ? `. ${issue.hint}` : ""}`
+                  : state));
           const check = `${moved ? "Change it" : "Check"} in ${name}`;
           const content = (
             <>
