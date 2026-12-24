@@ -1446,6 +1446,70 @@ test("Minutes: the map page the user reached is left alone, also after our own s
   assert.ok(!it.seen.prices);
 });
 
+/** The store's home as it stood after a "Confirm" by hand: in the same load, at an address of its own. */
+const PICKED = `${STORE}&picked=1`;
+/** As it was seen there: the title of the map's card first, and no PIN. */
+const TITLED =
+  "Binnamangala, 1st Main Road, Stage 1, Indiranagar, Bengaluru, Karnataka";
+for (const os of ["ios", "android"])
+  for (const home of [STORE, PICKED])
+    for (const after of [
+      TITLED,
+      "Domlur, Bengaluru",
+      "",
+      "Indiranagar, Bengaluru",
+    ])
+      test(`Minutes: "Done" after the user's own "Confirm" reads "${after}" where it stands and ends, on ${os}, ${home === STORE ? "the same" : "another"} address`, async (t) => {
+        // No row is ours, so the user goes on from there.
+        const list = row(0, "Sample Road", "Indiranagar, Bengaluru, India");
+        const it = await site(t, { os, loads: false, stores: [], after, list });
+        await it.ui.press("Flipkart Minutes, Set location");
+        await it.run();
+        it.tap("row0");
+        await it.run(500);
+        assert.match(
+          it.ui.text(),
+          /Check the address, then tap Confirm on Flipkart Minutes\./,
+        );
+        it.tap("confirm");
+        await it.run(100);
+        if (home !== STORE) it.go(home);
+        await it.run();
+        assert.doesNotMatch(it.ui.text(), /tap Confirm/);
+        // Our place in the header needs no "Done".
+        if (after.startsWith("Indiranagar")) return assert.ok(it.seen.prices);
+        assert.ok(!it.seen.prices);
+        await it.ui.press("Done with Flipkart Minutes");
+        await it.run();
+        assert.doesNotMatch(it.ui.text(), /Checking|synced/);
+        // Nothing was opened, typed or pressed again.
+        assert.deepEqual(it.seen.loads, ["/flipkart-minutes-store"]);
+        assert.deepEqual(it.seen.pressed, ["bar", "row0", "confirm"]);
+      });
+
+test('Minutes: what "Done" reads on the store\'s home is proof or stays unconfirmed, never a reason to load it again', () => {
+  const read = (body, href = PICKED) =>
+    look(body, href, { target: { check: true, done: true, moved: true } });
+  for (const [place, state] of [
+    ["Indiranagar, Bengaluru", "synced"],
+    [TITLED, "unknown"],
+    ["Domlur, Bengaluru", "unknown"],
+    ["", "unknown"],
+    ["Domlur, Bengaluru 560071", "unknown"],
+  ])
+    for (const header of [store, plain]) {
+      const page = read(header(place));
+      assert.equal(page.state, state, place);
+      assert.deepEqual(page.pressed, [], place);
+    }
+  // The window over it is no header, and another page of the store may have none.
+  assert.equal(read(searchWindow(saved())).state, "manual");
+  assert.equal(
+    read(goods, `${ORIGIN}/sample/p/1?marketplace=HYPERLOCAL`).state,
+    "away",
+  );
+});
+
 test("Minutes: a line below the header that names our place proves nothing while the header names another", () => {
   const line = '<div box="20 108 300 20">Indiranagar, Bengaluru</div>';
   const under = (inside) => `<div box="0 80 400 60">${inside}</div>`;

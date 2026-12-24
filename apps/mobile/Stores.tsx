@@ -860,11 +860,18 @@ export function StorePage({
     signIn && page.mode !== "address" && (ADDRESS_PAGES[signIn] || locality);
   /** The short line for a place the user picks on the store's page. */
   const pick = `Tap Done after picking ${locality?.split(",")[0]}`;
-  /** Zepto after Done: without new words the bar reads as before, and the tap seems to have done nothing. */
+  /** Zepto and Minutes after Done: without new words the bar reads as before, and the tap seems to have done nothing. */
   const unread: Notice = {
-    text: `Couldn’t confirm ${locality?.split(",")[0]} on Zepto. Choose it, close any window, tap Done.`,
+    text: `Couldn’t confirm ${locality?.split(",")[0]} on ${name}. Choose it, close any window, tap Done.`,
     // Not `failed`: the strip it would take holds the sign-in offer.
     short: "Area not confirmed. Choose it, tap Done",
+  };
+  const saysUnread =
+    page.provider === "zepto" || page.provider === "flipkart-minutes";
+  /** Minutes' map page, where the user has to press the store's own button. */
+  const onMap: Notice = {
+    text: `Check the address, then tap Confirm on ${name}.`,
+    short: "Check the address, then tap Confirm",
   };
   const guest =
     initialConnection(page.provider) === "address" && page.mode === "address";
@@ -1269,7 +1276,7 @@ export function StorePage({
         setSyncing(false);
         if (blank) return onBlank();
         setNotice(
-          saidDone.current && page.provider === "zepto"
+          saidDone.current && saysUnread
             ? unread
             : { text: `Finish location on ${name}` },
         );
@@ -1536,17 +1543,22 @@ export function StorePage({
               if (from) channel.current = randomUUID();
               const code = from ? { from, to: channel.current } : undefined;
               const decided = (is: boolean) => begin({ nativeEvent }, is);
+              if (!code) setLoaded(false);
               identity.ask(
                 over ? null : storefront.current,
                 page.uri,
                 code,
                 code && decided,
-                (is) => !code && is && sameStart(nativeEvent.url),
+                (is) => {
+                  if (code || !is) return;
+                  sameStart(nativeEvent.url);
+                  // A mere change of address ends no load, so Done would stay off.
+                  setLoaded(true);
+                },
               );
               if (code) return;
-            }
+            } else setLoaded(false);
             dropSignIn();
-            setLoaded(false);
             // The reload cut the first look off: once more, but never in a loop, and in the setup not after a choice.
             const again =
               !restarted.current &&
@@ -1574,7 +1586,20 @@ export function StorePage({
                     minutesStep(url) &&
                     (background || leg.current !== "over")
                   )
-                    beginLocation(url, true);
+                    return beginLocation(url, true);
+                  if (background || halted.current || verification.current)
+                    return;
+                  // The user's own way. Android tells of it only here.
+                  if (minutesMapPage(url)) setNotice(onMap);
+                  else
+                    setNotice((now) =>
+                      now.text === onMap.text
+                        ? {
+                            text: `Choose ${locality} on ${name}, then tap Done.`,
+                            short: pick,
+                          }
+                        : now,
+                    );
                 },
               }),
             onMessage: ({
@@ -1767,15 +1792,18 @@ export function StorePage({
                             text: `Tap “Share location” on ${name} to use ${locality}, then tap Done.`,
                             short: "Tap “Share location”, then Done",
                           }
-                        : saidDone.current && page.provider === "zepto"
+                        : saidDone.current && saysUnread
                           ? unread
-                          : {
-                              text:
-                                page.provider === "instamart"
-                                  ? `Finish location on ${name}. Search for ${locality} by name in ${name}’s location search, pick it and tap Done.`
-                                  : `Finish location on ${name}. Choose ${locality} and tap Done.`,
-                              short: pick,
-                            },
+                          : page.provider === "flipkart-minutes" &&
+                              minutesMapPage(activeUrl.current)
+                            ? onMap
+                            : {
+                                text:
+                                  page.provider === "instamart"
+                                    ? `Finish location on ${name}. Search for ${locality} by name in ${name}’s location search, pick it and tap Done.`
+                                    : `Finish location on ${name}. Choose ${locality} and tap Done.`,
+                                short: pick,
+                              },
                 );
             },
           }),

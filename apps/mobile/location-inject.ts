@@ -3104,7 +3104,13 @@ export function sync() {
     pinShown ||= chips.some((el) => /\b\d{6}\b/.test(label(el)));
     const chip = onlyChip(chips);
     // Without the header nothing there says where the store delivers.
-    if (target.moved && !chips.length && !visible("input[type=tel]").length)
+    if (
+      target.moved &&
+      !chips.length &&
+      !visible("input[type=tel]").length &&
+      // Minutes' own home is where its header stands: what can't be read there is told, not loaded again.
+      !(minutes && location.pathname === "/flipkart-minutes-store")
+    )
       return ++headerWaits < 4 ? setTimeout(step, 300) : verdict("away");
     if (chip) elsewhere = otherPlace(chip) && !target.done && !target.waits;
     const dialogs = visible(
