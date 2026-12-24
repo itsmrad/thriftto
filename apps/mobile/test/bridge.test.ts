@@ -5,6 +5,7 @@ import { runInNewContext } from "node:vm";
 import {
   bridge,
   canInspect,
+  checkoutDecision,
   pageDocument,
   signInRedirect,
   visibleDecision,
@@ -287,12 +288,89 @@ test("visible store sheets load third-party frames such as reCAPTCHA but not new
 // On iPhone the copying wrote the app's own, older list over the browser's: a renewed sign-in fell back, an ended one returned.
 test("no page copies the app's cookie list into the browser's", () => {
   const app = new URL("../", import.meta.url);
-  const files = readdirSync(app).filter((name) => /\.tsx?$/.test(name));
-  assert.ok(files.includes("Stores.tsx") && files.includes("Shop.tsx"));
+  const files = ["", "shell/", "shop/"].flatMap((folder) =>
+    readdirSync(new URL(folder, app))
+      .filter((name) => /\.tsx?$/.test(name))
+      .map((name) => folder + name),
+  );
+  for (const name of [
+    "Stores.tsx",
+    "Shop.tsx",
+    "shell/Tabs.tsx",
+    "shop/ShopVisit.tsx",
+  ])
+    assert.ok(files.includes(name), name);
   for (const name of files)
     assert.doesNotMatch(
       readFileSync(new URL(name, app), "utf8"),
       /sharedCookiesEnabled(?!\?: boolean;|: false\b)/,
       name,
     );
+});
+
+test("at checkout any https page loads and a payment app's link opens only that app", () => {
+  for (const top of [true, false, undefined]) {
+    for (const href of [
+      "https://gateway.example/pay",
+      "https://acs.bank.example:8443/3ds?id=1",
+      "https://blinkit.com/",
+    ])
+      assert.equal(checkoutDecision(href, top, "blinkit"), "load", href);
+    for (const [href, app, url = href] of [
+      ["upi://pay?pa=a@b&am=1", "your UPI app"],
+      ["UPI://pay?am=1", "your UPI app", "upi://pay?am=1"],
+      ["tez://upi/pay?am=1", "Google Pay"],
+      ["gpay://upi/pay?am=1", "Google Pay"],
+      ["phonepe://pay?am=1", "PhonePe"],
+      ["paytmmp://pay?am=1", "Paytm"],
+      ["bhim://pay?am=1", "BHIM"],
+      ["credpay://upi/pay?am=1", "CRED"],
+      [
+        "intent://pay?am=1#Intent;scheme=upi;package=com.example.any;S.browser_fallback_url=https%3A%2F%2Fexample.org;end",
+        "your UPI app",
+        "upi://pay?am=1",
+      ],
+      [
+        "intent://pay?am=1#Intent;package=com.example.any;scheme=phonepe;end",
+        "PhonePe",
+        "phonepe://pay?am=1",
+      ],
+    ])
+      assert.deepEqual(checkoutDecision(href ?? "", top, "blinkit"), {
+        app,
+        url,
+      });
+    for (const href of [
+      "custom://open",
+      "javascript:void(0)",
+      "file:///etc/hosts",
+      "intent://open#Intent;package=com.example.any;end",
+      "intent://open#Intent;scheme=custom;package=com.example.any;end",
+      "intent://example.org/#Intent;scheme=https;package=com.example.any;end",
+      "intent:#Intent;component=com.example.any/.Main;end",
+      "intent://upi:pay",
+    ])
+      assert.equal(checkoutDecision(href, top, "blinkit"), "block", href);
+    for (const href of [
+      "https://user:pass@gateway.example/",
+      "http://gateway.example/",
+      "tel:100",
+      "about:blank",
+    ])
+      assert.equal(
+        checkoutDecision(href, top, "blinkit"),
+        visibleDecision(href, top, "blinkit", true),
+        href,
+      );
+  }
+  // Everywhere else nothing of this holds.
+  for (const paying of [true, false]) {
+    for (const href of ["upi://pay?am=1", "phonepe://pay", "tez://upi/pay"])
+      for (const top of [true, false])
+        assert.equal(visibleDecision(href, top, "blinkit", paying), "block");
+    assert.equal(
+      visibleDecision("https://gateway.example/", true, "blinkit", paying),
+      "external",
+    );
+  }
 });
