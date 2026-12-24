@@ -1,0 +1,62 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { parseHTML } from "linkedom";
+import { readBlinkit, readZepto } from "../dist/index.js";
+
+// Hand-written cards: what a store draws for a product in its basket is assumed, none was recorded.
+const page = (html: string) =>
+  parseHTML(`<!doctype html><html><body>${html}</body></html>`)
+    .document as unknown as Document;
+
+const card = (control: string, words = "") =>
+  `<div role="button" data-pf="" id="231"><div>Sample Milk</div><div>500 ml</div><div>₹21</div><div>${words}</div>${control}</div>`;
+const blinkit = (html: string) =>
+  readBlinkit(page(html), new URL("https://blinkit.com/s/?q=milk")).candidates;
+const read = (html: string) =>
+  blinkit(html).map((c) => [c.label, c.pack, c.priceInr, c.available]);
+const ADD = '<div role="button" data-pf="">ADD</div>';
+const KEPT = read(card(ADD));
+
+const PICTURES =
+  '<div role="button"><button><svg></svg></button><div>1</div><button><svg></svg></button></div>';
+const SIGNS = "<div><button>−</button><span>1</span><button>+</button></div>";
+
+test("Blinkit: a counter in place of ADD is in stock, with what the card showed before", () => {
+  assert.deepEqual(KEPT, [["Sample Milk", "500 ml", "21", true]]);
+  for (const counter of [PICTURES, SIGNS])
+    assert.deepEqual(read(card(counter)), KEPT);
+});
+
+test("Blinkit: a card that says no stays out, counter or not", () => {
+  for (const words of [
+    "Sold out",
+    "Out of stock",
+    "Currently unavailable",
+    "Notify me",
+    "Not in stock",
+  ])
+    assert.notEqual(blinkit(card(PICTURES, words))[0]?.available, true);
+});
+
+test("Blinkit: only the card's own counter is believed", () => {
+  for (const other of [
+    // A pager, buttons that say something else, a number beside one button, and nothing to count.
+    "<div><button>Back</button><span>1</span><button>Next</button></div>",
+    "<div><button></button><span>1</span></div>",
+    "<div><button></button><span></span><button></button></div>",
+  ])
+    assert.deepEqual(read(card(other)), []);
+  // The page's cart bar is no part of the card.
+  assert.deepEqual(read(`${card("")}<div>${SIGNS}</div>`), []);
+  assert.deepEqual(read(`<div>${card("")}${SIGNS}</div>`), []);
+});
+
+test("another store's card with a counter reads as before", () => {
+  const zepto = readZepto(
+    page(
+      `<a data-testid="product-card" href="/pn/sample-milk/pvid/0a1b2c3d-1111-2222-3333-000000000001"><img alt="Sample Milk"><span>₹30</span><span>500 ml</span>${SIGNS}</a>`,
+    ),
+    new URL("https://www.zepto.com/search?query=milk"),
+  );
+  assert.equal(zepto.candidates.length, 0);
+});

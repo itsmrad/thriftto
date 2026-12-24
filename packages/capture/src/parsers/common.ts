@@ -347,6 +347,24 @@ export function availabilityFromText(text: string): boolean | undefined {
   return !out;
 }
 
+/** A card with any of these words is not in stock by its counter alone. */
+export const SAYS_NO =
+  /notify me|sold out|out of stock|unavailable|not available|(?:not|no longer) in stock|back in stock soon/i;
+
+/** "− 1 +" or a number between two buttons with pictures only: what stands where ADD was, once it is in the basket. */
+function isCounter(el: Element) {
+  const [less, count, more, extra] = el.children;
+  if (!less || !count || !more || extra || count.childElementCount)
+    return false;
+  const signs = [less, more].map((b) => b.textContent?.trim() ?? "").join("");
+  return (
+    less.matches("button,[role=button]") &&
+    more.matches("button,[role=button]") &&
+    /^[1-9]\d?$/.test(count.textContent?.trim() ?? "") &&
+    /^(?:[-−]\+)?$/.test(signs)
+  );
+}
+
 export function explicitStock(
   fields: Record<string, unknown>,
 ): boolean | undefined {
@@ -955,7 +973,16 @@ export function domListing(
     if (pack) offer.pack = pack;
     if (price.priceInr) offer.priceInr = price.priceInr;
     if (price.minMrp) offer.mrpInr = price.minMrp;
-    const available = availabilityFromText(text) ?? (add ? true : undefined);
+    // Only where the card is the element itself: a box found round a link can hold the page's cart.
+    const inBasket =
+      provider === "blinkit" &&
+      !anchor &&
+      !SAYS_NO.test(text) &&
+      [...card.querySelectorAll("*")].filter(
+        (el) => !hidden(el) && isCounter(el),
+      ).length === 1;
+    const available =
+      availabilityFromText(text) ?? (add || inBasket ? true : undefined);
     if (available !== undefined) offer.available = available;
     const image = productImage(card, url);
     if (image) offer.imageUrl = image;
