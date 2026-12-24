@@ -340,7 +340,7 @@ export function nowAddLabel(value: string, name: string) {
  * The product of a card whose Add has made way for "Remove one" and "Add one more", both for this name.
  * A card that says no has none, so it stays out.
  */
-function nowInBasket(card: Element, name: string) {
+export function nowInBasket(card: Element, name: string) {
   const buttons = [...card.querySelectorAll("button")];
   if (buttons.length !== 2 || SAYS_NO.test(card.textContent ?? "")) return;
   const labels = buttons.map((button) =>

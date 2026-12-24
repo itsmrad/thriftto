@@ -3,13 +3,16 @@ import {
   blinkitSearchCards,
   hostProvider,
   instamartSearchCards,
+  isCounter,
   nowAddLabel,
+  nowInBasket,
   nowSellingPrice,
   nowSizeText,
   packText,
   parseInr,
   parseUrl,
   productIdFromUrl,
+  SAYS_NO,
 } from "@thriftto/capture";
 import { askingSheets, overlaid } from "./address-search";
 import { ELSEWHERE } from "./bridge";
@@ -495,7 +498,8 @@ const markedQuick = (card: Element, id: string) =>
         (row) => row.productId === id && row.quickService,
       );
 
-function scopedListing(id: string, readback: boolean) {
+/** `kept`: only a product that Amazon Now's basket already holds. */
+function scopedListing(id: string, readback: boolean, kept = false) {
   unmarked = false;
   if (!params?.label || params.quantity !== 1) return;
   const provider = hostProvider(url);
@@ -541,19 +545,20 @@ function scopedListing(id: string, readback: boolean) {
       ...document.querySelectorAll<HTMLElement>(
         '[data-csa-c-search-result-count] div[role="button"]',
       ),
-    ].filter(
-      (card) =>
-        card.querySelector(
-          `button[data-csa-c-content-id="AsinFaceout-AddToCart-${id}"]`,
-        ) ||
-        (readback &&
-          (card === selectedCard ||
-            card.querySelector(
-              `button[data-csa-c-content-id^="AsinFaceout-"][data-csa-c-content-id$="-${id}"]`,
-            )) &&
-          !card.querySelector(
-            'button[data-csa-c-content-id^="AsinFaceout-AddToCart-"]',
-          )),
+    ].filter((card) =>
+      kept
+        ? nowInBasket(card, params?.label ?? "") === id
+        : card.querySelector(
+            `button[data-csa-c-content-id="AsinFaceout-AddToCart-${id}"]`,
+          ) ||
+          (readback &&
+            (card === selectedCard ||
+              card.querySelector(
+                `button[data-csa-c-content-id^="AsinFaceout-"][data-csa-c-content-id$="-${id}"]`,
+              )) &&
+            !card.querySelector(
+              'button[data-csa-c-content-id^="AsinFaceout-AddToCart-"]',
+            )),
     );
   } else return;
   const element = cards[0];
@@ -674,6 +679,19 @@ function scopedListing(id: string, readback: boolean) {
           : "no_price",
     );
   const buttons = fields.filter((el) => el.matches("button"));
+  if (kept) {
+    const [button, more] = buttons;
+    let box: Element | null | undefined = button;
+    while (box && more && !box.contains(more)) box = box.parentElement;
+    // The number between its two buttons: a price can be a bare number, too.
+    const numbers = fields.flatMap((el) =>
+      box?.contains(el) ? (stepperCount(el) ?? []) : [],
+    );
+    const [count] = numbers;
+    return button && more && count && numbers.length === 1
+      ? { element, button, count, priceInr, minus: undefined }
+      : undefined;
+  }
   const adds = buttons.filter((el) =>
     provider === "amazon-now"
       ? nowAddLabel(label(el), title)
@@ -784,8 +802,10 @@ function withoutSaving(prices: HTMLElement[], old: HTMLElement[]) {
   const saving =
     paise(parseInr(text(pair.old)) ?? "") -
     paise(parseInr(text(pair.price)) ?? "");
-  // The badge can stand beside the struck price instead: then the "saving" is the price the user agreed to.
-  if (saving === paise(params?.priceInr ?? "")) return left;
+  // The badge can stand beside the struck price instead: then the "saving" is the price the user agreed to, and the other isn't.
+  const agreed = paise(params?.priceInr ?? "");
+  if (saving === agreed && paise(parseInr(text(pair.price)) ?? "") !== agreed)
+    return left;
   return left.filter(
     (el) => el === pair.price || paise(parseInr(text(el)) ?? "") !== saving,
   );
@@ -1054,6 +1074,30 @@ function target(id: string, readback = false) {
       return;
     return { element, button, count, priceInr, minus: minus[0] };
   }
+}
+
+/**
+ * A product that the store's basket already holds, on the cards that the search reads as such: Amazon Now's and
+ * Blinkit's with pictures for signs. Asked only before the first press, and only for the number: no button here is pressed.
+ */
+function alreadyThere(id: string) {
+  if (!active()) return;
+  if (hostProvider(url) === "amazon-now")
+    return params?.label ? scopedListing(id, false, true) : undefined;
+  const card = blinkit ? itemCard(id) : undefined;
+  const text = card?.element.textContent ?? "";
+  if (!card || SAYS_NO.test(text) || /sponsored|\bmrp\b/i.test(text)) return;
+  const [counter, other] = [
+    ...card.element.querySelectorAll<HTMLElement>("*"),
+  ].filter((el) => visible(el) && isCounter(el));
+  const count = Number(counter?.children[1]?.textContent);
+  // A number to choose beside an Add is not in the basket yet.
+  const add = [...card.element.querySelectorAll(CONTROLS)].some(
+    (el) => ADD.test(label(el)) && !counter?.contains(el),
+  );
+  return counter && count && !other && !add
+    ? { ...card, button: counter, count, minus: undefined }
+    : undefined;
 }
 
 const MESSAGES =
@@ -1429,7 +1473,8 @@ async function run(id: string, quantity: number, expected: string) {
       }
       if (page !== "ok" && page !== "covered") return "blocked";
       if (away !== undefined && away >= SURE_MS) return "away";
-      const found = away === undefined ? target(id) : undefined;
+      const found =
+        away === undefined ? (target(id) ?? alreadyThere(id)) : undefined;
       // A sheet over the page may still close.
       unsettled = page === "ok" && !!found && pressable(found.button);
       if (!unsettled || !found || basketUnknown(found.button)) held = undefined;

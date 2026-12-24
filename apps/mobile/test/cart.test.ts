@@ -3168,6 +3168,14 @@ test("a Zepto badge beside the struck price doesn't pass for the price", async (
     }),
     oneAdded,
   );
+  // At exactly half price the saving is the price, and the badge says the same.
+  assert.partialDeepStrictEqual(
+    await zeptoAdd({
+      prices:
+        "<div><span>₹27</span><s>₹54</s></div><div><span>₹27</span></div>",
+    }),
+    oneAdded,
+  );
 });
 
 test("more than one at Zepto goes to its search, where one is already added", () => {
@@ -3221,5 +3229,106 @@ test("a Zepto counter that can't be read, or doesn't count by one, is not presse
       },
       name,
     );
+  }
+});
+
+/** Runs the add on a page as it stands, counts every press and says when the answer came. */
+async function asIs(html: string, href: string, params: object) {
+  const { document } = parseHTML(html);
+  for (const el of document.querySelectorAll("*"))
+    Object.getPrototypeOf(el).getBoundingClientRect = () => ({
+      width: 40,
+      height: 20,
+    });
+  let presses = 0;
+  let ms = 0;
+  document.addEventListener("click", () => {
+    presses++;
+  });
+  const { status, reason, added, observed } = await runCart(
+    document,
+    href,
+    params,
+    [],
+    undefined,
+    (now) => {
+      ms = now;
+    },
+  );
+  return { status, reason, added, observed, presses, ms };
+}
+const inBasket = (observed: number) => ({
+  status: "failed",
+  reason: "not_confirmed",
+  added: 0,
+  observed,
+  presses: 0,
+  ms: 0,
+});
+const pictures = (count: number | string) =>
+  `<div role="button"><button><svg></svg></button><div>${count}</div><button><svg></svg></button></div>`;
+
+test("a product that already stands in Blinkit's basket is told at once, whatever its counter looks like", async () => {
+  const milk = searchIdentity("blinkit", "Sample Milk", "500 ml");
+  assert.ok(milk);
+  const search = (control: string, words = "") =>
+    asIs(
+      `<html><body><div role="button" data-pf=""><div>Sample Milk</div><div>500 ml</div><div>₹27</div><div>${words}</div>${control}</div></body></html>`,
+      milk.productUrl,
+      { ...milk, quantity: 1, priceInr: "27" },
+    );
+  const signs = "<div><button>−</button><span>1</span><button>+</button></div>";
+  assert.deepEqual(await search(signs), inBasket(1));
+  assert.deepEqual(await search(pictures(1)), inBasket(1));
+  assert.deepEqual(await search(pictures(3)), inBasket(3));
+  // Its product page, too.
+  const { document, href, add, params } = blinkitPage();
+  add.outerHTML = pictures(1);
+  assert.deepEqual(await asIs(document.toString(), href, params), inBasket(1));
+  // What the search's reader doesn't take for a counter is none here either.
+  for (const [control, words] of [
+    [pictures(1), "Sold out"],
+    // A picker of the number beside Add: nothing of it is in the basket yet.
+    [`${pictures(1)}<button>ADD</button><button>ADD</button>`, ""],
+    [`${pictures(1)}<button hidden>ADD</button>`, ""],
+    [`${pictures(1)}<div role="button">Add to cart</div><a>ADD</a>`, ""],
+    [pictures(1) + pictures(1), ""],
+    [pictures(""), ""],
+    ["<div><button>Back</button><span>1</span><button>Next</button></div>", ""],
+  ] as const) {
+    const answer = await search(control, words);
+    assert.equal(answer.observed, undefined, control);
+    assert.equal(answer.presses, 0, control);
+  }
+});
+
+test("a product that already stands in Amazon Now's basket is told at once, and no second one is added", async () => {
+  const id = "B0ZORBLAX1";
+  const card = (count: string, name = "Milk", asin = id) =>
+    `<div data-csa-c-search-result-count="1"><div role="button"><img alt="${name}"><p>500 ml</p><p>₹<span>27</span></p><div><button data-csa-c-content-id="AsinFaceout-Decrease-${asin}" aria-label="Remove one ${name} from cart"></button><span>${count}</span><button data-csa-c-content-id="AsinFaceout-Increase-${asin}" aria-label="Add one more ${name} to cart"></button></div></div></div>`;
+  const add = (html: string) =>
+    asIs(`<html><body>${html}</body></html>`, nowListing("milk"), {
+      ...target,
+      productId: id,
+      label: "Milk",
+    });
+  assert.deepEqual(await add(card("1")), inBasket(1));
+  assert.deepEqual(await add(card("2")), inBasket(2));
+  const [offer] = parseAmazonNow(
+    parseHTML(`<html><body>${card("1")}</body></html>`).document,
+    new URL(nowListing("milk")),
+  );
+  assert.equal(offer?.productId, id);
+  for (const other of [
+    card("1", "Milk", "B0ZORBLAX2"),
+    card("1", "Curd"),
+    card("1").replace("500 ml", "1 l"),
+    card("1").replace("500 ml", "500 ml</p><p>Sold out"),
+    card("1") + card("1"),
+    card(""),
+  ]) {
+    const answer = await add(other);
+    assert.equal(answer.observed, undefined, other);
+    assert.equal(answer.presses, 0, other);
   }
 });
