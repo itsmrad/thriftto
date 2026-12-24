@@ -177,6 +177,15 @@ test("an amount that needs an offer goes beside the price, never into it", () =>
   assert.equal(read(PAIR, "<div>Pay ₹20 now</div>")[0], null);
 });
 
+test("two offers with different amounts: the price stays, no offer is named", () => {
+  const after = (last: number) =>
+    `<div>₹99 with Bank offer</div><div>₹${last} with Bank offer</div>`;
+  const same = second(card(1, { after: after(99) }));
+  assert.deepEqual([same?.pricePaise, same?.withOffers?.paise], [11100, 9900]);
+  const two = second(card(1, { after: after(89) }));
+  assert.deepEqual([two?.pricePaise, two?.withOffers], [11100, null]);
+});
+
 test("the same product twice is one row, and two prices are none", () => {
   const read = search(
     good +
