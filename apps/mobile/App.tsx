@@ -921,6 +921,12 @@ function Compare({
     ]),
   ) as typeof storeResults;
   const missing = missingStores(answers, counting);
+  const outcomes = {
+    // A store that stopped in its setup has no answer here, but a reason.
+    ...stops,
+    ...(refusal && { instamart: refusal }),
+    ...answers,
+  };
 
   const now = useQuoteTime();
   const matches = useProducts(
@@ -2208,12 +2214,7 @@ function Compare({
                 states={states}
                 reduced={reduced}
                 connected={connected}
-                results={{
-                  // A store that stopped in its setup has no answer here, but a reason.
-                  ...stops,
-                  ...(refusal && { instamart: refusal }),
-                  ...answers,
-                }}
+                results={outcomes}
                 late={lateStore}
                 hasProducts={products.length > 0}
                 ask={(provider) => {
@@ -2459,7 +2460,9 @@ function Compare({
         <ProductSheet
           product={latestOffers(details)}
           unconfirmed={unsureOn(latestOffers(details))}
-          results={answers}
+          results={outcomes}
+          states={states}
+          pending={queue}
           connected={connected}
           elsewhere={elsewhere}
           missing={missing}
