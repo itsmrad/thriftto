@@ -856,6 +856,9 @@ export function settleSearch(
     typeof __DEV__ !== "undefined" && __DEV__ && result.diagnostic?.facts
       ? ` · sign-in: ${result.diagnostic.facts}`
       : "",
+    typeof __DEV__ !== "undefined" && __DEV__ && result.diagnostic?.delivery
+      ? ` · delivery: ${result.diagnostic.delivery}`
+      : "",
   );
   const counts = result.items.length
     ? ` · ${result.items.length - synthetic} real / ${synthetic} synthetic`

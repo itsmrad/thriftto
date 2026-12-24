@@ -57,6 +57,7 @@ import {
 import { ConfirmArea } from "./ConfirmArea";
 import { acceptCapture, PROVIDERS, type Provider, STORES } from "./capture";
 import {
+  captureDebugScript,
   captureScript,
   cartDebugScript,
   cartScript,
@@ -2909,7 +2910,7 @@ const placed = (
 /** A search page says this when its document begins, long before it can be read. */
 const ALIVE = "thriftto-alive";
 const searchScript = (job: Job) =>
-  `window.__thrifttoSettle=${settleMs(job.provider)};window.__thrifttoEnds=${jobEnds(job)};${captureScript}`;
+  `window.__thrifttoSettle=${settleMs(job.provider)};window.__thrifttoEnds=${jobEnds(job)};${(typeof __DEV__ !== "undefined" && __DEV__ && captureDebugScript) || captureScript}`;
 function HiddenPage({
   job,
   report,

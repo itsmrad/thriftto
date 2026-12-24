@@ -4,8 +4,9 @@ import { createRequire } from "node:module";
 import test, { type TestContext } from "node:test";
 import { runInNewContext } from "node:vm";
 import { bridge, NOW_SEARCH, STILL_LOADING } from "../bridge.ts";
-import { captureScript } from "../capture.bundle.ts";
+import { captureDebugScript, captureScript } from "../capture.bundle.ts";
 import { PROVIDERS, type Provider } from "../capture.ts";
+import { safeDelivery } from "../delivery-trace.ts";
 import {
   closeLatePage,
   connectionState,
@@ -70,6 +71,8 @@ type Play = {
   pressed?: (control: Element) => void;
   /** An open window marks the whole body as hidden for a screen reader, with itself in it. */
   marked?: (ms: number) => boolean;
+  /** The development build's reader, and what its scroll does. */
+  debug?: () => void;
 };
 
 /** One search on a fake clock: the app's own job limit, and the reader inside each load of the page. */
@@ -102,7 +105,7 @@ function play(t: TestContext, options: Play) {
   const channel = bridge("job", url, undefined, typed);
   assert.ok(channel.commit(at));
   const script = channel.script(
-    `${typed ? `window.__thrifttoQuery=${JSON.stringify(typed)};` : ""}window.__thrifttoSettle=${settleMs(provider)};${options.blind ? "" : `window.__thrifttoEnds=${jobEnds(job)};`}${captureScript}`,
+    `${typed ? `window.__thrifttoQuery=${JSON.stringify(typed)};` : ""}window.__thrifttoSettle=${settleMs(provider)};${options.blind ? "" : `window.__thrifttoEnds=${jobEnds(job)};`}${options.debug ? captureDebugScript : captureScript}`,
   );
   const loads = [...options.ends];
   const limit = options.late
@@ -207,6 +210,7 @@ function play(t: TestContext, options: Play) {
         window,
         top: window,
         ...(options.area && { target: { provider, ...options.area } }),
+        ...(options.debug && { scrollTo: options.debug }),
         URL,
         URLSearchParams,
         DOMParser,
@@ -1911,4 +1915,104 @@ test("the development log says why Blinkit's page showed no cards, in numbers an
     line({ ends: [200_000], begins: 3_000 }),
     / · no response · page had begun · loads 0$/,
   );
+});
+
+test("the development log says what BigBasket's cards tell of their delivery, before and after a scroll", (t) => {
+  const lines: string[] = [];
+  t.mock.method(console, "log", (line: string) => lines.push(line));
+  Object.assign(globalThis, { __DEV__: true });
+  t.after(() => Reflect.deleteProperty(globalThis, "__DEV__"));
+  const card = (n: number, badge: string) =>
+    (cards.bigbasket?.(n) ?? "").replace("<div>10 mins</div>", badge);
+  const header =
+    "<header><button>Delivers in 6 mins Private Lane 26A, 122002</button></header><p>Private Person</p>";
+  const badges = [
+    "<div>\u26a16 mins</div>",
+    '<img alt="Express" src="https://www.bbassets.com/static/bbnow-6min.svg?u=99">',
+    "<div><b>6</b> <i>mins</i></div>",
+    '<div aria-label="Private 10 hrs"></div>',
+    "<div>Tomorrow, 7 AM - 9 AM</div>",
+  ];
+  const look = (options: Partial<Play>) => {
+    lines.length = 0;
+    const run = play(t, {
+      provider: "bigbasket",
+      late: true,
+      ends: [1_000],
+      page: () => "",
+      debug: () => {},
+      ...options,
+    });
+    assert.equal(lines.length, 1);
+    assert.doesNotMatch(lines.join(), /private|lane|26a|122002|sample|99/i);
+    const [, now, waited, scrolled] =
+      / · delivery: read-.*? now: (.*) waited: (.*) scrolled: (.*) · loads/.exec(
+        lines[0] ?? "",
+      ) ?? [];
+    return { run, now, waited, scrolled, line: lines[0] ?? "" };
+  };
+
+  let down = false;
+  const mixed = look({
+    page: () =>
+      header +
+      badges
+        .concat(down ? "<div>10 mins</div>" : [])
+        .map((badge, i) => card(i + 1, badge))
+        .join(""),
+    debug: () => {
+      down = true;
+    },
+  });
+  assert.equal(
+    mixed.now,
+    "cards-5 quick-0 minutes-3 hours-1 later-1 none-0 words [ text * 6 mins x1 ] [ alt express x1 ] [ icon bbnow - 6min . svg x1 ] [ split 6 mins x1 ] [ text mins x1 ] [ aria … 10 hrs x1 ] [ text tomorrow , 7 am - 9 am x1 ] switch [ button delivers in 6 mins … , … ]",
+  );
+  assert.equal(mixed.waited, mixed.now);
+  assert.match(mixed.scrolled ?? "", /^cards-6 quick-1 minutes-3 /);
+
+  // A time that comes after its card, on a page that was slow already.
+  const tabs =
+    '<button role="tab" aria-selected="true">Slot delivery</button><button role="tab">bbnow</button>';
+  const late = look({
+    ends: [6_000],
+    page: (ms) =>
+      ms < 27_000
+        ? ""
+        : tabs + card(1, ms < 29_000 ? "" : "<div>10 mins</div>"),
+  });
+  assert.match(late.line, / · delivery: read-\d+ first-21\d\d\d now: /);
+  assert.equal(
+    late.now,
+    "cards-1 quick-0 minutes-0 hours-0 later-0 none-1 words-none switch [ tab-on slot delivery ] [ tab bbnow ]",
+  );
+  assert.match(late.waited ?? "", /^cards-1 quick-1 .* \[ text 10 mins x1 \]/);
+  // The looks change no answer.
+  assert.equal(late.run.outcome, "quickService");
+
+  // Nothing of it for the user.
+  assert.doesNotMatch(captureScript, /scrolled|superfast|waited:/);
+  play(t, {
+    provider: "bigbasket",
+    late: true,
+    ends: [1_000],
+    page: () => card(1, ""),
+  });
+  assert.doesNotMatch(lines.at(-1) ?? "", /delivery:/);
+  Reflect.deleteProperty(globalThis, "__DEV__");
+  lines.length = 0;
+  play(t, {
+    provider: "bigbasket",
+    late: true,
+    ends: [1_000],
+    page: () => card(1, ""),
+    debug: () => {},
+  });
+  assert.deepEqual(lines, []);
+});
+
+test("a delivery line with any other word is not taken", () => {
+  assert.ok(safeDelivery("now: cards-5 words [ text 6 mins x2 ] switch-none"));
+  for (const line of ["now: Private", "text 122002", "text 6 mins\nLane", 5])
+    assert.equal(safeDelivery(line), false);
 });
