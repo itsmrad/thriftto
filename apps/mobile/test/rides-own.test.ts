@@ -722,9 +722,17 @@ test("sign-in, check and bank pages come and go without a word or a cover", asyn
     app.reachable(true);
     assert.equal(app.words(), before);
   }
-  assert.equal(app.all("WebView")[0]?.props.geolocationEnabled, true);
   assert.equal(app.made.length, 1);
 });
+
+for (const ios of [false, true])
+  test(`a page's question for the place never covers it (${ios ? "iPhone: the phone asks" : "Android: no question"})`, async (t) => {
+    const app = phone(t, onBuild, ios);
+    await app.open();
+    await app.window("https://help.example/ride");
+    for (const { props } of app.all("WebView"))
+      assert.equal(props.geolocationEnabled, ios);
+  });
 
 test("a payment app opens after one question, and the page stays as it is", async (t) => {
   const app = phone(t);

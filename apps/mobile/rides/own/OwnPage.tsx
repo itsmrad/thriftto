@@ -228,8 +228,9 @@ function OwnPage({
   }
   /** What holds for the page and for a window it opened. */
   const browser = {
-    // The phone asks the person before a page gets its place.
-    geolocationEnabled: true,
+    // On Android each question for the place would put a system screen over the app, which covers the
+    // page, and the answer is always no. The later location patch may turn it on.
+    geolocationEnabled: design.ios,
     setSupportMultipleWindows: true,
     onShouldStartLoadWithRequest: mayLoad,
     onOpenWindow: ({ nativeEvent }: { nativeEvent: { targetUrl?: string } }) =>
