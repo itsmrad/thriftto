@@ -1273,6 +1273,7 @@ function onOurCard(button: HTMLElement, pinOnly = false) {
 /** The map page's own search field, exactly as it was seen: it stands outside the map. None that is for the user's own data. */
 const mapSearch = (el: Element) =>
   el.matches("input:not([type]):not([role])") &&
+  !(el as HTMLInputElement).value &&
   !/tel|phone|mobile|name|address|flat|house|postal|email/i.test(
     `${el.getAttribute("name")} ${el.getAttribute("autocomplete")}`,
   ) &&
@@ -1283,6 +1284,9 @@ const streetOrShop =
 /** Another stage in any spelling, "Stage2" and "2nd Stg" too. A word that only sounds like one leaves "Confirm" to the user. */
 const anyUnit =
   /stage|stg|sector|phase|block|blk|pocket|\bward|\dward|\b(?:sec|ph)\b/;
+/** One that is all of its part, "Sector 26": where that may stand is judged with the other parts. */
+const plainUnit =
+  /^(?:sector|block|phase|pocket|ward|stage) \S+(?: [a-z])?$|^\S+ (?:sector|block|phase|stage)$/;
 /** How far away the place is, in these words only: its exact words were never read. */
 const distanceLine =
   /^(?:(?:you|your|are|is|this|the|it|current|selected|delivery|location|address|pin|map|away|far|distance|from|to|of|at|here|about|approximately|around|\d+|k?ms?|met(?:er|re)s?|kilomet(?:er|re)s?)(?: |$))+$/;
@@ -1394,7 +1398,11 @@ function minutesConfirm() {
     ...new Set(
       shownPlace(card)
         .map((part) => part.replace(/^deliver(?:ing)? to /, ""))
-        .filter((part) => !mapCardWords.has(part)),
+        .filter(
+          (part) =>
+            !mapCardWords.has(part) &&
+            !(distanceLine.test(part) && /\d k?ms?\b/.test(part)),
+        ),
     ),
   ];
   // A sector or a street may stand between, as in "DLF Phase 1, Sector 26, Gurugram": the PIN is ours, too.
@@ -1402,7 +1410,17 @@ function minutesConfirm() {
   const whole = wholeStage(bare);
   const long = stageLine(card);
   const parts = long ?? blinkitParts(whole);
-  return (long || place[0] === chosenPlace().area || whole !== bare) &&
+  const { area, within } = chosenPlace();
+  // "HAL Stage2 Main Road" is no plain street.
+  const hidden = place.some(
+    (part) =>
+      anyUnit.test(part) &&
+      part !== area &&
+      !within.includes(part) &&
+      !plainUnit.test(part),
+  );
+  if (!long && hidden) return;
+  return (long || place[0] === area || whole !== bare) &&
     parts &&
     shownPins(card).length === 1 &&
     provesChosen(card, parts)
@@ -2974,7 +2992,7 @@ export function sync() {
     )
       return false;
     if (answersOrSends(control) || leaves(control)) return false;
-    if (!pressable(control)) return false;
+    if (!pressable(control, card)) return false;
     // Before a permission press the app hears both: where the store stood, and that a place is being set.
     if (kind === "permission") {
       noteShare();
@@ -3036,7 +3054,7 @@ export function sync() {
     const { button, card, says } =
       (target.picked && !target.check && !confirmed && minutesConfirm()) || {};
     agreed = button && button === stable ? agreed + 1 : 0;
-    if (button && agreed >= 5 && pressable(button)) {
+    if (button && agreed >= 5 && pressable(button, card)) {
       confirmed = true;
       if (__DEV__) trace("confirm");
       const told = () => {

@@ -39,6 +39,7 @@ function loadUi(native: Record<string, unknown>) {
     exports: {} as { Button: ComponentType; palette: Record<string, string> },
   };
   runInNewContext(code, {
+    URL,
     module,
     exports: module.exports,
     require: (id: string) =>
@@ -142,7 +143,10 @@ function loadScreen(
   const realButton = overrides.realButton ? loadUiButton(iosNative) : undefined;
   const deps: Record<string, unknown> = {
     "react-native": {
-      AppState: { ...iosNative.AppState, currentState: "active" },
+      AppState: overrides.AppState ?? {
+        ...iosNative.AppState,
+        currentState: "active",
+      },
       Linking: overrides.Linking,
       StyleSheet: { create: (styles: unknown) => styles },
       View: "View",
@@ -3398,6 +3402,97 @@ function doneAfterMove(provider: Provider, moved: string, loads = false) {
 }
 
 for (const provider of PROVIDERS)
+  test(`on Android Done with ${STORES[provider].name} waits for the first load to end, and stays usable after a move without one`, () => {
+    const { setupPage } = require("../search.ts");
+    const page = setupPage(provider, "address");
+    let ids = 0;
+    let question = "";
+    const { renderer, find } = renderScreen(
+      "Stores",
+      { page, unverified() {}, pin: offer.pin, locality: "Sample Area" },
+      {
+        "./capture.bundle": require("../capture.bundle.ts"),
+        "./minutes-hours": require("../minutes-hours.ts"),
+        "./ui": {
+          design: { ios: false, target: 44 },
+          palette: {},
+          Button: "button",
+          Bar: "bar",
+          Icon: "icon",
+        },
+        "expo-crypto": { randomUUID: () => `id${++ids}` },
+      },
+      "StorePage",
+      false,
+      {
+        injectJavaScript(code: string) {
+          question = /thriftto-document:(\w+):/.exec(code)?.[1] ?? question;
+        },
+      },
+    );
+    const web = () => find("web").props;
+    const origin = new URL(page.uri).origin;
+    const tell = (name: "onLoadStart" | "onLoad", url = page.uri) =>
+      act(() => web()[name]({ nativeEvent: { url } }));
+    let doc = "";
+    /** The page says which document it is: the one before, or a new one. */
+    const says = (fresh = false) => {
+      if (fresh || !doc) doc = question;
+      act(() =>
+        web().onMessage({
+          nativeEvent: {
+            url: origin,
+            data: `thriftto-document:${question}:${doc}`,
+          },
+        }),
+      );
+    };
+    const done = () => {
+      const { disabled } = renderer.root.findByProps({
+        accessibilityLabel: `Done with ${STORES[provider].name}`,
+      }).props;
+      return !disabled;
+    };
+    const next = (path: string) => `${origin}/${path}?marketplace=HYPERLOCAL`;
+    const moved = next("sample");
+    tell("onLoadStart", moved);
+    says();
+    assert.equal(done(), false, "the first page still loads");
+    tell("onLoadStart", moved);
+    says();
+    assert.equal(done(), false, "its start reported twice");
+    tell("onLoad", moved);
+    assert.equal(done(), true);
+    for (const step of ["1", "2"]) {
+      tell("onLoadStart", `${moved}&step=${step}`);
+      says();
+      assert.equal(done(), true, "a move without a load");
+    }
+    // Two moves at once: only the second one's answer is heard.
+    tell("onLoadStart", `${moved}&step=3`);
+    tell("onLoadStart", `${moved}&step=4`);
+    says();
+    assert.equal(done(), true, "two moves at once");
+    tell("onLoadStart", next("a"));
+    says(true);
+    assert.equal(done(), false, "a new page that still loads");
+    tell("onLoadStart", next("a"));
+    says();
+    assert.equal(done(), false, "that one's start reported twice");
+    tell("onLoad", next("a"));
+    assert.equal(done(), true);
+    // The page can answer only after its load has ended.
+    tell("onLoadStart", next("b"));
+    tell("onLoad", next("b"));
+    says(true);
+    assert.equal(done(), true);
+    tell("onLoadStart", `${next("b")}&step=5`);
+    says();
+    assert.equal(done(), true, "a move after a late answer");
+    act(() => renderer.unmount());
+  });
+
+for (const provider of PROVIDERS)
   test(`Done reads ${STORES[provider].name} where it moved on by itself, and never a sign-in or cart page`, () => {
     const { setupPage } = require("../search.ts");
     const address = new URL(setupPage(provider, "address").uri);
@@ -4145,7 +4240,10 @@ test("visible store failures discard the failing URL and disable reconciliation"
       }),
     );
     const rendered = JSON.stringify(modal.renderer.toJSON());
-    assert.match(rendered, /Close and retry/);
+    assert.match(
+      rendered,
+      name === "Shop" ? /Close and retry/ : /before you pay again/,
+    );
     assert.doesNotMatch(rendered, /private-marker/);
     if (name === "Stores")
       assert.equal(
@@ -4175,8 +4273,12 @@ test("at checkout the bar names the real host of a page that isn’t the store�
     {},
     "StorePage",
   );
-  const bar = (url: string) => {
-    act(() => find("web").props.onNavigationStateChange({ url }));
+  const bar = (url: string, begins = true) => {
+    const web = () => find("web").props;
+    const nativeEvent = { url };
+    if (begins) act(() => web().onLoadStart({ nativeEvent }));
+    act(() => web().onLoad({ nativeEvent }));
+    act(() => web().onNavigationStateChange?.({ url }));
     const title = renderer.root.findByProps({ accessibilityRole: "header" });
     // Nothing of a long host is cut off.
     assert.equal(title.props.numberOfLines, undefined);
@@ -4187,7 +4289,6 @@ test("at checkout the bar names the real host of a page that isn’t the store�
     "https://www.zepto.com/?cart=open",
     "https://zepto.com/",
     "https://accounts.zepto.com/login",
-    "https://api.razorpay.com/v1/checkout",
   ])
     assert.equal(bar(url), pay, url);
   for (const [url, host] of [
@@ -4197,16 +4298,1005 @@ test("at checkout the bar names the real host of a page that isn’t the store�
     ["https://example.org/a@www.zepto.com/", "example.org"],
     ["https://www.zepto.com@example.org/", "example.org"],
     ["https://pages.razorpay.com/anybody", "pages.razorpay.com"],
+    ["https://api.razorpay.com/v1/checkout", "api.razorpay.com"],
+    ["https://pgi.billdesk.com/pay", "pgi.billdesk.com"],
     ["https://www.blinkit.com/", "www.blinkit.com"],
   ] as const) {
     assert.equal(bar(url), host);
     assert.doesNotMatch(JSON.stringify(renderer.toJSON()), /pay on Zepto/i);
+    // The store's name is only the small line below.
+    renderer.root.findByProps({ children: "For your Zepto order" });
   }
   const links = ["about:blank", "upi://pay?am=1", "intent://pay#Intent;end"];
-  for (const url of links) assert.equal(bar(url), "www.blinkit.com");
+  for (const url of links) assert.equal(bar(url, false), "www.blinkit.com");
   assert.equal(bar("https://www.zepto.com/"), pay);
-  for (const url of links) assert.equal(bar(url), pay);
+  for (const url of links) assert.equal(bar(url, false), pay);
   act(() => renderer.unmount());
+});
+
+test("only the page the user pays on opens the bank's pages and payment apps", () => {
+  const start = "https://blinkit.com/";
+  for (const mode of ["checkout", "buy", "session", "address", "connect"]) {
+    const confirmExternal = test.mock.fn();
+    const { find, renderer } = renderScreen(
+      "Stores",
+      { page: { provider: "blinkit", mode, uri: start } },
+      {
+        "./ui": {
+          design: {},
+          palette: {},
+          Button: "button",
+          Bar: "bar",
+          Icon: "icon",
+          confirmExternal,
+        },
+        "./session": require("../session.ts"),
+      },
+      "StorePage",
+    );
+    const asks = (url: string, isTopFrame?: boolean) =>
+      find("web").props.onShouldStartLoadWithRequest({ url, isTopFrame });
+    const paying = mode === "checkout";
+    for (const url of [
+      "https://gateway.example/pay",
+      "https://acs.bank.example/3ds",
+    ])
+      assert.equal(asks(url, true), paying, `${mode} ${url}`);
+    assert.equal(asks(`${start}paid`, true), true, "the way back");
+    assert.equal(confirmExternal.mock.callCount(), paying ? 0 : 2, mode);
+    confirmExternal.mock.resetCalls();
+    const before = find("web").props.source.uri;
+    for (const top of [true, false, undefined]) {
+      assert.equal(asks("phonepe://pay?am=1", top), false);
+      confirmExternal.mock.calls.at(-1)?.arguments[2]?.(false);
+      assert.equal(asks("custom://open", top), false);
+    }
+    assert.deepEqual(
+      confirmExternal.mock.calls.map((call) => [...call.arguments].slice(0, 2)),
+      paying ? Array(3).fill(["phonepe://pay?am=1", "PhonePe"]) : [],
+      mode,
+    );
+    // The page the user pays on stays as it is.
+    assert.equal(find("web").props.source.uri, before);
+    act(() => renderer.unmount());
+  }
+});
+
+test("a payment window that can't work is told in plain words, and the store's page stays", () => {
+  for (const mode of ["checkout", "buy"]) {
+    const alert = test.mock.fn();
+    const confirmExternal = test.mock.fn();
+    const uri = cart.CHECKOUT_PAGES.blinkit.url;
+    const { find, renderer } = renderScreen(
+      "Stores",
+      { page: { provider: "blinkit", mode, uri } },
+      {
+        alert,
+        "./ui": {
+          design: {},
+          palette: {},
+          Button: "button",
+          Bar: "bar",
+          Icon: "icon",
+          confirmExternal,
+        },
+      },
+      "StorePage",
+    );
+    const opensWindow = (targetUrl?: string) => {
+      act(() => find("web").props.onOpenWindow({ nativeEvent: { targetUrl } }));
+      return [alert.mock.callCount(), confirmExternal.mock.callCount()];
+    };
+    const pays = mode === "checkout";
+    for (const url of [
+      "https://gateway.example/window",
+      "https://api.razorpay.com/window",
+      "about:blank",
+      "",
+    ]) {
+      alert.mock.resetCalls();
+      confirmExternal.mock.resetCalls();
+      const asked = !pays && url.startsWith("https:") ? 1 : 0;
+      assert.deepEqual(opensWindow(url), [pays ? 1 : 0, asked], url);
+      assert.equal(find("web").props.source.uri, uri, url);
+      if (pays)
+        assert.match(
+          String(alert.mock.calls[0]?.arguments),
+          // It may be the store's help just as well: only a user who is paying is told to pay another way.
+          /^This can’t open here,.*its own window.*on iPhone yet\. If you haven’t paid yet, choose another way to pay on this page/,
+        );
+    }
+    alert.mock.resetCalls();
+    confirmExternal.mock.resetCalls();
+    assert.deepEqual(opensWindow("phonepe://pay?am=1"), [0, pays ? 1 : 0]);
+    assert.deepEqual(opensWindow("custom://open"), [0, pays ? 1 : 0]);
+    assert.equal(find("web").props.source.uri, uri);
+    // The store's own window stays the store's page, as before.
+    opensWindow("https://blinkit.com/login");
+    assert.equal(alert.mock.callCount(), 0);
+    assert.equal(find("web").props.source.uri, "https://blinkit.com/login");
+    act(() => renderer.unmount());
+  }
+});
+
+/** A checkout as the phone shows it: `at` opens a page the way the web view reports it. */
+function checkout(
+  ios: boolean,
+  { props = {}, ...overrides }: Record<string, unknown> = {},
+) {
+  const uri = cart.CHECKOUT_PAGES.blinkit.url;
+  const calls: string[] = [];
+  const confirmExternal = test.mock.fn();
+  type Said = [
+    string,
+    string,
+    { text: string; onPress?: () => void }[],
+    { cancelable?: boolean; onDismiss?: () => void }?,
+  ];
+  const asked: Said[] = [];
+  const screen = renderScreen(
+    "Stores",
+    {
+      page: { provider: "blinkit", mode: "checkout", uri },
+      close: () => calls.push("close"),
+      unverified: () => calls.push("unverified"),
+      limited: (reason: string) => calls.push(reason),
+      ...(props as object),
+    },
+    {
+      "./ui": {
+        design: { ios },
+        palette: {},
+        Button: "button",
+        Bar: "bar",
+        Icon: "icon",
+        confirmExternal,
+      },
+      "./session": require("../session.ts"),
+      alert: (...said: Said) => asked.push(said),
+      ...overrides,
+    },
+    "StorePage",
+    false,
+    { injectJavaScript() {}, goBack: () => calls.push("goBack") },
+  );
+  const { find, renderer } = screen;
+  const web = () => find("web").props;
+  const starts = (url: string) => {
+    act(() => web().onLoadStart({ nativeEvent: { url } }));
+    // react-native-webview passes both on to this one too.
+    act(() => web().onNavigationStateChange?.({ url }));
+  };
+  const loads = (url: string, loading = false) => {
+    act(() => web().onLoad({ nativeEvent: { url, loading } }));
+    act(() => web().onNavigationStateChange?.({ url }));
+  };
+  return {
+    ...screen,
+    uri,
+    calls,
+    confirmExternal,
+    /** The questions this page put itself. */
+    asked,
+    /** Answers the last one; without a button it is Android's back on the question. */
+    answers: (button?: string) =>
+      act(() => {
+        const [, , buttons, options] = asked.at(-1) ?? assert.fail("not asked");
+        if (!button) return options?.onDismiss?.();
+        const { onPress } =
+          buttons.find(({ text }) => text === button) ?? assert.fail(button);
+        onPress?.();
+      }),
+    back: () => act(() => find("Modal").props.onRequestClose()),
+    /** The user's finger on the store's page. */
+    touches: () =>
+      act(() => {
+        const [view] = renderer.root.findAll((node) => node.props.onTouchStart);
+        view?.props.onTouchStart();
+      }),
+    web,
+    starts,
+    loads,
+    at(url: string) {
+      starts(url);
+      loads(url);
+    },
+    text: () => JSON.stringify(renderer.toJSON()),
+    title: () =>
+      renderer.root.findByProps({ accessibilityRole: "header" }).props.children,
+    /** Which page this is: a new one was asked for anew and has nothing to go back to. */
+    page: () => renderer.root.find((node) => String(node.type) === "web"),
+  };
+}
+const GATEWAY = "https://gateway.example/pay";
+const BANK = "https://acs.bank.example/3ds";
+const DOUBT =
+  /If you were paying, check your Blinkit orders or your bank before you pay again\./;
+
+test("the way back from a payment page asks for the store's page anew and goes back to no page", () => {
+  for (const ios of [true, false])
+    for (const way of ["back", "button"]) {
+      const ui = checkout(ios, { props: { reconcile() {} } });
+      ui.at(ui.uri);
+      ui.at(GATEWAY);
+      ui.at(BANK);
+      // A cart can't be checked on a bank's page.
+      assert.doesNotMatch(ui.text(), /I checked my cart/);
+      const old = ui.page();
+      if (way === "back") ui.back();
+      else ui.press("Back to Blinkit");
+      ui.answers("Leave");
+      assert.notEqual(ui.page(), old, "a web view without a history");
+      assert.equal(ui.web().source.uri, ui.uri);
+      assert.equal(ui.title(), "Pay on Blinkit");
+      assert.deepEqual(ui.calls, []);
+      ui.at(ui.uri);
+      assert.equal(
+        ui.renderer.root.findByProps({
+          accessibilityLabel: "I checked my cart on Blinkit",
+        }).props.disabled,
+        false,
+      );
+      assert.doesNotMatch(ui.text(), /Back to/);
+      // At the store Android's back leads out, as before.
+      act(() => ui.find("Modal").props.onRequestClose());
+      assert.deepEqual(ui.calls, ["close"]);
+      act(() => ui.renderer.unmount());
+    }
+});
+
+test("every way off a payment page asks once before the page is lost, and Stay touches nothing", () => {
+  type Ui = ReturnType<typeof checkout>;
+  const ways = {
+    back: (ui: Ui) => ui.back(),
+    button: (ui: Ui) => ui.press("Back to Blinkit"),
+    close: (ui: Ui) => ui.press("Close Blinkit"),
+  };
+  for (const ios of [true, false])
+    for (const [way, off] of Object.entries(ways)) {
+      let now = 1_000_000;
+      const clock = test.mock.method(Date, "now", () => now);
+      const what = `${ios} ${way}`;
+      const ui = checkout(ios);
+      const taps = (url: string) => {
+        const { onShouldStartLoadWithRequest } = ui.web();
+        const request = { url, isTopFrame: true };
+        assert.equal(onShouldStartLoadWithRequest(request), false);
+        return ui.confirmExternal.mock.callCount();
+      };
+      ui.at(ui.uri);
+      ui.at(GATEWAY);
+      const old = ui.page();
+      const seen = ui.text();
+      const stands = () => {
+        assert.equal(ui.page(), old, what);
+        assert.equal(ui.text(), seen, what);
+        assert.deepEqual(ui.calls, [], what);
+      };
+      off(ui);
+      off(ui);
+      assert.equal(ui.asked.length, 1, `${what}: a tap twice asks once`);
+      const [title, note, buttons] = ui.asked[0] ?? assert.fail(what);
+      assert.equal(title, "Leave this payment?");
+      assert.equal(
+        note,
+        "This page can’t be opened again. If you may have paid, check your Blinkit orders or your bank first.",
+      );
+      assert.equal(buttons.map(({ text }) => text).join(), "Stay,Leave");
+      stands();
+      // The page goes on meanwhile: nothing it wants is asked about over this question.
+      assert.equal(taps("upi://pay?am=1"), 0);
+      assert.equal(taps("tel:1800"), 0);
+      for (const answer of ["Stay", undefined]) {
+        ui.answers(answer);
+        stands();
+        const count = ui.confirmExternal.mock.callCount();
+        assert.equal(taps("upi://pay?am=1"), count + 1, what);
+        assert.equal(taps("tel:1800"), count + 1, "one question at a time");
+        ui.confirmExternal.mock.calls[count]?.arguments[2](false);
+        stands();
+        off(ui);
+        assert.equal(ui.asked.length, answer ? 2 : 3, what);
+      }
+      // A question that got lost locks nobody in.
+      now += 2000;
+      off(ui);
+      assert.equal(ui.asked.length, 4, what);
+      ui.answers("Leave");
+      if (way === "close") assert.deepEqual(ui.calls, ["close"]);
+      else {
+        assert.notEqual(ui.page(), old);
+        assert.deepEqual(ui.calls, []);
+      }
+      clock.mock.restore();
+      act(() => ui.renderer.unmount());
+    }
+});
+
+test("no question before leaving a page that didn't load, or the store's own after a payment", () => {
+  for (const ios of [true, false]) {
+    const ui = checkout(ios);
+    ui.at(ui.uri);
+    ui.at(GATEWAY);
+    act(() => ui.web().onError({ nativeEvent: { url: BANK } }));
+    ui.back();
+    assert.equal(ui.asked.length, 0);
+    assert.match(ui.text(), DOUBT);
+    // A payment page after it is asked about again.
+    ui.at(ui.uri);
+    ui.at(GATEWAY);
+    ui.back();
+    assert.equal(ui.asked.length, 1);
+    ui.answers("Stay");
+    ui.at(`${ui.uri}paid`);
+    ui.press("Close Blinkit");
+    assert.equal(ui.asked.length, 1);
+    assert.deepEqual(ui.calls, ["close"]);
+    act(() => ui.renderer.unmount());
+  }
+});
+
+test("on Android the late start of a page that didn't load brings no question back, and every real load does", () => {
+  const DEAD = "https://dead.example/pay";
+  for (const [then, next, asks] of [
+    ["the late start", ["start"], 0],
+    ["the same page tried once more", ["start", "start"], 1],
+    ["no late start, and the page loads", ["load"], 1],
+    ["another page", ["other"], 1],
+  ] as const) {
+    const ui = checkout(false);
+    ui.at(ui.uri);
+    ui.at(GATEWAY);
+    // As an Android phone tells it: end, error, and only then the start.
+    ui.loads(DEAD);
+    act(() => ui.web().onError({ nativeEvent: { url: DEAD } }));
+    for (const step of next) {
+      if (step === "load") ui.loads(DEAD);
+      else ui.starts(step === "other" ? BANK : DEAD);
+    }
+    if (!asks) assert.match(ui.text(), /This page didn’t load\./);
+    ui.back();
+    assert.equal(ui.asked.length, asks, then);
+    if (!asks) assert.match(ui.text(), DOUBT);
+    act(() => ui.renderer.unmount());
+  }
+});
+
+test("on Android the store's page is there once its load ends, whatever the progress says", () => {
+  const ui = checkout(false);
+  ui.at(ui.uri);
+  ui.at(GATEWAY);
+  ui.back();
+  ui.answers("Leave");
+  ui.starts(ui.uri);
+  ui.loads(ui.uri, true);
+  ui.touches();
+  ui.starts(`${ui.uri}pay`);
+  assert.doesNotMatch(ui.text(), DOUBT);
+  act(() => ui.renderer.unmount());
+});
+
+test("after leaving a payment the store's fresh page says to check first, until the user goes on there", () => {
+  for (const ios of [true, false]) {
+    const ui = checkout(ios, { props: { reconcile() {} } });
+    ui.at(ui.uri);
+    ui.at(GATEWAY);
+    ui.back();
+    ui.answers("Leave");
+    // Android tells a move without a load as a start, iOS as an end.
+    const moves = (url: string) => (ios ? ui.loads(url) : ui.starts(url));
+    // Its own load, a finger on it meanwhile and the moves it makes by itself leave the words alone.
+    ui.starts(ui.uri);
+    ui.touches();
+    ui.loads(ui.uri);
+    moves(`${ui.uri}?cart=open`);
+    assert.match(ui.text(), DOUBT);
+    assert.doesNotMatch(ui.text(), /Back to|didn’t load|has a problem/);
+    ui.renderer.root.findByProps({
+      accessibilityLabel: "I checked my cart on Blinkit",
+    });
+    // A touch alone is no step yet.
+    ui.touches();
+    assert.match(ui.text(), DOUBT);
+    moves(`${ui.uri}pay`);
+    assert.doesNotMatch(ui.text(), DOUBT);
+    act(() => ui.renderer.unmount());
+  }
+});
+
+test("on iPhone a finger on the store's page while it still loads leaves the words after a payment alone", () => {
+  const ui = checkout(true);
+  ui.at(ui.uri);
+  ui.at(GATEWAY);
+  ui.back();
+  ui.answers("Leave");
+  ui.starts(ui.uri);
+  // The page changes its own address before it is all there: iOS calls that a load.
+  ui.loads(`${ui.uri}?cart=open`, true);
+  ui.touches();
+  ui.loads(ui.uri);
+  assert.match(ui.text(), DOUBT);
+  ui.touches();
+  ui.loads(`${ui.uri}pay`);
+  assert.doesNotMatch(ui.text(), DOUBT);
+  act(() => ui.renderer.unmount());
+});
+
+test("trouble on the store's page after a payment takes the words away neither then nor once the page works again", () => {
+  for (const ios of [true, false]) {
+    const ui = checkout(ios);
+    const fails = (url: string) => {
+      const error = { nativeEvent: { url, statusCode: 503 } };
+      // Android tells the error before it says that the page begins.
+      if (ios) ui.starts(url);
+      act(() => ui.web().onHttpError(error));
+      if (!ios) ui.starts(url);
+      ui.loads(url);
+    };
+    ui.at(ui.uri);
+    ui.at(GATEWAY);
+    ui.back();
+    ui.answers("Leave");
+    fails(ui.uri);
+    assert.match(ui.text(), /This page has a problem\./);
+    assert.match(ui.text(), DOUBT);
+    assert.match(ui.text(), /Back to Blinkit/, "a way on beside the error");
+    // The page loads itself again and works.
+    ui.at(ui.uri);
+    assert.match(ui.text(), DOUBT);
+    assert.doesNotMatch(ui.text(), /has a problem|Back to Blinkit/);
+    // The user's own step to a page in trouble gets that page's words, and they go with it.
+    ui.touches();
+    fails(`${ui.uri}pay`);
+    assert.match(ui.text(), /This page has a problem\./);
+    ui.at(ui.uri);
+    assert.doesNotMatch(ui.text(), DOUBT);
+    act(() => ui.renderer.unmount());
+  }
+});
+
+test("no payment is sent a second time by going back", () => {
+  const ui = checkout(true);
+  const asks = (url: string, navigationType: string, isTopFrame = true) =>
+    ui.web().onShouldStartLoadWithRequest({ url, navigationType, isTopFrame });
+  assert.equal(ui.web().allowsBackForwardNavigationGestures, true);
+  ui.at(ui.uri);
+  ui.at(GATEWAY);
+  ui.at(BANK);
+  // No swipe leads back into a payment, not from the store's page after it either.
+  assert.equal(ui.web().allowsBackForwardNavigationGestures, false);
+  for (const top of [true, false]) {
+    let goes = true;
+    act(() => {
+      goes = asks(GATEWAY, "formresubmit", top);
+    });
+    assert.equal(goes, false);
+    assert.match(ui.text(), /could send your payment again, so it was stopped/);
+    assert.match(ui.text(), DOUBT);
+    // The page still seen goes on, and its next page takes the words away.
+    assert.equal(ui.title(), "acs.bank.example");
+    for (const type of ["formsubmit", "backforward", "click", "other"])
+      assert.equal(asks(GATEWAY, type), true, type);
+    ui.at(BANK);
+    assert.doesNotMatch(ui.text(), DOUBT);
+  }
+  ui.at(`${ui.uri}paid`);
+  assert.equal(ui.web().allowsBackForwardNavigationGestures, false);
+  act(() => ui.renderer.unmount());
+  // Everywhere else iOS goes back as before.
+  for (const mode of ["buy", "session", "address", "connect"]) {
+    const { find, renderer } = renderScreen(
+      "Stores",
+      { page: { provider: "blinkit", mode, uri: "https://blinkit.com/" } },
+      { "./session": require("../session.ts") },
+      "StorePage",
+    );
+    const { onShouldStartLoadWithRequest, ...web } = find("web").props;
+    assert.equal(web.allowsBackForwardNavigationGestures, true, mode);
+    assert.equal(web.onRenderProcessGone, undefined, mode);
+    assert.equal(web.onContentProcessDidTerminate, undefined, mode);
+    const url = "https://blinkit.com/a";
+    const again = { url, isTopFrame: true, navigationType: "formresubmit" };
+    assert.equal(onShouldStartLoadWithRequest(again), true, mode);
+    act(() => renderer.unmount());
+  }
+});
+
+test("a page the system ended while the user paid says so, and is not asked for again by itself", () => {
+  for (const [ios, event] of [
+    [true, "onContentProcessDidTerminate"],
+    [false, "onRenderProcessGone"],
+  ] as const)
+    for (const last of [BANK, `${cart.CHECKOUT_PAGES.blinkit.url}paid`]) {
+      const ui = checkout(ios, { props: { reconcile() {} } });
+      ui.at(ui.uri);
+      ui.at(GATEWAY);
+      ui.at(last);
+      const old = ui.page();
+      act(() => ui.web()[event]());
+      assert.match(ui.text(), /Your phone closed this page\./);
+      assert.match(ui.text(), DOUBT);
+      assert.equal(ui.page(), old, "no new load by itself");
+      assert.equal(ui.web().source.uri, ui.uri);
+      ui.press("Back to Blinkit");
+      assert.equal(ui.asked.length, 0, "there is nothing left to stay on");
+      assert.notEqual(ui.page(), old);
+      ui.at(ui.uri);
+      assert.match(ui.text(), DOUBT);
+      assert.doesNotMatch(ui.text(), /Your phone closed/);
+      const checked = "I checked my cart on Blinkit";
+      const { disabled } = ui.renderer.root.findByProps({
+        accessibilityLabel: checked,
+      }).props;
+      assert.equal(disabled, false, "not locked for good");
+      assert.deepEqual(ui.calls, []);
+      act(() => ui.renderer.unmount());
+    }
+});
+
+test("every error a page at checkout answers with warns before a second payment, also once that page is drawn", () => {
+  for (const ios of [true, false])
+    for (const url of [`${cart.CHECKOUT_PAGES.blinkit.url}paid`, GATEWAY])
+      for (const statusCode of [400, 403, 404, 429, 500, 502, 504]) {
+        const what = `${ios} ${url} ${statusCode}`;
+        const ui = checkout(ios);
+        ui.at(GATEWAY);
+        const error = { nativeEvent: { url, statusCode } };
+        // Android tells the error before it says that the page begins.
+        if (ios) ui.starts(url);
+        act(() => ui.web().onHttpError(error));
+        if (!ios) ui.starts(url);
+        ui.loads(url);
+        assert.match(ui.text(), /This page has a problem\./, what);
+        assert.match(ui.text(), DOUBT, what);
+        assert.doesNotMatch(ui.text(), /retry|busy|try again/i, what);
+        const store = url !== GATEWAY && [403, 429].includes(statusCode);
+        assert.deepEqual(ui.calls, store ? ["blocked"] : [], what);
+        ui.at(BANK);
+        assert.doesNotMatch(ui.text(), DOUBT, what);
+        act(() => ui.renderer.unmount());
+      }
+});
+
+test("the invitation to pay goes for good once a payment page or a payment app was opened", () => {
+  const invites = /Check your cart|then pay|Cart closed\?/;
+  for (const way of ["page", "app", "cancel"]) {
+    const ui = checkout(false);
+    ui.at(ui.uri);
+    assert.match(ui.text(), invites);
+    if (way === "page") ui.at(GATEWAY);
+    else {
+      const url = "upi://pay?am=1";
+      ui.web().onShouldStartLoadWithRequest({ url, isTopFrame: true });
+      const [, , answered] = ui.confirmExternal.mock.calls[0]?.arguments ?? [];
+      act(() => answered(way === "app"));
+    }
+    ui.at(`${ui.uri}paid`);
+    if (way === "cancel") assert.match(ui.text(), invites);
+    else assert.doesNotMatch(ui.text(), invites, way);
+    if (way === "page") {
+      ui.at(GATEWAY);
+      ui.press("Back to Blinkit");
+      ui.answers("Leave");
+      ui.at(ui.uri);
+      assert.doesNotMatch(ui.text(), invites, "after a fresh load too");
+    }
+    act(() => ui.renderer.unmount());
+  }
+});
+
+test("on iPhone a foreign page gets the store's name only when the store's page has loaded", () => {
+  const ui = checkout(true);
+  ui.at(ui.uri);
+  assert.equal(ui.title(), "Pay on Blinkit");
+  // Off the store's page the new host stands there at once.
+  ui.starts(GATEWAY);
+  assert.equal(ui.title(), "gateway.example");
+  ui.loads(GATEWAY);
+  // The page asks for the store's and stops it: iOS tells the start, and nothing more.
+  ui.starts(ui.uri);
+  assert.equal(ui.title(), "gateway.example");
+  // Or it changes its own address meanwhile: iOS calls that a load, with the store's address.
+  ui.loads(ui.uri, true);
+  assert.equal(ui.title(), "gateway.example");
+  ui.loads(ui.uri);
+  assert.equal(ui.title(), "Pay on Blinkit");
+  act(() => ui.renderer.unmount());
+});
+
+test("on Android a load that was refused or stopped renames nothing and takes nothing away", () => {
+  const ui = checkout(false, { props: { reconcile() {} } });
+  // Android ends a load it never opened under that load's own address, without a start.
+  const never = [
+    "upi://pay?am=1",
+    "upi://blinkit.com/x",
+    "tel://blinkit.com",
+    "tez://gateway.example/pay",
+  ];
+  ui.at(ui.uri);
+  for (const url of [...never, "https://gateway.example/204"]) {
+    ui.loads(url);
+    assert.equal(ui.title(), "Pay on Blinkit", url);
+    assert.doesNotMatch(ui.text(), /Back to|For your/, url);
+    const { disabled } = ui.renderer.root.findByProps({
+      accessibilityLabel: "I checked my cart on Blinkit",
+    }).props;
+    assert.equal(disabled, false, url);
+  }
+  // Android's back still leads out, and the page stays.
+  const old = ui.page();
+  act(() => ui.find("Modal").props.onRequestClose());
+  assert.deepEqual(ui.calls, ["close"]);
+  assert.equal(ui.page(), old);
+  ui.at(GATEWAY);
+  for (const url of [...never, ui.uri]) {
+    ui.loads(url);
+    assert.equal(ui.title(), "gateway.example", url);
+  }
+  // Loaded without a question, as the app was too slow to answer: it can't be shown.
+  const url = "upi://blinkit.com/x";
+  act(() => ui.web().onError({ nativeEvent: { url } }));
+  assert.equal(ui.title(), "gateway.example");
+  ui.at(ui.uri);
+  assert.equal(ui.title(), "Pay on Blinkit");
+  act(() => ui.renderer.unmount());
+});
+
+test("thriftto reads and presses nothing on a payment page, keeps no word of it, and blames no store for it", () => {
+  const secret = "private-marker";
+  const says = (["log", "info", "warn", "error"] as const).map((name) =>
+    test.mock.method(console, name, () => {}),
+  );
+  for (const provider of PROVIDERS) {
+    const scripts: string[] = [];
+    const told: unknown[] = [];
+    const tell = (...what: unknown[]) => void told.push(what);
+    const { find, renderer } = renderScreen(
+      "Stores",
+      {
+        page: {
+          provider,
+          mode: "checkout",
+          uri: cart.CHECKOUT_PAGES[provider].url,
+        },
+        unverified: tell,
+        limited: tell,
+        observe: tell,
+        read: tell,
+        openPage: tell,
+        done: tell,
+        close: tell,
+      },
+      {
+        "./ui": {
+          design: {},
+          palette: {},
+          Button: "button",
+          Bar: "bar",
+          Icon: "icon",
+          confirmExternal() {},
+        },
+        "./session": require("../session.ts"),
+      },
+      "StorePage",
+      false,
+      { injectJavaScript: (script: string) => scripts.push(script) },
+    );
+    const web = () => find("web").props;
+    for (const url of [
+      `https://gateway.example/pay?id=${secret}`,
+      `https://acs.bank.example/challenge?id=${secret}`,
+      `https://acs.bank.example/captcha/?id=${secret}`,
+      `https://api.razorpay.com/v1/checkout?id=${secret}`,
+    ]) {
+      const nativeEvent = { url };
+      web().onShouldStartLoadWithRequest({ url, isTopFrame: true });
+      act(() => web().onLoadStart({ nativeEvent }));
+      act(() => web().onNavigationStateChange?.({ url, canGoBack: true }));
+      act(() => web().onLoad({ nativeEvent }));
+      for (const statusCode of [403, 429, 503])
+        act(() => web().onHttpError({ nativeEvent: { url, statusCode } }));
+      act(() => web().onError({ nativeEvent }));
+      const unloaded = /This page didn’t load/;
+      assert.match(JSON.stringify(renderer.toJSON()), unloaded);
+      act(() => web().onLoadStart({ nativeEvent }));
+      act(() => web().onLoad({ nativeEvent }));
+      assert.doesNotMatch(JSON.stringify(renderer.toJSON()), unloaded);
+      assert.equal(web().onMessage, undefined);
+      assert.equal(web().injectedJavaScript, undefined);
+      // The one script every page is given ends at the host, before it looks at anything.
+      const location = { origin: new URL(url).origin };
+      runInNewContext(web().injectedJavaScriptBeforeContentLoaded, {
+        window: {},
+        location,
+        get document() {
+          throw new Error("reads the page");
+        },
+        get navigator() {
+          throw new Error("touches the page");
+        },
+      });
+    }
+    assert.deepEqual(scripts, [], provider);
+    assert.deepEqual(told, [], provider);
+    assert.doesNotMatch(JSON.stringify(renderer.toJSON()), /private-marker/);
+    act(() => renderer.unmount());
+  }
+  for (const { mock } of says)
+    assert.doesNotMatch(
+      JSON.stringify(mock.calls.map((call) => call.arguments)),
+      /private-marker/,
+    );
+  test.mock.restoreAll();
+});
+
+test("a page that doesn't load at checkout is never put down to the store, nor is the user told to pay again", () => {
+  const store = "https://blinkit.com/";
+  const gateway = "https://gateway.example/pay";
+  for (const ios of [true, false])
+    for (const mode of ["checkout", "buy", "session", "address", "connect"]) {
+      const { find, renderer } = renderScreen(
+        "Stores",
+        { page: { provider: "blinkit", mode, uri: store }, unverified() {} },
+        {
+          "./ui": {
+            design: { ios },
+            palette: {},
+            Button: "button",
+            Bar: "bar",
+            Icon: "icon",
+          },
+          "./session": require("../session.ts"),
+        },
+        "StorePage",
+        false,
+        { injectJavaScript() {} },
+      );
+      const web = () => find("web").props;
+      const shows = () => JSON.stringify(renderer.toJSON());
+      const title = () =>
+        renderer.root.findByProps({ accessibilityRole: "header" }).props
+          .children;
+      const starts = (url: string) => {
+        act(() => web().onLoadStart({ nativeEvent: { url } }));
+        act(() => web().onNavigationStateChange?.({ url }));
+      };
+      const paying = mode === "checkout";
+      // On iOS nothing may lie over the page before: it is the way back. Undefined is the library's own view.
+      assert.equal(web().renderError?.(), paying && ios ? null : undefined);
+      // iOS names the page before, Android the one that didn't load.
+      for (const [from, to] of [
+        [store, gateway],
+        [gateway, store],
+        [gateway, "https://acs.bank.example/3ds"],
+        [store, store],
+      ] as const) {
+        const words = `${ios} ${mode} ${from} ${to}`;
+        const named = ios ? from : to;
+        starts(from);
+        act(() => web().onLoad({ nativeEvent: { url: from } }));
+        starts(to);
+        act(() => web().onError({ nativeEvent: { url: named } }));
+        if (!paying) {
+          assert.match(shows(), /Couldn’t load the store\. Close and/, words);
+          continue;
+        }
+        assert.match(
+          shows(),
+          /"This page didn’t load\. If you were paying, check your Blinkit orders or your bank before you pay again\."/,
+          words,
+        );
+        assert.doesNotMatch(shows(), /the store\.|try again|retry/i, words);
+        // The bar names the page that is seen, never the store over another's page.
+        const { hostname } = new URL(named);
+        assert.equal(
+          title(),
+          hostname === "blinkit.com" ? "Pay on Blinkit" : hostname,
+          words,
+        );
+        // iOS says so too when the page before only changes its address.
+        act(() => web().onLoad({ nativeEvent: { url: named } }));
+        assert.match(shows(), /before you pay again/, words);
+        starts(to);
+        act(() => web().onLoad({ nativeEvent: { url: to } }));
+        assert.doesNotMatch(shows(), /didn’t load/, words);
+      }
+      act(() => renderer.unmount());
+    }
+});
+
+test("a page that asks for a payment app again and again gets one question at a time", () => {
+  type Buttons = { text: string; onPress?: () => void }[];
+  const alerts: [string, string, Buttons, { onDismiss?: () => void }?][] = [];
+  const opened: string[] = [];
+  const { confirmExternal } = loadUi({
+    ...iosNative,
+    Alert: { alert: (...said: (typeof alerts)[number]) => alerts.push(said) },
+    Linking: { openURL: async (url: string) => void opened.push(url) },
+  }) as unknown as typeof import("../ui.tsx");
+  const { find, renderer } = renderScreen(
+    "Stores",
+    {
+      page: {
+        provider: "blinkit",
+        mode: "checkout",
+        uri: cart.CHECKOUT_PAGES.blinkit.url,
+      },
+    },
+    {
+      "./ui": {
+        design: {},
+        palette: {},
+        Button: "button",
+        Bar: "bar",
+        Icon: "icon",
+        confirmExternal,
+      },
+    },
+    "StorePage",
+  );
+  const asks = (url: string, isTopFrame: boolean) => {
+    const { onShouldStartLoadWithRequest } = find("web").props;
+    assert.equal(onShouldStartLoadWithRequest({ url, isTopFrame }), false);
+    return alerts.length;
+  };
+  const answers = (label: string) =>
+    alerts
+      .at(-1)?.[2]
+      .find(({ text }) => text === label)
+      ?.onPress?.();
+  assert.equal(asks("upi://pay?am=1", false), 1);
+  assert.equal(asks("upi://pay?am=1", true), 1);
+  assert.equal(asks("phonepe://pay?am=1", true), 1);
+  answers("Cancel");
+  assert.equal(asks("upi://pay?am=2", true), 2);
+  assert.equal(asks("upi://pay?am=3", true), 2);
+  answers("Open");
+  assert.deepEqual(opened, ["upi://pay?am=2"]);
+  assert.equal(asks("upi://pay?am=4", true), 3);
+  // Android takes a question away when another alert comes.
+  alerts.at(-1)?.[3]?.onDismiss?.();
+  assert.equal(asks("upi://pay?am=5", true), 4);
+  act(() => renderer.unmount());
+});
+
+test("a payment app question that got lost never keeps the next one from being asked", () => {
+  const upi = "upi://pay?am=1";
+  for (const ios of [true, false]) {
+    const heard = new Set<(state: string) => void>();
+    const AppState = {
+      currentState: "active",
+      addEventListener: (_: string, hear: (state: string) => void) => {
+        heard.add(hear);
+        return { remove: () => heard.delete(hear) };
+      },
+    };
+    const goes = (state: string) => {
+      AppState.currentState = state;
+      for (const hear of heard) hear(state);
+    };
+    const confirmExternal = test.mock.fn();
+    const { find, renderer } = renderScreen(
+      "Stores",
+      {
+        page: {
+          provider: "blinkit",
+          mode: "checkout",
+          uri: "https://b.example/",
+        },
+      },
+      {
+        AppState,
+        "./ui": {
+          design: { ios },
+          palette: {},
+          Button: "button",
+          Bar: "bar",
+          Icon: "icon",
+          confirmExternal,
+        },
+      },
+      "StorePage",
+    );
+    const asks = () => {
+      const { onShouldStartLoadWithRequest } = find("web").props;
+      onShouldStartLoadWithRequest({ url: upi, isTopFrame: true });
+      return confirmExternal.mock.callCount();
+    };
+    const answers = (question: number) =>
+      act(() => confirmExternal.mock.calls[question - 1]?.arguments[2](false));
+    assert.equal(asks(), 1);
+    answers(1);
+    // Behind the payment app neither system shows a question.
+    goes("inactive");
+    goes("background");
+    assert.equal(asks(), 1, `${ios}: none in the background`);
+    goes("active");
+    assert.equal(asks(), 2, `${ios}: the tap after it asks`);
+    // Asked just before thriftto heard that it is in the background: lost as well, without an answer.
+    goes("background");
+    goes("active");
+    assert.equal(asks(), 3, `${ios}: lost on the way out`);
+    // A late word about an old question says nothing about the open one.
+    answers(2);
+    assert.equal(asks(), 3, `${ios}: still one at a time`);
+    // Out and back with a question that stood there: iOS would lay another over it, Android takes the old one away.
+    const now = Date.now();
+    const clock = test.mock.method(Date, "now", () => now + 60_000);
+    goes("inactive");
+    goes("active");
+    assert.equal(asks(), 3, `${ios}: only looked away`);
+    goes("background");
+    goes("active");
+    assert.equal(asks(), ios ? 3 : 4, `${ios}: it still stands on iOS`);
+    clock.mock.restore();
+    answers(ios ? 3 : 4);
+    assert.equal(asks(), ios ? 4 : 5);
+    act(() => renderer.unmount());
+    assert.equal(heard.size, 0);
+  }
+});
+
+test("a store that refuses its page at checkout invites nobody to pay again", () => {
+  for (const mode of ["checkout", "buy"]) {
+    const uri = cart.CHECKOUT_PAGES.instamart.url;
+    const limited = test.mock.fn();
+    const { find, renderer } = renderScreen(
+      "Stores",
+      { page: { provider: "instamart", mode, uri }, limited },
+      {},
+      "StorePage",
+    );
+    const nativeEvent = { url: uri, statusCode: 429 };
+    act(() => find("web").props.onLoadStart({ nativeEvent }));
+    act(() => find("web").props.onHttpError({ nativeEvent }));
+    act(() => find("web").props.onLoad({ nativeEvent }));
+    const shown = JSON.stringify(renderer.toJSON());
+    if (mode === "checkout") {
+      assert.doesNotMatch(shown, /retry/i);
+      assert.match(
+        shown,
+        /This page has a problem\. If you were paying, check your Instamart orders or your bank before you pay again\./,
+      );
+    } else assert.match(shown, /Instamart is busy\. Retry in a minute/);
+    // The store rests all the same.
+    assert.equal(limited.mock.callCount(), 1);
+    act(() => renderer.unmount());
+  }
+});
+
+test("a payment app is asked about by its name, and a missing one is told in plain words", async () => {
+  type Buttons = { text: string; onPress?: () => void }[];
+  const alerts: [string, string?, Buttons?][] = [];
+  const opened: string[] = [];
+  const { confirmExternal } = loadUi({
+    ...iosNative,
+    Alert: {
+      alert: (...said: [string, string?, Buttons?]) => alerts.push(said),
+    },
+    Linking: {
+      openURL: async (url: string) => {
+        opened.push(url);
+        throw new Error("no app");
+      },
+    },
+  }) as unknown as typeof import("../ui.tsx");
+  // Without the name of a payment app such an address never opens.
+  confirmExternal("phonepe://pay?am=1");
+  assert.equal(alerts.length, 0);
+  confirmExternal("phonepe://pay?am=1", "PhonePe");
+  assert.deepEqual(alerts[0]?.slice(0, 2), [
+    "Leave thriftto?",
+    "Open PhonePe to pay?",
+  ]);
+  assert.deepEqual(opened, []);
+  alerts[0]?.[2]?.find(({ text }) => text === "Open")?.onPress?.();
+  await new Promise(setImmediate);
+  assert.deepEqual(opened, ["phonepe://pay?am=1"]);
+  assert.match(
+    alerts[1]?.join(" ") ?? "",
+    /Couldn’t open PhonePe.*payment page is still open/,
+  );
 });
 
 test("BigBasket shows its guest login step and offers only the original basket externally", () => {
@@ -5869,8 +6959,10 @@ test("Swiggy's own pages open on every Instamart page, without a script, and Don
       mode,
     );
     // A frame that moves the whole page asks like any other move.
-    assert.equal(allows("https://www.swiggy.com.example.org/auth"), false);
-    assert.equal(confirmExternal.mock.callCount(), 1, mode);
+    // Only where the user pays may it be a bank's page.
+    const pays = mode === "checkout";
+    assert.equal(allows("https://www.swiggy.com.example.org/auth"), pays);
+    assert.equal(confirmExternal.mock.callCount(), pays ? 0 : 1, mode);
     if (["address", "connect", "fix"].includes(mode))
       modal.press("Done with Instamart");
     // The address page comes back by itself; the others hand over to it.
@@ -9726,7 +10818,7 @@ test("on the open page a stop keeps Amazon Now off amazon.in, until the user's o
   now.refuse(503);
   now.bounce();
   assert.equal(now.web().source.uri, nowHomePage);
-  retry(/Amazon Now/);
+  retry(/^(?:Retry|Done with) Amazon Now/);
   goOn();
   now.say("synced");
   assert.equal(now.guestNow(), true);
@@ -10290,15 +11382,28 @@ test("in every store and mode the page starts right under the bar, with one shor
           assert.equal(String(foot.props.edges), "bottom", what);
           assert.equal(style(foot).height, undefined, what);
           const below = (foot.children ?? []) as Shown[];
-          assert.ok(below.length <= 1, what);
+          // With a payment in doubt the words and the way back stand over the cart's button.
+          const doubt =
+            mode === "checkout" &&
+            words(foot)
+              .join()
+              .match(/pay again/);
+          assert.equal(below.length <= 1, !(doubt && checked), what);
           assert.equal(
             "borderTopWidth" in style(foot),
-            below.length === 1 && !checked,
+            !!doubt || (below.length === 1 && !checked),
             `${what}: a line on top of the strip only`,
           );
           for (const strip of below) {
             strips++;
-            assert.equal(style(strip).height, 44, what);
+            if (doubt && strip === below[0]) {
+              // What a user who may have paid must know is never cut: that strip grows.
+              assert.equal(style(strip).height, undefined, what);
+              for (const text of all(strip).filter((n) =>
+                /pay again/.test(String(n.children?.[0])),
+              ))
+                assert.equal(text.props.numberOfLines, undefined, what);
+            } else assert.equal(style(strip).height, 44, what);
             assert.ok(all(strip).filter((n) => n.props.onPress).length <= 1);
             for (const text of all(strip).filter((n) => n.type === "Text"))
               assert.ok(Number(text.props.maxFontSizeMultiplier) <= 1.2);
@@ -10318,13 +11423,19 @@ test("in every store and mode the page starts right under the bar, with one shor
         else act(() => find("web").props.onLoad(event));
         const said = look();
         if (checked) {
-          assert.match(said.join(), /^I checked my cart on [^,]+$/);
-          if (ends === "broken")
-            renderer.root.findByProps({
-              children: "Couldn’t load. Close and retry.",
-            });
+          assert.match(
+            said.join("|"),
+            ends === "loaded"
+              ? /^I checked my cart on [^|]+$/
+              : /pay again\.\|Back to [^|]+\|I checked my cart on [^|]+$/,
+          );
         } else if (ends === "broken")
-          assert.match(said[0] ?? "", /^Couldn’t load/);
+          assert.match(
+            said[0] ?? "",
+            mode === "checkout"
+              ? /^This page didn’t load.*before you pay again\.$/
+              : /^Couldn’t load/,
+          );
         if (ends === "refused" && mode === "session" && accountPages[provider])
           if (uri === accountPages[provider])
             assert.deepEqual(said, ["The store blocked this search", "Retry"]);
@@ -10444,7 +11555,7 @@ test("another site's address in the bar stays whole at the largest text", () => 
     { injectJavaScript: () => {} },
   );
   act(() =>
-    find("web").props.onNavigationStateChange({ url: `https://${host}/` }),
+    find("web").props.onLoadStart({ nativeEvent: { url: `https://${host}/` } }),
   );
   const title = renderer.root.findByProps({ accessibilityRole: "header" });
   assert.equal(title.props.children, host);
