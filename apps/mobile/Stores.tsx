@@ -9,6 +9,7 @@ import {
   type ComponentType,
   createElement,
   type Ref,
+  useCallback,
   useContext,
   useEffect,
   useEffectEvent,
@@ -397,7 +398,13 @@ export function useConnected(ready: boolean, area: Area | undefined) {
   const scope = area?.scope;
   /** Not proven by the store's page. The user's yes changes only what counts. */
   const [unshown, setUnshown] = useState<Provider[]>([]);
-  const [yes, setYes] = useState<Partial<Record<Provider, Yes>>>({});
+  const [yes, keepYes] = useState<Partial<Record<Provider, Yes>>>({});
+  /** The same at once: the search that a yes starts opens its page before the next render is done. */
+  const yesNow = useRef(yes);
+  const setYes = useCallback((change: (all: typeof yes) => typeof yes) => {
+    yesNow.current = change(yesNow.current);
+    keepYes(yesNow.current);
+  }, []);
   /** The user's yes ended because the store shows something else now. */
   const [differs, setDiffers] = useState<Provider[]>([]);
   /** Their page showed another place: until it proves the user's own, or the user says yes to a newer one, no price of theirs counts anywhere. */
@@ -569,7 +576,7 @@ export function useConnected(ready: boolean, area: Area | undefined) {
     return () => {
       active = false;
     };
-  }, [ready, scope, list, area?.pin, area?.locality]);
+  }, [ready, scope, list, area?.pin, area?.locality, setYes]);
   useEffect(() => {
     if (ready && list === "read" && states)
       void AsyncStorage.setItem(
@@ -627,7 +634,7 @@ export function useConnected(ready: boolean, area: Area | undefined) {
     /** The user said yes to their header, so the store itself can't prove it. */
     saidYes: PROVIDERS.filter((p) => yes[p]),
     /** The other place that the user has said yes to: there it is no other place. */
-    yesTo: (provider: Provider) => yes[provider]?.shown,
+    yesTo: (provider: Provider) => yesNow.current[provider]?.shown,
     /** Its page was read after the start, or couldn't be, and didn't prove the place. */
     unproven: (provider: Provider) => {
       if (!waking.includes(provider)) return;
@@ -735,7 +742,7 @@ export function useConnected(ready: boolean, area: Area | undefined) {
       setSessions({});
       setAmazonGuest(false);
       setUnshown([]);
-      setYes({});
+      setYes(() => ({}));
       setDiffers([]);
       setElsewhere([]);
       setAsleep([]);
