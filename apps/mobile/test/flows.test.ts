@@ -3387,6 +3387,7 @@ function doneAfterMove(provider: Provider, moved: string, loads = false) {
       }),
     address: page.uri as string,
     source: () => web().source.uri as string,
+    says: () => JSON.stringify(renderer.toJSON()),
     disabled: () =>
       renderer.root.findByProps({ accessibilityLabel: label }).props.disabled,
     read:
@@ -3400,6 +3401,97 @@ function doneAfterMove(provider: Provider, moved: string, loads = false) {
     close: () => act(() => renderer.unmount()),
   };
 }
+
+for (const provider of PROVIDERS)
+  test(`on Android Done with ${STORES[provider].name} waits for the first load to end, and stays usable after a move without one`, () => {
+    const { setupPage } = require("../search.ts");
+    const page = setupPage(provider, "address");
+    let ids = 0;
+    let question = "";
+    const { renderer, find } = renderScreen(
+      "Stores",
+      { page, unverified() {}, pin: offer.pin, locality: "Sample Area" },
+      {
+        "./capture.bundle": require("../capture.bundle.ts"),
+        "./minutes-hours": require("../minutes-hours.ts"),
+        "./ui": {
+          design: { ios: false, target: 44 },
+          palette: {},
+          Button: "button",
+          Bar: "bar",
+          Icon: "icon",
+        },
+        "expo-crypto": { randomUUID: () => `id${++ids}` },
+      },
+      "StorePage",
+      false,
+      {
+        injectJavaScript(code: string) {
+          question = /thriftto-document:(\w+):/.exec(code)?.[1] ?? question;
+        },
+      },
+    );
+    const web = () => find("web").props;
+    const origin = new URL(page.uri).origin;
+    const tell = (name: "onLoadStart" | "onLoad", url = page.uri) =>
+      act(() => web()[name]({ nativeEvent: { url } }));
+    let doc = "";
+    /** The page says which document it is: the one before, or a new one. */
+    const says = (fresh = false) => {
+      if (fresh || !doc) doc = question;
+      act(() =>
+        web().onMessage({
+          nativeEvent: {
+            url: origin,
+            data: `thriftto-document:${question}:${doc}`,
+          },
+        }),
+      );
+    };
+    const done = () => {
+      const { disabled } = renderer.root.findByProps({
+        accessibilityLabel: `Done with ${STORES[provider].name}`,
+      }).props;
+      return !disabled;
+    };
+    const next = (path: string) => `${origin}/${path}?marketplace=HYPERLOCAL`;
+    const moved = next("sample");
+    tell("onLoadStart", moved);
+    says();
+    assert.equal(done(), false, "the first page still loads");
+    tell("onLoadStart", moved);
+    says();
+    assert.equal(done(), false, "its start reported twice");
+    tell("onLoad", moved);
+    assert.equal(done(), true);
+    for (const step of ["1", "2"]) {
+      tell("onLoadStart", `${moved}&step=${step}`);
+      says();
+      assert.equal(done(), true, "a move without a load");
+    }
+    // Two moves at once: only the second one's answer is heard.
+    tell("onLoadStart", `${moved}&step=3`);
+    tell("onLoadStart", `${moved}&step=4`);
+    says();
+    assert.equal(done(), true, "two moves at once");
+    tell("onLoadStart", next("a"));
+    says(true);
+    assert.equal(done(), false, "a new page that still loads");
+    tell("onLoadStart", next("a"));
+    says();
+    assert.equal(done(), false, "that one's start reported twice");
+    tell("onLoad", next("a"));
+    assert.equal(done(), true);
+    // The page can answer only after its load has ended.
+    tell("onLoadStart", next("b"));
+    tell("onLoad", next("b"));
+    says(true);
+    assert.equal(done(), true);
+    tell("onLoadStart", `${next("b")}&step=5`);
+    says();
+    assert.equal(done(), true, "a move after a late answer");
+    act(() => renderer.unmount());
+  });
 
 for (const provider of PROVIDERS)
   test(`Done reads ${STORES[provider].name} where it moved on by itself, and never a sign-in or cart page`, () => {
@@ -3454,6 +3546,27 @@ for (const provider of PROVIDERS)
       assert.equal(page.source(), page.address, moved);
       assert.equal(page.disabled(), true, moved);
       page.close();
+    }
+    if (provider === "flipkart-minutes") {
+      // Read, but no proof: the place stays unconfirmed. Nothing to go by: one clear sentence, and no new load.
+      const unproven = doneAfterMove(provider, picked.href);
+      unproven.answer("unknown", unproven.address);
+      unproven.priced();
+      assert.equal(
+        String(unproven.done.mock.calls[0]?.arguments),
+        "true,false,",
+      );
+      unproven.close();
+      const refused = doneAfterMove(provider, picked.href);
+      refused.answer("manual", refused.address);
+      assert.match(
+        refused.says(),
+        /Couldn’t confirm Sample Area on Flipkart Minutes\. Choose it, close any window, tap Done\./,
+      );
+      assert.equal(refused.source(), refused.address);
+      assert.equal(refused.disabled(), false);
+      assert.equal(refused.done.mock.callCount(), 0);
+      refused.close();
     }
     // A page without the store's header: its address page comes back at once.
     const blank = doneAfterMove(provider, elsewhere);

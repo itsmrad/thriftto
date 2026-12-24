@@ -252,7 +252,7 @@ type Yes = {
   salt: string;
   pin: string;
   held: boolean;
-  /** The store's map proved it, not the user. Such a header is too short to show that the user chose another place. */
+  /** The store's map proved it, not the user. Zepto's header is then too short to show that the user chose another place. */
   mapped?: boolean;
 };
 const digestOf = (provider: Provider, header: Header, salt: string) =>
@@ -602,7 +602,9 @@ export function useConnected(ready: boolean, area: Area | undefined) {
     takeBack: dropYes,
     /** The user opened the store's own page. */
     visited: (provider: Provider) => {
-      if (yes[provider]?.mapped) dropYes(provider);
+      // Minutes' header is the card's whole line, so a place chosen there since shows in it.
+      if (yes[provider]?.mapped && provider !== "flipkart-minutes")
+        dropYes(provider);
     },
     /** A page with the store's prices or basket surely shows another place. */
     away: (provider: Provider) => {
@@ -834,10 +836,21 @@ export function StorePage({
   const storefront = useRef<WebView>(null);
   /** From the last look at this page. It can hold a home address: it is only shown. */
   const header = useRef<Header | null>(null);
-  /** Zepto: that header was proven by its map window. */
+  /** Zepto and Minutes: that header was proven by the store's map. */
   const byMap = useRef(false);
+  /** What Minutes' card said at the last "Confirm" on its map page. Like the header it is never logged or saved. */
+  const card = useRef("");
+  // biome-ignore lint/correctness/useExhaustiveDependencies: it proved the place it was read for, and no other.
+  useEffect(
+    () => () => {
+      card.current = "";
+    },
+    [pin, locality],
+  );
   const opened = useRef(false);
   const [loaded, setLoaded] = useState(false);
+  /** Android: whether a load has ended in the page that is open, and since the last "load started". */
+  const loadEnded = useRef({ page: false, start: false });
   const [jobs, setJobs] = useState<readonly Job[]>([]);
   const [notice, setNotice] = useState(QUIET);
   const [knownSignedIn, setKnownSignedIn] = useState(false);
@@ -874,11 +887,18 @@ export function StorePage({
     signIn && page.mode !== "address" && (ADDRESS_PAGES[signIn] || locality);
   /** The short line for a place the user picks on the store's page. */
   const pick = `Tap Done after picking ${locality?.split(",")[0]}`;
-  /** Zepto after Done: without new words the bar reads as before, and the tap seems to have done nothing. */
+  /** Zepto and Minutes after Done: without new words the bar reads as before, and the tap seems to have done nothing. */
   const unread: Notice = {
-    text: `Couldn’t confirm ${locality?.split(",")[0]} on Zepto. Choose it, close any window, tap Done.`,
+    text: `Couldn’t confirm ${locality?.split(",")[0]} on ${name}. Choose it, close any window, tap Done.`,
     // Not `failed`: the strip it would take holds the sign-in offer.
     short: "Area not confirmed. Choose it, tap Done",
+  };
+  const saysUnread =
+    page.provider === "zepto" || page.provider === "flipkart-minutes";
+  /** Minutes' map page, where the user has to press the store's own button. */
+  const onMap: Notice = {
+    text: `Check the address, then tap Confirm on ${name}.`,
+    short: "Check the address, then tap Confirm",
   };
   const guest =
     initialConnection(page.provider) === "address" && page.mode === "address";
@@ -905,6 +925,8 @@ export function StorePage({
   const leg = useRef<"start" | "row" | "map" | "over">("start");
   /** Minutes' "Confirm" was pressed. There is no second time on this page, whatever comes after it. */
   const confirmed = useRef(false);
+  /** Minutes came back to its window after "Confirm", and its own page was opened for that, once. */
+  const wentHome = useRef(false);
   /** The script for a page that was only about to come: that page gets it again when it is there. */
   const early = useRef<(() => void) | undefined>(undefined);
   const [moves, setMoves] = useState(0);
@@ -1101,7 +1123,8 @@ export function StorePage({
     settled.current = false;
     opened.current = false;
     restarted.current = false;
-    leg.current = "start";
+    // After "Confirm" the guard in `fallback` against a second round of presses stays.
+    leg.current = confirmed.current ? "map" : "start";
     // The old page's one-time codes go with it.
     channel.current = watching.current = "";
     ownAddress.current = activeUrl.current = page.uri;
@@ -1167,6 +1190,7 @@ export function StorePage({
       ],
       token: watching.current,
       watch: true,
+      ...(card.current && { card: card.current }),
       ...(point && { hasPoint: true }),
     };
     storefront.current?.injectJavaScript(
@@ -1223,10 +1247,15 @@ export function StorePage({
           check: check || checkOnly || (confirmed.current && !map),
           ...((checkOnly || confirmed.current) && { waits: true }),
           ...(confirmed.current && { confirmed: true }),
+          // Not from a window the user opened after our steps were over.
+          ...(confirmed.current &&
+            !wentHome.current &&
+            leg.current !== "over" && { goHome: true }),
           ...(map &&
             leg.current !== "over" &&
             !confirmed.current && { picked: true }),
           ...(leg.current !== "start" && { byHand: true }),
+          ...(card.current && { card: card.current }),
           ...(done && { done: true }),
         };
     if (!accountOnly) {
@@ -1277,7 +1306,7 @@ export function StorePage({
         setSyncing(false);
         if (blank) return onBlank();
         setNotice(
-          saidDone.current && page.provider === "zepto"
+          saidDone.current && saysUnread
             ? unread
             : { text: `Finish location on ${name}` },
         );
@@ -1678,17 +1707,24 @@ export function StorePage({
               if (from) channel.current = randomUUID();
               const code = from ? { from, to: channel.current } : undefined;
               const decided = (is: boolean) => begin({ nativeEvent }, is);
+              if (!code) setLoaded(false);
+              loadEnded.current.start = false;
               identity.ask(
                 over ? null : storefront.current,
                 page.uri,
                 code,
                 code && decided,
-                (is) => !code && is && sameStart(nativeEvent.url),
+                (is) => {
+                  if (!is) loadEnded.current.page = loadEnded.current.start;
+                  if (code || !is) return;
+                  sameStart(nativeEvent.url);
+                  // A mere change of address ends no load, so Done would stay off. A page still on its first load waits.
+                  if (loadEnded.current.page) setLoaded(true);
+                },
               );
               if (code) return;
-            }
+            } else setLoaded(false);
             dropSignIn();
-            setLoaded(false);
             // The reload cut the first look off: once more, but never in a loop, and in the setup not after a choice.
             const again =
               !restarted.current &&
@@ -1716,7 +1752,22 @@ export function StorePage({
                     minutesStep(url) &&
                     (background || leg.current !== "over")
                   )
-                    beginLocation(url, true);
+                    return beginLocation(url, true);
+                  if (background || halted.current || verification.current)
+                    return;
+                  // The user's own way. Android tells of it only here.
+                  if (minutesMapPage(url)) {
+                    setNotice(onMap);
+                    watchPick();
+                  } else
+                    setNotice((now) =>
+                      now.text === onMap.text
+                        ? {
+                            text: `Choose ${locality} on ${name}, then tap Done.`,
+                            short: pick,
+                          }
+                        : now,
+                    );
                 },
               }),
             onMessage: ({
@@ -1742,13 +1793,23 @@ export function StorePage({
                 )
                   return;
                 const said = nativeEvent.data.slice(look.length);
+                if (said.startsWith("card:")) {
+                  card.current = said.slice(5);
+                  return;
+                }
+                if (said.startsWith("place:")) {
+                  header.current = parseHeader(said.slice(6));
+                  return;
+                }
                 watching.current = channel.current = "";
                 setSyncing(false);
                 if (said === "captcha" || said === "blocked") return stop(said);
-                if (said !== "synced") return;
+                const mapped = said === "mapped";
+                if (said !== "synced" && !mapped) return;
+                byMap.current = mapped;
                 settled.current = false;
                 dropRefusal?.();
-                return finish(false);
+                return finish(mapped);
               }
               // Android names only the sender's origin; the one-time code below ties the reply to this page.
               if (
@@ -1797,8 +1858,9 @@ export function StorePage({
                 return stop(state);
               }
               if (accountOnly || !sync) return;
-              // The page Done read shows no header: the address page comes back.
+              // The page that was read shows no header: the address page comes back.
               if (state === "away") {
+                wentHome.current = true;
                 setSyncing(false);
                 return reload();
               }
@@ -1817,6 +1879,10 @@ export function StorePage({
                 if (leg.current === "start") leg.current = "row";
                 // JioMart's map and then its header each take their time after our row.
                 if (page.provider === "jiomart") setMoves((count) => count + 1);
+                return;
+              }
+              if (state.startsWith("card:")) {
+                card.current = state.slice(5);
                 return;
               }
               if (state === "confirming") {
@@ -1856,7 +1922,7 @@ export function StorePage({
                 });
                 return;
               }
-              // Zepto's map window named our place, and the header is a part of what it said.
+              // The store's map named our place, and the header is what it said, or at Zepto a part of it.
               const mapped = state === "mapped";
               byMap.current = mapped;
               // On an open page the user can still change the place: there it is read when the page closes as done.
@@ -1908,15 +1974,18 @@ export function StorePage({
                             text: `Tap “Share location” on ${name} to use ${locality}, then tap Done.`,
                             short: "Tap “Share location”, then Done",
                           }
-                        : saidDone.current && page.provider === "zepto"
+                        : saidDone.current && saysUnread
                           ? unread
-                          : {
-                              text:
-                                page.provider === "instamart"
-                                  ? `Finish location on ${name}. Search for ${locality} by name in ${name}’s location search, pick it and tap Done.`
-                                  : `Finish location on ${name}. Choose ${locality} and tap Done.`,
-                              short: pick,
-                            },
+                          : page.provider === "flipkart-minutes" &&
+                              minutesMapPage(activeUrl.current)
+                            ? onMap
+                            : {
+                                text:
+                                  page.provider === "instamart"
+                                    ? `Finish location on ${name}. Search for ${locality} by name in ${name}’s location search, pick it and tap Done.`
+                                    : `Finish location on ${name}. Choose ${locality} and tap Done.`,
+                                short: pick,
+                              },
                 );
             },
           }),
@@ -1991,6 +2060,7 @@ export function StorePage({
             }
             shown.current = event.nativeEvent.url;
             if (identity.wait(() => load(event))) return;
+            loadEnded.current = { page: true, start: true };
             if (endless("load", shown.current)) return setLoaded(true);
             noteSignIn(event.nativeEvent.url);
             // Done must work after a refusal: the user's tap is what tries again.
@@ -2400,6 +2470,14 @@ export function StorePage({
                 settled.current = false;
                 if (!sync) return finish(!!pin);
                 const url = shown.current;
+                // Before "Confirm" there is nothing to read, and the pin has to stay.
+                if (page.provider === "flipkart-minutes" && minutesMapPage(url))
+                  return setNotice(onMap);
+                // Minutes' window has no header. Its own page is only read, as after our own "Confirm".
+                if (minutesLocationGate(url)) {
+                  confirmed.current = wentHome.current = true;
+                  return reload();
+                }
                 // Another site, or a sign-in, payment or cart page: the address page comes back.
                 if (
                   !isLocationPage(url) &&
