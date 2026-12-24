@@ -66,6 +66,7 @@ import {
 } from "./capture.bundle";
 import { CHECKOUT_PAGES, openCartDrawer, settleAdd } from "./cart";
 import {
+  asksUser,
   comparedText,
   type Header,
   parseHeader,
@@ -658,6 +659,8 @@ export function useConnected(ready: boolean, area: Area | undefined) {
         markElsewhere(provider, true);
       const old = yes[provider];
       if (!old) return false;
+      // A sheet over the page says nothing against the yes. Only a header that was read does.
+      if (!header && asksUser(provider)) return false;
       const same =
         !!header &&
         says === "place" &&
@@ -1311,7 +1314,7 @@ export function StorePage({
       // Android gives a page a new code when it reports its start once more.
       target.token = channel.current;
       storefront.current?.injectJavaScript(
-        `(()=>{if(window!==top||${amazonPlacePage(target.url) ? `location.href.split(/[?#]/)[0]!==${JSON.stringify(target.url.split(/[?#]/)[0])}` : `location.href!==${JSON.stringify(target.url)}`})return;${once}const target=${JSON.stringify(target)};${design.ios ? "" : `${renewable}target.say=renewable(target.token,(token,state)=>window.ReactNativeWebView.postMessage("thriftto-location:"+token+":"+state));`}${typeof __DEV__ !== "undefined" && __DEV__ && isLocationPage(target.url) ? locationDebugScript : locationScript}\n})();true;`,
+        `(()=>{if(window!==top||${done && asksUser(page.provider) ? `location.origin!==${JSON.stringify(URL.parse(target.url)?.origin)}` : amazonPlacePage(target.url) ? `location.href.split(/[?#]/)[0]!==${JSON.stringify(target.url.split(/[?#]/)[0])}` : `location.href!==${JSON.stringify(target.url)}`})return;${once}const target=${JSON.stringify(target)};${design.ios ? "" : `${renewable}target.say=renewable(target.token,(token,state)=>window.ReactNativeWebView.postMessage("thriftto-location:"+token+":"+state));`}${typeof __DEV__ !== "undefined" && __DEV__ && isLocationPage(target.url) ? locationDebugScript : locationScript}\n})();true;`,
       );
     };
     early.current = moved ? inject : undefined;
@@ -1331,6 +1334,15 @@ export function StorePage({
     });
   }
   const onBlank = useEffectEvent(noHeader);
+  /** Time ran out after Done, but the header had been read: the user is asked about it. */
+  const onHeader = useEffectEvent(() => {
+    const { says } = placeOf(page.provider, header.current, {
+      pin: pin ?? "",
+      ...(locality && { locality }),
+    });
+    if (says === "place") finish(true);
+    return says === "place";
+  });
   // biome-ignore lint/correctness/useExhaustiveDependencies: each page Minutes moves on to gets its own time, and JioMart's steps after our row.
   useEffect(() => {
     if (!syncing) return;
@@ -1339,6 +1351,7 @@ export function StorePage({
         channel.current = "";
         setSyncing(false);
         if (blank) return onBlank();
+        if (saidDone.current && asksUser(page.provider) && onHeader()) return;
         setNotice(
           saidDone.current && saysUnread
             ? unread
@@ -1492,6 +1505,12 @@ export function StorePage({
     }
     if (sync) accepted?.(pinNotShown);
     if (sync) synced?.(!pinNotShown);
+    // The user is asked first. Their yes is what has the store searched.
+    if (saidDone.current && pinNotShown && asksUser(page.provider)) {
+      settled.current = true;
+      read?.(header.current);
+      return done(true);
+    }
     pricesAway.current = false;
     setRetry(false);
     setAskedAt(undefined);
@@ -3470,6 +3489,8 @@ export function ConnectStores({
         const late = on ? lateText(provider, result) : undefined;
         // A failed search never reads "Connected", and a check or a refusal shows either way.
         const failed = !late && (on || stopped(result)) ? attention : undefined;
+        /** Its place waits for the user's word, so it isn't called connected yet. */
+        const waits = on && asksUser(provider) && unshown.includes(provider);
         const state = pending.includes(provider)
           ? "Syncing…"
           : failed
@@ -3485,7 +3506,7 @@ export function ConnectStores({
                   address: "Set location",
                   login: "Sign in",
                   retry: "Retry",
-                  connected: "Connected",
+                  connected: waits ? "Check your area" : "Connected",
                 }[access]);
         const confirmable =
           on &&
@@ -3507,7 +3528,7 @@ export function ConnectStores({
                 <Text
                   style={[
                     s.badge,
-                    on && !failed && !late && s.bestText,
+                    on && !failed && !late && !waits && s.bestText,
                     (access === "retry" || failed) && s.warn,
                   ]}
                 >

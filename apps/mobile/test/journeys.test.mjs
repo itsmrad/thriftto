@@ -2908,7 +2908,6 @@ test("a saved yes ends when this version of the app knows that the same place is
 
 for (const [name, parts, state, now] of [
   ["one other letter", ["8 mins", "Home", "Sample Heights, Flat 2"]],
-  ["nothing clear", undefined, "manual", "We can’t read Zepto’s place"],
   [
     "another PIN",
     [...zeptoPlace, "560002"],
@@ -2930,7 +2929,7 @@ for (const [name, parts, state, now] of [
     await visitZepto(ui);
     await shows(ui, "zepto", parts, state);
     await ui.tick(0);
-    ui.label(/^Zepto, Connected.*Location not confirmed$/);
+    ui.label(/^Zepto, Check your area.*Location not confirmed$/);
     ui.label(now ?? "Zepto shows a different place now. Please check again.");
     assert.ok(!ui.text().includes(lowestOf2));
     assert.equal(JSON.parse(ui.saved.get(access)).byYou, undefined);
@@ -2946,7 +2945,7 @@ test("a yes stands after a visit when only the delivery time changed", async (t)
   await ui.press("Close store list");
   await cheapZepto(ui);
   await visitZepto(ui);
-  ui.label(/^Zepto, Connected.*Location not confirmed$/);
+  ui.label(/^Zepto, Check your area.*Location not confirmed$/);
   await shows(ui, "zepto", ["25 mins", ...zeptoPlace.slice(1)]);
   await ui.tick(0);
   ui.label(byYou);
@@ -2994,7 +2993,22 @@ test("a yes waits when the store's page opens while its place is worked out", as
   await ui.tick(0);
   assert.equal(JSON.parse(ui.saved.get(access)).byYou.zepto.held, true);
 });
-test("a yes ends when the store's page doesn't answer after a visit", async (t) => {
+test("a yes waits when nothing on the store's page can be read after a visit", async (t) => {
+  const ui = await unsureZepto(t);
+  await sayYes(ui);
+  await visitZepto(ui);
+  await shows(ui, "zepto", undefined, "manual");
+  await ui.tick(0);
+  ui.label("We can’t read Zepto’s place");
+  assert.ok(!ui.text().includes(lowestOf2));
+  // It counts again once the same place is read.
+  await visitZepto(ui);
+  await ui.press("Check Zepto’s place");
+  await shows(ui, "zepto", zeptoPlace);
+  await ui.tick(0);
+  ui.label(byYou);
+});
+test("a yes waits when the store's page doesn't answer after a visit", async (t) => {
   const ui = await unsureZepto(t);
   await sayYes(ui);
   await visitZepto(ui);
@@ -3007,7 +3021,7 @@ test("a yes ends when the store's page doesn't answer after a visit", async (t) 
   await visitZepto(ui);
   ui.label("Check Zepto’s place");
   assert.doesNotMatch(ui.text(), /shows a different place/);
-  assert.equal(JSON.parse(ui.saved.get(access)).byYou, undefined);
+  assert.equal(JSON.parse(ui.saved.get(access)).byYou.zepto.held, true);
 });
 test("a cart price read in doubt before a restart doesn't count once the place is proven after it", async (t) => {
   const ui = await results(t);
@@ -3077,7 +3091,7 @@ test("a setup that finds another place ends a yes", async (t) => {
   await syncOne(ui, "blinkit");
   await shows(ui, "zepto", ["Other Heights"]);
   await ui.capture("zepto", [milk("zepto", 0, 20)]);
-  ui.label(/^Zepto, Connected.*Location not confirmed$/);
+  ui.label(/^Zepto, Check your area.*Location not confirmed$/);
   ui.label("Zepto shows a different place now. Please check again.");
 });
 
@@ -3095,22 +3109,19 @@ for (const [name, parts, stands] of [
     assert.equal(held(), true, "nothing counts until then");
     await ui.press("Done with Zepto");
     await shows(ui, "zepto", parts, "unknown", sameLoad(ui));
-    assert.equal(held(), true, "prices come first");
-    await ui.capture("zepto", [milk("zepto", 0, 20)]);
     await ui.tick(0);
     assert.equal(held(), stands ? false : undefined);
   });
 
-test("a yes ends when only an earlier look on the open page read the place", async (t) => {
+test("a yes waits when only an earlier look on the open page read the place", async (t) => {
   const ui = await unsureZepto(t);
   await sayYes(ui);
   await ui.press(/^Zepto, Connected/);
   await shows(ui, "zepto", zeptoPlace, "manual");
   await ui.press("Done with Zepto");
   await shows(ui, "zepto", undefined, "unknown", sameLoad(ui));
-  await ui.capture("zepto", [milk("zepto", 0, 20)]);
   await ui.tick(0);
-  assert.equal(JSON.parse(ui.saved.get(access)).byYou, undefined);
+  assert.equal(JSON.parse(ui.saved.get(access)).byYou.zepto.held, true);
 });
 
 /** The store list is open, and Zepto's own map window proved the place: its header shows no more than the block. */
@@ -3172,7 +3183,7 @@ test("a short header that Zepto's map window proved doesn't count any more once 
   await visitZepto(ui);
   await shows(ui, "zepto", ["Block B"]);
   await ui.tick(0);
-  ui.label(/^Zepto, Connected.*Location not confirmed$/);
+  ui.label(/^Zepto, Check your area.*Location not confirmed$/);
   assert.equal(JSON.parse(ui.saved.get(access)).byYou, undefined);
 });
 
@@ -3280,7 +3291,7 @@ test("Not my area takes a yes back at once", async (t) => {
   await openStores(ui);
   await ui.press("Not my area, take back for Zepto");
   ui.label("Check Zepto’s place");
-  ui.label(/^Zepto, Connected.*Location not confirmed$/);
+  ui.label(/^Zepto, Check your area.*Location not confirmed$/);
   assert.ok(!ui.text().includes(lowestOf2));
   assert.equal(JSON.parse(ui.saved.get(access)).byYou, undefined);
 });
@@ -3338,13 +3349,13 @@ for (const [reason, says] of [
   ["captcha", "The store wants you to complete a check"],
   ["blocked", "The store blocked this search"],
 ]) {
-  test(`a yes ends when the next look meets a refusal (${reason}), and no new one is offered`, async (t) => {
+  test(`a yes waits when the next look meets a refusal (${reason}), and no new one is offered`, async (t) => {
     const ui = await unsureZepto(t);
     await sayYes(ui);
     await visitZepto(ui);
     await shows(ui, "zepto", undefined, reason);
     await ui.tick(0);
-    assert.equal(JSON.parse(ui.saved.get(access)).byYou, undefined);
+    assert.equal(JSON.parse(ui.saved.get(access)).byYou.zepto.held, true);
     ui.label(new RegExp(`^Zepto, ${says}`));
     assert.ok(!has(ui, "Check Zepto’s place"));
     assert.ok(!ui.labels().some((label) => label.startsWith("Yes, ")));
@@ -4188,7 +4199,11 @@ for (const [name, account, signIn] of [
     });
     assert.doesNotMatch(ui.text(), /Guest|Signed in/);
     await ui.press(`Close ${name}`);
-    const row = ui.label(new RegExp(`^${name}, Connected`));
+    const row = ui.label(
+      new RegExp(
+        `^${name}, ${store === "zepto" ? "Check your area" : "Connected"}`,
+      ),
+    );
     assert.equal(row.accessibilityValue.text, "Sign-in status unknown");
   });
 
@@ -4328,7 +4343,8 @@ test("stores saved in the old form start as not confirmed where the area's name 
   await openStores(ui);
   for (const store of doubted) {
     const { name } = STORES[store];
-    ui.label(new RegExp(`^${name}, Connected.*Location not confirmed`));
+    const says = store === "zepto" ? "Check your area" : "Connected";
+    ui.label(new RegExp(`^${name}, ${says}.*Location not confirmed`));
     ui.label(`Check ${name}’s place`);
   }
   const jiomart = ui.label(/^JioMart, Connected/).accessibilityLabel;
@@ -6368,7 +6384,7 @@ test("a saved yes never lifts the mark of another place", async (t) => {
     elsewhere: ["zepto"],
   }));
   await openStores(ui);
-  ui.label(/^Zepto, Connected.*Location not confirmed$/);
+  ui.label(/^Zepto, Check your area.*Location not confirmed$/);
   assert.match(ui.text(), new RegExp(showed("Zepto")));
   assert.doesNotMatch(ui.text(), /You confirmed this area/);
 });
@@ -7367,8 +7383,8 @@ for (const [name, change] of Object.entries(older))
   test(`a saved area without a place name confirms no store of an old list${name} after a restart`, async (t) => {
     const ui = await restart(t, await mixedCart(t), change, bare);
     await openStores(ui);
-    for (const store of ["Blinkit", "Zepto"])
-      ui.label(new RegExp(`^${store}, Connected.*Location not confirmed$`));
+    for (const row of ["Blinkit, Connected", "Zepto, Check your area"])
+      ui.label(new RegExp(`^${row}.*Location not confirmed$`));
     await ui.press("Close store list");
     // They still answer a search.
     await searchBoth(ui);
@@ -7835,11 +7851,10 @@ for (const last of ["Done again, which proves nothing", "closing it"])
     await ui.capture("zepto", unreadable);
     if (last !== "closing it") {
       await ui.press("Retry Zepto sign-in check");
+      // The user is asked, and no price is needed for that.
       await shows(ui, "zepto", ["Block B"], "unknown", sameLoad(ui));
-      await ui.capture("zepto", unreadable);
-      assert.doesNotMatch(ui.text(), /Location synced · /);
-    }
-    await ui.press("Close Zepto");
+      assert.match(ui.text(), /Is this your area\?/);
+    } else await ui.press("Close Zepto");
     assert.equal(
       headline(ui),
       "Location synced on 1 of 2 stores. Not synced: Zepto",

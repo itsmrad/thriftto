@@ -43,7 +43,13 @@ import {
   setQuantity,
   unconfirmPrices,
 } from "./cart";
-import { type Header, hasCity, placeOf, withCity } from "./confirm-area";
+import {
+  asksUser,
+  type Header,
+  hasCity,
+  placeOf,
+  withCity,
+} from "./confirm-area";
 import type { TestAdd } from "./dev-e2e";
 import {
   brands,
@@ -2025,6 +2031,9 @@ function Compare({
         setDoubted((stores) => [...stores, page.provider]);
       }
       compareAgain(page.provider);
+      // What the store showed is the user's to judge, right away.
+      if (pinNotShown && page.mode === "address" && asksUser(page.provider))
+        setStoresOpen(page.provider);
     }
     setPage(undefined);
   }
