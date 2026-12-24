@@ -3288,6 +3288,10 @@ test("a product that already stands in Blinkit's basket is told at once, whateve
   // What the search's reader doesn't take for a counter is none here either.
   for (const [control, words] of [
     [pictures(1), "Sold out"],
+    // A picker of the number beside Add: nothing of it is in the basket yet.
+    [`${pictures(1)}<button>ADD</button><button>ADD</button>`, ""],
+    [`${pictures(1)}<button hidden>ADD</button>`, ""],
+    [`${pictures(1)}<div role="button">Add to cart</div><a>ADD</a>`, ""],
     [pictures(1) + pictures(1), ""],
     [pictures(""), ""],
     ["<div><button>Back</button><span>1</span><button>Next</button></div>", ""],
