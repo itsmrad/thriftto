@@ -2,4 +2,4 @@
 export { Shopping } from "./Shopping";
 
 /** The Shop tab exists only while this is on. */
-export const shoppingOn: boolean = false;
+export const shoppingOn: boolean = true;

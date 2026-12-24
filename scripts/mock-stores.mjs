@@ -70,13 +70,35 @@ function product(url, store) {
   };
   return `<script type="application/ld+json">${JSON.stringify(data).replaceAll("<", "\\u003c")}</script><section data-product-id="${id}"><span>${data.name}</span> <span>500 ml</span> <span>₹${price}</span><div><button>ADD</button></div></section>`;
 }
+/**
+ * TEST BRANCH: what Amazon Now's pages say next, and what was asked of them since the last look.
+ * `curl 127.0.0.1:9089/amazon` shows the counts and starts them anew, `/amazon/slow` also changes the state.
+ */
+const amazon = { state: "ok", pages: 0, searches: 0 };
+const STATES = ["ok", "slow", "login", "elsewhere"];
+const SLOW_MS = 12_000;
+const log = (what) =>
+  console.log(`${new Date().toTimeString().slice(0, 8)} ${what}`);
+function amazonControl(asked) {
+  if (asked === "typed") {
+    amazon.searches++;
+    log("Amazon Now: search typed");
+    return "";
+  }
+  if (asked && !STATES.includes(asked)) return;
+  const { state, pages, searches } = amazon;
+  Object.assign(amazon, { state: asked ?? state, pages: 0, searches: 0 });
+  return `${pages} pages, ${searches} of them searched. Was ${state}, now ${amazon.state}.\n`;
+}
 export function page(url, store) {
+  const now = store === "amazon-now" ? amazon.state : "ok";
+  if (now === "login") return '<input type="password">';
   const q = url.searchParams.get("q") ?? url.searchParams.get("query");
   if (url.pathname === "/login" || (q === "login" && store === "blinkit"))
     return '<input type="password">';
   if (url.pathname === "/refusal" || (q === "refusal" && store === "instamart"))
     return "<h1>Access denied</h1>";
-  const chip = `<button ${chips[store]} onclick="document.querySelector('dialog').showModal()">Example Park 500001</button>
+  const chip = `<button ${chips[store]} onclick="document.querySelector('dialog').showModal()">${now === "elsewhere" ? "New Delhi 110005" : "Example Park 500001"}</button>
   <dialog><input placeholder="Search locality"><button data-testid="location-suggestion" onclick="this.parentNode.close()">Example Park 500001</button></dialog>`;
   const body = /\/(cart|viewcart|basket)\/?$/.test(url.pathname)
     ? "<h1>Mock cart</h1>"
@@ -87,7 +109,12 @@ export function page(url, store) {
     store === "amazon-now"
       ? '<form><input data-testid="search-input"><button type="button" aria-label="Search">Search</button></form>'
       : "";
-  return `${search}${chip}${body}<script>
+  const goods =
+    now === "slow"
+      ? `<template>${body}</template><script>setTimeout(()=>document.body.append(document.querySelector("template").content),${SLOW_MS})</script>`
+      : body;
+  return `${search}${chip}${goods}<script>
+  document.querySelector('[data-testid="search-input"]')?.addEventListener("input",()=>fetch("/amazon/typed"),{once:true});
   document.addEventListener("click", event=>{
     const el=event.target;
     if(!el.matches('button')||!/^add$/i.test(el.textContent.trim())&&!el.matches('[aria-label^="Add"]'))return;
@@ -119,7 +146,7 @@ function shopPage(url) {
 const HEADERS = {
   "Content-Type": "text/html; charset=utf-8",
   "Content-Security-Policy":
-    "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; form-action 'none'",
+    "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; form-action 'none'",
 };
 export function mockServer() {
   const photo = readFileSync(
@@ -127,6 +154,10 @@ export function mockServer() {
   );
   return createServer(({ url }, res) => {
     res.setHeader("Cache-Control", "no-store");
+    if (/^\/amazon(?:\/|$)/.test(url)) {
+      const said = amazonControl(url.split("/")[2]);
+      return res.writeHead(said === undefined ? 404 : 200).end(said);
+    }
     if (url === "/photo")
       return res.writeHead(200, { "Content-Type": "image/png" }).end(photo);
     if (url.startsWith("/tile/"))
@@ -144,12 +175,18 @@ export function mockServer() {
         if (shop?.protocol === "https:") {
           // Throws without a saved page, before anything is sent.
           const html = shopPage(shop);
+          log(`Shop page ${shop.href}`);
           return res.writeHead(200, HEADERS).end(html);
         }
       }
     } catch {}
     const store = PROVIDERS.find((id) => STORES[id].host === target?.host);
-    if (!store || target.protocol !== "https:") return res.writeHead(404).end();
+    if (!store || target.protocol !== "https:") {
+      log(`No made-up page for ${decodeURIComponent(url)}`);
+      return res.writeHead(404).end();
+    }
+    if (store === "amazon-now") amazon.pages++;
+    log(`${store} page ${target.href}`);
     res.writeHead(200, HEADERS);
     res.end(
       `<!doctype html><meta name="viewport" content="width=device-width"><body>${page(target, store)}</body>`,

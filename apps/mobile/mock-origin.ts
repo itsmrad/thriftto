@@ -4,4 +4,8 @@ export function mockOrigin() {
   if (origin && /^http:\/\/127\.0\.0\.1:\d{4,5}$/.test(origin)) return origin;
 }
 
-export const mock = mockOrigin();
+/** TEST BRANCH: without the made-up server the app doesn't start, so it can open no real store. */
+function stop(): never {
+  throw new Error("TEST BRANCH: EXPO_PUBLIC_STORE_MOCK_ORIGIN is not set");
+}
+export const mock = mockOrigin() ?? stop();
