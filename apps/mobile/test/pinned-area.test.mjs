@@ -16,8 +16,8 @@ import {
  * stores', the words around the areas are ours.
  */
 const heads = {
-  bigbasket: (place) =>
-    `<div data-testid="addressDropdown" id="bar" ${box(0, 0, 390, 56)}><span ${box(10, 2, 170, 14)}>Deliver to Selected Location ▾</span> <span ${box(10, 18, 170, 14)}>${place}</span> <span ${box(10, 34, 170, 14)}>Delivers in ⚡25 mins</span></div>`,
+  bigbasket: (place, minutes = 25) =>
+    `<div data-testid="addressDropdown" id="bar" ${box(0, 0, 390, 56)}><span ${box(10, 2, 170, 14)}>Deliver to Selected Location ▾</span> <span ${box(10, 18, 170, 14)}>${place}</span> <span ${box(10, 34, 170, 14)}>Delivers in ⚡${minutes} mins</span></div>`,
   jiomart: (place) =>
     `<div class="DeliverySection__addressCntAndDropdown" id="bar" ${box(0, 0, 390, 56)}><span ${box(10, 28, 170, 20)}>Delivery to: ${place}</span></div>`,
   "amazon-now": (place, who = "Hello, sign in") =>
@@ -25,10 +25,11 @@ const heads = {
 };
 const PINNED = Object.keys(heads);
 const FRONT = "https://www.amazon.in/";
-const page = (provider, place, who) =>
+/** `more`: who is there at Amazon, or BigBasket's minutes. */
+const page = (provider, place, more) =>
   storePage(provider, {
     handler: "[data-none]",
-    head: () => heads[provider](place, who),
+    head: () => heads[provider](place, more),
   });
 const at = (provider, place, area, more, who) =>
   look(page(provider, place, who), provider, {
@@ -63,7 +64,10 @@ for (const provider of PINNED) {
     [west, "Mumbai 400053 - Update location ⌵"],
     // Typed without a city: the PIN says that it can be this one.
     [{ ...ours, locality: "DLF Phase 1" }, "Gurugram 122002"],
-    [{ pin: "400076", locality: "Hiranandani, Powai, Mumbai" }, "Mumbai 400076"],
+    [
+      { pin: "400076", locality: "Hiranandani, Powai, Mumbai" },
+      "Mumbai 400076",
+    ],
     // Our area, also in the stores' other spellings.
     [phase1, NEIGHBOUR],
     [phase1, "DLF Phase 1, 122002"],
@@ -115,16 +119,20 @@ const saved = (ui) => JSON.parse(ui.saved.get("thriftto.storeAccess"));
 const unshown = (ui, provider) => saved(ui).unshown.includes(provider);
 const yesOf = (ui) =>
   ui.labels().find((label) => /^Yes, .* is my area for /.test(label));
-/** Every page the app opens at the store answers: the address page shows this place, a price page a milk. */
-async function goOn(ui, provider, place) {
+/** Every page the app opens at the store answers, until its place is read: the address page shows this one, a price page a milk. */
+async function goOn(ui, provider, place, more) {
   const [productUrl, productId] = milk[provider];
-  for (let i = 0; i < 8; i++) {
-    await ui.tick(1000);
+  let read = false;
+  await ui.tick(1000);
+  for (let i = 0; i < 40; i++) {
     const web = webOf(ui, provider);
-    if (!web) continue;
-    if (!web.source.uri.includes("?"))
-      await answer(ui, provider, page(provider, place));
-    else
+    if (!web && read) return;
+    // Other stores may be before it.
+    if (!web) await ui.tick(30_000);
+    else if (!web.source.uri.includes("?")) {
+      await answer(ui, provider, page(provider, place, more));
+      read = true;
+    } else
       await ui.capture(provider, [
         {
           productUrl,
@@ -138,7 +146,16 @@ async function goOn(ui, provider, place) {
           quickService: true,
         },
       ]);
+    await ui.tick(1000);
   }
+  assert.fail(`${provider}'s place was never read`);
+}
+async function sayYes(ui, provider, name) {
+  if (!yesOf(ui)) await ui.press(new RegExp(`Check ${name}’s place`));
+  assert.match(yesOf(ui) ?? "", /DLF Phase 1/);
+  await ui.press(yesOf(ui));
+  await ui.tick(0);
+  assert.equal(saved(ui).byYou[provider].held, false);
 }
 for (const [provider, name] of [
   ["bigbasket", "BigBasket"],
@@ -167,16 +184,12 @@ for (const [provider, name] of [
         await goOn(ui, provider, place);
         assert.equal(unshown(ui, provider), !proven);
         if (!proven) {
-          if (!yesOf(ui)) await ui.press(`Check ${name}’s place`);
-          assert.match(yesOf(ui) ?? "", /DLF Phase 1/);
-          await ui.press(yesOf(ui));
-          await ui.tick(0);
-          assert.equal(saved(ui).byYou[provider].held, false);
+          await sayYes(ui, provider, name);
         }
         assert.ok(!yesOf(ui));
         ui.label(new RegExp(`^${name}, Connected`));
       });
-      test(`${name}, ${os}: after a restart, with "${place}" its kept prices count ${proven ? "again" : "nowhere"}`, async (t) => {
+      test(`${name}, ${os}: after a restart, with "${place}" ${proven ? "its prices count again" : "its kept prices go, and new ones come with a warning"}`, async (t) => {
         on(t);
         const ui = await launch(t, false, [provider], undefined, {
           area: ours,
@@ -184,7 +197,35 @@ for (const [provider, name] of [
         });
         await ui.search();
         await goOn(ui, provider, place);
-        assert.equal(ui.hasPriceTile(), proven);
         assert.equal(unshown(ui, provider), !proven);
+        assert.equal(
+          /Location not confirmed on any store\. Prices may be for another area/.test(
+            ui.text(),
+          ),
+          !proven,
+        );
+        assert.equal(ui.text().includes(`Check ${name}’s place`), !proven);
+        if (proven) return;
+        await sayYes(ui, provider, name);
+        await ui.quit();
+        // The yes stands for this header, whatever its minutes say, and for no other one.
+        for (const [now, stands] of [
+          [NEIGHBOUR, true],
+          [`DLF Phase 2, Sector 25, ${REST}`, false],
+        ]) {
+          const kept = new Map(ui.saved);
+          kept.set(
+            "thriftto.confirmedPin",
+            JSON.stringify({ scope: saved(ui).scope, ...ours }),
+          );
+          const again = await launch(t, false, undefined, undefined, { kept });
+          await again.search();
+          await goOn(again, provider, now, 6);
+          assert.equal(
+            saved(again).byYou?.[provider]?.held,
+            stands ? false : undefined,
+          );
+          await again.quit();
+        }
       });
     }

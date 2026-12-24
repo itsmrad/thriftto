@@ -6450,7 +6450,8 @@ test("BigBasket: no button on an address of the user's own is pressed", () => {
             if (!since || ++since < 5) return;
             document.querySelector("[role=dialog]")?.remove();
             const header = document.querySelector("[data-testid] p");
-            if (header) header.textContent = "Link Road, Andheri West, Mumbai, 400053";
+            if (header)
+              header.textContent = "Link Road, Andheri West, Mumbai, 400053";
           },
           after: (id) => {
             if (id === "row1") since = 1;
