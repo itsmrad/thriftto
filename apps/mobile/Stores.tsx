@@ -1233,16 +1233,16 @@ export function StorePage({
       clearTimeout(silence.current);
     };
   }, [awaited, page.provider]);
-  /** A page the user opened to set the place or to check the sign-in, and that doesn't finish loading. Only their tap loads it again. */
+  /** A page the user opened to set the place or to sign in, and that doesn't finish loading. Only their tap loads it again. */
   const [late, setLate] = useState(false);
   /** The load that ended. Android may report a new start after it for a mere change of address, while the user signs in. */
   const came = useRef<number>(undefined);
+  const signsIn = accountOnly || page.mode === "connect" || page.mode === "fix";
   const loading =
     !background && !loaded && !busy && !jobs.length && !notice.failed;
   useEffect(() => {
     if (loaded) came.current = attempt;
-    if (!loading || !(sync || (accountOnly && came.current !== attempt)))
-      return;
+    if (!loading || !(sync || (signsIn && came.current !== attempt))) return;
     const timer = setTimeout(
       () => setLate(true),
       3 * storeTimeout(page.provider),
@@ -1251,7 +1251,7 @@ export function StorePage({
       clearTimeout(timer);
       setLate(false);
     };
-  }, [loaded, loading, sync, accountOnly, attempt, page.provider]);
+  }, [loaded, loading, sync, signsIn, attempt, page.provider]);
   /** The page itself was refused or showed a check. */
   const halted = useRef(false);
   /** Loads the store's page once more, from the start. */
