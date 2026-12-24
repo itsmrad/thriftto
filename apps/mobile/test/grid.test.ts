@@ -162,7 +162,7 @@ test("saved carts keep pins, load legacy lines as auto and reject forged pins", 
   assert.equal(grid.cartLines(pinned, quote("blinkit", "29"), "1 l").length, 0);
 });
 
-function render(component: string, props: Record<string, unknown>) {
+function load(component: string) {
   const source = readFileSync(
     new URL(
       component === "ProductSheet" ? "../Picker.tsx" : "../ProductGrid.tsx",
@@ -224,7 +224,12 @@ function render(component: string, props: Record<string, unknown>) {
     require: (id: string) =>
       id.startsWith("react/") || id === "react" ? require(id) : deps[id],
   });
-  const Component = module.exports[component];
+  return { exports: module.exports, haptics };
+}
+
+function render(component: string, props: Record<string, unknown>) {
+  const { exports, haptics } = load(component);
+  const Component = exports[component];
   assert.ok(Component);
   props = {
     connected: [],
@@ -277,15 +282,15 @@ test("a grid card leads with the photo, lowest price, store and an ADD that open
   const shown = texts();
   for (const text of [
     "500 ml",
-    "2 options",
+    "· 2 options",
     "₹25",
     "₹28",
     "Amul Taaza Toned Milk",
     "Zepto",
-    "₹5.00/100 ml",
     "ADD",
   ])
     assert.ok(shown.includes(text), text);
+  assert.ok(!shown.includes("₹5.00/100 ml"), "only when sorted by it");
   assert.equal(
     label(/^Amul Taaza/).props.accessibilityLabel,
     "Amul Taaza Toned Milk, 500 ml, ₹25, lowest on Zepto, 2 more stores, MRP ₹28, ₹5.00/100 ml",
@@ -295,6 +300,79 @@ test("a grid card leads with the photo, lowest price, store and an ADD that open
   );
   assert.equal(open.mock.callCount(), 1);
   act(() => renderer.unmount());
+});
+
+test("sorted by unit price a tile shows it, and the pack size stays", () => {
+  for (const sort of grid.SORTS) {
+    const { renderer, texts } = render("ProductTile", {
+      product: product(quotes),
+      cart: [],
+      now,
+      width: 120,
+      sort,
+    });
+    assert.ok(texts().includes("500 ml"), sort);
+    assert.equal(texts().includes("₹5.00/100 ml"), sort === "Unit price");
+    act(() => renderer.unmount());
+  }
+});
+
+test("an MRP stands whole beside the price or not at all, and is always spoken", () => {
+  for (const [width, whole] of [
+    [104, false],
+    [160, true],
+  ] as const) {
+    const { renderer, label, texts } = render("ProductTile", {
+      product: product([quote("zepto", "129.50", { mrpInr: "145.75" })]),
+      cart: [],
+      now,
+      width,
+    });
+    assert.ok(texts().includes("₹129.50"));
+    assert.equal(texts().includes("₹145.75"), whole, `${width}`);
+    label(/^Amul Taaza.*, MRP ₹145.75/);
+    act(() => renderer.unmount());
+  }
+});
+
+test("the line on stores left out keeps its room once every store has answered", () => {
+  const props = { sort: "Relevance", missing: ["jiomart"] };
+  const { renderer } = render("FilterBar", props);
+  const { type } = renderer.root;
+  const line = () =>
+    renderer.root.findAll(
+      (node) =>
+        String(node.type) === "Text" &&
+        /^(Not compared.*| )$/.test(String(node.props.children)),
+    );
+  const [before] = line().map((node) => node.props);
+  assert.equal(before?.children, "Not compared: JioMart");
+  assert.equal(before?.["aria-hidden"], false);
+  act(() => renderer.update(createElement(type, { ...props, missing: [] })));
+  const [after] = line().map((node) => node.props);
+  assert.equal(after?.children, " ");
+  assert.equal(after?.["aria-hidden"], true);
+  assert.equal(after?.style, before?.style);
+  act(() => renderer.unmount());
+  // A list that never had the line keeps no room for it.
+  const full = render("FilterBar", { ...props, missing: [] });
+  assert.ok(!full.texts().some((text) => !text));
+  act(() => full.renderer.unmount());
+});
+
+test("three columns from a 360 pt phone on, two with larger text or on a 320 pt one", () => {
+  const { gridColumns } = load("ProductTile").exports as unknown as {
+    gridColumns: (width: number, text: number) => { columns: number };
+  };
+  for (const [width, text, columns] of [
+    [320, 1, 2],
+    [360, 1, 3],
+    [390, 1, 3],
+    [430, 1, 3],
+    [390, 1.3, 2],
+    [390, 2.35, 2],
+  ] as const)
+    assert.equal(gridColumns(width, text).columns, columns, `${width} ${text}`);
 });
 
 test("an added card becomes a stepper that repeats the last choice", () => {
@@ -315,6 +393,9 @@ test("an added card becomes a stepper that repeats the last choice", () => {
     refresh: () => {},
   });
   assert.ok(texts().includes("1"));
+  // The bar covers the picture's foot, so the picture moves up.
+  const picture = renderer.root.find((node) => String(node.type) === "image");
+  assert.equal(picture.props.raised, true);
   act(() =>
     label(
       "Add one more Amul Taaza Toned Milk, 500 ml, Flipkart Minutes",
@@ -439,7 +520,7 @@ test("the add sheet never calls a store cheapest for the whole cart", () => {
   act(() => renderer.unmount());
 });
 
-test("a tile names up to two stores left out and counts more; the sheets name them all, uncut", () => {
+test("the list says once which stores are left out, a tile never; the sheets name them all, uncut", () => {
   // The longest names, so the longest lines.
   const out: Provider[] = [
     "flipkart-minutes",
@@ -464,7 +545,7 @@ test("a tile names up to two stores left out and counts more; the sheets name th
   ];
   for (const count of [1, 2, 3, 5]) {
     for (const [component, said] of [
-      ["ProductTile", short[count - 1]],
+      ["FilterBar", short[count - 1]],
       ["AddSheet", `Not compared: ${names.slice(0, count).join(", ")}.`],
       ["ProductSheet", `Not compared: ${names.slice(0, count).join(", ")}.`],
     ] as const) {
@@ -475,7 +556,7 @@ test("a tile names up to two stores left out and counts more; the sheets name th
         missing: out.slice(0, count),
         now,
         reduced: true,
-        width: 112,
+        sort: "Relevance",
       });
       const line = renderer.root.find(
         (node) =>
@@ -496,6 +577,16 @@ test("a tile names up to two stores left out and counts more; the sheets name th
         assert.equal(limit, undefined, component);
       act(() => renderer.unmount());
     }
+    const tile = render("ProductTile", {
+      product: product([quote("zepto", "30"), quote("blinkit", "31")]),
+      cart: [],
+      connected: ["zepto", "blinkit"],
+      missing: out.slice(0, count),
+      now,
+      width: 112,
+    });
+    assert.ok(!tile.texts().join().includes("Not compared"));
+    act(() => tile.renderer.unmount());
   }
 });
 

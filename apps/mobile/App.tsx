@@ -2129,6 +2129,7 @@ function Compare({
             missing={missing}
             now={now}
             width={tileWidth}
+            sort={sort.by}
             open={() => {
               Keyboard.dismiss();
               setAddFor(product);
@@ -2236,6 +2237,7 @@ function Compare({
             )}
             {showing && searched && products.length > 0 && (
               <FilterBar
+                missing={missing}
                 sort={sort.by}
                 setSort={(by) => setSort({ by })}
                 brand={brand}
@@ -2245,7 +2247,7 @@ function Compare({
               />
             )}
             {showing && loading && !products.length && (
-              <GridSkeleton width={tileWidth} count={columns * 2} />
+              <GridSkeleton width={tileWidth} count={columns * 3} />
             )}
             {showing && searched && matches.canAsk && (
               <>
@@ -2970,7 +2972,7 @@ export default function App() {
 
 const s = StyleSheet.create({
   disclosure: { ...type.body, color: c.ivory },
-  gridRow: { gap: space.m, marginBottom: space.xl },
+  gridRow: { gap: space.m, marginBottom: space.s },
   root: { flex: 1, backgroundColor: c.ink },
   grow: { flex: 1 },
   shrink: { flexShrink: 1 },
