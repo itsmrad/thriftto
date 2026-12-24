@@ -747,6 +747,27 @@ export function instamartRefused(
   );
 }
 
+export type Stops = Partial<Record<Provider, StoreResult>>;
+
+/** Those of `stores` that stopped the app since `before`, and why, in the user's words. */
+export function stoppedSince(
+  before: Stops,
+  stops: Stops,
+  stores: readonly Provider[],
+) {
+  const left = PROVIDERS.filter(
+    (p) => stores.includes(p) && stops[p] && stops[p] !== before[p],
+  );
+  const why = left.flatMap((provider) => {
+    const result = stops[provider];
+    if (result?.status !== "attention") return [];
+    return instamartRefused(provider, result)
+      ? `${INSTAMART_BUSY}.`
+      : `${STORES[provider].name}: ${ATTENTION_TEXT[result.reason]}.`;
+  });
+  return { left, why: why.join(" ") };
+}
+
 const listings = new WeakMap<ReviewItem, string>();
 export function listingFor(item: ReviewItem) {
   return listings.get(item);
