@@ -736,6 +736,38 @@ test("a screen hears each change, and why a look gave nothing", async () => {
   }
 });
 
+test("a mark that could not be saved does not read as checking", async () => {
+  const h = await due();
+  // Closed in the middle of the kettle's look.
+  await new Promise<void>((loading) => {
+    void h.tracker.checkWatched(() => {
+      loading();
+      return new Promise<ProductRead>(() => {});
+    });
+  });
+  // Another product is looked at later, so the kettle is first the next day.
+  const later = priceHistory(h.storage, () => h.clock.now);
+  await later.watch(h.at(T0 + DAY + HOUR, { key: key("B") }));
+  await later.checkWatched(async () => found());
+  h.clock.now += DAY;
+  let list: ReturnType<typeof h.tracker.watched> | undefined;
+  const reopened = priceHistory(
+    {
+      ...h.storage,
+      async setItem(name, value) {
+        if (list) return h.storage.setItem(name, value);
+        // The first mark fails; a screen asks at that moment.
+        list = reopened.watched();
+        throw new Error("database or disk is full");
+      },
+    },
+    () => h.clock.now,
+  );
+  await reopened.checkWatched(h.read);
+  const kettle = (await list)?.find((w) => w.key.storeProductId !== "B");
+  assert.equal(kettle?.check?.state, "cut-short");
+});
+
 test("an app closed during a read does not load it again", async () => {
   const h = await due();
   await new Promise<void>((loading) => {

@@ -301,9 +301,9 @@ export function priceHistory(storage: Storage, now: () => number = Date.now) {
         if (!it.watched) return;
         old = it.check;
         it.check = { at: now(), ok: null };
-        reading = idOf(key);
       });
       if (!before?.watched) continue;
+      reading = idOf(key);
       // A read that breaks may have loaded the page: only a reader that says
       // "offline" itself gets the old mark back.
       const read = await readProduct(key).catch(
