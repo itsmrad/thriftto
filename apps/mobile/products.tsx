@@ -34,23 +34,20 @@ export const stores: Record<Provider, string> = {
 };
 
 export const groceries = [
-  { name: "Milk", short: "Milk", image: require("./assets/products/milk.png") },
-  { name: "Eggs", short: "Eggs", image: require("./assets/products/eggs.png") },
-  { name: "Atta", short: "Atta", image: require("./assets/products/atta.png") },
-  { name: "Rice", short: "Rice", image: require("./assets/products/rice.png") },
+  { name: "Milk", image: require("./assets/products/milk.png") },
+  { name: "Eggs", image: require("./assets/products/eggs.png") },
+  { name: "Atta", image: require("./assets/products/atta.png") },
+  { name: "Rice", image: require("./assets/products/rice.png") },
   {
     name: "Bread",
-    short: "Bread",
     image: require("./assets/products/bread.png"),
   },
   {
     name: "Cooking Oil",
-    short: "Oil",
     image: require("./assets/products/oil.png"),
   },
   {
     name: "Paneer",
-    short: "Paneer",
     image: require("./assets/products/paneer.png"),
   },
 ];

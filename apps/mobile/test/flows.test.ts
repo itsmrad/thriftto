@@ -10758,7 +10758,7 @@ test("Home first says which stores need something", () => {
     "Blinkit and Zepto need attention",
   );
   assert.equal(
-    title({ blinkit: "retry", zepto: "address", jiomart: "retry" }),
+    title({ blinkit: "retry", zepto: "address", jiomart: "retry" }, []),
     "3 stores need attention",
   );
 });
@@ -10801,8 +10801,8 @@ test("Home follows the store row's rule: a store being set up needs nothing yet,
   assert.equal(syncing.title, undefined);
   for (const label of ["Zepto, syncing", "JioMart, syncing"])
     assert.ok(syncing.labels.includes(label), label);
-  // It is connected, so what is read again there needs nothing from the user.
-  assert.ok(syncing.labels.includes("Blinkit, connected"));
+  // As in the store list, a connected store in the queue is syncing too.
+  assert.ok(syncing.labels.includes("Blinkit, syncing"));
 
   const away = shown({
     states: { blinkit: "connected" },
@@ -10811,6 +10811,71 @@ test("Home follows the store row's rule: a store being set up needs nothing yet,
   });
   assert.equal(away.title, "Blinkit needs attention");
   assert.ok(away.labels.includes("Blinkit, needs attention"));
+
+  const placed = shown({
+    states: { blinkit: "connected" },
+    unconfirmed: ["blinkit"],
+    elsewhere: ["blinkit"],
+    pending: ["blinkit"],
+  });
+  assert.equal(placed.title, undefined);
+  assert.ok(placed.labels.includes("Blinkit, syncing"));
+});
+
+test("the first set-up shows on Home before a store is connected, not the invitation to begin", () => {
+  const says = (props: object) => {
+    const renderer = showHome({ states: {}, connected: [], ...props });
+    const words = renderer.root
+      .findAll((node) => String(node.type) === "Text")
+      .map((node) => node.props.children);
+    act(() => renderer.unmount());
+    return ["Compare your grocery apps in one search", "Syncing…"].map((text) =>
+      words.includes(text),
+    );
+  };
+  assert.deepEqual(says({}), [true, false]);
+  assert.deepEqual(says({ pending: ["blinkit"] }), [false, true]);
+});
+
+test("a connected store that stopped at a sign-in, a check or a refusal needs attention on Home, in the store list's words", () => {
+  const url = "https://example.com/";
+  const shown = (provider: string, reason: string) => {
+    const renderer = showHome({
+      states: { [provider]: "connected" },
+      connected: [provider],
+      stops: { [provider]: { status: "attention", reason, url } },
+    });
+    const { title, detail } = renderer.root.findByType("row" as never).props;
+    const store = renderer.root.find(
+      (node) =>
+        String(node.type) === "button" &&
+        / needs attention/.test(node.props.accessibilityLabel),
+    );
+    const label = store.props.accessibilityLabel;
+    const ticks = store.findAll((node) => node.props.name === "check").length;
+    act(() => renderer.unmount());
+    return [title, detail, label, ticks];
+  };
+  assert.deepEqual(shown("zepto", "login"), [
+    "Zepto needs attention",
+    "Sign in to Zepto",
+    "Zepto, needs attention. Sign in on the store",
+    0,
+  ]);
+  const check = "The store wants you to complete a check";
+  assert.deepEqual(shown("zepto", "captcha"), [
+    "Zepto needs attention",
+    check,
+    `Zepto, needs attention. ${check}`,
+    0,
+  ]);
+  const busy = "Instamart doesn’t open inside thriftto right now";
+  assert.deepEqual(shown("instamart", "blocked"), [
+    "Instamart needs attention",
+    busy,
+    `Instamart, needs attention. ${busy}`,
+    0,
+  ]);
 });
 
 test("Home's count names the connected stores without a confirmed place, not one that isn't read yet", () => {
@@ -10830,8 +10895,10 @@ test("Home's count names the connected stores without a confirmed place, not one
         String(node.type) === "button" &&
         /^Zepto/.test(node.props.accessibilityLabel),
     );
+    const said = [text?.props.children, zepto.props.accessibilityLabel];
+    const value = zepto.props.accessibilityValue?.text;
     act(() => renderer.unmount());
-    return [text?.props.children, zepto.props.accessibilityLabel];
+    return value ? [...said, value] : said;
   };
   assert.deepEqual(count({}), ["2 of 7 connected", "Zepto, connected"]);
   assert.deepEqual(count({ unconfirmed: ["zepto"] }), [
@@ -10841,6 +10908,12 @@ test("Home's count names the connected stores without a confirmed place, not one
   assert.deepEqual(count({ unconfirmed: ["zepto"], waking: ["zepto"] }), [
     "2 of 7 connected",
     "Zepto",
+    // Heard after the name. It has no tick.
+    "connected",
+  ]);
+  assert.deepEqual(count({ unconfirmed: ["zepto"], pending: ["zepto"] }), [
+    "2 of 7 connected",
+    "Zepto, syncing",
   ]);
 });
 

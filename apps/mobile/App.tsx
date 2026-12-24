@@ -2313,6 +2313,7 @@ function Compare({
                     pending={queue}
                     elsewhere={elsewhere}
                     waking={waking}
+                    stops={stops}
                     recent={recentItems.items}
                     search={(name) => submit(name)}
                     focus={() => input.current?.focus()}

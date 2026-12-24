@@ -4,7 +4,15 @@ import { PROVIDERS, type Provider, STORES } from "./capture";
 import { Action, Chip, Row, Warning } from "./kit/parts";
 import { ProductImage } from "./ProductImage";
 import { groceries, type RecentItem } from "./products";
-import { type Connections, openStoreCount } from "./search";
+import {
+  ATTENTION_TEXT,
+  type Connections,
+  connectionState,
+  INSTAMART_BUSY,
+  instamartRefused,
+  openStoreCount,
+  type Stops,
+} from "./search";
 import { UNCONFIRMED } from "./shopping";
 import { radius, space, type as t } from "./tokens";
 import { Button, palette as c, Icon, StoreMark } from "./ui";
@@ -13,6 +21,14 @@ const RECENT = 4;
 const MARK = 48;
 /** The narrowest that cuts no word of a store's name, at normal text size. */
 const STORE = 64;
+
+/** What a store stopped at, in the store list's words. */
+function stopText(provider: Provider, stop: Stops[Provider]) {
+  if (stop?.status !== "attention") return "";
+  return instamartRefused(provider, stop)
+    ? INSTAMART_BUSY
+    : ATTENTION_TEXT[stop.reason];
+}
 
 const names = (stores: readonly Provider[]) =>
   stores.map((provider) => STORES[provider].name);
@@ -48,20 +64,34 @@ function Section({
 function Attention({
   needs,
   states,
+  stops,
   manage,
 }: {
   needs: readonly Provider[];
   states: Connections;
+  stops: Stops;
   manage: () => void;
 }) {
-  if (!needs.length) return null;
-  const signIn = needs.filter((provider) => states[provider] === "login");
+  const [first] = needs;
+  if (!first) return null;
+  const signIn = needs.filter((provider) => {
+    const stop = stops[provider];
+    return stop
+      ? connectionState(stop) === "login"
+      : states[provider] === "login";
+  });
   const listed = (stores: readonly Provider[]) =>
     stores.length > 2 ? `${stores.length} stores` : names(stores).join(" and ");
   return (
     <Row
       title={`${listed(needs)} ${needs.length > 1 ? "need" : "needs"} attention`}
-      detail={signIn.length ? `Sign in to ${listed(signIn)}` : ""}
+      detail={
+        signIn.length
+          ? `Sign in to ${listed(signIn)}`
+          : needs.length === 1
+            ? stopText(first, stops[first])
+            : ""
+      }
       lead={<Warning size={space.xl} />}
       onPress={manage}
       last
@@ -77,6 +107,7 @@ function Stores({
   syncing,
   unticked,
   unconfirmed,
+  stops,
   manage,
 }: {
   width: number;
@@ -86,8 +117,9 @@ function Stores({
   syncing: readonly Provider[];
   /** Connected, but their place isn't confirmed now. */
   unticked: readonly Provider[];
-  /** Those of `unticked` that were read since the start. */
+  /** Those of `unticked` with nothing else to say: read since the start, and not being set. */
   unconfirmed: readonly Provider[];
+  stops: Stops;
   manage: () => void;
 }) {
   // A cell grows with the text, so that no word of a store's name is cut.
@@ -127,11 +159,13 @@ function Stores({
           const attention = needs.includes(provider);
           const closed = typeof state === "object";
           const waits = syncing.includes(provider);
-          const ticked = on && !attention && !unticked.includes(provider);
+          const ticked =
+            on && !attention && !waits && !unticked.includes(provider);
+          const stop = attention && stopText(provider, stops[provider]);
           const said = closed
             ? `closed · opens ${state.opens}`
             : attention
-              ? "needs attention"
+              ? `needs attention${stop ? `. ${stop}` : ""}`
               : waits
                 ? "syncing"
                 : ticked
@@ -150,6 +184,8 @@ function Stores({
             <Button
               key={provider}
               accessibilityLabel={said ? `${name}, ${said}` : name}
+              // Not read yet since the start: heard as connected, without a word on its place.
+              accessibilityValue={said ? undefined : { text: "connected" }}
               onPress={manage}
               style={[s.store, { width: cell }, alone && s.line]}
             >
@@ -216,6 +252,7 @@ export function Home({
   waking = [],
   elsewhere = [],
   pending = [],
+  stops = {},
   recent,
   search,
   focus,
@@ -232,6 +269,8 @@ export function Home({
   elsewhere?: readonly Provider[];
   /** Their place is being set, or about to be. */
   pending?: readonly Provider[];
+  /** Asked for a sign-in or a check, or refused, at a search too. The store may still be connected. */
+  stops?: Stops;
   recent: readonly RecentItem[];
   search: (query: string) => void;
   focus: () => void;
@@ -239,19 +278,21 @@ export function Home({
 }) {
   const left = recent.slice(0, RECENT);
   const syncing = pending.filter(
+    (provider) => typeof states[provider] !== "object",
+  );
+  // A store that was never set up is only "not connected". One being set needs nothing yet, connected or not.
+  const needs = PROVIDERS.filter(
     (provider) =>
-      !connected.includes(provider) && typeof states[provider] !== "object",
+      !syncing.includes(provider) &&
+      (connected.includes(provider)
+        ? elsewhere.includes(provider) || !!stops[provider]
+        : typeof states[provider] === "string"),
   );
-  // As in the search results' store row, but a store that was never set up is only "not connected" here.
-  const needs = PROVIDERS.filter((provider) =>
-    connected.includes(provider)
-      ? elsewhere.includes(provider)
-      : typeof states[provider] === "string" && !syncing.includes(provider),
-  );
+  const started = connected.length + syncing.length > 0;
   return (
     <View style={s.home}>
-      <Attention needs={needs} states={states} manage={manage} />
-      {!connected.length && <FirstRun manage={manage} />}
+      <Attention needs={needs} states={states} stops={stops} manage={manage} />
+      {!started && <FirstRun manage={manage} />}
       {left.length > 0 && (
         <Section title="Where you left off">
           <View>
@@ -289,7 +330,7 @@ export function Home({
           />
         </View>
       </Section>
-      {connected.length > 0 && (
+      {started && (
         <Stores
           width={width}
           states={states}
@@ -301,8 +342,10 @@ export function Home({
             (provider) =>
               unconfirmed.includes(provider) &&
               !waking.includes(provider) &&
-              !needs.includes(provider),
+              !needs.includes(provider) &&
+              !syncing.includes(provider),
           )}
+          stops={stops}
           manage={manage}
         />
       )}

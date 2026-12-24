@@ -6135,6 +6135,19 @@ test("“Blinkit needs attention” leads to the page where its place is changed
   assert.match(ui.text(), /Set your delivery location on Blinkit to PIN/);
 });
 
+test("a store that asks for a sign-in at a search has no tick on Home, and says so", async (t) => {
+  const ui = await launch(t);
+  await ui.search();
+  await ui.capture("blinkit", [milk("blinkit", 0, 29)]);
+  await ui.capture("zepto", [], "login");
+  assert.ok(await ui.back());
+  ui.label("Blinkit, connected");
+  ui.label("Zepto, needs attention. Sign in on the store");
+  assert.match(ui.text(), /Zepto needs attention \| Sign in to Zepto/);
+  // It is still connected: the store list counts it.
+  assert.equal(count(ui), "Connect your stores. 2 of 7 connected");
+});
+
 test("Home says at once that a store showed another place", async (t) => {
   const ui = await inGurugram(t);
   await visitBlinkit(ui, bagh);
