@@ -412,7 +412,8 @@ function plainSize(value: string): string | undefined {
       (_, before, part, at, all) => {
         const left = all.slice(0, at) + before;
         mixed ||=
-          /\d\s*(?:&|and)?[\s-]+$/i.test(left) &&
+          // A whole number: the "2" of "A2 1/2 L" is part of a word.
+          /(?<![a-z\d])\d+\s*(?:&|and)?[\s-]+$/i.test(left) &&
           !/(?:₹|\brs\.?|\binr)\s*[\d,]+(?:\.\d+)?\s+$/i.test(left);
         return before + HALVES[part];
       },
