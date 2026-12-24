@@ -1627,9 +1627,7 @@ export function StorePage({
       (byUser ||
         (page.provider === "amazon-now" && !guestSaid.current) ||
         // The words on the map's card are a yes already.
-        (page.provider === "flipkart-minutes" &&
-          header.current &&
-          !byMap.current))
+        (page.provider === "flipkart-minutes" && !byMap.current))
     ) {
       settled.current = true;
       read?.(header.current, byMap.current);

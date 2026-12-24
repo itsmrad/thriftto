@@ -906,8 +906,6 @@ test("Minutes: Done with a header that can't be read closes the page, and the st
   for (let i = 0; i < 2; i++) {
     await ui.press("Done with Flipkart Minutes");
     await tell(ui, MINUTES, made);
-    // As before, its prices are looked at, as there is nothing to ask about.
-    await ui.capture("flipkart.com/search", [price(MINUTES)]);
     await ui.tick(1000);
     assert.ok(!webOf(ui, MINUTES), "its page is closed");
     assert.ok(!yesOf(ui));
@@ -965,8 +963,6 @@ for (const [what, body] of Object.entries({
     const ui = await open(t, MINUTES, page(MINUTES, null));
     await ui.press("Done with Flipkart Minutes");
     await tell(ui, MINUTES, made);
-    if (ui.webs().some(({ source }) => /\/search\?/.test(source.uri ?? "")))
-      await ui.capture("flipkart.com/search", [price(MINUTES)]);
     await ui.tick(1000);
     assert.ok(!yesOf(ui), yesOf(ui));
     assert.equal(saved(ui).byYou, undefined);

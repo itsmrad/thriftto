@@ -3042,6 +3042,9 @@ export function sync() {
       const rule = whyNoShare();
       if (rule) trace(`no share, ${rule}`);
     }
+    // Our steps may end where they found no control of the store's: its header is told all the same.
+    if (minutes && !shown && /^(?:manual|unknown)$/.test(state))
+      shown = minutesHeader();
     if (theirs && /^(?:manual|unknown)$/.test(state)) {
       state = "signed-in";
       // Now can show another place than amazon.in.
