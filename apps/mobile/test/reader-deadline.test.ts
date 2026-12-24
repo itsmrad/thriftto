@@ -2043,3 +2043,46 @@ test("a delivery line with any other word is not taken", () => {
   for (const line of ["now: Private", "text 122002", "text 6 mins\nLane", 5])
     assert.equal(safeDelivery(line), false);
 });
+
+test("BigBasket's cards that come late get time for their minutes too", (t) => {
+  const provider = "bigbasket";
+  // The place stands, every card has its price; only the "10 mins" on them follows 2 s later.
+  for (const late of [false, true])
+    for (const cardsAt of [2_000, 7_000, 9_000, 14_000, 22_000, 26_000]) {
+      const run = play(t, {
+        provider,
+        late,
+        ends: [1_000],
+        page: (ms) =>
+          ms < cardsAt
+            ? "<main></main>"
+            : ms < cardsAt + 2_000
+              ? listing(provider, 2).replaceAll("10 mins", "")
+              : listing(provider, 2),
+      });
+      assert.equal(run.outcome, "found", `cards after ${cardsAt} ms`);
+      assert.equal(run.count, 2, `cards after ${cardsAt} ms`);
+    }
+});
+
+test("BigBasket's cards that are only for later give no price, early or late, and wait little longer", (t) => {
+  const provider = "bigbasket";
+  // Cards that come early are answered 8 s after the script starts, as before; late ones get 3 s for their minutes.
+  for (const [cardsAt, answered] of [
+    [2_000, 10_250],
+    [9_000, 13_750],
+    [22_000, 26_750],
+  ] as const) {
+    const run = play(t, {
+      provider,
+      ends: [1_000],
+      page: (ms) =>
+        ms < cardsAt
+          ? "<main></main>"
+          : listing(provider, 2).replaceAll("10 mins", "Tomorrow"),
+    });
+    assert.equal(run.outcome, "quickService", `cards after ${cardsAt} ms`);
+    assert.ok(run.ms <= answered, `cards after ${cardsAt} ms: ${run.ms}`);
+    t.diagnostic(`${cardsAt} -> ${run.ms}`);
+  }
+});
