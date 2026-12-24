@@ -94,11 +94,13 @@ export function ProductSheet({
   const mrp = item.mrpInr ? paise(item.mrpInr) : 0;
   const discount = mrp > value ? Math.floor(((mrp - value) * 100) / mrp) : 0;
   const unit = unitPrice(item.pack, value);
-  const total = gone
-    ? wait
-    : price(line ? paise(line.priceInr) * line.quantity : value);
   const name = STORES[item.provider].name;
   const unsure = (entry: ReviewItem) => unconfirmed.includes(entry.provider);
+  /** A price whose place isn't confirmed stands in no total. */
+  const each = !!line && line.quantity > 1 && unsure(item);
+  const total = gone
+    ? wait
+    : `${price(line ? paise(line.priceInr) * (each ? 1 : line.quantity) : value)}${each ? " each" : ""}`;
   const best = lowest(group, now, unconfirmed)?.pricePaise;
   const claim = lowestClaim(group, now, connected, missing, unconfirmed);
   const savings =
