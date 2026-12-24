@@ -164,6 +164,10 @@ async function live(ui, provider, made, { stop, look, rounds = 12 } = {}) {
       seen.add(id + uri);
       const end = job ? stop : look;
       if (end === "silent") continue;
+      if (end === "unloaded") {
+        await act(async () => web.onError?.({ nativeEvent: { url: uri } }));
+        continue;
+      }
       if (end === "http403") {
         await act(async () =>
           web.onHttpError?.({ nativeEvent: { url: uri, statusCode: 403 } }),
@@ -411,6 +415,154 @@ for (const provider of ALL) {
         await live(ui, provider, made);
         await expect(ui, provider, counts);
       });
+
+  /** The first store of all, while a search waits for one. */
+  const firstStore = async (t, place) => {
+    const made = page(provider, null);
+    const ui = await launch(t, false, [], undefined, { area });
+    await ui.search();
+    if (!has(ui, "Close store list")) await openStores(ui);
+    await ui.press(new RegExp(`^${nameOf(provider)}, (?!not connected)`));
+    await live(ui, provider, made, { rounds: 3 });
+    made.show(place);
+    for (let i = 0; i < 3 && canEnd(ui, provider); i++)
+      await done(ui, provider, made);
+    await live(ui, provider, made);
+    return { ui, made };
+  };
+  for (const place of [OTHER_PIN, OTHER_AREA]) {
+    test(`${provider}: the first store of all at "${place}" while a search waits: the question stays until the yes, and the yes starts the search`, async (t) => {
+      const { ui, made } = await firstStore(t, place);
+      assert.ok(yesOf(ui, provider), "the question went away");
+      assert.doesNotMatch(ui.text(), /Couldn’t read this store/);
+      assert.equal(ui.hasPriceTile(), false);
+      await ui.press(yesOf(ui, provider));
+      await live(ui, provider, made);
+      await expect(ui, provider, counts);
+      assert.equal(ui.hasPriceTile(), true, "searched by the yes");
+    });
+    test(`${provider}: the first store of all at "${place}", the question closed without a yes: nothing counts, and a search still works`, async (t) => {
+      const { ui, made } = await firstStore(t, place);
+      assert.ok(yesOf(ui, provider), "the question went away");
+      await ui.press("Close store list");
+      await live(ui, provider, made);
+      assert.equal(ui.hasPriceTile(), false);
+      const now = await state(ui, provider);
+      assert.deepEqual([now.counts, now.yes], [false, "none"]);
+      // Set to the user's own area since, the store is searched as ever.
+      made.show(mine(provider));
+      await visit(ui, provider, made);
+      if (yesOf(ui, provider)) await ui.press(yesOf(ui, provider));
+      if (has(ui, "Close store list")) await ui.press("Close store list");
+      await live(ui, provider, made);
+      if (!ui.hasPriceTile()) await ui.search();
+      await live(ui, provider, made);
+      assert.equal(ui.hasPriceTile(), true);
+    });
+  }
+  test(`${provider}: the first store of all in the user's own area starts the waiting search by itself`, async (t) => {
+    const { ui, made } = await firstStore(t, HERE);
+    if (yesOf(ui, provider)) await ui.press(yesOf(ui, provider));
+    if (has(ui, "Close store list")) await ui.press("Close store list");
+    await live(ui, provider, made);
+    assert.equal(ui.hasPriceTile(), true, ui.text());
+  });
+  /** The user opens the row and taps Done, the place is read, and the check for prices ends so. `say`: what the page tells. */
+  const priced = async (ui, made, stop, say) => {
+    const reader = say && {
+      ...made,
+      run: (script) =>
+        [...script.matchAll(/"token":"([^"]+)"/g)].map(
+          ([, token]) => `thriftto-location:${token}:${say}`,
+        ),
+    };
+    if (!has(ui, "Close store list")) await openStores(ui);
+    await ui.press(new RegExp(`^${nameOf(provider)}, (?!not connected)`));
+    await live(ui, provider, reader || made, { rounds: 3, stop });
+    if (canEnd(ui, provider)) {
+      await ui.press(`Done with ${nameOf(provider)}`);
+      const { uri } = webOf(ui, provider).source;
+      for (const text of (reader || made).run(scriptOf(ui, uri), uri))
+        if (webOf(ui, provider)?.onMessage)
+          await ui.send(webOf(ui, provider), text);
+      await live(ui, provider, reader || made, { rounds: 5, stop });
+    }
+  };
+  for (const stop of ["silent", "unloaded"])
+    for (const by of ["proven", "yes"])
+      test(`${provider}: a check for prices that ends "${stop}" takes no area away that is ${by === "yes" ? "the user's by their yes" : "proven, without a yes"}, and the next search counts`, async (t) => {
+        let ui;
+        let made;
+        if (by === "yes")
+          ({ ui, made } = await given(t, provider, mine(provider)));
+        else {
+          made = page(provider, HERE);
+          ui = await launch(t, false, [provider], undefined, { area });
+        }
+        // The sign-in check stays white and is closed.
+        await openStores(ui);
+        await ui.press(`Check sign-in on ${nameOf(provider)}`);
+        await ui.tick(1000);
+        await ui.press(`Close ${nameOf(provider)}`);
+        assert.equal((await state(ui, provider)).counts, false, "in doubt");
+        await priced(ui, made, stop, by === "proven" && "synced");
+        const now = await state(ui, provider);
+        assert.deepEqual(
+          [now.counts, now.yes],
+          [true, by === "yes" ? "stands" : "none"],
+          JSON.stringify(now),
+        );
+        await ui.search();
+        await live(ui, provider, made);
+        assert.equal(ui.hasPriceTile(), true, "its prices are there");
+        assert.equal((await state(ui, provider)).counts, true);
+      });
+  for (const by of ["proven", "yes"])
+    test(`${provider}: with prices read before, a check for prices without an answer keeps the store and its prices, ${by === "yes" ? "and the yes" : "proven, without a yes"}`, async (t) => {
+      const yes = by === "yes" && (await given(t, provider, mine(provider)));
+      const { ui, made } = yes || {
+        ui: await launch(t, false, [provider], undefined, { area }),
+        made: page(provider, HERE),
+      };
+      if (has(ui, "Close store list")) await ui.press("Close store list");
+      await ui.search();
+      await live(ui, provider, made);
+      assert.equal(ui.hasPriceTile(), true);
+      await priced(ui, made, "silent", !yes && "synced");
+      if (has(ui, `Close ${nameOf(provider)}`))
+        await ui.press(`Close ${nameOf(provider)}`);
+      if (!has(ui, "Close store list")) await openStores(ui);
+      assert.ok(ui.list().connected.includes(provider), "dropped out");
+      await ui.press("Close store list");
+      // After a yes the others look up no price at Done: the search on the screen runs again instead.
+      if (!yes || ["jiomart", "bigbasket"].includes(provider))
+        assert.equal(ui.hasPriceTile(), true, "its prices are gone");
+      await ui.press("Compare prices");
+      await live(ui, provider, made);
+      assert.equal(ui.hasPriceTile(), true, "not asked again");
+      const now = await state(ui, provider);
+      if (yes) assert.deepEqual([now.counts, now.yes], [true, "stands"]);
+    });
+  for (const stop of ["captcha", "blocked", "login", "location"])
+    test(`${provider}: a check for prices that ends "${stop}" still takes the store out`, async (t) => {
+      const ui = await launch(t, false, ["instamart"], undefined, { area });
+      await priced(ui, page(provider, HERE), stop, "synced");
+      const now = await state(ui, provider);
+      assert.equal(now.counts, false, JSON.stringify(now));
+      await openStores(ui);
+      assert.ok(!ui.list().connected.includes(provider), now.row);
+    });
+  test(`${provider}: a check for prices that runs out of time connects no store whose area isn't proven`, async (t) => {
+    const ui = await launch(t, false, ["instamart"], undefined, { area });
+    await priced(ui, page(provider, OURS), "silent");
+    const now = await state(ui, provider);
+    assert.equal(now.counts, false, JSON.stringify(now));
+    assert.equal(now.yes, "none");
+    // The others ask about the area first, and look up no price before the answer.
+    await openStores(ui);
+    if (["jiomart", "bigbasket"].includes(provider))
+      assert.ok(!ui.list().connected.includes(provider), now.row);
+  });
 
   /** A search after the restart met a sign-in. */
   const asked = async (t) => {

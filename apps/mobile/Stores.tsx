@@ -867,6 +867,8 @@ export function StorePage({
   keepsOwn = false,
   movedAway,
   read,
+  saidYes,
+  hasPrices,
   limited,
   tried,
   pin,
@@ -902,6 +904,10 @@ export function StorePage({
   movedAway?: () => void;
   /** What the page shows as its place, when it doesn't prove it. Null: nothing clear. */
   read?: (header: Header | null, mapped?: boolean) => void;
+  /** The user has said yes to what this store shows. The header of this visit still decides whether that counts. */
+  saidYes?: boolean;
+  /** The store is connected and its prices were read before. */
+  hasPrices?: () => boolean;
   /** A page that checks no store met a refusal or a check. */
   limited?: (reason: "blocked" | "captcha") => void;
   /** A page the user asked for at this store started to load. */
@@ -1686,8 +1692,20 @@ export function StorePage({
           return done(true);
         }
         observe?.(provider, state === "login" ? "price-gate" : outcome.session);
-        if (state === "connected" && outcome.status !== "found") late = outcome;
-        if (state !== "connected") {
+        // Silence says nothing about the place: one that was just proven, or is the user's by their yes, stays.
+        // A store with prices read before stays anyway, and so do they. One too busy to answer isn't asked again.
+        const kept =
+          !!sync &&
+          !background &&
+          (!pinNotShown || saidYes) &&
+          !hasPrices?.() &&
+          (outcome.status === "timed_out" ||
+            (outcome.status === "attention" &&
+              outcome.reason === "error" &&
+              !outcome.busy));
+        if (kept || (state === "connected" && outcome.status !== "found"))
+          late = outcome;
+        if (state !== "connected" && !kept) {
           if (background)
             logLeftSync(
               page.provider,
