@@ -595,6 +595,12 @@ test("a price is kept only for the listing and variant asked for", async () => {
   assert.deepEqual(await h.looks(), { C: false, B: true, A: true });
 });
 
+test("two saves at once both reach the index", async () => {
+  const h = setup();
+  await Promise.all([h.see(T0), h.see(T0, { key: key("B") })]);
+  assert.equal(JSON.parse(h.map.get(INDEX) ?? "").rows.length, 2);
+});
+
 test("killed between two writes: nothing is wrong and nothing is left over", async () => {
   for (let writes = 0; writes < 2; writes++) {
     const h = setup();
