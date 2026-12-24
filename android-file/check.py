@@ -68,6 +68,9 @@ if b'unique "key" prop' in bundle:
 # A mock or pilot store is reached by its address. The one such address the app itself
 # has is the default for sending prices, which a release refuses.
 text = bundle.decode("latin-1").replace("http://127.0.0.1:3000/v2/observations", "")
+# The hidden Rides screen allows a made-up server on this machine in development only. Compiled, that
+# rule's two choices stand side by side as plain text; only that one spot is excused.
+text = re.sub(r"http://127\.0\.0\.1(?=[^a-z]{1,8}https://localhost)", "", text)
 for url in sorted(
     set(
         re.findall(
