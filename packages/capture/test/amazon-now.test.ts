@@ -226,6 +226,69 @@ test("Now checks the current-price label against visible text and the named cart
     assert.equal(parse(bad).length, 0);
 });
 
+test("Now takes no nutrition line for the pack size, and no product name for a nutrition line", () => {
+  const url = new URL(
+    "https://www.amazon.in/tez/browse/search?qcbrand=qqfsWw9RkO&searchKeyword=milk",
+  );
+  const pack = (name: string, lines: string) =>
+    parseAmazonNow(
+      page(
+        `<div data-csa-c-search-result-count="1"><div role="button"><img alt="${name}">${lines}<p>₹<span>40</span></p><button data-csa-c-content-id="AsinFaceout-AddToCart-${asin}">Add</button></div></div>`,
+      ).document,
+      url,
+    )[0]?.pack;
+  const milk = "Zorblax Buffalo Milk";
+  for (const [name, lines, expected] of [
+    [milk, `<p>25 g PROTEIN</p><p>${milk}</p><p>450 ml</p>`, "450 ml"],
+    [milk, `<p>${milk}</p><p>450 ml</p><p>25 g PROTEIN</p>`, "450 ml"],
+    [`${milk} 450 ml`, "<p>25 g PROTEIN</p>", "450 ml"],
+    [milk, "<p>25 g PROTEIN</p>", undefined],
+    // The amount and its word can stand in elements of their own.
+    [
+      milk,
+      "<span><span>25 g</span><span>PROTEIN</span></span><p>450 ml</p>",
+      "450 ml",
+    ],
+    [
+      milk,
+      `<span><b>${milk}</b><b>25 g PROTEIN</b></span><p>450 ml</p>`,
+      "450 ml",
+    ],
+    ...[
+      "Protein: 25g",
+      "Protein 25 g",
+      "25 g of protein",
+      "3.5 g Fibre",
+      "3 g fiber",
+      "6 g Fat",
+      "5 g Sugar",
+      "12 g carbs",
+      "12 grams Carbohydrates",
+      "1 g Calcium",
+    ].map((line) => [milk, `<p>${line}</p><p>450 ml</p>`, "450 ml"] as const),
+    // A size with a nutrient's name in it.
+    ...(
+      [
+        ["500 g Sugar", "500 g"],
+        ["1 kg Fat Free Curd", "1 kg"],
+        ["200 g Protein Bar", "200 g"],
+        ["Protein Powder 1 kg", "1 kg"],
+      ] as const
+    ).flatMap(
+      ([trap, size]) =>
+        [
+          [trap, "", size],
+          [trap, `<p>${trap}</p>`, size],
+          [trap, `<p>20 g PROTEIN</p><p>${trap}</p>`, size],
+          ["Zorblax Pantry", `<p>${trap} Zorblax</p>`, size],
+        ] as const,
+    ),
+    // No store tells a nutrient by the kilo.
+    ["Zorblax Sweet", "<p>1 kg Sugar</p>", "1 kg"],
+  ] as const)
+    assert.equal(pack(name, lines), expected, `${name}: ${lines}`);
+});
+
 test("another host is rejected and the parser does not touch the network", () => {
   const other = new URL("https://www.bigbasket.com/pd/400123/sample-milk");
   const report = readAmazonNow(page(jsonLd(offer), other).document, other);

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
-import { searchIdentity } from "@thriftto/capture";
+import { parseAmazonNow, searchIdentity } from "@thriftto/capture";
 import { DOMParser, parseHTML } from "linkedom";
 import { bridge, canInspect, nowListing } from "../bridge.ts";
 import {
@@ -924,6 +924,57 @@ test("listing adds bind one visible selling price, product, pack and stepper", a
         label: "Milk",
       });
       assert.equal(clicks, expected, html);
+      assert.equal(result.status === "added", !!expected, html);
+    }
+  }
+});
+
+test("Amazon Now adds the size its search read, whatever the card says of protein", async () => {
+  const milk = "Zorblax Buffalo Milk";
+  const href = nowListing("milk");
+  for (const [label, lines, pack] of [
+    [milk, "<p>25 g PROTEIN</p><p>450 ml</p>", "450 ml"],
+    [milk, "<p>450 ml</p><p>25 g PROTEIN</p>", "450 ml"],
+    [milk, "<p><b>25 g</b> <b>PROTEIN</b></p><p>450 ml</p>", "450 ml"],
+    [`${milk} 450 ml`, "<p>25 g PROTEIN</p>", "450 ml"],
+    [`${milk} 450 ml`, "", "450 ml"],
+    ["500 g Sugar", "<p>500 g Sugar</p>", "500 g"],
+    ["1 kg Fat Free Curd", "<p>1 kg Fat Free Curd</p>", "1 kg"],
+    [
+      "200 g Protein Bar",
+      "<p>20 g PROTEIN</p><p>200 g Protein Bar</p>",
+      "200 g",
+    ],
+    ["Protein Powder 1 kg", "<p>Protein Powder 1 kg</p>", "1 kg"],
+  ] as const) {
+    const html = `<html><body><div data-csa-c-search-result-count="1"><div role="button"><img alt="${label}">${lines}<p>₹<span>27</span></p><button data-csa-c-content-id="AsinFaceout-AddToCart-B0ZORBLAX1" id="add">Add</button></div></div></body></html>`;
+    const read = parseAmazonNow(parseHTML(html).document, new URL(href))[0];
+    assert.equal(read?.pack, pack, html);
+    for (const [asked, expected] of [
+      [pack, 1],
+      ["25 g", 0],
+    ] as const) {
+      const { document } = parseHTML(html);
+      for (const el of document.querySelectorAll("*"))
+        Object.getPrototypeOf(el).getBoundingClientRect = () => ({
+          width: 40,
+          height: 20,
+        });
+      let clicks = 0;
+      const add = document.querySelector<HTMLElement>("#add");
+      assert.ok(add);
+      add.onclick = () => {
+        clicks++;
+        add.outerHTML =
+          '<div><button aria-label="Decrease quantity"></button><span>1</span><button aria-label="Increase quantity"></button></div>';
+      };
+      const result = await runCart(document, href, {
+        ...target,
+        productId: "B0ZORBLAX1",
+        label,
+        pack: asked,
+      });
+      assert.equal(clicks, expected, `${asked}: ${html}`);
       assert.equal(result.status === "added", !!expected, html);
     }
   }
