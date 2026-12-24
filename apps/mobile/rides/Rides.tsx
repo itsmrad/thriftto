@@ -82,6 +82,8 @@ export function Rides({ active }: { active: boolean }) {
   const [search, setSearch] = useState<Search>();
   const [statuses, setStatuses] = useState<Statuses>({});
   const [page, setPage] = useState<Company>();
+  /** The fare whose tap opened the page. */
+  const [tapped, setTapped] = useState<Row>();
   /** How far the list is scrolled, and where it starts when it is made anew after a page. */
   const at = useRef(0);
   const [from, setFrom] = useState(0);
@@ -222,6 +224,7 @@ export function Rides({ active }: { active: boolean }) {
           name={page.name}
           url={page.url(search.trip)}
           trip={search.trip}
+          row={tapped}
           active={active}
           leave={close}
         />
@@ -306,7 +309,10 @@ export function Rides({ active }: { active: boolean }) {
                           cheapest={row.key === cheapest}
                           alone={alone}
                           now={now}
-                          open={() => setPage(company)}
+                          open={() => {
+                            setTapped(row);
+                            setPage(company);
+                          }}
                         />
                       ))}
                       {status?.state === "fares" && (
@@ -351,7 +357,10 @@ export function Rides({ active }: { active: boolean }) {
                     <Button
                       key={company.id}
                       accessibilityLabel={`${company.name}. ${words} Open its page`}
-                      onPress={() => setPage(company)}
+                      onPress={() => {
+                        setTapped(undefined);
+                        setPage(company);
+                      }}
                       style={s.row}
                     >
                       {body}

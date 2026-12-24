@@ -12,13 +12,22 @@ export type CoverEvent =
   | { type: "ask"; at: number; allowed: boolean }
   | { type: "confirm"; at: number }
   | { type: "lifted" }
-  /** Cancel, leaving the page, the app in the background, another trip. */
+  /** Cancel, leaving the page, the app in the background, another trip, another address. */
   | { type: "cover" };
 
 /** The confirmation takes no tap this soon, so the second half of a double tap does nothing. */
 export const ARM_MS = 700;
 /** The cover stays this long after the confirming tap, so its second half stays off the page. */
 export const LIFT_MS = 600;
+
+/** An address to compare with another, however it is written. Nothing when it can't be read. */
+export function address(url: string) {
+  try {
+    return decodeURIComponent(new URL(url).href);
+  } catch {
+    return undefined;
+  }
+}
 
 export const COVERED: Cover = { step: "covered" };
 
