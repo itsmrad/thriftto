@@ -13,7 +13,7 @@ import {
 import { askingSheets, overlaid } from "./address-search";
 import { ELSEWHERE } from "./bridge";
 import { type Look, MAX_STEPS, safeNodes } from "./cart-diagnostic";
-import { dialogs, pressable } from "./cover";
+import { dialogs, lookPast, pageLayers, pressable, unread } from "./cover";
 import type { ListingMap } from "./listing";
 import { lookAway, SURE_MS } from "./location-inject";
 import { pageState } from "./page-state";
@@ -128,17 +128,16 @@ function label(el: Element) {
     .trim();
 }
 
-/** After our press in BigBasket's list: its advert for its app, as the last look found it. */
-let advert: Element | undefined;
 /**
+ * After our press in BigBasket's list: its advert for its app.
  * Seen 16 Dec 2026: the advert marks the whole page behind it as hidden, where the store's own count still stands.
  * Any other window on the page, also one behind the advert, may be about our press, so then nothing is read there.
  */
 function appAdvert() {
   if (!params?.label || hostProvider(url) !== "bigbasket") return;
-  const [first, second] = [...document.querySelectorAll(dialogs)].filter(
-    onScreen,
-  );
+  const [first, second] = [
+    ...document.querySelectorAll(`${dialogs},[role="alertdialog"]`),
+  ].filter(onScreen);
   const text = first?.textContent ?? "";
   return !second &&
     /\bget the bigbasket app/i.test(text) &&
@@ -147,21 +146,25 @@ function appAdvert() {
     : undefined;
 }
 
-/** Marked as not there for a screen reader, and not only because the advert lies over the page. */
-function unread(el: Element) {
-  if (el.closest("[inert]")) return true;
-  for (
-    let mark = el.closest("[aria-hidden=true]");
-    mark;
-    mark = mark.parentElement?.closest("[aria-hidden=true]") ?? null
-  )
-    if (
-      !advert ||
-      mark.contains(advert) ||
-      !mark.parentElement?.contains(advert)
-    )
-      return true;
-  return false;
+/**
+ * What only dims the page counts as the advert's own. It isn't, if it lies in the page itself, or if there are two:
+ * then something waits there that we can't read.
+ */
+function foreignVeil(advert: Element, button: Element) {
+  const veils = pageLayers().filter(
+    (layer) =>
+      !/\p{L}/u.test(layer.textContent ?? "") &&
+      !layer.contains(advert) &&
+      !advert.contains(layer),
+  );
+  return (
+    veils.length > 1 ||
+    veils.some((veil) => {
+      let up: Element | null = veil;
+      while (up && !up.contains(button)) up = up.parentElement;
+      return !up?.contains(advert);
+    })
+  );
 }
 
 function visible(el: Element) {
@@ -1134,7 +1137,9 @@ async function tap(
         paused += gap - LOOK_MS;
         seen = undefined;
       }
-      advert = appAdvert();
+      const advert = appAdvert();
+      // From here on the page behind it is judged as without it: what lies over it stops us there, too.
+      lookPast(advert);
       const page = pageState(0);
       if (page === "blocked" || page === "captcha") {
         if (__DEV__) note("unread", page);
@@ -1183,12 +1188,14 @@ async function tap(
       const hindered: Look | undefined =
         page !== "ok"
           ? page
-          : next && overlaid(next.button)
-            ? "overlaid"
-            : // Until its basket has loaded again, the page doesn't know what the card shows.
-              basketUnknown(next?.button ?? control)
-              ? "loading"
-              : undefined;
+          : advert && foreignVeil(advert, next?.button ?? control)
+            ? "covered"
+            : next && overlaid(next.button)
+              ? "overlaid"
+              : // Until its basket has loaded again, the page doesn't know what the card shows.
+                basketUnknown(next?.button ?? control)
+                ? "loading"
+                : undefined;
       if (__DEV__)
         note(
           !next
