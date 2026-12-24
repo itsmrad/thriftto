@@ -82,6 +82,8 @@ type Target = {
   picked?: boolean;
   /** Minutes: "Confirm" was pressed. Only the store's own header can say that it worked. */
   confirmed?: boolean;
+  /** Minutes: back in its window after "Confirm", the app may still open the store's own page, once. */
+  goHome?: boolean;
   /** Minutes: thriftto's own steps are over, so what is picked now is the user's. */
   byHand?: boolean;
   /** The slow look after the user's own pick, on the addresses where a place is chosen. */
@@ -694,9 +696,29 @@ const partsBare = (el: Element, parts = shownPlace(el)) =>
         .join(" "),
     )
     .filter(Boolean);
+/** "Stage 1" and "1st Stage" are one, with or without an area before them. */
+function stageIn(part = "") {
+  const [, around = "", number, nth] =
+    /^(?:(.+) )?(?:stage (\d+)|(\d+)(?:st|nd|rd|th) stage)$/.exec(part) ?? [];
+  return { around, number: number ?? nth };
+}
+/** Minutes writes "Indiranagar 1st Stage, Bengaluru" as "Stage 1", "Indiranagar", "Bengaluru", too: only just so it is our area. */
+function wholeStage(parts: string[]) {
+  const { area } = chosenPlace();
+  const { around, number } = stageIn(area);
+  const [name, below, city = "", ...rest] = parts;
+  const its = stageIn(name);
+  return around &&
+    below === around &&
+    !its.around &&
+    its.number === number &&
+    hasOurCity([city])
+    ? [area, city, ...rest]
+    : parts;
+}
 /** Minutes' header without a sector or a street between our area and city. Anything else there stays, and refuses. */
 function minutesParts(el: Element) {
-  const parts = partsBare(el);
+  const parts = wholeStage(partsBare(el));
   return blinkitParts(parts) ?? parts;
 }
 const hasOurCity = (parts: string[]) => {
@@ -867,10 +889,12 @@ const pageTexts = () =>
   );
 /**
  * Minutes' address lines can have blanks for commas. Then only their very end tells our city: with a state behind it.
- * Before it only a single sector or block is split off: a flat, a name or a town in front of a street can't be told.
+ * Before it only a single sector or block is split off, or the area our stage is in: a flat, a name or a town in front
+ * of a street can't be told.
  */
-const minutesPlace = (el: Element) =>
-  partsBare(el).flatMap((part) => {
+const minutesPlace = (el: Element) => {
+  const { around } = stageIn(chosenPlace().area);
+  const parts = partsBare(el).flatMap((part) => {
     const line = part.split(" ");
     const country = line.at(-1) === "india" ? line.splice(-1) : [];
     for (let at = 0; at < line.length; at++)
@@ -881,12 +905,15 @@ const minutesPlace = (el: Element) =>
         if (
           hasOurCity([city]) &&
           stateName(state) &&
-          /^(?:(?:sector|block|phase|pocket|ward|stage) \S+)?$/.test(before)
+          (before === around ||
+            /^(?:(?:sector|block|phase|pocket|ward|stage) \S+)?$/.test(before))
         )
           return [before, city, state, ...country].filter(Boolean);
       }
     return [part];
   });
+  return wholeStage(parts);
+};
 /** An address without commas: "... Noida Uttar Pradesh India". Other words before "India" are no address. */
 const endsInState = (part: string) => {
   const line = part.split(" ");
@@ -912,12 +939,16 @@ function minutesRows(stood: Set<string>) {
       }),
   );
   const ours = innermost(
-    fresh.filter(
-      (el) =>
-        words(label(el)).startsWith(area) &&
-        shownPlace(el)[0] === area &&
-        hasOurCity(minutesPlace(el)),
-    ),
+    fresh.filter((el) => {
+      const [name = ""] = shownPlace(el);
+      const place = minutesPlace(el);
+      return (
+        (name === area || !!stageIn(name).number) &&
+        words(label(el)).startsWith(name) &&
+        place[0] === area &&
+        hasOurCity(place)
+      );
+    }),
   );
   const address = (el: Element) =>
     minutesPlace(el).some(
@@ -1260,8 +1291,10 @@ function minutesConfirm() {
     ),
   ];
   // A sector or a street may stand between, as in "DLF Phase 1, Sector 26, Gurugram": the PIN is ours, too.
-  const parts = blinkitParts(partsBare(card, place));
-  return place[0] === chosenPlace().area &&
+  const bare = partsBare(card, place);
+  const whole = wholeStage(bare);
+  const parts = blinkitParts(whole);
+  return (place[0] === chosenPlace().area || whole !== bare) &&
     parts &&
     shownPins(card).length === 1 &&
     provesChosen(card, parts)
@@ -2886,6 +2919,12 @@ export function sync() {
     )
       return finish("login");
     if (minutes && minutesMapPage(location.href)) return onMap();
+    if (minutes && target.confirmed) {
+      const inWindow = location.pathname === "/hyperlocal-preview-page";
+      if (__DEV__ && ticks === 1) trace(inWindow ? "on window" : "on store");
+      // The window has no header to read. It gets about 3 s to move on by itself.
+      if (inWindow && target.goHome && ticks > 10) return finish("away");
+    }
     if (unread) {
       const who = observeSession(document, target.provider, false, true);
       if (who === "signed-in") return finish("signed-in");
@@ -3232,6 +3271,9 @@ export function sync() {
         ].join(":");
         if (previous === key) return;
         previous = key;
+        // A bar that names another place was found, too.
+        const read =
+          chip ?? (minutes && target.confirmed ? otherBar() : undefined);
         const data = {
           step,
           picker: !closed,
@@ -3239,7 +3281,7 @@ export function sync() {
           suggestions: rows.length,
           chosen,
           headerMatch: matched,
-          ...(chip && headerFacts(chip)),
+          ...(read && headerFacts(read)),
           layerOpened: !!before && layers().some((el) => !before?.includes(el)),
           pressedInner,
         };
@@ -3708,7 +3750,14 @@ export function sync() {
         );
       });
       // Rows with exactly our area's name in our city are one place, whatever sector each shows: the first will do.
-      if (unmarked || byName || suggested) choices = choices.slice(0, 1);
+      // A row named by its stage has to be the only one.
+      if (
+        unmarked ||
+        byName ||
+        (suggested &&
+          choices.every((row) => shownPlace(row)[0] === chosenPlace().area))
+      )
+        choices = choices.slice(0, 1);
       if (choices.length > 1 || (found && !choices.length))
         return finish("manual");
       const choice = unmarked
@@ -3759,7 +3808,11 @@ export function sync() {
         )
           return finish("manual");
         selected = true;
-        if (__DEV__) trace("choose", rows.indexOf(choice));
+        if (__DEV__) {
+          // As the user counts them, from 0: the list here begins with ours.
+          const top = (row: Element) => row.getBoundingClientRect().top;
+          trace("choose", rows.filter((row) => top(row) < top(choice)).length);
+        }
         elsewhere = false;
         // The press goes to the name in Blinkit's row: seen to work there.
         const name = visible(
