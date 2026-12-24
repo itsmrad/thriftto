@@ -524,6 +524,20 @@ function headerFacts(el: HTMLElement) {
   };
 }
 
+/**
+ * These headers have to name our area also beside our PIN: DLF Phase 1 and DLF Phase 3 share one. A header that shows
+ * only a city and our PIN proves nothing, so the user is asked.
+ */
+const namesArea: readonly Provider[] = [
+  "blinkit",
+  "bigbasket",
+  "jiomart",
+  "amazon-now",
+];
+/** BigBasket's words around its place, as seen on its page: "Deliver to Selected Location", "Delivers in 25 mins". */
+const basketWords =
+  /^(?:selected location|(?:delivers in ?)?(?:\d+ ?min(?:s|utes?)?)?)$/;
+
 function matches(el: HTMLElement, saved = false, deliveryChip = false) {
   const text = words(
     [
@@ -543,11 +557,15 @@ function matches(el: HTMLElement, saved = false, deliveryChip = false) {
   // Another PIN refuses wherever it stands. In the header ours is proof only where the user can see it.
   if (pins && !pins.every((pin) => pin === target.pin)) return false;
   if (deliveryChip && target.provider === "instamart") return provesChosen(el);
-  // Blinkit's header has to name our area also beside our PIN: DLF Phase 1 and DLF Phase 3 share one.
   if (deliveryChip && target.provider === "blinkit") {
     const lines = visible('[class*="LocationBar__Subtitle"]', el);
     return lines.length < 2 && blinkitHeader(lines[0] ?? el);
   }
+  if (deliveryChip && namesArea.includes(target.provider) && pins)
+    return provesBeside(
+      el,
+      shownPlace(el).filter((part) => !basketWords.test(part)),
+    );
   if (deliveryChip ? shownPins(el).length : pins) return true;
   // Without a PIN a header must name the area and its city: "Sector 5" is in more than one.
   if (deliveryChip && target.provider === "flipkart-minutes")
@@ -684,6 +702,10 @@ function blinkitHeader(line: HTMLElement) {
     const may = ["india", ...Object.keys(statePrefixes).filter(fitsPin)];
     if (!cut || !may.some((name) => name.startsWith(cut))) return false;
   }
+  return provesBeside(line, parts);
+}
+/** The header's parts name our area, by Blinkit's rules. */
+function provesBeside(line: HTMLElement, parts: string[]) {
   const bare = parts
     .map((part) => part.replace(` ${target.pin}`, ""))
     .filter((part) => part !== target.pin);
@@ -3393,8 +3415,8 @@ export function sync() {
     pinShown ||= chips.some(
       (el) =>
         /\b\d{6}\b/.test(label(el)) &&
-        // Our PIN proves nothing at Blinkit, and doesn't speak against us either: the user is asked.
-        !(target.provider === "blinkit" && namesChosen(el)),
+        // There our PIN proves nothing, and doesn't speak against us either: the user is asked.
+        !(namesArea.includes(target.provider) && namesChosen(el)),
     );
     const chip = onlyChip(chips);
     // Without the header nothing there says where the store delivers.
