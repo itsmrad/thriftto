@@ -772,6 +772,45 @@ test("a price from a fast clock does not block a sold-out mark", async () => {
   assert.equal(story.current?.inStock, false);
 });
 
+test("what a fast clock saved never comes back when that time arrives", async () => {
+  // A price two days ahead, on either line, then really sold out.
+  for (const audience of ["everyone", null] as const) {
+    const h = setup();
+    await h.see(T0);
+    await h.see(T0 + 2 * DAY, { audience });
+    await h.see(T0 + HOUR, soldOut);
+    h.clock.now = T0 + 3 * DAY;
+    const story = await h.story();
+    assert.equal(story.current?.inStock, false);
+    assert.equal(story.soldOutAt, iso(T0 + HOUR));
+    assert.deepEqual(await h.points(), [[0, 0, 100_000]]);
+  }
+  // A sold-out mark two days ahead, then really in stock.
+  const h = setup();
+  await h.see(T0, signedIn);
+  await h.see(T0 + 2 * DAY, soldOut);
+  await h.see(T0 + HOUR);
+  h.clock.now = T0 + 3 * DAY;
+  const story = await h.story();
+  assert.equal(story.soldOutAt, null);
+  assert.equal(story.signedIn, false);
+  assert.equal(story.current?.inStock, true);
+});
+
+test("a fall is never measured from a day that has not come", async () => {
+  const h = setup();
+  await h.tracker.watch(h.at(T0));
+  await h.see(T0 + 400 * DAY, { pricePaise: 120_000 });
+  await h.see(T0 + DAY, { pricePaise: 80_000 });
+  const fall = { was: { paise: 100_000, at: T0 }, paise: 80_000, at: T0 + DAY };
+  assert.deepEqual((await h.one()).fall, fall);
+  // Nor does one dated ahead outlive the product being sold out.
+  await h.see(T0 + 400 * DAY, { pricePaise: 70_000 });
+  await h.see(T0 + 2 * DAY, soldOut);
+  await h.see(T0 + 3 * DAY, { pricePaise: 70_000, inStock: null });
+  assert.equal((await h.one()).fall, null);
+});
+
 test("two saves at once both reach the index", async () => {
   const h = setup();
   await Promise.all([h.see(T0), h.see(T0, { key: key("B") })]);
