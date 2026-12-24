@@ -77,7 +77,8 @@ for url in sorted(
     )
 ):
     problems.append(f"mock or local host in the JavaScript: {re.sub(r'100[.][0-9.]+', '100.x.x.x', url)}")
-if (b"Test build: " in bundle) != (variant == "test"):
+# The store switch's own top line. The hidden Rides screen has a "Test build:" text of its own.
+if (b"check EXPO_PUBLIC_ONLY_STORES" in bundle) != (variant == "test"):
     problems.append("the test build's top line is in the wrong file")
 
 abis = {entry.split("/")[1] for entry in entries if entry.startswith("lib/")}
