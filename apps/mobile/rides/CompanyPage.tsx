@@ -2,26 +2,64 @@
  * A company's own page inside thriftto, covered. While covered the page takes no touch and a
  * window of ours lies over it, which also takes every key. While another tab is shown there is no
  * window, and the page stays but isn't shown. thriftto presses nothing on the page.
+ *
+ * A confirmation is for one address. When the page moves on, also without a load, the cover comes
+ * back as soon as the web view says so. What the person tapped before that has reached the page.
  */
-import { useEffect, useReducer, useState } from "react";
-import { AppState, Modal, StyleSheet, Text, View } from "react-native";
+import {
+  type ComponentRef,
+  useEffect,
+  useReducer,
+  useRef,
+  useState,
+} from "react";
+import {
+  AppState,
+  Modal,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import type { RideTrip } from "../../../packages/capture/src/rides/answer.ts";
 import { radius, space, type } from "../tokens";
 import { Button, palette as c, design, Icon } from "../ui";
 import { mayUncover } from "./build.ts";
 import { ARM_MS, COVERED, cover, LIFT_MS } from "./cover.ts";
-import { httpStatus, type Status, WORDS } from "./fares.ts";
+import {
+  CHECK,
+  fareText,
+  httpStatus,
+  type Row,
+  readAt,
+  type Status,
+  WORDS,
+} from "./fares.ts";
 import { rests } from "./loads.ts";
 import { loads } from "./memory.ts";
 import { placeLine } from "./places.ts";
-import { Web, webProps } from "./web.ts";
+import { address, Web, webProps } from "./web.ts";
 import { useWindow } from "./window.ts";
 
-function Header({ name, leave }: { name: string; leave: () => void }) {
+/**
+ * Companies whose page took the person's taps since the app started, so a ride may be running.
+ * It outlives the page: the person may go back to the fares and open it again.
+ */
+const opened = new Set<string>();
+
+function Header({
+  name,
+  label = "Back to fares",
+  back,
+}: {
+  name: string;
+  label?: string;
+  back: () => void;
+}) {
   return (
     <View style={s.header}>
-      <Button accessibilityLabel="Back to fares" onPress={leave} style={s.back}>
+      <Button accessibilityLabel={label} onPress={back} style={s.back}>
         <Icon name="back" />
       </Button>
       <View style={s.grow}>
@@ -39,6 +77,8 @@ export function CompanyPage({
   name,
   url,
   trip,
+  row,
+  why = "book",
   active,
   leave,
 }: {
@@ -46,6 +86,10 @@ export function CompanyPage({
   name: string;
   url: string;
   trip: RideTrip;
+  /** The fare the person tapped, if they came from one. */
+  row?: Row | undefined;
+  /** What the person opens the page for. The cover and its warnings are the same. */
+  why?: "book" | "sign in";
   /** Whether Rides is the tab on the screen. */
   active: boolean;
   leave: () => void;
@@ -55,7 +99,18 @@ export function CompanyPage({
     "asking" | "yes" | "unreachable" | "broken" | keyof typeof WORDS
   >("asking");
   const [armed, setArmed] = useState(false);
+  /** Where the page says it is. */
+  const [at, setAt] = useState(url);
+  const [ride, setRide] = useState<"none" | "maybe" | "said">(
+    opened.has(id) ? "maybe" : "none",
+  );
+  /** The address the person last let their taps reach. */
+  const [openedAt, setOpenedAt] = useState(opened.has(id) ? url : undefined);
+  const taken = useRef<ReturnType<typeof loads.take>>(undefined);
+  const field = useRef<ComponentRef<typeof TextInput>>(null);
   const allowed = mayUncover(url);
+  const known = address(at) !== undefined && mayUncover(at);
+  const moved = address(at) !== address(url);
   const open = active && state.step === "open";
   /** The page is made and shown only while our window is over it, or open. */
   const { there, onShow } = useWindow(active && !open);
@@ -72,8 +127,12 @@ export function CompanyPage({
   useEffect(() => {
     if (!there || load !== "asking") return;
     let here = true;
-    loads.take(id).then((stop) => {
-      if (here) setLoad(stop?.state ?? "yes");
+    // Kept through a tab change: a load that was counted but not made is still to be made.
+    taken.current ??= loads.take(id);
+    taken.current.then((stop) => {
+      if (!here) return;
+      taken.current = undefined;
+      setLoad(stop?.state ?? "yes");
     });
     return () => {
       here = false;
@@ -92,6 +151,21 @@ export function CompanyPage({
       };
     }
   }, [state.step]);
+  useEffect(() => {
+    if (state.step !== "open") return;
+    opened.add(id);
+    setRide((now) => (now === "said" ? now : "maybe"));
+    setOpenedAt(at);
+  }, [state.step, id, at]);
+  // An iPhone leaves the keys with the page's own field, also when the page is covered or behind
+  // another tab. A field of ours takes them and lets go, so nothing of ours runs on the page.
+  useEffect(() => {
+    if (!open) return;
+    return () => {
+      field.current?.focus();
+      field.current?.blur();
+    };
+  }, [open]);
 
   /**
    * The page didn't load or is gone. It is covered and taken away, so none of the web view's own
@@ -100,9 +174,11 @@ export function CompanyPage({
   function fail(status: Status) {
     void loads.ended(id, status);
     dispatch({ type: "cover" });
-    setLoad(
-      rests(status) ?? (status.state === "offline" ? "unreachable" : "broken"),
-    );
+    setAt(url);
+    const next =
+      rests(status) ?? (status.state === "offline" ? "unreachable" : "broken");
+    // The first error stands: a refusal stays one when the connection drops right after it.
+    setLoad((now) => (now === "yes" ? next : now));
   }
   const stopped = () => fail({ state: "changed", code: "stopped" });
   const covered = `Covered: nothing you tap reaches ${name}'s page.`;
@@ -111,10 +187,31 @@ export function CompanyPage({
     broken: `${name}'s page isn't working right now.`,
   };
   const words = { ...WORDS, ...failed, asking: covered, yes: covered };
+  const running = `Your ride may still be running. Check in ${name} before you book again.`;
+  const again = ride !== "none";
+  const purpose = `${why === "book" ? "Book" : "Sign in"} on ${name}'s page`;
+  const asks =
+    load === "yes" &&
+    ride === "maybe" &&
+    known &&
+    address(at) === address(openedAt ?? "");
+  const keep = () => dispatch({ type: "cover" });
+  // On the question, or right after it, Back only covers the page. The next Back leaves it.
+  const back = state.step === "covered" ? leave : keep;
 
   return (
     <View style={s.fill}>
-      <Header name={name} leave={leave} />
+      <Header name={name} back={leave} />
+      {design.ios && (
+        <TextInput
+          ref={field}
+          showSoftInputOnFocus={false}
+          caretHidden
+          accessibilityElementsHidden
+          pointerEvents="none"
+          style={s.field}
+        />
+      )}
       {open && (
         <View style={s.openBar}>
           <Text style={[s.openText, s.grow]}>
@@ -122,7 +219,7 @@ export function CompanyPage({
           </Text>
           <Button
             accessibilityLabel="Cover the page again"
-            onPress={() => dispatch({ type: "cover" })}
+            onPress={keep}
             style={s.quiet}
           >
             <Text style={s.quietText}>Cover</Text>
@@ -139,7 +236,10 @@ export function CompanyPage({
           <Web
             {...webProps(url)}
             onNavigationStateChange={(nav) => {
-              if (!mayUncover(nav.url)) dispatch({ type: "cover" });
+              const next = address(nav.url);
+              if (next === undefined || next !== address(at))
+                dispatch({ type: "cover" });
+              setAt(nav.url);
             }}
             // Only a status is seen: a checking page that comes as an ordinary one isn't noticed,
             // as nothing of ours runs on this page.
@@ -159,20 +259,44 @@ export function CompanyPage({
           navigationBarTranslucent
           animationType="none"
           onShow={onShow}
-          onRequestClose={leave}
+          onRequestClose={back}
         >
           <SafeAreaView style={s.fill}>
-            <Header name={name} leave={leave} />
+            <Header
+              name={name}
+              back={back}
+              {...(state.step !== "covered" && { label: "Close the question" })}
+            />
             <View style={s.shade} />
             <View style={s.card}>
               {state.step === "asking" ? (
                 <>
                   <Text accessibilityRole="header" style={s.title}>
-                    Book on {name}'s page?
+                    {again ? `Open ${name}'s page again` : purpose}?
                   </Text>
                   <Text style={s.body}>From {placeLine(trip.pickup)}</Text>
                   <Text style={s.body}>To {placeLine(trip.drop)}</Text>
+                  {row && (
+                    <Text style={s.body}>
+                      {[
+                        row.fare.vehicle,
+                        row.fare.fare
+                          ? fareText(row.fare.fare)
+                          : "Fare not read",
+                        readAt(row.at),
+                        row.check && CHECK,
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")}
+                    </Text>
+                  )}
                   <Text style={s.warn}>This can call a real driver.</Text>
+                  {moved && (
+                    <Text style={s.warn}>
+                      One tap on Book now requests a real ride.
+                    </Text>
+                  )}
+                  {again && <Text style={s.warn}>{running}</Text>}
                   <Button
                     accessibilityLabel={`Yes, let my taps reach ${name}'s page`}
                     disabled={!armed}
@@ -186,7 +310,7 @@ export function CompanyPage({
                   <Button
                     accessibilityLabel="Keep the page covered"
                     disabled={!armed}
-                    onPress={() => dispatch({ type: "cover" })}
+                    onPress={keep}
                     style={s.secondary}
                   >
                     <Text style={s.quietText}>Keep it covered</Text>
@@ -196,7 +320,46 @@ export function CompanyPage({
                 <Text style={s.body}>Opening {name}'s page…</Text>
               ) : (
                 <>
+                  {asks && (
+                    <>
+                      <Text accessibilityRole="header" style={s.title}>
+                        Did you book on {name}?
+                      </Text>
+                      <Text style={s.body}>
+                        Its page was open for your taps.
+                      </Text>
+                      <Button
+                        accessibilityLabel="Yes, I booked"
+                        onPress={() => setRide("said")}
+                        style={s.primary}
+                      >
+                        <Text style={s.primaryText}>Yes, I booked</Text>
+                      </Button>
+                      <Button
+                        accessibilityLabel="No, I didn't"
+                        onPress={() => {
+                          opened.delete(id);
+                          setRide("none");
+                        }}
+                        style={s.secondary}
+                      >
+                        <Text style={s.quietText}>No, I didn't</Text>
+                      </Button>
+                    </>
+                  )}
+                  {ride === "said" && load === "yes" && (
+                    <Text style={s.body}>
+                      thriftto can't see your ride. Follow it, or cancel it, on{" "}
+                      {name}'s page.
+                    </Text>
+                  )}
+                  {again && load === "yes" && known && !asks && moved && (
+                    <Text style={s.body}>{name}'s page has moved on.</Text>
+                  )}
                   <Text style={s.body}>{words[load]}</Text>
+                  {again && load !== "yes" && load !== "asking" && (
+                    <Text style={s.warn}>{running}</Text>
+                  )}
                   {/* One tap, one load, counted like any other. */}
                   {load in failed && (
                     <Button
@@ -211,18 +374,25 @@ export function CompanyPage({
                     <Text style={s.detail}>
                       Booking here is switched off in this version of thriftto.
                     </Text>
+                  ) : load !== "yes" ? null : known ? (
+                    <Button
+                      accessibilityLabel={
+                        again ? `${purpose}, open it again` : purpose
+                      }
+                      onPress={() =>
+                        dispatch({ type: "ask", at: Date.now(), allowed })
+                      }
+                      style={asks ? s.secondary : s.primary}
+                    >
+                      <Text style={asks ? s.quietText : s.primaryText}>
+                        {again ? "Open it again" : purpose}
+                      </Text>
+                    </Button>
                   ) : (
-                    load === "yes" && (
-                      <Button
-                        accessibilityLabel={`Book on ${name}'s page`}
-                        onPress={() =>
-                          dispatch({ type: "ask", at: Date.now(), allowed })
-                        }
-                        style={s.primary}
-                      >
-                        <Text style={s.primaryText}>Book on {name}'s page</Text>
-                      </Button>
-                    )
+                    <Text style={s.warn}>
+                      thriftto can't tell which page this is, so it stays
+                      covered.
+                    </Text>
                   )}
                 </>
               )}
@@ -238,6 +408,7 @@ const s = StyleSheet.create({
   fill: { flex: 1 },
   // Android gives no key to a view that isn't displayed. An iPhone would close its page.
   unseen: design.ios ? { opacity: 0 } : { display: "none" },
+  field: { position: "absolute", width: 1, height: 1, opacity: 0 },
   grow: { flex: 1, minWidth: 0 },
   header: {
     flexDirection: "row",

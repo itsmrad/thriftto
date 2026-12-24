@@ -12,7 +12,7 @@ export type CoverEvent =
   | { type: "ask"; at: number; allowed: boolean }
   | { type: "confirm"; at: number }
   | { type: "lifted" }
-  /** Cancel, leaving the page, the app in the background, another trip. */
+  /** Cancel, leaving the page, the app in the background, another trip, another address. */
   | { type: "cover" };
 
 /** The confirmation takes no tap this soon, so the second half of a double tap does nothing. */

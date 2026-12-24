@@ -31,6 +31,15 @@ export function sameOrigin(a: string, b: string) {
   return !!x && x !== "null" && x === y;
 }
 
+/** An address to compare with another, however it is written. Nothing when it can't be read. */
+export function address(url: string) {
+  try {
+    return decodeURIComponent(new URL(url).href);
+  } catch {
+    return undefined;
+  }
+}
+
 /** A page stays on its own origin: never another app, a browser, a call or another site. */
 export function webProps(page: string) {
   return {
