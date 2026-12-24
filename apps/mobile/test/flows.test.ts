@@ -9935,7 +9935,7 @@ function cartApp() {
   const savedArea = { pin: "110001", locality: "Sample Area" };
   let options!: Parameters<typeof cart.startCheckout>[0];
   let answers: { text: string; onPress?: () => void }[] = [];
-  const { CartSheet, askOrdered } = loadScreen("Cart", {
+  const { CartSheet, askLocked } = loadScreen("Cart", {
     alert: (_: string, __: string, buttons: typeof answers) => {
       answers = buttons;
     },
@@ -9958,7 +9958,7 @@ function cartApp() {
     {},
     {
       "./Cart.tsx": {
-        askOrdered,
+        askLocked,
         useCart: () => {
           const [state, setState] = useState(lines);
           current = state;
@@ -9968,7 +9968,9 @@ function cartApp() {
             ready: true,
             savedArea,
             update: async (edit: (previous: typeof lines) => typeof lines) => {
-              setState(edit);
+              // At once, as the real cart does: a checkout asks right after whether its line was there.
+              current = edit(current);
+              setState(current);
               return true;
             },
           };
@@ -10018,13 +10020,16 @@ function cartApp() {
       .map((node) => String(node.props.children))
       .filter((words) => /choose the size|can’t tell them apart/.test(words));
   /** Goes to the store's cart, says there what became of the order, and comes back to our cart. */
-  const visit = async (answer: string, by = "Continue to Blinkit") => {
+  const visit = async (path: string[], by = "Continue to Blinkit") => {
     await act(async () => app.press(by));
     act(() => app.find("page").props.reconcile());
-    const button = answers.find(({ text }) => text === answer);
-    assert.ok(button, answer);
-    act(() => button.onPress?.());
-    if (button.onPress) return;
+    let last: (typeof answers)[number] | undefined;
+    for (const answer of path) {
+      last = answers.find(({ text }) => text === answer);
+      assert.ok(last, answer);
+      act(() => last?.onPress?.());
+    }
+    if (last?.onPress) return;
     act(() => app.find("page").props.done());
     openCart();
   };
@@ -10138,7 +10143,7 @@ test("a line that may have been ordered is never called not added, nor offered t
   paid.openCart();
   await paid.checkout(size);
   assert.deepEqual([paid.told().length, offered(paid)], [1, 1]);
-  await paid.visit("Keep locked");
+  await paid.visit(["Keep locked"]);
   assert.equal(paid.current()[0]?.opened, 1);
   assert.deepEqual([paid.told(), offered(paid)], [[], 0]);
   act(() => paid.app.renderer.unmount());
@@ -10156,7 +10161,7 @@ test("a line that may have been ordered is never called not added, nor offered t
   stopped.app.renderer.root.findByProps({
     children: "Quantity not confirmed.",
   });
-  await stopped.visit("No order, not in cart", "Check cart on Blinkit");
+  await stopped.visit(["Not ordered", "Not in cart"], "Check cart on Blinkit");
   assert.equal(stopped.current()[0]?.uncertain, undefined);
   assert.deepEqual([stopped.told(), offered(stopped)], [[], 0]);
   act(() => stopped.app.renderer.unmount());
