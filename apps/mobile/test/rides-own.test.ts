@@ -978,6 +978,17 @@ test("a new window for an app, or an empty one, gets a line or the app and no wi
   }
   await app.window("https://play.google.com/store/apps/details?id=x");
   assert.match(app.words(), /That opens Uber's app\./);
+  // A file the page made for itself would be an empty window here.
+  for (const url of [
+    "blob:https://m.uber.com/1",
+    "data:text/html,x",
+    "ABOUT:blank",
+  ]) {
+    await app.tell("onLoadStart");
+    await app.window(url);
+    assert.match(app.words(), /That can't open here\. thriftto stays on Uber/);
+    assert.equal(app.pages(), 1, url);
+  }
   await app.window("mailto:a@example.invalid");
   assert.deepEqual(app.handed, ["mailto:a@example.invalid"]);
   assert.equal(app.pages(), 1);

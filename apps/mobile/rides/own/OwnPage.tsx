@@ -234,7 +234,7 @@ function OwnPage({
       setNotice(
         `${name} needs a window of its own for that, which can't open here. Choose another way to pay.`,
       );
-    else if (mayLoad({ url }))
+    else if (mayLoad({ url, isTopFrame: true }))
       setExtra((last) => ({ n: (last?.n ?? 0) + 1, url }));
   }
   /** What holds for the page and for a window it opened. */
