@@ -5717,7 +5717,7 @@ test("JioMart's cart can't be opened anew where that could cost a payment, a sig
   act(() => other.renderer.unmount());
 });
 
-const OPENING = /Opening JioMart’s cart…/;
+const OPENING = /"JioMart’s cart opens by itself in up to half a minute\."/;
 /** Both of the app's screens over one clock: `hides` shows hidden pages, `opens` a store's checkout. */
 function afterHidden(t: import("node:test").TestContext, ios: boolean) {
   const clock = t.mock.timers;
@@ -5803,6 +5803,7 @@ function afterHidden(t: import("node:test").TestContext, ios: boolean) {
       draw();
     },
     later: (ms: number) => act(() => clock.tick(ms)),
+    clockBack: (ms: number) => clock.setTime(Date.now() - ms),
     at: (url: string) =>
       act(() => {
         const web = webs()[0]?.props;
@@ -5828,6 +5829,7 @@ test("JioMart's cart opens once, and only 33 s after its last hidden page ended"
     ui.opens("jiomart");
     assert.equal(ui.webs().length, 0, "too soon: JioMart leaves it blank");
     assert.match(ui.text(), OPENING);
+    assert.doesNotMatch(ui.text(), /cart again/, "it was never open");
     ui.later(12_999);
     assert.equal(ui.webs().length, 0);
     ui.later(1);
@@ -5863,6 +5865,16 @@ test("JioMart's cart waits for nothing it needn't, and no other store waits for 
   opensAtOnce("jiomart", ["blinkit", 0]);
   for (const store of Object.keys(cart.CHECKOUT_PAGES) as Provider[])
     if (store !== "jiomart") opensAtOnce(store, ["jiomart", 0]);
+});
+
+test("JioMart's cart opens at once if the phone's clock was set back", (t) => {
+  const ui = afterHidden(t, true);
+  ui.hides("jiomart");
+  ui.clockBack(3_600_000);
+  ui.opens("jiomart");
+  assert.equal(ui.webs().length, 1);
+  assert.doesNotMatch(ui.text(), OPENING);
+  ui.ends();
 });
 
 test("closing JioMart's cart while it waits ends the wait", (t) => {
