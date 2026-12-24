@@ -921,6 +921,21 @@ function Compare({
     ]),
   ) as typeof storeResults;
   const missing = missingStores(answers, counting);
+  /** What each store said last, for its row in the store list. A stop the user opened stays here until a new answer. */
+  const lastSaid = {
+    ...lateStores,
+    ...storeResults,
+    ...stops,
+    ...(refusal && { instamart: refusal }),
+  };
+  /** Those of them that wait for the user, so that Home and the store list say the same. */
+  const homeStops = Object.fromEntries(
+    Object.entries(lastSaid).filter(
+      ([, said]) =>
+        typeof said === "object" &&
+        (stopped(said) || connectionState(said) === "login"),
+    ),
+  ) as typeof stops;
 
   const now = useQuoteTime();
   const matches = useProducts(
@@ -2313,7 +2328,7 @@ function Compare({
                     pending={queue}
                     elsewhere={elsewhere}
                     waking={waking}
-                    stops={stops}
+                    stops={homeStops}
                     recent={recentItems.items}
                     search={(name) => submit(name)}
                     focus={() => input.current?.focus()}
@@ -2675,12 +2690,7 @@ function Compare({
           states={states}
           connected={connected}
           ends={ends}
-          results={{
-            ...lateStores,
-            ...storeResults,
-            ...stops,
-            ...(refusal && { instamart: refusal }),
-          }}
+          results={lastSaid}
           open={(next) => {
             setStoresOpen(true);
             visitStore(next.provider);

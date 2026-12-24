@@ -6148,6 +6148,25 @@ test("a store that asks for a sign-in at a search has no tick on Home, and says 
   assert.equal(count(ui), "Connect your stores. 2 of 7 connected");
 });
 
+test("a look at the store's page without signing in doesn't end what Home says of the sign-in", async (t) => {
+  const ui = await launch(t);
+  await ui.search();
+  await ui.capture("blinkit", [milk("blinkit", 0, 29)]);
+  await ui.capture("zepto", [], "login");
+  assert.ok(await ui.back());
+  await openStores(ui);
+  await ui.press(/^Zepto, Sign in on the store/);
+  await ui.press("Close Zepto");
+  await shows(ui, "zepto", undefined, "synced");
+  ui.label(/^Zepto, Sign in on the store/);
+  // Its place is proven, so only the sign-in keeps the tick away.
+  assert.deepEqual(ui.list().unshown, []);
+  await ui.press("Close store list");
+  ui.label("Zepto, needs attention. Sign in on the store");
+  ui.label("Blinkit, connected");
+  assert.match(ui.text(), /Zepto needs attention \| Sign in to Zepto/);
+});
+
 test("Home says at once that a store showed another place", async (t) => {
   const ui = await inGurugram(t);
   await visitBlinkit(ui, bagh);
