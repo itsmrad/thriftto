@@ -3049,6 +3049,7 @@ async function zeptoAdd({
   comes = 0,
   quantity = 1,
   ours = true,
+  prices = "<div><span>₹27</span><s>₹31</s></div>",
   counter = (count: number) =>
     `<button aria-label="Decrease quantity"></button><span>${count}</span><button aria-label="Increase quantity"></button>`,
 } = {}) {
@@ -3066,7 +3067,7 @@ async function zeptoAdd({
     now = time;
     if (drawn || now < comes) return;
     drawn = true;
-    document.body.innerHTML = `<a data-testid="product-card" href="${url(ours ? pvid : pvid2)}"><div><img alt="Toned Milk"><div id="slot"><button>ADD</button></div><div><span>₹27</span><s>₹31</s></div>${more}<span>Toned Milk</span><span>500 ml</span></div></a>`;
+    document.body.innerHTML = `<a data-testid="product-card" href="${url(ours ? pvid : pvid2)}"><div><img alt="Toned Milk"><div id="slot"><button>ADD</button></div>${prices}${more}<span>Toned Milk</span><span>500 ml</span></div></a>`;
     const slot = document.getElementById("slot");
     assert.ok(slot);
     slot.addEventListener("click", (event) => {
@@ -3149,6 +3150,24 @@ test("a second amount on a Zepto card that is not exactly its saving stops the a
       { pressed: [], status: "failed", reason: "price_unreadable" },
       more,
     );
+});
+
+test("a Zepto badge beside the struck price doesn't pass for the price", async () => {
+  // Which of the two is paid isn't known here, so nothing is pressed and no other price is told.
+  assert.partialDeepStrictEqual(
+    await zeptoAdd({
+      prices: "<div><span>₹27</span></div><div><s>₹31</s><span>₹4</span></div>",
+    }),
+    { pressed: [], status: "failed", reason: "price_unreadable" },
+  );
+  // A saving can be more than what is paid.
+  assert.partialDeepStrictEqual(
+    await zeptoAdd({
+      prices:
+        "<div><span>₹27</span><s>₹70</s></div><div><span>₹43</span></div>",
+    }),
+    oneAdded,
+  );
 });
 
 test("more than one at Zepto goes to its search, where one is already added", () => {
