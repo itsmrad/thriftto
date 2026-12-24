@@ -44,6 +44,7 @@ import {
   nowListing,
   openSignIn,
   openStoreControl,
+  ownHost,
   pageDocument,
   payHost,
   renewable,
@@ -155,7 +156,7 @@ type WebProps = {
   webviewDebuggingEnabled?: boolean;
   allowsBackForwardNavigationGestures?: boolean;
   onLoad?: (event: NativeEvent<{ url: string }>) => void;
-  onNavigationStateChange?: (nav: { url: string }) => void;
+  onNavigationStateChange?: (nav: { url: string; canGoBack?: boolean }) => void;
   onLoadStart?: (event: NativeEvent<{ url: string }>) => void;
   onShouldStartLoadWithRequest?: (request: {
     url: string;
@@ -724,6 +725,11 @@ const UNLOADED: Notice = {
   short: "Couldn’t load. Close and retry.",
   failed: true,
 };
+const PAGE_UNLOADED: Notice = {
+  text: "Couldn’t load the payment page. Go back and try again.",
+  short: "Couldn’t load the payment page",
+  failed: true,
+};
 const MINUTES_SIGN_IN = "https://www.flipkart.com/account/login";
 
 export function connectionLabel(provider: Provider, state: Connection) {
@@ -1280,6 +1286,13 @@ export function StorePage({
   }, [syncing, blank, name, page.provider, moves]);
   const [checkoutLogin, setCheckoutLogin] = useState(false);
   const [shownHost, setShownHost] = useState("");
+  /** At checkout: the page left the store's, and can go back there. */
+  const [away, setAway] = useState(false);
+  /** Whether a page at checkout isn't the store's: nothing it answers is the store's doing. */
+  const paysAt = (url: string) => {
+    const host = page.mode === "checkout" && URL.parse(url)?.hostname;
+    return !!host && !ownHost(page.provider, host);
+  };
   /** At checkout: the host of a page that is neither the store's nor a known payment page. */
   const foreign =
     page.mode === "checkout" &&
@@ -1509,17 +1522,24 @@ export function StorePage({
             },
           }),
           ...(page.mode === "checkout" && {
-            onNavigationStateChange: ({ url }: { url: string }) => {
+            onNavigationStateChange: ({
+              url,
+              canGoBack,
+            }: {
+              url: string;
+              canGoBack?: boolean;
+            }) => {
               // Another address, such as about:blank or an app link, doesn't tell whose page it is.
               const web = URL.parse(url);
-              if (web && /^https?:$/.test(web.protocol))
-                setShownHost(web.hostname);
+              if (!web || !/^https?:$/.test(web.protocol)) return;
+              setShownHost(web.hostname);
+              setAway(!!canGoBack && paysAt(url));
             },
           }),
           onLoadStart: function begin({ nativeEvent }, same?: boolean) {
             if (same) return sameStart(nativeEvent.url);
             freshLoad.current = true;
-            if (nativeEvent.url) {
+            if (nativeEvent.url && !paysAt(nativeEvent.url)) {
               const { url } = nativeEvent;
               // Opened after all, by the user: its end counts.
               if (url === notLoaded.current) notLoaded.current = undefined;
@@ -1784,11 +1804,12 @@ export function StorePage({
                 );
             },
           }),
-          onError: () => {
+          onError: (event) => {
             if (background) {
               fallback("retry", false, false, "page didn't load");
               return;
             }
+            if (paysAt(event?.nativeEvent.url)) return setNotice(PAGE_UNLOADED);
             verification.current?.cancel();
             verification.current = undefined;
             setJobs([]);
@@ -1799,7 +1820,7 @@ export function StorePage({
           onHttpError: ({ nativeEvent }) => {
             clearTimeout(silence.current);
             // Only the main page reports here, wherever on the store it is.
-            if (settled.current) return;
+            if (settled.current || paysAt(nativeEvent.url)) return;
             if (refusedStatus(nativeEvent.statusCode)) {
               logInstamartBusy(page.provider, nativeEvent.statusCode);
               return stop("blocked");
@@ -1821,6 +1842,11 @@ export function StorePage({
             if (event.nativeEvent.url === notLoaded.current) {
               notLoaded.current = undefined;
               return;
+            }
+            setNotice((said) => (said === PAGE_UNLOADED ? QUIET : said));
+            if (paysAt(event.nativeEvent.url)) {
+              setCheckoutLogin(false);
+              return setLoaded(true);
             }
             shown.current = event.nativeEvent.url;
             if (identity.wait(() => load(event))) return;
@@ -1929,6 +1955,17 @@ export function StorePage({
           onOpenWindow: (event) => {
             if (background) return;
             const target = event.nativeEvent.targetUrl;
+            // Android opens it in the same page and never asks. iOS gives only an address: a form's data and the store's
+            // hold on the window are gone, so no payment can end there. An empty window would be filled later.
+            if (
+              page.mode === "checkout" &&
+              (paysAt(target) || !hosted(target)) &&
+              /^(?:$|https:|about:|blob:|data:)/i.test(target ?? "")
+            )
+              return Alert.alert(
+                "This way to pay can’t open here",
+                `${name} opens it in a new window, which thriftto can’t show on iPhone yet. Choose another way to pay on this page.`,
+              );
             if (opens(target, true) && hosted(target)) setUri(target);
           },
         })}
@@ -2091,7 +2128,8 @@ export function StorePage({
       animationType={reduced ? "none" : "slide"}
       // iOS stops hidden store pages behind a "fullScreen" screen.
       presentationStyle="overFullScreen"
-      onRequestClose={close}
+      // Android's back on a payment page leads back to the store. The X still closes it all.
+      onRequestClose={() => (away ? storefront.current?.goBack() : close())}
       statusBarTranslucent
     >
       <SafeAreaView

@@ -4186,6 +4186,170 @@ test("only the page the user pays on opens the bank's pages and payment apps", (
   }
 });
 
+test("a payment window that can't work is told in plain words, and the store's page stays", () => {
+  for (const mode of ["checkout", "buy"]) {
+    const alert = test.mock.fn();
+    const confirmExternal = test.mock.fn();
+    const uri = cart.CHECKOUT_PAGES.blinkit.url;
+    const { find, renderer } = renderScreen(
+      "Stores",
+      { page: { provider: "blinkit", mode, uri } },
+      {
+        alert,
+        "./ui": {
+          design: {},
+          palette: {},
+          Button: "button",
+          Bar: "bar",
+          Icon: "icon",
+          confirmExternal,
+        },
+      },
+      "StorePage",
+    );
+    const opensWindow = (targetUrl?: string) => {
+      act(() => find("web").props.onOpenWindow({ nativeEvent: { targetUrl } }));
+      return [alert.mock.callCount(), confirmExternal.mock.callCount()];
+    };
+    const pays = mode === "checkout";
+    for (const url of [
+      "https://gateway.example/window",
+      "https://api.razorpay.com/window",
+      "about:blank",
+      "",
+    ]) {
+      alert.mock.resetCalls();
+      confirmExternal.mock.resetCalls();
+      const asked = !pays && url.startsWith("https:") ? 1 : 0;
+      assert.deepEqual(opensWindow(url), [pays ? 1 : 0, asked], url);
+      assert.equal(find("web").props.source.uri, uri, url);
+      if (pays)
+        assert.match(
+          String(alert.mock.calls[0]?.arguments),
+          /new window.*another way to pay on this page/,
+        );
+    }
+    alert.mock.resetCalls();
+    confirmExternal.mock.resetCalls();
+    assert.deepEqual(opensWindow("phonepe://pay?am=1"), [0, pays ? 1 : 0]);
+    assert.deepEqual(opensWindow("custom://open"), [0, pays ? 1 : 0]);
+    assert.equal(find("web").props.source.uri, uri);
+    // The store's own window stays the store's page, as before.
+    opensWindow("https://blinkit.com/login");
+    assert.equal(alert.mock.callCount(), 0);
+    assert.equal(find("web").props.source.uri, "https://blinkit.com/login");
+    act(() => renderer.unmount());
+  }
+});
+
+test("Android's back leads from a payment page to the store, and from there out", () => {
+  const close = test.mock.fn();
+  const goBack = test.mock.fn();
+  const { find, renderer } = renderScreen(
+    "Stores",
+    {
+      page: {
+        provider: "blinkit",
+        mode: "checkout",
+        uri: cart.CHECKOUT_PAGES.blinkit.url,
+      },
+      close,
+    },
+    {},
+    "StorePage",
+    false,
+    { goBack },
+  );
+  const at = (url: string, canGoBack: boolean) => {
+    act(() => find("web").props.onNavigationStateChange({ url, canGoBack }));
+    act(() => find("Modal").props.onRequestClose());
+    return [goBack.mock.callCount(), close.mock.callCount()];
+  };
+  assert.deepEqual(at("https://gateway.example/pay", true), [1, 0]);
+  assert.deepEqual(at("https://api.razorpay.com/pay", true), [2, 0]);
+  assert.deepEqual(at("https://blinkit.com/", true), [2, 1]);
+  // Nothing to go back to: the button still does something.
+  assert.deepEqual(at("https://gateway.example/pay", false), [2, 2]);
+  act(() => renderer.unmount());
+});
+
+test("thriftto reads and presses nothing on a payment page, keeps no word of it, and blames no store for it", () => {
+  const secret = "private-marker";
+  const says = (["log", "info", "warn", "error"] as const).map((name) =>
+    test.mock.method(console, name, () => {}),
+  );
+  for (const provider of PROVIDERS) {
+    const scripts: string[] = [];
+    const told: unknown[] = [];
+    const tell = (...what: unknown[]) => void told.push(what);
+    const { find, renderer } = renderScreen(
+      "Stores",
+      {
+        page: {
+          provider,
+          mode: "checkout",
+          uri: cart.CHECKOUT_PAGES[provider].url,
+        },
+        unverified: tell,
+        limited: tell,
+        observe: tell,
+        read: tell,
+        openPage: tell,
+        done: tell,
+        close: tell,
+      },
+      {},
+      "StorePage",
+      false,
+      { injectJavaScript: (script: string) => scripts.push(script) },
+    );
+    const web = () => find("web").props;
+    for (const url of [
+      `https://gateway.example/pay?id=${secret}`,
+      `https://acs.bank.example/challenge?id=${secret}`,
+      `https://acs.bank.example/captcha/?id=${secret}`,
+      `https://api.razorpay.com/v1/checkout?id=${secret}`,
+    ]) {
+      const nativeEvent = { url };
+      web().onShouldStartLoadWithRequest({ url, isTopFrame: true });
+      act(() => web().onLoadStart({ nativeEvent }));
+      act(() => web().onNavigationStateChange({ url, canGoBack: true }));
+      act(() => web().onLoad({ nativeEvent }));
+      for (const statusCode of [403, 429, 503])
+        act(() => web().onHttpError({ nativeEvent: { url, statusCode } }));
+      act(() => web().onError({ nativeEvent }));
+      const unloaded = /Couldn’t load the payment page/;
+      assert.match(JSON.stringify(renderer.toJSON()), unloaded);
+      act(() => web().onLoad({ nativeEvent }));
+      assert.doesNotMatch(JSON.stringify(renderer.toJSON()), unloaded);
+      assert.equal(web().onMessage, undefined);
+      assert.equal(web().injectedJavaScript, undefined);
+      // The one script every page is given ends at the host, before it looks at anything.
+      const location = { origin: new URL(url).origin };
+      runInNewContext(web().injectedJavaScriptBeforeContentLoaded, {
+        window: {},
+        location,
+        get document() {
+          throw new Error("reads the page");
+        },
+        get navigator() {
+          throw new Error("touches the page");
+        },
+      });
+    }
+    assert.deepEqual(scripts, [], provider);
+    assert.deepEqual(told, [], provider);
+    assert.doesNotMatch(JSON.stringify(renderer.toJSON()), /private-marker/);
+    act(() => renderer.unmount());
+  }
+  for (const { mock } of says)
+    assert.doesNotMatch(
+      JSON.stringify(mock.calls.map((call) => call.arguments)),
+      /private-marker/,
+    );
+  test.mock.restoreAll();
+});
+
 test("a payment app is asked about by its name, and a missing one is told in plain words", async () => {
   type Buttons = { text: string; onPress?: () => void }[];
   const alerts: [string, string?, Buttons?][] = [];
