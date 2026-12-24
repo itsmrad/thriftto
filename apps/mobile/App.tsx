@@ -2523,6 +2523,7 @@ function Compare({
               }}
               key={`${runId}:${area.scope ?? area.pin}:${provider}:${retry}:${recheck}:${cut.includes(provider)}:${recheck || placing.includes(provider) ? returns : ""}`}
               checkOnly={recheck}
+              keepsOwn={placing.includes(provider)}
               movedAway={() => doubt(provider)}
               read={(header, mapped) =>
                 void readPlace(provider, header, mapped)
