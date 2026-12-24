@@ -3521,7 +3521,7 @@ for (const provider of PROVIDERS)
     act(() => renderer.unmount());
   });
 
-test("only a page the user sets the place on has a time limit, never one to pay on or to sign in", (t) => {
+test("the page the user sets the place on has a time limit, never one to pay on", (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const { setupPage, storeTimeout } = require("../search.ts");
   const address = setupPage("bigbasket", "address");
