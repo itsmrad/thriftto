@@ -145,7 +145,7 @@ function trace(message: string) {
   if (firstCards !== undefined) lines.push(`first-${firstCards}`);
   const first = look("now");
   // Near the app's limit the page asks for more time; without any, this first look is the answer.
-  if (Date.now() + 5_000 > started + left) tell(first);
+  if (Date.now() + 8_000 > started + left) tell(first);
   then(1_500, () => {
     look("waited");
     if (typeof scrollTo === "function")

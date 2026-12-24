@@ -11,8 +11,9 @@ const other = () =>
   "in by at within only get it to from and or on the for of am pm free available unavailable not out stock sold add notify me change select all your item items order store icon image clock timer truck scooter bike mon tue wed thu fri sat sun jan feb mar apr may jun jul aug sep oct nov dec svg png webp".split(
     " ",
   );
+/** No lone "h" or "m": it may belong to a house number, and the reader doesn't take it either. */
 const TIME =
-  /\d{1,2}(?::\d\d)?(?:\s?[-–]\s?\d{1,2}(?::\d\d)?)?\s?(?:mins?|minutes?|m|hrs?|hours?|h|days?|am|pm)(?![\p{L}\d])/iu;
+  /\d{1,2}(?::\d\d)?(?:\s?[-–]\s?\d{1,2}(?::\d\d)?)?\s?(?:mins?|minutes?|hrs?|hours?|days?|am|pm)(?![\p{L}\d])/iu;
 const parts = () =>
   new RegExp(
     `${TIME.source}|[\\p{L}\\p{M}]+|\\d+|[^\\s\\p{L}\\p{M}\\d]`,
@@ -172,7 +173,7 @@ export function deliveryTrace(doc: Document) {
 }
 
 const TOKEN =
-  /^(?:(?:cards|quick|minutes|hours|later|none|first|read)-\d{1,6}|(?:words|switch)(?:-none)?|(?:text|aria|alt|title|service|icon|split)(?:-hidden)?|(?:tab|switch|radio|button)(?:-on)?|x\d{1,3}|now:|waited:|scrolled:|scrolled-off|\d{1,2}(?::\d\d)?(?:-\d{1,2}(?::\d\d)?)?(?:mins?|minutes?|m|hrs?|hours?|h|days?|am|pm)?|[….,:;!+|/()[\]*-])$/;
+  /^(?:(?:cards|quick|minutes|hours|later|none|first|read)-\d{1,6}|(?:words|switch)(?:-none)?|(?:text|aria|alt|title|service|icon|split)(?:-hidden)?|(?:tab|switch|radio|button)(?:-on)?|x\d{1,3}|now:|waited:|scrolled:|scrolled-off|\d{1,2}(?::\d\d)?(?:-\d{1,2}(?::\d\d)?)?(?:mins?|minutes?|hrs?|hours?|days?|am|pm)?|[….,:;!+|/()[\]*-])$/;
 
 /** The page could have written the line, so the app logs it only if nothing else is in it. */
 export function safeDelivery(line: unknown): line is string {

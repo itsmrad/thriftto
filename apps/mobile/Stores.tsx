@@ -109,6 +109,7 @@ import {
   STATUS_TEXT,
   type StoreResult,
   settleMs,
+  setUpText,
   setupPage,
   startSearch,
   stopped,
@@ -4012,7 +4013,9 @@ export function Results({
     const result = results[provider];
     const { name } = STORES[provider];
     const why = !result
-      ? lateText(provider, setUps[provider])
+      ? unshown.includes(provider)
+        ? undefined
+        : setUpText(provider, setUps[provider])
       : sideways && result !== "loading" && result.status === "no_results"
         ? emptyText(result)
         : undefined;

@@ -8812,8 +8812,30 @@ test("beside prices, a line names each connected store that answered without one
   };
   const blinkit = { status: "found", items: [offer] };
   assert.deepEqual(line({ results: { blinkit }, setUps }), [
-    "Couldn’t confirm quick delivery at BigBasket.",
+    "Couldn’t confirm quick delivery at BigBasket when you set it up. Search again to check.",
   ]);
+  // A set-up only asked for milk: what it heard is no answer to this search, and its hours are milk's.
+  const said = (says?: string) => ({ status: "no_results", says });
+  const heard = (more: object) => line({ results: { blinkit }, setUps: more });
+  assert.deepEqual(heard({ jiomart: said("laterOnly") }), [
+    "JioMart had only later delivery when you set it up. Search again to check.",
+  ]);
+  assert.deepEqual(heard({ bigbasket: said("hoursOnly:3-5") }), [
+    "BigBasket had only later delivery when you set it up. Search again to check.",
+  ]);
+  assert.deepEqual(
+    heard({ bigbasket: said("hoursOnly:3-5"), jiomart: said("laterOnly") }),
+    [
+      "BigBasket had only later delivery when you set it up. Search again to check. JioMart had only later delivery when you set it up. Search again to check.",
+    ],
+  );
+  for (const nothing of [
+    said(),
+    said("notHere"),
+    { status: "timed_out", url },
+    { status: "attention", reason: "unreadable", url },
+  ])
+    assert.deepEqual(heard({ zepto: nothing, jiomart: nothing }), []);
   // Its own answer to this search beats what the set-up heard, and a store that left says nothing.
   assert.deepEqual(
     line({ results: { blinkit, bigbasket: "loading" }, setUps }),
@@ -8821,6 +8843,13 @@ test("beside prices, a line names each connected store that answered without one
   );
   assert.deepEqual(
     line({ results: { blinkit }, setUps, connected: ["blinkit"] }),
+    [],
+  );
+  // Nor does one whose place isn't confirmed.
+  assert.deepEqual(
+    line({ results: { blinkit }, setUps, unshown: ["bigbasket"] }).filter(
+      (text) => /delivery/.test(text),
+    ),
     [],
   );
 });

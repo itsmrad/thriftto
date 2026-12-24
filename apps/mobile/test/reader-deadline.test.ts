@@ -6,7 +6,7 @@ import { runInNewContext } from "node:vm";
 import { bridge, NOW_SEARCH, STILL_LOADING } from "../bridge.ts";
 import { captureDebugScript, captureScript } from "../capture.bundle.ts";
 import { PROVIDERS, type Provider } from "../capture.ts";
-import { safeDelivery } from "../delivery-trace.ts";
+import { deliveryTrace, safeDelivery } from "../delivery-trace.ts";
 import {
   closeLatePage,
   connectionState,
@@ -73,6 +73,8 @@ type Play = {
   marked?: (ms: number) => boolean;
   /** The development build's reader, and what its scroll does. */
   debug?: () => void;
+  /** A slow phone: every timer of a second or more comes this much later. */
+  slow?: number;
 };
 
 /** One search on a fake clock: the app's own job limit, and the reader inside each load of the page. */
@@ -229,7 +231,10 @@ function play(t: TestContext, options: Play) {
         }),
         Date,
         setTimeout: (fn: () => void, delay: number) =>
-          setTimeout(() => live === page && fn(), delay),
+          setTimeout(
+            () => live === page && fn(),
+            delay + (delay >= 1_000 ? (options.slow ?? 0) : 0),
+          ),
       });
     }
     t.mock.timers.tick(25);
@@ -1990,6 +1995,16 @@ test("the development log says what BigBasket's cards tell of their delivery, be
   // The looks change no answer.
   assert.equal(late.run.outcome, "quickService");
 
+  // On a slow phone the looks take longer than what is left: the first one has asked for more time.
+  const slow = look({
+    ends: [6_000],
+    page: (ms) => (ms < 22_000 ? "" : card(1, "")),
+    slow: 1_500,
+  });
+  assert.equal(slow.run.outcome, "quickService");
+  const read = Number(/read-(\d+)/.exec(slow.line)?.[1]) + 6_000;
+  assert.ok(read > 22_000 && read < 25_000, `${read}`);
+
   // Nothing of it for the user.
   assert.doesNotMatch(captureScript, /scrolled|superfast|waited:/);
   play(t, {
@@ -2009,6 +2024,18 @@ test("the development log says what BigBasket's cards tell of their delivery, be
     debug: () => {},
   });
   assert.deepEqual(lines, []);
+});
+
+test("a house number is no time in the development log", () => {
+  const { document } = parseHTML(
+    "<html><body><button>Delivery 12 H Block 7 m</button></body></html>",
+  );
+  assert.match(
+    deliveryTrace(document as unknown as Document),
+    / switch \[ button delivery … \]$/,
+  );
+  for (const line of ["text 12 h", "text 12h", "text 7m"])
+    assert.equal(safeDelivery(line), false);
 });
 
 test("a delivery line with any other word is not taken", () => {
