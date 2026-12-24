@@ -506,6 +506,7 @@ test("offer words anywhere on a card or in the price block leave no price", () =
     [page("20% off")?.pricePaise, page("20% off")?.withOffers],
     [null, null],
   );
+  assert.equal(page("with 1 Special Offer")?.pricePaise, null);
   for (const words of ["with 1 Special Offer", "with 2 Offers"]) {
     const row = page(words);
     assert.equal(row?.pricePaise, null, words);
@@ -569,4 +570,52 @@ test("odd page data drops its field or row, never the page", () => {
     ),
   );
   assert.equal(row?.imageUrl, null);
+});
+
+// No "special", no "off" and a row of its own: only "with … offers" says it.
+const apart = "<p></p><div><span>with <b>2</b> bank offers</span></div>";
+
+test("'with … offers' away from the amount still leaves no price", () => {
+  const row = offersOf(
+    search(
+      good + card("test01", `<div><div><h5>₹123</h5></div></div>${apart}`),
+    ),
+  )[1];
+  assert.equal(row?.pricePaise, null);
+  const page = offersOf(
+    product(
+      file("product").replace(
+        '<span title="Price Details">i</span>',
+        `<span title="Price Details">i</span>${apart}`,
+      ),
+    ),
+  )[0];
+  assert.equal(page?.pricePaise, null);
+});
+
+test("one card of a product with offer words leaves no price on the other", () => {
+  const plain = card("test01", "<h5>₹123</h5>");
+  const offered = card(
+    "test01",
+    "<div><div><h5>₹123</h5></div></div><p></p><div><span>with 1 Special Offer</span></div>",
+  );
+  for (const cards of [plain + offered, offered + plain]) {
+    const row = offersOf(search(good + cards))[1];
+    assert.deepEqual(
+      [row?.pricePaise, row?.withOffers?.paise],
+      [null, 12300],
+      cards,
+    );
+  }
+});
+
+test("a page full of the word 'with' is read quickly", () => {
+  const hostile = card(
+    "test01",
+    `<h5>₹123</h5><div>${"with ".repeat(40_000)}</div>`,
+  );
+  const from = performance.now();
+  offersOf(search(good + hostile));
+  const took = performance.now() - from;
+  assert.ok(took < 3000, `${Math.round(took)} ms`);
 });

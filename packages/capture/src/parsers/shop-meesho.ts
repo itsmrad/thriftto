@@ -259,8 +259,9 @@ function only<T>(values: T[]): T | undefined {
 const OFFER_LINE =
   /^(?:best price:? ?₹ ?([\d,.]+)|₹ ?([\d,.]+) with\b.*\b(?:offers?|coupons?)\b.*)$/i;
 // Anywhere near a price, these mean it is not proven plain. Free delivery is none.
+// The search after "with" stops at the next one, so a hostile page costs one pass.
 const OFFER_WORDS =
-  /\bwith\b.*\boffers?\b|\bspecial offers?\b|\boff\b|\bcoupons?\b|\bbest price\b/i;
+  /\bwith\b(?:(?!\bwith\b).)*?\boffers?\b|\bspecial offers?\b|\boff\b|\bcoupons?\b|\bbest price\b/i;
 
 /** Text under a node, elements kept apart; no comments, nor `skip` (the card's name). */
 const allText = (node: Node, skip?: string): string =>
@@ -313,7 +314,7 @@ function card(code: string, node: Element, at: IsoTime) {
   });
   // "Two prices" leaves out the lines that only name an offer.
   const plain = money.filter((line) => !OFFER_LINE.test(line.text));
-  return { row, twoPrices: plain.length > 1 };
+  return { row, twoPrices: plain.length > 1, offered: OFFER_WORDS.test(all) };
 }
 
 export function readMeeshoSearch(
@@ -363,7 +364,15 @@ export function readMeeshoSearch(
       new Set(priced.map((c) => c.row.pricePaise)).size > 1;
     const best = (priced[0] ?? same[0])?.row;
     if (!best) continue;
-    rows.push(clash ? { ...best, pricePaise: null } : best);
+    // Offer words on one card: the other's amount may be the price with it.
+    const offered = same.some((c) => c.offered);
+    const less = same.flatMap((c) => c.row.withOffers ?? []);
+    rows.push({
+      ...best,
+      pricePaise: clash || offered ? null : best.pricePaise,
+      withOffers:
+        only(less.map((o) => o.paise)) === undefined ? null : (less[0] ?? null),
+    });
     if (clash)
       flags.push({ code: "priceAmbiguous", detail: `${code}: two prices` });
   }
