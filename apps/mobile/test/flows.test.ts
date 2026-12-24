@@ -4502,6 +4502,57 @@ test("after leaving a payment the store's fresh page says to check first, until 
   }
 });
 
+test("on iPhone a finger on the store's page while it still loads leaves the words after a payment alone", () => {
+  const ui = checkout(true);
+  ui.at(ui.uri);
+  ui.at(GATEWAY);
+  ui.back();
+  ui.answers("Leave");
+  ui.starts(ui.uri);
+  // The page changes its own address before it is all there: iOS calls that a load.
+  ui.loads(`${ui.uri}?cart=open`, true);
+  ui.touches();
+  ui.loads(ui.uri);
+  assert.match(ui.text(), DOUBT);
+  ui.touches();
+  ui.loads(`${ui.uri}pay`);
+  assert.doesNotMatch(ui.text(), DOUBT);
+  act(() => ui.renderer.unmount());
+});
+
+test("trouble on the store's page after a payment takes the words away neither then nor once the page works again", () => {
+  for (const ios of [true, false]) {
+    const ui = checkout(ios);
+    const fails = (url: string) => {
+      const error = { nativeEvent: { url, statusCode: 503 } };
+      // Android tells the error before it says that the page begins.
+      if (ios) ui.starts(url);
+      act(() => ui.web().onHttpError(error));
+      if (!ios) ui.starts(url);
+      ui.loads(url);
+    };
+    ui.at(ui.uri);
+    ui.at(GATEWAY);
+    ui.back();
+    ui.answers("Leave");
+    fails(ui.uri);
+    assert.match(ui.text(), /This page has a problem\./);
+    assert.match(ui.text(), DOUBT);
+    assert.match(ui.text(), /Back to Blinkit/, "a way on beside the error");
+    // The page loads itself again and works.
+    ui.at(ui.uri);
+    assert.match(ui.text(), DOUBT);
+    assert.doesNotMatch(ui.text(), /has a problem|Back to Blinkit/);
+    // The user's own step to a page in trouble gets that page's words, and they go with it.
+    ui.touches();
+    fails(`${ui.uri}pay`);
+    assert.match(ui.text(), /This page has a problem\./);
+    ui.at(ui.uri);
+    assert.doesNotMatch(ui.text(), DOUBT);
+    act(() => ui.renderer.unmount());
+  }
+});
+
 test("no payment is sent a second time by going back", () => {
   const ui = checkout(true);
   const asks = (url: string, navigationType: string, isTopFrame = true) =>

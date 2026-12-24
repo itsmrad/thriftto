@@ -1295,11 +1295,22 @@ export function StorePage({
   /** Android ends the load of a page that answered with an error only after it has told the error. */
   const itsOwnLoad = useRef(false);
   const doubt = `If you were paying, check your ${name} orders or your bank before you pay again.`;
+  const standing: Notice = {
+    text: doubt,
+    failed: true,
+    unsure: true,
+    stays: true,
+  };
   /** At checkout, whatever happened to a page: thriftto can't know whether a payment went through before it. */
   function warn(what: string, ownLoad = false) {
     itsOwnLoad.current = ownLoad;
     freshLoad.current = false;
-    setNotice({ text: `${what} ${doubt}`, failed: true, unsure: true });
+    const text = `${what} ${doubt}`;
+    setNotice((said) =>
+      said.stays && !touched.current
+        ? { ...standing, text }
+        : { text, failed: true, unsure: true },
+    );
   }
   /** At checkout: the page was ended or never loaded, so leaving it loses nothing. */
   const gone = useRef(false);
@@ -1357,8 +1368,7 @@ export function StorePage({
     touched.current = undefined;
     setShownHost("");
     reload();
-    if (paid)
-      setNotice({ text: doubt, failed: true, unsure: true, stays: true });
+    if (paid) setNotice(standing);
   }
   /** A payment page can't be opened again, so every way off it asks first. */
   function leave(go: () => void) {
@@ -1957,10 +1967,12 @@ export function StorePage({
               // iOS says so for a mere change of address too, without a start.
               if (itsOwnLoad.current) freshLoad.current = false;
               itsOwnLoad.current = false;
-              touched.current ??= false;
+              // The page is there only once all of it is: on iOS its own moves end a load too.
+              if (!(design.ios && event.nativeEvent.loading))
+                touched.current ??= false;
               if (freshLoad.current)
                 setNotice((said) =>
-                  said.unsure && !said.stays ? QUIET : said,
+                  said.stays ? standing : said.unsure ? QUIET : said,
                 );
               // While iOS is still loading, the address may be that of a page that never comes.
               if (design.ios)
@@ -2172,7 +2184,7 @@ export function StorePage({
             {notice.text}
           </Text>
         )}
-        {(foreign || !notice.stays) && (
+        {(foreign || notice.text !== doubt) && (
           <Button
             accessibilityLabel={`Back to ${name}`}
             style={s.stripButton}
