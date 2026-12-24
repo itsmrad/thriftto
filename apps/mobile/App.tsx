@@ -1634,6 +1634,8 @@ function Compare({
   /** The list or the cart read this store, maybe a new price. */
   function readElsewhere(provider: Provider, outcome?: StoreResult) {
     noteRead(provider, outcome);
+    // What the set-up said of its delivery no longer holds.
+    if (outcome?.status === "found") noteLate(provider);
     answered(provider, outcome);
     noteSignIn(provider, outcome);
   }
@@ -2327,6 +2329,7 @@ function Compare({
                   ...(refusal && { instamart: refusal }),
                   ...answers,
                 }}
+                setUps={lateStores}
                 late={lateStore}
                 hasProducts={products.length > 0}
                 ask={(provider) => {

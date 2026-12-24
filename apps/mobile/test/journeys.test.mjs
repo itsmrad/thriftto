@@ -8934,6 +8934,76 @@ test("the row stops saying hours once a search finds BigBasket's quick prices", 
   assert.doesNotMatch(ui.text(), /hours here/);
 });
 
+test("results on screen name a store that was set up beside them without a quick price", async (t) => {
+  for (const [reason, line] of [
+    [
+      "quickServiceUnknown",
+      "Couldn’t confirm quick delivery at BigBasket when you set it up. Search again to check.",
+    ],
+    [
+      "hoursOnly:3-5",
+      "BigBasket had only later delivery when you set it up. Search again to check.",
+    ],
+  ])
+    await t.test(reason, async (t) => {
+      const ui = await launch(t);
+      await ui.search();
+      await ui.capture("blinkit", [milk("blinkit", 0, 29)]);
+      await ui.capture("zepto", [milk("zepto", 0, 30)]);
+      assert.doesNotMatch(
+        ui.text(),
+        /BigBasket (?:delivers|\.)|quick delivery/,
+      );
+      await openStores(ui);
+      await ui.press(/^BigBasket, /);
+      await answerSync(ui, () => pageOf(ui, "bigbasket"), "synced");
+      await ui.capture("bigbasket", priceCheck(reason));
+      if (ui.text().includes("Location synced on"))
+        await ui.press("Close store list");
+      const text = ui.text();
+      assert.equal(text.split(line).length, 2, text);
+      await ui.press(/^Add Amul/);
+      assert.match(ui.text(), /Not compared: [^|]*BigBasket/);
+      // The cart's refresh finds a quick price there, so the set-up's answer is over.
+      await ui.press(/^Blinkit, ₹29/);
+      await ui.press(/^Add 1 Amul/);
+      await ui.press(/^View cart/);
+      await ui.press("Refresh cart prices");
+      await ui.press(/^Refresh prices/);
+      const quick = sampleMilk("bigbasket", "31");
+      await ui.capture("blinkit", [milk("blinkit", 0, 29)]);
+      await ui.capture("zepto", [milk("zepto", 0, 30)]);
+      await ui.capture("bigbasket", [quick]);
+      await ui.press("Close cart");
+      assert.match(ui.text(), /Amul Toned Milk/);
+      assert.doesNotMatch(ui.text(), /when you set it up/);
+    });
+});
+
+for (const [store, reason, line] of [
+  ["bigbasket", "hoursOnly:3-5", "BigBasket delivers in 3 to 5 hours here."],
+  ["jiomart", "laterOnly", "JioMart: Only later delivery for this search."],
+])
+  test(`${store}: its prices go when a search finds only later delivery, and come back with a quick one`, async (t) => {
+    const ui = await launch(t, false, ["blinkit", store]);
+    const search = async (answer) => {
+      await ui.search();
+      await ui.capture("blinkit", [milk("blinkit", 0, 29)]);
+      await ui.capture(store, answer);
+      return ui.text();
+    };
+    let text = await search([sampleMilk(store, "27")]);
+    assert.match(text, /₹27/);
+    assert.ok(!text.includes(line), text);
+    text = await search(priceCheck(reason));
+    assert.match(text, /₹29/);
+    assert.doesNotMatch(text, /₹27/);
+    assert.ok(text.split(" | ").includes(line), text);
+    text = await search([sampleMilk(store, "26")]);
+    assert.match(text, /₹26/);
+    assert.ok(!text.includes(line), text);
+  });
+
 test("BigBasket's hours never prove its place: the user is asked, also without a quick price", async (t) => {
   for (const reason of ["hoursOnly:5-5", "quickServiceUnknown"])
     await t.test(reason, async (t) => {

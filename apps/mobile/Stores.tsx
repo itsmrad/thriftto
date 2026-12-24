@@ -57,6 +57,7 @@ import {
 import { ConfirmArea } from "./ConfirmArea";
 import { acceptCapture, PROVIDERS, type Provider, STORES } from "./capture";
 import {
+  captureDebugScript,
   captureScript,
   cartDebugScript,
   cartScript,
@@ -108,6 +109,7 @@ import {
   STATUS_TEXT,
   type StoreResult,
   settleMs,
+  setUpText,
   setupPage,
   startSearch,
   stopped,
@@ -2909,7 +2911,7 @@ const placed = (
 /** A search page says this when its document begins, long before it can be read. */
 const ALIVE = "thriftto-alive";
 const searchScript = (job: Job) =>
-  `window.__thrifttoSettle=${settleMs(job.provider)};window.__thrifttoEnds=${jobEnds(job)};${captureScript}`;
+  `window.__thrifttoSettle=${settleMs(job.provider)};window.__thrifttoEnds=${jobEnds(job)};${(typeof __DEV__ !== "undefined" && __DEV__ && captureDebugScript) || captureScript}`;
 function HiddenPage({
   job,
   report,
@@ -3879,6 +3881,7 @@ export function Results({
   elsewhere = [],
   states,
   results,
+  setUps = {},
   late,
   fix,
   ask,
@@ -3895,6 +3898,8 @@ export function Results({
   elsewhere?: readonly Provider[];
   states: Connections;
   results: Partial<Record<Provider, StoreResult | "loading">>;
+  /** What a set-up's price check said of a store that this search didn't ask. */
+  setUps?: Partial<Record<Provider, StoreResult>>;
   fix: (provider: Provider, url: string, mode: "address" | "fix") => void;
   /** Opens the store list with the question about this store's place. */
   ask: (provider: Provider) => void;
@@ -4003,6 +4008,19 @@ export function Results({
       : needsUser.length === 2 && secondNeed
         ? `${STORES[firstNeed].name} and ${STORES[secondNeed].name} need attention`
         : `${needsUser.length} stores need attention`;
+  /** Connected stores without a price, and why. The strip runs off the screen, so what it says is said here, too. */
+  const without = others.flatMap((provider) => {
+    const result = results[provider];
+    const { name } = STORES[provider];
+    const why = !result
+      ? unshown.includes(provider)
+        ? undefined
+        : setUpText(provider, setUps[provider])
+      : sideways && result !== "loading" && result.status === "no_results"
+        ? emptyText(result)
+        : undefined;
+    return why ? [why.includes(name) ? why : `${name}: ${why}`] : [];
+  });
   const heldSlot = useRef(false);
   if (!hasProducts) heldSlot.current = false;
   else if (searching) heldSlot.current = true;
@@ -4203,6 +4221,7 @@ export function Results({
         ) : (
           <View style={s.attention} />
         ))}
+      {without.length > 0 && <Text style={s.note}>{without.join(". ")}.</Text>}
       {details}
       {searching && !hasProducts ? (
         <View

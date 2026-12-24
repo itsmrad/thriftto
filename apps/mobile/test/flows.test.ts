@@ -8768,6 +8768,92 @@ test("a store that needs the user is named while prices show, and its action sta
   act(() => renderer.unmount());
 });
 
+test("beside prices, a line names each connected store that answered without one, and why", () => {
+  const line = (more: object) => {
+    const { renderer } = renderScreen(
+      "Stores",
+      {
+        ...connectedAll,
+        connected: ["blinkit", "zepto", "bigbasket", "jiomart"],
+        results: {
+          blinkit: { status: "found", items: [offer] },
+          zepto: { status: "no_results" },
+          bigbasket: { status: "no_results", says: "hoursOnly:3-5" },
+          jiomart: { status: "no_results", says: "laterOnly" },
+        },
+        hasProducts: true,
+        reduced: true,
+        ...more,
+      },
+      {},
+      "Results",
+    );
+    // The strip of chips runs off the screen, so what it says doesn't count here.
+    const strip = renderer.root.findAllByProps({ horizontal: true })[0];
+    const texts = renderer.root
+      .findAll(
+        (node) =>
+          String(node.type) === "Text" &&
+          !strip?.findAll((inner) => inner === node).length,
+      )
+      .map((node) => [node.props.children].flat().join(""));
+    act(() => renderer.unmount());
+    return texts.filter((text) => /Zepto|BigBasket|JioMart/.test(text));
+  };
+  assert.deepEqual(line({}), [
+    "Zepto: No matches. BigBasket delivers in 3 to 5 hours here. JioMart: Only later delivery for this search.",
+  ]);
+  // A store at another place says nothing of the user's.
+  assert.deepEqual(line({ elsewhere: ["zepto", "bigbasket", "jiomart"] }), []);
+  assert.deepEqual(line({ results: { zepto: "loading" } }), []);
+  const url = "https://www.bigbasket.com/ps/?q=milk";
+  const setUps = {
+    bigbasket: { status: "attention", reason: "quickService", url },
+  };
+  const blinkit = { status: "found", items: [offer] };
+  assert.deepEqual(line({ results: { blinkit }, setUps }), [
+    "Couldn’t confirm quick delivery at BigBasket when you set it up. Search again to check.",
+  ]);
+  // A set-up only asked for milk: what it heard is no answer to this search, and its hours are milk's.
+  const said = (says?: string) => ({ status: "no_results", says });
+  const heard = (more: object) => line({ results: { blinkit }, setUps: more });
+  assert.deepEqual(heard({ jiomart: said("laterOnly") }), [
+    "JioMart had only later delivery when you set it up. Search again to check.",
+  ]);
+  assert.deepEqual(heard({ bigbasket: said("hoursOnly:3-5") }), [
+    "BigBasket had only later delivery when you set it up. Search again to check.",
+  ]);
+  assert.deepEqual(
+    heard({ bigbasket: said("hoursOnly:3-5"), jiomart: said("laterOnly") }),
+    [
+      "BigBasket had only later delivery when you set it up. Search again to check. JioMart had only later delivery when you set it up. Search again to check.",
+    ],
+  );
+  for (const nothing of [
+    said(),
+    said("notHere"),
+    { status: "timed_out", url },
+    { status: "attention", reason: "unreadable", url },
+  ])
+    assert.deepEqual(heard({ zepto: nothing, jiomart: nothing }), []);
+  // Its own answer to this search beats what the set-up heard, and a store that left says nothing.
+  assert.deepEqual(
+    line({ results: { blinkit, bigbasket: "loading" }, setUps }),
+    [],
+  );
+  assert.deepEqual(
+    line({ results: { blinkit }, setUps, connected: ["blinkit"] }),
+    [],
+  );
+  // Nor does one whose place isn't confirmed.
+  assert.deepEqual(
+    line({ results: { blinkit }, setUps, unshown: ["bigbasket"] }).filter(
+      (text) => /delivery/.test(text),
+    ),
+    [],
+  );
+});
+
 test("two store names always share the attention line", () => {
   const pair = renderScreen(
     "Stores",

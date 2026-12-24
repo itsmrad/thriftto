@@ -698,6 +698,19 @@ export function lateText(
     return `Couldn’t confirm quick delivery at ${STORES[provider].name}`;
 }
 
+/** Beside a search that didn't ask the store. The set-up only asked for milk, so its hours aren't told. */
+export function setUpText(provider: Provider, result?: StoreResult) {
+  const { name } = STORES[provider];
+  const why =
+    result?.status === "no_results" &&
+    (result.says === "laterOnly" || isHoursOnly(result.says))
+      ? `${name} had only later delivery`
+      : result?.status === "attention" && result.reason === "quickService"
+        ? `Couldn’t confirm quick delivery at ${name}`
+        : undefined;
+  return why && `${why} when you set it up. Search again to check`;
+}
+
 /** After a refusal. Why and for how long isn't known; elsewhere on the phone the store may open as usual. */
 export const INSTAMART_BUSY =
   "Instamart doesn’t open inside thriftto right now";
@@ -855,6 +868,9 @@ export function settleSearch(
     result.diagnostic?.empty ? " · store says none" : "",
     typeof __DEV__ !== "undefined" && __DEV__ && result.diagnostic?.facts
       ? ` · sign-in: ${result.diagnostic.facts}`
+      : "",
+    typeof __DEV__ !== "undefined" && __DEV__ && result.diagnostic?.delivery
+      ? ` · delivery: ${result.diagnostic.delivery}`
       : "",
   );
   const counts = result.items.length

@@ -18,6 +18,7 @@ import {
 } from "./bridge";
 import { type Provider, storeHost } from "./capture";
 import { bodyMarked, lookPastBody, measurable } from "./cover";
+import { deliveryTrace } from "./delivery-trace";
 import { applyListing, type ListingMap, listingOnly } from "./listing";
 import { closeAdvert, lookAway, SURE_MS } from "./location-inject";
 import { minutesBanner } from "./minutes-hours";
@@ -113,7 +114,54 @@ function current() {
   return destinations.includes(location.href) && document === initialDocument;
 }
 
+/** Development only: ms from this script's start to BigBasket's first cards, and whether its cards were looked at. */
+let firstCards: number | undefined;
+let traced = false;
+
+/**
+ * Development only. The answer waits for two more looks at BigBasket's cards: 1.5 s later, as a time may come after
+ * its card, and once more after scrolling down. What was read before that stays the answer.
+ */
+function trace(message: string) {
+  traced = true;
+  const lines: string[] = [];
+  const look = (name: string) => {
+    lines.push(`${name}: ${deliveryTrace(document)}`);
+    return JSON.stringify({
+      ...report,
+      diagnostic: { ...report.diagnostic, delivery: lines.join(" ") },
+    });
+  };
+  const then = (ms: number, next: () => void) =>
+    setTimeout(() => {
+      try {
+        next();
+      } catch {
+        post(message);
+      }
+    }, ms);
+  const report = JSON.parse(message);
+  lines.push(`read-${Date.now() - started}`);
+  if (firstCards !== undefined) lines.push(`first-${firstCards}`);
+  const first = look("now");
+  // Near the app's limit the page asks for more time; without any, this first look is the answer.
+  if (Date.now() + 8_000 > started + left) tell(first);
+  then(1_500, () => {
+    look("waited");
+    if (typeof scrollTo === "function")
+      scrollTo(0, document.documentElement.scrollHeight);
+    else lines.push("scrolled-off");
+    then(2_500, () => post(look("scrolled")));
+  });
+}
+
 function post(message: string) {
+  if (__DEV__ && !traced && wait && location.hostname === "www.bigbasket.com")
+    try {
+      return trace(message);
+    } catch {
+      // The answer goes out without its line.
+    }
   observer?.disconnect();
   const away = lookAway();
   // Without a price, and marked only if the same other place has stood there long enough to be sure.
@@ -340,6 +388,7 @@ function poll() {
   if (!current()) return;
   let rows = report?.candidates ?? [];
   const found = Math.max(rows.length, report?.cardsSeen ?? 0);
+  if (__DEV__ && found) firstCards ??= elapsed;
   const rendered = () =>
     // biome-ignore lint/performance/useDomNodeTextContent: the rendered page, not inline script payloads.
     initialDocument.body?.innerText ?? "";
