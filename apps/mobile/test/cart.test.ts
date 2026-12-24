@@ -1847,6 +1847,136 @@ test("only the development script traces controls and native logging revalidates
   assert.deepEqual(forged, [["other", "", "", ""]]);
 });
 
+test("the development log says in fixed words what the looks after a press at BigBasket found", async () => {
+  const stepper = (minus: string, count: string, plus: string) =>
+    `<div><button>${minus}</button><span>${count}</span><button>${plus}</button></div>`;
+  const named = stepper("-", "1", "+");
+  const icon = "<svg></svg>";
+  const card = (slot: string) =>
+    `<li><a href="/pd/123/milk/">Milk</a><div>10 mins</div><span>500 ml</span><span>₹27</span><div id="slot">${slot}</div></li>`;
+  /** The page after the press, as `<li>` and what stands beside it. */
+  for (const [html, word, page] of [
+    [card(named), "counted", "ok"],
+    [card(stepper(icon, "1", icon)), "controls_unnamed", "ok"],
+    [card("<div><i></i><span>1</span><i></i></div>"), "no_controls", "ok"],
+    [
+      card(named.replaceAll("<button", "<button disabled")),
+      "controls_off",
+      "ok",
+    ],
+    [card(stepper("-", "1</span><span>4", "+")), "two_numbers", "ok"],
+    [card(stepper("-", "2", "+")), "other_number", "ok"],
+    [card(stepper("-", "", "+")), "no_number", "ok"],
+    [card(`<button>Add</button>${named}`), "add_there", "ok"],
+    [card(named).replace("₹27", "₹28"), "price_differs", "ok"],
+    [card(named).replace("₹27", ""), "no_price", "ok"],
+    [card(named).replace("₹27", "₹27</span><span>₹30"), "two_prices", "ok"],
+    [card(named).replace("500 ml", "1 l"), "pack_differs", "ok"],
+    [card(`${named}<p>Buy now</p>`), "card_words", "ok"],
+    [card(named).replace("<li", "<li hidden"), "card_hidden", "ok"],
+    [`<form>${card(named)}</form>`, "card_in_sheet", "ok"],
+    [card(named) + card(named), "two_cards", "ok"],
+    // The number of another product's card is never ours.
+    [card(named).replace("/123/", "/124/"), "no_card", "ok"],
+    [card(`${named}<a href="/pd/124/curd/">Private Curd</a>`), "no_card", "ok"],
+    [
+      `${card(named)}<div role="dialog">Private words</div>`,
+      "counted",
+      "covered",
+    ],
+    [
+      `${card(named)}<a href="/basket/"><i class="skeleton"></i></a>`,
+      "counted",
+      "loading",
+    ],
+  ] as const) {
+    const { document } = parseHTML(
+      `<html><body><ul>${card("<button>Add</button>")}</ul></body></html>`,
+    );
+    for (const tag of ["li", "div", "a", "span", "p", "i", "form", "button"])
+      Object.getPrototypeOf(document.createElement(tag)).getBoundingClientRect =
+        () => ({ width: 40, height: 20 });
+    const list = document.querySelector("ul") as unknown as HTMLElement;
+    let presses = 0;
+    list.addEventListener("click", () => {
+      presses++;
+      // The store draws the whole list anew.
+      list.innerHTML = html;
+    });
+    const lines: string[] = [];
+    const diag = cartDiagnostic("bigbasket", (line) => lines.push(line));
+    const result = await runCart(
+      document,
+      "https://www.bigbasket.com/ps/?q=milk",
+      { ...target, productId: "123", label: "Milk" },
+      [],
+      diag,
+    );
+    const added = word === "counted" && page === "ok";
+    assert.equal(result.status, added ? "added" : "failed", html);
+    if (!added) assert.equal(result.reason, "not_confirmed", html);
+    assert.equal(presses, 1, html);
+    diag.finish(added ? "added" : "not_confirmed", result.reason);
+    const line = lines[0] ?? "";
+    assert.doesNotMatch(line, /Private|₹|Milk|Curd|Buy|https/);
+    const { before, after } = JSON.parse(line.slice("[thriftto-cart] ".length));
+    assert.equal(before.steps, undefined);
+    assert.deepEqual(
+      after.steps,
+      [[0, word, page], ...(added ? [] : [[9000, word, "time"]])],
+      html,
+    );
+    // The card that was drawn anew is the one in the log.
+    assert.equal(
+      after.card.length > 0,
+      !/no_card|card_hidden/.test(word),
+      html,
+    );
+  }
+});
+
+test("the development log names what ended the looks after a press, and takes no word but ours", async () => {
+  for (const [html, page] of [
+    ['<div role="alert">Unable to add</div>', "message"],
+    ['<div role="dialog">Private<input type="tel"></div>', "sheet"],
+  ] as const) {
+    const store = storePages().find(([name]) => name === "bigbasket");
+    assert.ok(store);
+    const { document } = parseHTML(
+      `<html><body><ul>${store[1]}</ul></body></html>`,
+    );
+    for (const tag of ["li", "div", "a", "span", "input", "button"])
+      Object.getPrototypeOf(document.createElement(tag)).getBoundingClientRect =
+        () => ({ width: 40, height: 20 });
+    document.querySelector("button")?.addEventListener("click", () => {
+      document.body.insertAdjacentHTML("beforeend", html);
+    });
+    const lines: string[] = [];
+    const diag = cartDiagnostic("bigbasket", (line) => lines.push(line));
+    await runCart(document, store[2], store[3], [], diag);
+    diag.finish("not_confirmed");
+    const { after } = JSON.parse(
+      (lines[0] ?? "").slice("[thriftto-cart] ".length),
+    );
+    assert.deepEqual(after.steps, [[0, "unread", page]]);
+  }
+  const lines: string[] = [];
+  const diag = cartDiagnostic("bigbasket", (line) => lines.push(line));
+  diag.trace({
+    phase: "after",
+    steps: [["Private", "Milk", "ok"], "x", ...Array(20).fill([1, "ok", "ok"])],
+  });
+  diag.finish("not_confirmed");
+  const { after } = JSON.parse(
+    (lines[0] ?? "").slice("[thriftto-cart] ".length),
+  );
+  assert.equal(after.steps.length, 12);
+  assert.deepEqual(after.steps.slice(0, 2), [
+    [-1, "other", "ok"],
+    [-1, "other", "other"],
+  ]);
+});
+
 test("a canonical page without a matching card is diagnostic only", async () => {
   const clicks = { count: 0 };
   const { document } = productPage(clicks);

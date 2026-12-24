@@ -12,7 +12,7 @@ import {
 } from "@thriftto/capture";
 import { askingSheets, overlaid } from "./address-search";
 import { ELSEWHERE } from "./bridge";
-import { safeNodes } from "./cart-diagnostic";
+import { type Look, MAX_STEPS, safeNodes } from "./cart-diagnostic";
 import { pressable } from "./cover";
 import type { ListingMap } from "./listing";
 import { lookAway, SURE_MS } from "./location-inject";
@@ -310,6 +310,23 @@ function cartBar() {
     };
 }
 
+/** For the development log: what the looks after the press found, in our own words, and after how many ms that changed. */
+const steps: [number, Look, Look][] = [];
+let pressedAt = 0;
+/** Why the last look read no quantity on our listing card, and that card, which may have been drawn anew. */
+let lost: Look | undefined;
+let lookedAt: Element | undefined;
+function lose(word: Look): undefined {
+  if (__DEV__) lost = word;
+}
+function note(card: Look, page: Look) {
+  const last = steps[steps.length - 1];
+  if (last?.[1] === card && last[2] === page) return;
+  // The first ones and the newest are kept.
+  if (steps.length === MAX_STEPS) steps.pop();
+  steps.push([Date.now() - pressedAt, card, page]);
+}
+
 function trace(phase: "before" | "after", card: Element | undefined) {
   if (!active()) return;
   try {
@@ -317,7 +334,7 @@ function trace(phase: "before" | "after", card: Element | undefined) {
       if (!root?.isConnected) return [];
       const controls = [
         ...root.querySelectorAll(
-          "button,[role=button],[role=spinbutton],[aria-valuenow],output,[aria-label]",
+          "button,input,[role=button],[role=spinbutton],[aria-valuenow],output,[aria-label]",
         ),
       ];
       const numbers = [...root.querySelectorAll("span,div")].filter(
@@ -346,6 +363,7 @@ function trace(phase: "before" | "after", card: Element | undefined) {
         phase,
         card: nodes(card),
         bar: nodes(cartControl()),
+        ...(phase === "after" ? { steps } : {}),
       }),
     );
   } catch {}
@@ -475,21 +493,25 @@ function scopedListing(id: string, readback: boolean) {
     );
   } else return;
   const element = cards[0];
+  if (__DEV__) lookedAt = element;
+  if (!element || cards.length !== 1)
+    return lose(element ? "two_cards" : "no_card");
+  if (!visible(element)) return lose("card_hidden");
   if (
-    !element ||
-    cards.length !== 1 ||
-    !visible(element) ||
     element.closest(
       "form,dialog,[role=dialog],[aria-modal=true],[aria-disabled=true]",
     ) ||
     element.querySelector(
       "form,dialog,[role=dialog],[aria-label='Sponsored' i],[aria-label='Ad' i]",
-    ) ||
+    )
+  )
+    return lose("card_in_sheet");
+  if (
     /sponsored|advertisement|unavailable|sold out|out of stock|notify me|checkout|payment|buy now/i.test(
       element.textContent ?? "",
     )
   )
-    return;
+    return lose("card_words");
   const fields = [...element.querySelectorAll<HTMLElement>("*")].filter(
     visible,
   );
@@ -518,7 +540,7 @@ function scopedListing(id: string, readback: boolean) {
       listing.available === false ||
       listing.pack !== params.pack)
   )
-    return;
+    return lose("listing_differs");
   const sizes = new Set(
     fields
       .filter((el) => !el.childElementCount)
@@ -526,7 +548,7 @@ function scopedListing(id: string, readback: boolean) {
       .filter(Boolean),
   );
   if (sizes.size ? sizes.size !== 1 || !sizes.has(params.pack) : !listing)
-    return;
+    return lose("pack_differs");
   const selling =
     provider === "amazon-now" ? nowSellingPrice(element) : undefined;
   const prices = fields.filter((el) => {
@@ -548,7 +570,13 @@ function scopedListing(id: string, readback: boolean) {
   const priceInr =
     prices.length === 1 && prices[0] && parseInr(text(prices[0]));
   if (!priceInr || (listing && paise(listing.priceInr) !== paise(priceInr)))
-    return;
+    return lose(
+      priceInr
+        ? "price_differs"
+        : prices.length > 1
+          ? "two_prices"
+          : "no_price",
+    );
   const buttons = fields.filter((el) => el.matches("button"));
   const title = params.label;
   const adds = buttons.filter((el) =>
@@ -576,7 +604,17 @@ function scopedListing(id: string, readback: boolean) {
     selectedCard = element;
     return { element, button, count: 0, priceInr, minus: undefined };
   }
-  if (adds.length) return;
+  if (adds.length) return lose("add_there");
+  if (__DEV__) {
+    const counts = fields.map(stepperCount).filter((n) => n !== undefined);
+    lose(
+      counts.includes(1)
+        ? "no_controls"
+        : counts.length
+          ? "other_number"
+          : "no_number",
+    );
+  }
   for (const count of fields.filter((el) => stepperCount(el) === 1)) {
     let box = count.parentElement;
     for (
@@ -591,6 +629,16 @@ function scopedListing(id: string, readback: boolean) {
         provider === "amazon-now" &&
         controls.some((el) => label(el) === `Remove one ${title} from cart`) &&
         controls.some((el) => label(el) === `Add one more ${title} to cart`);
+      if (__DEV__ && controls.length === 2)
+        lose(
+          !controls.every(visible)
+            ? "controls_off"
+            : [...box.querySelectorAll("*")].filter(
+                  (el) => stepperCount(el) !== undefined,
+                ).length > 1
+              ? "two_numbers"
+              : "controls_unnamed",
+        );
       if (
         controls.length === 2 &&
         controls.every(visible) &&
@@ -1031,6 +1079,10 @@ async function tap(
   const asking = askingSheets().length;
   control.click();
   const start = Date.now();
+  if (__DEV__) {
+    steps.length = 0;
+    pressedAt = start;
+  }
   let seen: string | undefined;
   let since = start;
   let drawn = false;
@@ -1050,11 +1102,13 @@ async function tap(
       if (page === "blocked" || page === "captcha") return { page };
       // What a page confirms while it shows another place may be for that place's basket.
       const away = lookAway();
+      if (__DEV__ && away !== undefined) note("unread", "away");
       if (away !== undefined)
         return away >= SURE_MS ? { away: true as const } : undefined;
       const lines = notices(card);
       const fresh = lines.filter((el) => old.get(el) !== el.textContent);
       const reason = rejection(minutes ? lines : fresh, card);
+      if (__DEV__ && reason) note("unread", "message");
       if (reason)
         return {
           reason:
@@ -1063,8 +1117,10 @@ async function tap(
               : (refusal(fresh, card) ?? ("not_confirmed" as const)),
         };
       // A sheet that our tap opened wants something first, however little of the page it covers.
-      if (askingSheets().length > asking)
+      if (askingSheets().length > asking) {
+        if (__DEV__) note("unread", "sheet");
         return { reason: "not_confirmed" as const };
+      }
       // A message in words we don't know may still be a rejection, so the quantity must outlast the full wait.
       messaged ||= fresh.some((el) => !card.contains(el));
       const next = target(id, readback);
@@ -1083,17 +1139,33 @@ async function tap(
           UNAVAILABLE.test(el?.textContent ?? ""),
         ) &&
         gained() === 1;
-      const evidence =
-        page !== "ok" ||
-        (next && overlaid(next.button)) ||
-        // Until its basket has loaded again, the page doesn't know what the card shows.
-        basketUnknown(next?.button ?? control)
-          ? undefined
-          : changed && paise(next.priceInr) === price
-            ? `${next.count}`
-            : removed
-              ? "bar"
+      const hindered: Look | undefined =
+        page !== "ok"
+          ? page
+          : next && overlaid(next.button)
+            ? "overlaid"
+            : // Until its basket has loaded again, the page doesn't know what the card shows.
+              basketUnknown(next?.button ?? control)
+              ? "loading"
               : undefined;
+      if (__DEV__)
+        note(
+          !next
+            ? (lost ?? "unread")
+            : paise(next.priceInr) !== price
+              ? "price_differs"
+              : changed
+                ? "counted"
+                : "same",
+          hindered ?? "ok",
+        );
+      const evidence = hindered
+        ? undefined
+        : changed && paise(next.priceInr) === price
+          ? `${next.count}`
+          : removed
+            ? "bar"
+            : undefined;
       if (evidence !== seen) {
         seen = evidence;
         since = Date.now();
@@ -1281,12 +1353,18 @@ async function run(id: string, quantity: number, expected: string) {
       before,
       before + 1 === quantity,
     );
-    if (__DEV__)
+    if (__DEV__) {
+      if (!result) note(steps[steps.length - 1]?.[1] ?? "unread", "time");
       traceTarget(
         id,
         "after",
-        result && "element" in result ? result.element : current.element,
+        result && "element" in result
+          ? result.element
+          : current.element.isConnected
+            ? current.element
+            : lookedAt,
       );
+    }
     // More than ours on the card is told and never taken out again: the store's basket may have held it before.
     if (!active()) return;
     if (result && "away" in result) return postAway(true);
