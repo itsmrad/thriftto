@@ -283,6 +283,8 @@ test("Now takes no nutrition line for the pack size, and no product name for a n
           ["Zorblax Pantry", `<p>${trap} Zorblax</p>`, size],
         ] as const,
     ),
+    // Its own name is no nutrition line, so the price per 100 g behind it is not asked.
+    ["500 g Sugar", "<p>500 g Sugar</p><p>₹8/100 g</p>", "500 g"],
     // No store tells a nutrient by the kilo.
     ["Zorblax Sweet", "<p>1 kg Sugar</p>", "1 kg"],
   ] as const)
