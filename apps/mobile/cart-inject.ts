@@ -13,7 +13,14 @@ import {
 import { askingSheets, overlaid } from "./address-search";
 import { ELSEWHERE } from "./bridge";
 import { type Look, MAX_STEPS, safeNodes } from "./cart-diagnostic";
-import { dialogs, lookPast, pageLayers, pressable, unread } from "./cover";
+import {
+  dialogs,
+  fills,
+  lookPast,
+  pageLayers,
+  pressable,
+  unread,
+} from "./cover";
 import type { ListingMap } from "./listing";
 import { lookAway, SURE_MS } from "./location-inject";
 import { pageState } from "./page-state";
@@ -146,12 +153,16 @@ function appAdvert() {
     : undefined;
 }
 
+const all = (box: Element) => [box, ...box.querySelectorAll("*")];
+
 /**
- * What only dims the page counts as the advert's own. It isn't, if it lies in the page itself, or if there are two:
- * then something waits there that we can't read.
+ * One empty box that dims the page counts as the advert's own. It isn't, if it lies in the page itself, or if the
+ * advert or another box dims the page already: then something waits there that we can't read.
  */
 function foreignVeil(advert: Element, button: Element) {
-  const veils = pageLayers().filter(
+  const layers = pageLayers();
+  const own = layers.find((layer) => layer.contains(advert)) ?? advert;
+  const veils = layers.filter(
     (layer) =>
       !/\p{L}/u.test(layer.textContent ?? "") &&
       !layer.contains(advert) &&
@@ -160,6 +171,14 @@ function foreignVeil(advert: Element, button: Element) {
   return (
     veils.length > 1 ||
     veils.some((veil) => {
+      if (
+        all(own).some(fills) ||
+        veil.textContent?.trim() ||
+        all(veil).some(
+          (el) => !el.matches("div,span") || el.hasAttribute("aria-label"),
+        )
+      )
+        return true;
       let up: Element | null = veil;
       while (up && !up.contains(button)) up = up.parentElement;
       return !up?.contains(advert);

@@ -231,7 +231,7 @@ const cover = (page: Document, advert = appAdvert) => {
 const behind = (
   then: (page: Document) => void = () => {},
   advert = appAdvert,
-  page = basket,
+  page: Parameters<typeof add>[0] = basket,
 ) =>
   add(page, {
     tick: (document, ms) => {
@@ -368,6 +368,20 @@ const sheet = (attrs: string, box: string, words: string) =>
 const place =
   "Allow bigbasket to detect the current location of this device<button>Allow</button>";
 const most = "0 200 400 600";
+const words =
+  '<p box="20 540 300 30">Get the bigbasket app for Better experience</p><button box="20 600 300 40">Download App now</button><button box="20 660 300 40">Continue with web</button>';
+const dim =
+  'box="0 0 400 800" style="position:fixed;background-color:rgba(0, 0, 0, 0.5)"';
+const white = "background-color:rgb(255, 255, 255)";
+/** The ways BigBasket's advert can be built: which of them is the real one hasn't been read. */
+const builds = {
+  "the dimmed page holds it": `<div id="advert" ${dim}><div role="dialog" box="0 500 400 300" style="${white}">${words}</div></div>`,
+  "it holds the dimmed page": `<div id="advert" role="dialog" aria-modal="true"><div ${dim}></div><div box="0 500 400 300" style="position:fixed;${white}">${words}</div></div>`,
+  "both side by side": `<div id="advert"><div aria-hidden="true" ${dim}></div><div role="dialog" box="0 500 400 300" style="position:fixed;${white}">${words}</div></div>`,
+  "both in one placed box": `<div id="advert" box="0 0 400 800" style="position:fixed"><div aria-hidden="true" ${dim}></div><div role="dialog" box="0 500 400 300" style="${white}">${words}</div></div>`,
+  "the whole screen": `<div id="advert" role="dialog" box="0 0 400 800" style="position:fixed;${white}">${words}</div>`,
+  "nothing dimmed": `<div id="advert" role="dialog" box="0 500 400 300" style="position:fixed;${white}">${words}</div>`,
+};
 
 test("what stops us without BigBasket's advert stops us with it, marked as a window or not", async () => {
   for (const [name, html] of Object.entries({
@@ -453,19 +467,60 @@ test("what stops us without BigBasket's advert stops us with it, marked as a win
   );
 });
 
-test("BigBasket's advert alone is no hindrance, however it is built, nor are the page's own bars", async () => {
-  const words =
-    '<p box="20 540 300 30">Get the bigbasket app for Better experience</p><button box="20 600 300 40">Download App now</button><button box="20 660 300 40">Continue with web</button>';
-  const dim =
-    'box="0 0 400 800" style="position:fixed;background-color:rgba(0, 0, 0, 0.5)"';
-  const white = "background-color:rgb(255, 255, 255)";
-  for (const [name, advert] of Object.entries({
-    "the dimmed page holds it": `<div id="advert" ${dim}><div role="dialog" box="0 500 400 300" style="${white}">${words}</div></div>`,
-    "it holds the dimmed page": `<div id="advert" role="dialog" aria-modal="true"><div ${dim}></div><div box="0 500 400 300" style="position:fixed;${white}">${words}</div></div>`,
-    "both side by side": `<div id="advert"><div aria-hidden="true" ${dim}></div><div role="dialog" box="0 500 400 300" style="position:fixed;${white}">${words}</div></div>`,
-    "the whole screen": `<div id="advert" role="dialog" box="0 0 400 800" style="position:fixed;${white}">${words}</div>`,
-    "nothing dimmed": `<div id="advert" role="dialog" box="0 500 400 300" style="position:fixed;${white}">${words}</div>`,
+test("only one empty box beside the page is the advert's own dimming, and only if the advert brings none", async () => {
+  const at = `box="${most}" style="position:fixed;${white}"`;
+  const under = (html: string) => (page: Document) =>
+    page.querySelector("#advert")?.insertAdjacentHTML("beforebegin", html);
+  for (const [name, html] of Object.entries({
+    "a frame": `<iframe ${at}></iframe>`,
+    "a picture": `<img alt="Sign in" ${at}>`,
+    "a drawing": `<svg ${at}></svg>`,
+    "a canvas": `<canvas ${at}></canvas>`,
+    "an element we don't know": `<store-sheet ${at}></store-sheet>`,
+    "a named sheet": `<div aria-label="Sign in" ${at}></div>`,
+    "a frame in a box": `<div ${at}><iframe></iframe></div>`,
+    "buttons with icons": `<div ${at}><button aria-label="Sign in"></button></div>`,
+    "digits only": `<div ${at}>1234</div>`,
   }))
+    assert.deepEqual(
+      await behind(under(html), builds["nothing dimmed"]),
+      inDoubt,
+      name,
+    );
+  for (const [name, advert] of Object.entries(builds))
+    if (name !== "nothing dimmed")
+      assert.deepEqual(
+        await behind(under(sheet("", most, "")), advert),
+        inDoubt,
+        name,
+      );
+});
+
+test("behind the advert only its own mark is looked past, and only in a list", async () => {
+  const app = (page: Document) => page.querySelector("#app");
+  for (const [name, then] of Object.entries<(page: Document) => void>({
+    "the page is inert": (page) => app(page)?.setAttribute("inert", ""),
+    "one mark holds the page and the advert": (page) => {
+      app(page)?.removeAttribute("aria-hidden");
+      page.body.setAttribute("aria-hidden", "true");
+    },
+    "such a mark around the advert's own": (page) =>
+      page.body.setAttribute("aria-hidden", "true"),
+  }))
+    assert.deepEqual(await behind(then), inDoubt, name);
+  const href = "https://www.bigbasket.com/pd/123/milk/";
+  const single = {
+    ...product,
+    href,
+    params: { ...product.params, productId: "123" },
+    html: `<div id="app" box="0 0 400 800">${product.html.replaceAll(url, href).replaceAll(id, "123")}</div>`,
+  };
+  assert.deepEqual(await add(single, {}), inCart);
+  assert.deepEqual(await behind(undefined, undefined, single), inDoubt);
+});
+
+test("BigBasket's advert alone is no hindrance, however it is built, nor are the page's own bars", async () => {
+  for (const [name, advert] of Object.entries(builds))
     assert.deepEqual(await behind(undefined, advert), inCart, name);
   const bars = {
     ...basket,

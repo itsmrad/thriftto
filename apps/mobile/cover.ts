@@ -77,6 +77,15 @@ function paints(element: Element) {
   return strength * opacity(element) >= 0.1;
 }
 
+/** Whether an element itself paints the whole screen, as what dims a page does. */
+export function fills(element: Element) {
+  const { left, top, right, bottom } = element.getBoundingClientRect();
+  return (
+    Math.max(left, top, innerWidth - right, innerHeight - bottom) <= 1 &&
+    paints(element)
+  );
+}
+
 /** How high a branch is painted beside its siblings. In the page's flow it lies below everything that is positioned. */
 function level(branch: readonly Element[]) {
   let height = -0.5;
