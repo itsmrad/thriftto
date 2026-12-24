@@ -86,6 +86,8 @@ type Target = {
   goHome?: boolean;
   /** Minutes: thriftto's own steps are over, so what is picked now is the user's. */
   byHand?: boolean;
+  /** Minutes: what the map page's card said at the last "Confirm", as its words without the PIN. It proved our place. */
+  card?: string;
   /** The slow look after the user's own pick, on the addresses where a place is chosen. */
   watch?: boolean;
   origin?: string;
@@ -756,7 +758,7 @@ const minutesWindow = () =>
  * Minutes' bar while it names another place: the topmost "Area, City" at the header's place, whatever it names. It
  * is only opened, and the window then proves itself by its own words. That the place is ours is read elsewhere.
  */
-function otherBar() {
+function otherBar(most = 6) {
   if (minutesWindow()) return;
   const bars = visible("body *").filter((el) => {
     const box = el.getBoundingClientRect();
@@ -766,7 +768,7 @@ function otherBar() {
       box.top + box.height <= 230 &&
       label(el).length < 150 &&
       parts.length > 1 &&
-      parts.length < 7 &&
+      parts.length <= most &&
       /[\p{L}\p{N}],\s*\p{L}/u.test(label(el)) &&
       !/₹|%|\b(?:off|add|\d+ ?min(?:s|utes?)?$)\b/i.test(label(el)) &&
       !leadsOff.test(label(el)) &&
@@ -1186,6 +1188,15 @@ function onlyChip(chips: HTMLElement[]) {
   return bar && namesBoth(bar) ? bar : undefined;
 }
 
+/** Minutes' header, if it says exactly what the confirmed card said: that is the place, whatever its title is called. */
+function cardBar() {
+  if (!target.card || minutesWindow()) return;
+  const [bar, other] = innermost(
+    visible("body *").filter((el) => words(label(el)) === target.card),
+  );
+  return bar && !other && leads(bar) ? bar : undefined;
+}
+
 /** "Your order comes here" is no order, but a card that agrees, orders or costs is the user's to confirm. */
 const costs =
   /\b(?:pay|payment|agree|agreeing|accept|accepting|acceptance|consent|consenting|acknowledge|terms|conditions|t cs|t c apply|policy|policies|privacy|buy|purchase|checkout|check out|(?:place|confirm|complete) (?:(?:the|your|this|my) )?order|(?:to|and) order|order now)\b/i;
@@ -1391,7 +1402,13 @@ function minutesConfirm() {
     parts &&
     shownPins(card).length === 1 &&
     provesChosen(card, parts)
-    ? { button, card }
+    ? {
+        button,
+        card,
+        says: partsBare(card)
+          .filter((part) => !mapCardWords.has(part) && !distanceLine.test(part))
+          .join(" "),
+      }
     : undefined;
 }
 /**
@@ -2578,10 +2595,26 @@ export function watch() {
     page.ReactNativeWebView?.postMessage(
       `thriftto-location:${target.token}:${state}`,
     );
+  // Minutes' card counts as it stood at the last touch before the page changed: that was on "Confirm".
+  if (target.provider === "flipkart-minutes")
+    document.addEventListener(
+      "pointerdown",
+      () => {
+        if (
+          page.__thrifttoWatch !== target.token ||
+          !minutesMapPage(location.href)
+        )
+          return;
+        target.card = minutesConfirm()?.says ?? "";
+        post(`card:${target.card}`);
+      },
+      true,
+    );
   let proven = "";
   function look() {
     if (page.__thrifttoWatch !== target.token) return;
     let now = "";
+    let bar: HTMLElement | undefined;
     if (
       location.origin === target.origin &&
       target.paths?.includes(location.pathname)
@@ -2594,19 +2627,29 @@ export function watch() {
         : deliveryChips(headerOf(target.provider));
       const chip = onlyChip(chips);
       // With a list or a sheet still open the place isn't chosen yet.
-      if (
-        chip &&
+      const clear =
         !visible(`[role=dialog],[aria-modal=true],dialog[open],${zeptoPicker}`)
           .length &&
         !interruption() &&
-        !covered() &&
+        !covered();
+      if (
+        chip &&
+        clear &&
         matches(chip, needsPin(), true) &&
         leads(chip) &&
         !namesElsewhere(chip)
       )
         now = label(chip);
+      else if (clear) {
+        bar = cardBar();
+        now = bar ? label(bar) : "";
+      }
     }
-    if (now && now === proven) return post("synced");
+    if (now && now === proven) {
+      if (!bar) return post("synced");
+      post(`place:${wholeHeader(bar)}`);
+      return post("mapped");
+    }
     proven = now;
     setTimeout(look, 1000);
   }
@@ -2629,6 +2672,8 @@ export function sync() {
   const minutes = target.provider === "flipkart-minutes";
   /** Minutes' window of a signed-in user, where the place is searched. */
   let searches = false;
+  /** Minutes: for how many looks running the header has said what the confirmed card said. */
+  let fits = 0;
   /** What the page said before we typed. */
   let stood = new Set<string>();
   const header = headerOf(target.provider);
@@ -2984,14 +3029,17 @@ export function sync() {
    * it has to stand for longer. Everything else there is the user's.
    */
   function onMap() {
-    const { button, card } =
+    const { button, card, says } =
       (target.picked && !target.check && !confirmed && minutesConfirm()) || {};
     agreed = button && button === stable ? agreed + 1 : 0;
     if (button && agreed >= 5 && pressable(button)) {
       confirmed = true;
       if (__DEV__) trace("confirm");
-      if (!press(button, "confirm", () => post("confirming"), card))
-        return finish("manual");
+      const told = () => {
+        post(`card:${says}`);
+        post("confirming");
+      };
+      if (!press(button, "confirm", told, card)) return finish("manual");
     }
     stable = button;
     if (!target.picked || target.check || ticks > 32) return finish("manual");
@@ -3294,6 +3342,19 @@ export function sync() {
     // A yes to a line that may be a hint would confirm it. One that surely names another place still warns.
     if (closed && !phones)
       shown = chip && !leads(chip) && !headerPlace() ? undefined : chip;
+    // A store that is only read again: the app knows by the whole line whether it is the one its map confirmed.
+    if (
+      minutes &&
+      closed &&
+      !phones &&
+      !chip &&
+      target.check &&
+      target.waits &&
+      !target.confirmed
+    ) {
+      const line = otherBar(12);
+      shown = line && leads(line) ? line : undefined;
+    }
     // Now's home couldn't set the place and offers no saved one: a guest would never
     // get a PIN there, so the app goes on to amazon.in. A connected store that is only
     // read again stays where it is.
@@ -3331,6 +3392,13 @@ export function sync() {
       (!target.confirmed || namesBoth(chip)) &&
       !(target.moved && namesElsewhere(chip));
     const matched = ours && leads(chip);
+    const bar = !matched && closed && !phones && cardBar();
+    fits = bar ? fits + 1 : 0;
+    if (bar) {
+      if (fits < 2) return setTimeout(step, 300);
+      shown = bar;
+      return verdict("mapped");
+    }
     // A hint may name our place while the header doesn't: nothing is touched, and the user sets the place.
     doubted ||= closed && ours && !matched && !target.check;
     if (doubted && !matched) return setTimeout(step, 300);

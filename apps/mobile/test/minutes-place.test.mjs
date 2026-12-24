@@ -3,6 +3,8 @@ import { test } from "node:test";
 import { createContext, runInContext } from "node:vm";
 import { createElement, useEffect } from "react";
 import { locationDebugScript, locationScript } from "../capture.bundle.ts";
+import { comparedText, parseHeader } from "../confirm-area.ts";
+import { words } from "../place-words.ts";
 import { launch, platform } from "./journey.mjs";
 import { layout } from "./layout.ts";
 
@@ -1265,6 +1267,10 @@ async function site(
       }
     },
     web,
+    /** The page draws itself anew where it stands. */
+    show(html) {
+      page.document.body.innerHTML = html;
+    },
     /** The user's own finger. */
     tap(id) {
       const el = page.document.querySelector(`#${id}`);
@@ -1549,6 +1555,168 @@ for (const os of ["ios", "android"])
         assert.deepEqual(it.seen.loads, ["/flipkart-minutes-store"]);
         assert.deepEqual(it.seen.pressed, ["bar", "row0", "confirm"]);
       });
+
+/** The words of the card that TITLED belongs to, as the app gets them. */
+const CARD =
+  "binnamangala 1st main road stage 1 indiranagar bengaluru karnataka";
+const cardMap = (title = READ.title, line = READ.line) =>
+  seenMap({ title, line, more: READ.more });
+
+test("Minutes: the store's header is proof when it says exactly what the confirmed card said, and never else", () => {
+  const read = (body, more = {}) => {
+    const { target, ...rest } = more;
+    return look(body, STORE, {
+      ...STAGE,
+      ...rest,
+      target: {
+        confirmed: true,
+        check: true,
+        waits: true,
+        card: CARD,
+        ...target,
+      },
+    });
+  };
+  for (const header of [store, plain]) {
+    const { state, notes } = read(header(TITLED));
+    assert.equal(state, "mapped");
+    assert.match(notes.at(-2), /^place:.*Binnamangala, 1st Main Road/);
+    for (const target of [
+      // The user's "Done", and a look that isn't after our own press.
+      { confirmed: false, done: true, waits: false },
+      { confirmed: false },
+    ])
+      assert.equal(read(header(TITLED), { target }).state, "mapped");
+    for (const [place, card] of [
+      [TITLED, ""],
+      [TITLED, undefined],
+      [TITLED.replace("Stage 1", "Stage 2")],
+      [TITLED.replace("Binnamangala, ", "")],
+      [TITLED.replace("1st Main", "2nd Main")],
+      [TITLED.replace(", Karnataka", "")],
+      [`Sample Tower, ${TITLED}`],
+      [`${TITLED}, 560008`],
+      [`Deliver to ${TITLED}`],
+      [`${TITLED.slice(0, 40)}…`],
+      ["Domlur, Bengaluru, Karnataka"],
+      [""],
+      [TITLED, "domlur bengaluru karnataka"],
+    ].map(([place, ...card]) => [place, card.length ? card[0] : CARD]))
+      assert.doesNotMatch(
+        read(header(place), { target: { card } }).state,
+        /synced|mapped/,
+        `${place} / ${card}`,
+      );
+  }
+  // The words elsewhere on the page, twice, or under the window are no header.
+  const line = `<div box="20 300 300 20">${TITLED}</div>`;
+  for (const body of [
+    store("") + line,
+    store("Domlur, Bengaluru") + line,
+    store(TITLED) + bar(TITLED).replace('id="bar"', ""),
+    store(TITLED) + searchWindow(saved()),
+  ])
+    assert.doesNotMatch(read(body).state, /synced|mapped/);
+});
+
+test("Minutes: a later look without the card tells the header as it told it then, and calls it no proof", () => {
+  const place = ({ notes }) =>
+    parseHeader(
+      notes.find((text) => text.startsWith("place:"))?.slice(6) ?? "null",
+    );
+  for (const header of [store, plain])
+    for (const line of [TITLED, `Sample Shop, Some Fruits, ${TITLED}`]) {
+      const then = look(header(line), STORE, {
+        ...STAGE,
+        target: { confirmed: true, check: true, card: words(line) },
+      });
+      assert.equal(then.state, "mapped");
+      const later = look(header(line), STORE, {
+        ...STAGE,
+        target: { check: true, waits: true },
+      });
+      assert.doesNotMatch(later.state, /synced|mapped/);
+      const [first, now] = [then, later].map((page) =>
+        comparedText("flipkart-minutes", place(page)),
+      );
+      assert.equal(now, first);
+    }
+});
+
+test('Minutes: the card is told before "Confirm" is pressed, without its PIN', () => {
+  const page = onMap(cardMap(), STAGE);
+  assert.deepEqual(page.pressed, ["confirm"]);
+  assert.deepEqual(
+    page.notes.filter((text) => /^(?:card:|confirming)/.test(text)),
+    [`card:${CARD}`, "confirming"],
+  );
+});
+
+for (const os of ["ios", "android"])
+  for (const loads of [true, false]) {
+    const how = `on ${os}, ${loads ? "each page a load" : "without loads"}`;
+    const stage = { ...area, ...STAGE };
+    const ours = row(
+      0,
+      "1st Stage",
+      "Indiranagar, Bengaluru, Karnataka, India",
+    );
+    for (const [after, fits] of [
+      [TITLED, true],
+      ["Domlur, 1st Main Road, Bengaluru, Karnataka", false],
+    ])
+      test(`Minutes: after our "Confirm" the header "${after}" ${fits ? "counts" : "doesn't count"}, ${how}`, async (t) => {
+        const it = await site(t, {
+          os,
+          loads,
+          after,
+          at: stage,
+          list: ours,
+          map: cardMap(),
+        });
+        await it.ui.press("Sync location to all stores");
+        await it.run();
+        assert.deepEqual(it.seen.pressed, ["bar", "row0", "confirm"]);
+        assert.equal(it.seen.prices, fits);
+      });
+    for (const [name, after, move, fits] of [
+      ["the header that says what the card said", TITLED, false, true],
+      ["another header", "Domlur, Bengaluru, Karnataka", false, false],
+      ["our header after the pin was moved away", TITLED, true, false],
+      [
+        "the header of the place the pin was moved to",
+        "Domlur, 2nd Main Road, Bengaluru, Karnataka",
+        true,
+        false,
+      ],
+    ])
+      test(`Minutes: after the user's own "Confirm" ${name} ${fits ? "counts" : "doesn't count"}, ${how}`, async (t) => {
+        const list = row(0, "Sample Road", "Indiranagar, Bengaluru, India");
+        const it = await site(t, {
+          os,
+          loads,
+          stores: [],
+          after,
+          at: stage,
+          list,
+          map: cardMap(),
+        });
+        await it.ui.press("Flipkart Minutes, Set location");
+        await it.run();
+        it.tap("row0");
+        await it.run(2_000);
+        // The card is read at every touch, so what it said before doesn't stay.
+        if (move) {
+          it.tap("map");
+          it.show(
+            cardMap("Domlur", "2nd Main Road, Bengaluru, Karnataka, 560071"),
+          );
+        }
+        it.tap("confirm");
+        await it.run();
+        assert.equal(it.seen.prices, fits);
+      });
+  }
 
 test('Minutes: what "Done" reads on the store\'s home is proof or stays unconfirmed, never a reason to load it again', () => {
   const read = (body, href = PICKED) =>
