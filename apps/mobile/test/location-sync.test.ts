@@ -1683,6 +1683,11 @@ test("Zepto's header may put a place between our area's name and its address", (
       seen.replace("1, G", "1, Sector 27, G"),
       `DLF Phase 1, Sector 26, Gurgaon`,
     ],
+    ["DLF Phase 1", "Sector 28, DLF Phase 1, Sector 26, Gurugram, Haryana"],
+    ["DLF Phase 1", "A Block, DLF Phase 1, Sector 25, Gurugram, Haryana"],
+    // The store still looks, or doesn't deliver there.
+    ["DLF Phase 1", "Loading, DLF Phase 1, Gurugram, Haryana"],
+    ["DLF Phase 1", "Location Unserviceable, DLF Phase 1, Gurugram, Haryana"],
     // Another sector or block than the user's own, on either side of the area.
     ...[
       "Sector 27, DLF Phase 1",
@@ -1725,6 +1730,16 @@ test("Zepto's header may put a place between our area's name and its address", (
     ["DLF Phase 1", "EBRWA DLF-1, DLF Phase 1, Guru…"],
     ["DLF Phase 1", `${seen} 201301`],
     // One city can have two of an area that is only a number.
+    [
+      "Sector 5",
+      "IMT Manesar, Sector 5, Gurugram, Haryana",
+      "Sector 5, Gurugram",
+    ],
+    [
+      "Sector 5",
+      "Kharghar, Sector 5, Navi Mumbai, Maharashtra",
+      "Sector 5, Navi Mumbai",
+    ],
     ["Block B", "Market, Block B, Gurugram, Haryana", "Block B, Gurugram"],
     // Chosen without a city.
     ["DLF Phase 1", seen, "DLF Phase 1"],
