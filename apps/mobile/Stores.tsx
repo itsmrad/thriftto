@@ -836,7 +836,7 @@ export function StorePage({
   const opened = useRef(false);
   const [loaded, setLoaded] = useState(false);
   /** Android: whether a load has ended in the page that is open, and since the last "load started". */
-  const ended = useRef({ page: false, start: false });
+  const loadEnded = useRef({ page: false, start: false });
   const [jobs, setJobs] = useState<readonly Job[]>([]);
   const [notice, setNotice] = useState(QUIET);
   const [knownSignedIn, setKnownSignedIn] = useState(false);
@@ -1559,18 +1559,18 @@ export function StorePage({
               const code = from ? { from, to: channel.current } : undefined;
               const decided = (is: boolean) => begin({ nativeEvent }, is);
               if (!code) setLoaded(false);
-              ended.current.start = false;
+              loadEnded.current.start = false;
               identity.ask(
                 over ? null : storefront.current,
                 page.uri,
                 code,
                 code && decided,
                 (is) => {
-                  if (!is) ended.current.page = ended.current.start;
+                  if (!is) loadEnded.current.page = loadEnded.current.start;
                   if (code || !is) return;
                   sameStart(nativeEvent.url);
                   // A mere change of address ends no load, so Done would stay off. A page still on its first load waits.
-                  if (ended.current.page) setLoaded(true);
+                  if (loadEnded.current.page) setLoaded(true);
                 },
               );
               if (code) return;
@@ -1880,7 +1880,7 @@ export function StorePage({
             }
             shown.current = event.nativeEvent.url;
             if (identity.wait(() => load(event))) return;
-            ended.current = { page: true, start: true };
+            loadEnded.current = { page: true, start: true };
             if (endless("load", shown.current)) return setLoaded(true);
             noteSignIn(event.nativeEvent.url);
             // Done must work after a refusal: the user's tap is what tries again.
