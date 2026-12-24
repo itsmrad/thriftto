@@ -648,7 +648,15 @@ function zeptoNamed(el: HTMLElement) {
   const parts = shownPlace(address);
   const at = parts.indexOf(area);
   const inside = parts.slice(0, Math.max(at, 0));
+  const unit = /\b(?:sector|block|phase|pocket|ward|stage)\b/;
   if (
+    // Each place can have a sector 5 of its own.
+    (inside.length > 0 && numbered.test(area)) ||
+    // One before our area and one behind it: it isn't clear where that is.
+    [inside, parts.slice(at + 1)].every((side) =>
+      side.some((part) => unit.test(part)),
+    ) ||
+    unsettled.test(inside.join(" ")) ||
     !onlyStreets(inside, city) ||
     anotherUnit(inside) ||
     inside.some((part) => hasCity(part, city))
