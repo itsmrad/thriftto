@@ -3105,11 +3105,10 @@ export function sync() {
       if (who !== "guest" && who !== "signed-in")
         return ticks > 32 ? finish("unclear") : setTimeout(step, 300);
       unread = false;
-      if (who === "signed-in") {
-        // Told now: at the end a window may hide the account control.
-        reportSession();
-        if (target.done || target.own) theirs = target.check = true;
-      }
+      // Told now: at the end a window may hide the account control.
+      reportSession();
+      if (who === "signed-in" && (target.done || target.own))
+        theirs = target.check = true;
     }
     // To a guest the store only offers a sign-in: nothing is chosen for them, the user picks.
     // (Instamart says the same beside its own "Share location", which is not a choice of an address.)

@@ -11000,6 +11000,23 @@ test("after a refusal a PIN seen on amazon.in loads nothing by itself", () => {
   now.refuse(503);
   now.say("synced");
   assert.equal(now.web().source.uri, amazonIn);
+  assert.equal(now.searches.length, 0);
+  act(() => now.renderer.unmount());
+});
+test("a guest on amazon.in is no guest any more once the page is read again and says nothing of the account", () => {
+  const now = nowSetup({ background: false });
+  now.load(nowHomePage);
+  now.say("no-control");
+  now.load(amazonIn);
+  now.say("session:guest");
+  now.say("manual");
+  // They sign in there, and Amazon comes back.
+  now.event("onLoadStart", amazonIn);
+  now.load(amazonIn);
+  now.say("unclear");
+  now.say("synced");
+  assert.equal(now.searches.length, 0);
+  assert.equal(now.web().source.uri, nowHomePage);
   act(() => now.renderer.unmount());
 });
 test("without our PIN on Now's own page a signed-in user is told to choose an address there, and one Done ends it", () => {

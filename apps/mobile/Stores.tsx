@@ -1246,6 +1246,7 @@ export function StorePage({
   function syncLocation(check: boolean, done = false, moved = false) {
     if ((!sync && !accountOnly) || !storefront.current) return;
     header.current = null;
+    amazonGuest.current = false;
     byMap.current = false;
     saidDone.current = done;
     watching.current = "";
@@ -1854,6 +1855,7 @@ export function StorePage({
                 watching.current = channel.current = "";
                 setSyncing(false);
                 if (said === "captcha" || said === "blocked") return stop(said);
+                if (halted.current) return;
                 const mapped = said === "mapped";
                 if (said !== "synced" && !mapped) return;
                 byMap.current = mapped;
