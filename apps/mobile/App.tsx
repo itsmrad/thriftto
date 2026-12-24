@@ -119,6 +119,7 @@ import {
   stopped,
 } from "./search";
 import { type GroceryTab, Tabs, tabbed } from "./shell/Tabs";
+import { TestTab } from "./shell/test-pages";
 import {
   addError,
   addSelection,
@@ -2757,7 +2758,9 @@ export default function App() {
     <SafeAreaProvider>
       <PlaceWatchContext value={watch}>
         {tabbed ? (
-          <Tabs grocery={(tab) => <Compare watch={watch} tab={tab} />} />
+          <Tabs
+            grocery={(tab) => <TestTab name="Grocery" active={tab.active} />}
+          />
         ) : (
           <Compare watch={watch} />
         )}
