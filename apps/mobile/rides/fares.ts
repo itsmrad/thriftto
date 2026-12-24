@@ -268,6 +268,11 @@ export function fareText({ from, to }: { from: number; to: number }) {
   return from === to ? `₹${rupees(from)}` : `₹${rupees(from)}–${rupees(to)}`;
 }
 
+/** The clock time, for a company page's question. The list says how long ago. */
+export function readAt(at: number) {
+  return `Read ${new Date(at).toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit" })}`;
+}
+
 /** How long ago a fare was read. */
 export function seen(at: number, now: number) {
   const minutes = Math.floor(Math.max(0, now - at) / 60_000);
