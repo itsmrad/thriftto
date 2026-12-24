@@ -14,7 +14,8 @@ export function ProductImage({
   raised = false,
 }: {
   uri: string | undefined;
-  provider: Provider | undefined;
+  /** `shop`: a shop's picture, whose host was checked with its answer. */
+  provider: Provider | "shop" | undefined;
   large?: boolean;
   bare?: boolean;
   /** A little lower than a square, so more rows fit. */
@@ -23,7 +24,7 @@ export function ProductImage({
   raised?: boolean;
 }) {
   const [loaded, setLoaded] = useState<string>();
-  const uri = mediaUrl(provider, source);
+  const uri = provider === "shop" ? source : mediaUrl(provider, source);
   const ready = !!uri && loaded === uri;
   const ground = bare
     ? [styles.large, styles.bare, wide && styles.wide]

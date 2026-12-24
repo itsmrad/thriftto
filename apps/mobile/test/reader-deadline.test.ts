@@ -63,6 +63,10 @@ type Play = {
   at?: string;
   /** On an 800 px high screen: what lies on top at this height. An <i> dims the page if it is that. */
   on?: (y: number) => string | undefined;
+  /** The user's place, as the app tells it to the page. */
+  area?: { pin: string; locality: string };
+  /** Something on the page was pressed. */
+  pressed?: (control: Element) => void;
 };
 
 /** One search on a fake clock: the app's own job limit, and the reader inside each load of the page. */
@@ -137,6 +141,20 @@ function play(t: TestContext, options: Play) {
           return copy.textContent;
         },
       });
+      if (options.pressed) {
+        document.addEventListener("click", (event) =>
+          options.pressed?.(event.target as Element),
+        );
+        // Each element has a line of its own on the screen, so that nothing lies on another.
+        const all = () => [...document.querySelectorAll("*")];
+        for (const el of all())
+          Object.getPrototypeOf(el).getBoundingClientRect = function () {
+            return { left: 0, top: all().indexOf(this), width: 40, height: 1 };
+          };
+        Object.assign(document, {
+          elementFromPoint: (_: number, y: number) => all()[Math.floor(y)],
+        });
+      }
       const { on } = options;
       for (const [selector, top] of [
         ["i", 0],
@@ -180,6 +198,7 @@ function play(t: TestContext, options: Play) {
         location: new URL(at),
         window,
         top: window,
+        ...(options.area && { target: { provider, ...options.area } }),
         URL,
         URLSearchParams,
         DOMParser,
@@ -1389,4 +1408,257 @@ test("JioMart's own question for a place counts with products behind it", () => 
     read(products + ask(), 14, "https://www.zepto.com/search?query=milk"),
     "ok",
   );
+});
+
+test("a window over JioMart's results that speaks of a place gets five seconds to go, its own question none", (t) => {
+  const lines: string[] = [];
+  t.mock.method(console, "log", (line: string) => lines.push(line));
+  Object.assign(globalThis, { __DEV__: true });
+  t.after(() => Reflect.deleteProperty(globalThis, "__DEV__"));
+  const cards = parseHTML(
+    readFileSync(
+      new URL(
+        "../../../packages/capture/test/fixtures/live-jiomart-search.html",
+        import.meta.url,
+      ),
+      "utf8",
+    ),
+  ).document.body.innerHTML;
+  const read = (
+    page: (ms: number) => string,
+    provider: Provider = "jiomart",
+  ) => {
+    lines.length = 0;
+    const { ms, outcome, count } = play(t, { provider, ends: [1_000], page });
+    const facts = lines.map((line) => / · sign-in: (.*?) · /.exec(line)?.[1]);
+    return { ms, outcome, count, facts: facts[0] };
+  };
+  const usual = read(() => cards);
+  assert.ok(usual.count > 0);
+  assert.equal(usual.facts, undefined);
+  const windows = {
+    place: '<div role="dialog">Select delivery location</div>',
+    advert:
+      '<div role="dialog">Get the JioMart app for offers at your location</div>',
+    other: '<div role="dialog">Updating your location</div>',
+  };
+  for (const [what, sheet] of Object.entries(windows)) {
+    // The products may come with the window, or only once it is gone.
+    for (const behind of ["", cards]) {
+      const { outcome, count, facts } = read((ms) =>
+        ms < 4_000 ? sheet + behind : ms < 4_500 && !behind ? "" : cards,
+      );
+      assert.deepEqual([outcome, count], [usual.outcome, usual.count], what);
+      assert.match(facts ?? "", new RegExp(`window-${what}$`));
+    }
+    // It stays: no price from behind it, and the end is today's.
+    const stays = read(() => sheet + cards);
+    assert.deepEqual([stays.outcome, stays.count], ["location", 0], what);
+    assert.ok(stays.ms >= 6_000 && stays.ms < 7_000, `${stays.ms}`);
+    assert.equal(stays.facts, `none sheet unread address window-${what}`);
+  }
+  const question =
+    '<div role="dialog"><h2>Select your location</h2><button>Select manually</button></div>';
+  const asked = read(() => question + cards);
+  assert.deepEqual([asked.outcome, asked.count], ["location", 0]);
+  assert.ok(asked.ms < 2_000, `${asked.ms}`);
+  assert.equal(asked.facts, "none sheet unread address window-question");
+  // It may also follow another window.
+  const later = read((ms) => (ms < 3_000 ? windows.other : question) + cards);
+  assert.equal(later.outcome, "location");
+  assert.ok(later.ms < 4_000, `${later.ms}`);
+  // A check on such a window is a check, at once.
+  const check = read(
+    () => '<div role="dialog">Your location. Are you a robot?</div>',
+  );
+  assert.equal(check.outcome, "captcha");
+  assert.ok(check.ms < 2_000);
+  for (const provider of everyStore) {
+    if (provider === "jiomart") continue;
+    const { ms, outcome, facts } = read(() => windows.other, provider);
+    assert.equal(outcome, "location", provider);
+    assert.ok(ms < 3_000, `${provider} ${ms}`);
+    assert.equal(facts, "none sheet unread address", provider);
+  }
+});
+
+test("JioMart's advert for its app over the results is closed by its own cross, once, and proves nothing", (t) => {
+  const lines: string[] = [];
+  t.mock.method(console, "log", (line: string) => lines.push(line));
+  Object.assign(globalThis, { __DEV__: true });
+  t.after(() => Reflect.deleteProperty(globalThis, "__DEV__"));
+  const cards = parseHTML(
+    readFileSync(
+      new URL(
+        "../../../packages/capture/test/fixtures/live-jiomart-search.html",
+        import.meta.url,
+      ),
+      "utf8",
+    ),
+  ).document.body.innerHTML;
+  const area = { pin: "560001", locality: "Sample Nagar, Bengaluru" };
+  // The words are ours; it has an offer, a line about signing in and one about addresses, as the real one.
+  const advert = (more = "", title = "Get the JioMart app") =>
+    `<div role="dialog"><button class="AppDownloadSheet__closeBtn" aria-label="Close"></button><h2>${title}</h2><p>5% back on each order</p><button>Download the app now</button><a>Continue on web</a><p>Sign in to use your saved addresses</p>${more}</div>`;
+  // The page's own strip for the app has a cross as well.
+  const strip =
+    '<div><b>Get the App</b><button aria-label="Close" id="strip"></button><button>Use app</button></div>';
+  const read = (
+    /** Since the cross was pressed, or undefined. */
+    page: (since: number | undefined, ms: number) => string,
+    provider: Provider = "jiomart",
+  ) => {
+    lines.length = 0;
+    const presses: string[] = [];
+    let now = 0;
+    let at: number | undefined;
+    const { ms, outcome, count, result } = play(t, {
+      provider,
+      ends: [1_000],
+      area,
+      page: (ms) => {
+        now = ms;
+        return strip + page(at === undefined ? undefined : ms - at, ms);
+      },
+      pressed: (control) => {
+        presses.push(control.className || control.id || control.localName);
+        at ??= now;
+      },
+    });
+    const facts = lines.map((line) => / · sign-in: (.*?) · /.exec(line)?.[1]);
+    assert.doesNotMatch(lines.join(), /saved addresses|5% back|Sample Nagar/);
+    return { ms, outcome, count, presses, facts: facts[0], result };
+  };
+  const cross = ["AppDownloadSheet__closeBtn"];
+  const usual = read(() => cards);
+  assert.ok(usual.count > 0);
+  assert.deepEqual(usual.presses, []);
+  // The products stand behind it, or come only once it is gone. It may need a moment to go.
+  for (const page of [
+    (since?: number) => (since === undefined ? advert() + cards : cards),
+    (since?: number) =>
+      since === undefined ? advert() : since < 1_500 ? "" : cards,
+    (since?: number) => ((since ?? 0) < 900 ? advert() + cards : cards),
+  ]) {
+    const { outcome, count, presses, facts } = read(page);
+    assert.deepEqual([outcome, count], [usual.outcome, usual.count]);
+    assert.deepEqual(presses, cross);
+    assert.match(facts ?? "", /advert-closed page-same$/);
+  }
+  // Its last line may be text or a link: it is never pressed, and nothing else gets by with it.
+  const line = "Sign in for saved addresses and faster checkout";
+  for (const [html, kind] of [
+    [`<p>${line}</p>`, "text"],
+    [`<a href="/login">${line}</a>`, "link"],
+  ] as const) {
+    const { outcome, count, presses, facts } = read((since) =>
+      since === undefined ? advert(html) + cards : cards,
+    );
+    assert.deepEqual([outcome, count], [usual.outcome, usual.count], kind);
+    assert.deepEqual(presses, cross, kind);
+    assert.match(
+      facts ?? "",
+      new RegExp(`advert-closed line-${kind} page-same$`),
+    );
+  }
+  const ends = (page: Parameters<typeof read>[0]) => {
+    const { outcome, count, presses, facts } = read(page);
+    assert.deepEqual([outcome, count], ["location", 0]);
+    return { presses, facts: facts ?? "" };
+  };
+  // It doesn't go, or it comes back: no second press, and no price.
+  for (const page of [
+    () => advert() + cards,
+    (since?: number) =>
+      since === undefined || since > 700 ? advert() + cards : cards,
+  ]) {
+    const { presses, facts } = ends(page);
+    assert.deepEqual(presses, cross);
+    assert.match(facts, /window-advert advert-left$/);
+  }
+  // Anything else on it is the user's to answer. The log names its kind and number.
+  for (const [more, named] of [
+    ['<input type="text" placeholder="Pincode">', "field1"],
+    ['<input type="checkbox">', "box1"],
+    ["<button>Select manually</button>", "button1"],
+    ["<div>Use my location</div>", "button1"],
+    ["<button>Sign in</button>", "button1"],
+    ['<button>Later</button><a href="/x">More</a>', "button1 link1"],
+    ["<button></button>", "button1"],
+    [`<a href="/login">${line}</a><a href="/x">More</a>`, "link1"],
+  ] as const) {
+    const { presses, facts } = ends(() => advert(more) + cards);
+    assert.deepEqual(presses, [], more);
+    assert.match(facts, new RegExp(`advert-left ${named}$`), more);
+  }
+  // A cross that can't be told from a control around it, or that holds more itself.
+  for (const [from, to] of [
+    ['aria-label="Close"></button>', `>${line}</button>`],
+    [/(<button class.*?<\/button>)/, '<a href="/login">$1</a>'],
+  ] as const) {
+    const joined = advert().replace(from, to);
+    assert.notEqual(joined, advert());
+    assert.deepEqual(ends(() => joined + cards).presses, []);
+  }
+  const other = ends(() => advert("", "Set your address") + cards);
+  assert.deepEqual(other.presses, []);
+  assert.doesNotMatch(other.facts, /advert-/);
+  // Behind it the same rules count: another place in the header, a question for a place, no quick delivery, a check.
+  const behind = (page: string) =>
+    read((since) => (since === undefined ? advert() : "") + page);
+  const header =
+    '<header><div class="DeliverySection__addressCntAndDropdown">Example Park 500001</div></header>';
+  for (const page of [
+    header + cards,
+    `<h2>Select your location</h2><button>Select manually</button>${cards}`,
+    cards
+      .replaceAll("cardWrapper quickDelivery", "cardWrapper")
+      .replaceAll("Delivery Before 8:00 AM", "Delivery in 2 days"),
+  ]) {
+    const { result, count, presses } = behind(page);
+    const plain = read(() => page);
+    assert.equal(count, 0);
+    assert.deepEqual(presses, cross);
+    assert.deepEqual(
+      { ...result, diagnostic: "" },
+      { ...plain.result, diagnostic: "" },
+    );
+  }
+  const check = read(() => `${advert()}<p>Are you a robot?</p>`);
+  assert.equal(check.outcome, "captcha");
+  assert.deepEqual(check.presses, []);
+  // Without a word that hides the prices it stays, and no other store's page is touched.
+  const harmless =
+    '<div role="dialog"><button class="AppDownloadSheet__closeBtn"></button>Get the JioMart app</div>';
+  assert.deepEqual(read(() => harmless + cards).presses, []);
+  assert.deepEqual(read(() => advert(), "zepto").presses, []);
+});
+
+test("JioMart's header that asks for a place on a page ready only after 24 seconds is answered before the limit", (t) => {
+  const cards = parseHTML(
+    readFileSync(
+      new URL(
+        "../../../packages/capture/test/fixtures/live-jiomart-search.html",
+        import.meta.url,
+      ),
+      "utf8",
+    ),
+  ).document.body.innerHTML;
+  const page = (header: string, rest = "") =>
+    `<header><div class="DeliverySection__addressCntAndDropdown">${header}</div></header>${rest}`;
+  const read = (html: (ms: number) => string) =>
+    play(t, { provider: "jiomart", ends: [24_000], page: html });
+  const asks = "Select your location";
+  for (const first of [page(asks), page(asks, cards)]) {
+    const { outcome, count, ms } = read((ms) =>
+      ms < 26_000 ? first : page("Delivery to: Gurugram 122002", cards),
+    );
+    assert.equal(outcome, "found");
+    assert.ok(count > 0);
+    assert.ok(ms < 30_000, `${ms}`);
+    const stays = read(() => first);
+    assert.equal(stays.count, 0);
+    assert.notEqual(stays.outcome, "timed_out");
+    assert.ok(stays.ms < 30_000, `${stays.ms}`);
+  }
 });

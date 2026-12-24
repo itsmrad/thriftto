@@ -6,9 +6,29 @@
 export const dialogs =
   '[role="dialog"],[aria-modal="true"],dialog[open],[data-testid*="bottom-sheet" i]';
 
+/** A window that marks the whole page behind it as hidden, though it is there. */
+let past: Element | undefined;
+/** Only for one that is known to be harmless, and only until the next look. */
+export const lookPast = (window: Element | undefined) => {
+  past = window;
+};
+/** Marked as not there for a screen reader, and not only because the window we look past lies over the page. */
+export function unread(element: Element) {
+  if (element.closest("[inert]")) return true;
+  for (
+    let mark = element.closest('[aria-hidden="true"]');
+    mark;
+    mark = mark.parentElement?.closest('[aria-hidden="true"]') ?? null
+  )
+    if (!past || mark.contains(past) || !mark.parentElement?.contains(past))
+      return true;
+  return false;
+}
+
 export function visible(element: Element) {
   return (
-    !element.closest('[hidden],[aria-hidden="true"],[inert]') &&
+    !element.closest("[hidden]") &&
+    !unread(element) &&
     (!element.getClientRects || element.getClientRects().length > 0) &&
     (typeof getComputedStyle !== "function" ||
       getComputedStyle(element).visibility === "visible")
@@ -55,6 +75,15 @@ function paints(element: Element) {
       ? 1
       : Number(alpha?.[1] ?? 1);
   return strength * opacity(element) >= 0.1;
+}
+
+/** Whether an element itself paints the whole screen, as what dims a page does. */
+export function fills(element: Element) {
+  const { left, top, right, bottom } = element.getBoundingClientRect();
+  return (
+    Math.max(left, top, innerWidth - right, innerHeight - bottom) <= 1 &&
+    paints(element)
+  );
 }
 
 /** How high a branch is painted beside its siblings. In the page's flow it lies below everything that is positioned. */
@@ -282,9 +311,9 @@ export function covers(dialog: Element) {
  * Whether a control may be pressed or typed in. It must be on top at its own middle, and nothing that covers
  * the page may lie over it: no sheet, whatever it is, and nothing that dims the page and lets taps through.
  * A control on the sheet itself is free, and one beside the store's own list. Without a layout there is nothing to
- * measure.
+ * measure. `own`: the window the control belongs to, where it stands beside its sheet and not on it.
  */
-export function pressable(control: Element) {
+export function pressable(control: Element, own?: Element) {
   if (!measurable()) return true;
   if (!onScreen(middle(control)))
     control.scrollIntoView({ block: "center", behavior: "instant" });
@@ -292,9 +321,13 @@ export function pressable(control: Element) {
   return (
     onScreen(at) &&
     control.contains(document.elementFromPoint(...at)) &&
-    !shown(dialogs).some((dialog) => over(dialog, control) && covers(dialog)) &&
+    !shown(dialogs).some(
+      (dialog) =>
+        !own?.contains(dialog) && over(dialog, control) && covers(dialog),
+    ) &&
     !layers((el) => el.contains(control)).some(
-      ({ root, paint }) => over(paint, control) && !ownPage(root),
+      ({ root, paint }) =>
+        !own?.contains(paint) && over(paint, control) && !ownPage(root),
     )
   );
 }

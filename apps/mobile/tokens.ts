@@ -1,9 +1,17 @@
 /** One design system for the shopping screens: spacing, type, radii, elevation and colour. */
 
 import { type Palette as Plain, themes as shared } from "@thriftto/core/themes";
-import { radius as corner, space as step } from "@thriftto/core/tokens";
+import {
+  radius as corner,
+  motion as pace,
+  space as step,
+} from "@thriftto/core/tokens";
 
-export { motion } from "@thriftto/core/tokens";
+export const motion = {
+  ...pace,
+  /** A button's answer to a finger. */
+  press: 120,
+} as const;
 
 export const space = {
   xs: step.s1,

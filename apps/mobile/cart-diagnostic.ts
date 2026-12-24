@@ -30,10 +30,69 @@ export function safeNodes(nodes: unknown) {
   });
 }
 
+/** What a look after the press can find on our card and on the page around it. The log takes no other word. */
+const LOOKS = [
+  // The card
+  "counted",
+  "same",
+  "unread",
+  "no_card",
+  "two_cards",
+  "card_hidden",
+  "card_in_sheet",
+  "card_words",
+  "listing_differs",
+  "pack_differs",
+  "no_price",
+  "two_prices",
+  "price_differs",
+  "add_there",
+  "no_number",
+  "other_number",
+  "two_numbers",
+  "no_controls",
+  "controls_off",
+  // Our card, its "Add" gone, a lone 1 between two buttons: they have no name at all, or one we don't know.
+  "controls_unnamed",
+  "controls_other",
+  // The page
+  "ok",
+  // BigBasket's advert for its app lies there, and we read behind it.
+  "advert",
+  "covered",
+  "overlaid",
+  "loading",
+  "message",
+  "sheet",
+  "away",
+  "login",
+  "location",
+  "captcha",
+  "blocked",
+  "time",
+] as const;
+export type Look = (typeof LOOKS)[number];
+export const MAX_STEPS = 12;
+
+function safeSteps(steps: unknown) {
+  if (!Array.isArray(steps)) return [];
+  const word = (value: unknown) =>
+    LOOKS.find((known) => known === value) ?? "other";
+  return steps.slice(0, MAX_STEPS).map((step) => {
+    const [ms, card, page] = Array.isArray(step) ? step : [];
+    return [
+      Number.isInteger(ms) && ms >= 0 && ms < 1_000_000 ? ms : -1,
+      word(card),
+      word(page),
+    ];
+  });
+}
+
 function snapshot(data: object) {
   return {
     card: safeNodes("card" in data ? data.card : null),
     bar: safeNodes("bar" in data ? data.bar : null),
+    ...("steps" in data ? { steps: safeSteps(data.steps) } : {}),
   };
 }
 
@@ -61,6 +120,7 @@ export function cartDiagnostic(
         "price_unreadable",
         "not_quick",
         "two_alike",
+        "pick_size",
         "too_slow",
         "not_deliverable",
         "quantity_limit",

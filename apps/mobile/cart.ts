@@ -23,6 +23,8 @@ import {
 
 export const CART_KEY = "thriftto.cart";
 export const PIN_KEY = "thriftto.confirmedPin";
+/** What the marks of deleted lines are saved under. */
+export const MARKS_KEY = "thriftto.cartMarks";
 /** Saved carts that couldn't be read whole, as they were, one per line. */
 export const UNREADABLE_CART_KEY = "thriftto.cartUnreadable";
 
@@ -116,6 +118,8 @@ export type CartItem = {
   /** How many of this item thriftto already added to the store's cart. */
   added: number;
   uncertain?: true;
+  /** How many the store's checkout was opened with: they may be in the cart there, or paid. */
+  opened?: number;
   imageUrl?: string;
   /** Fixed to this store. Unpinned lines (and carts saved before pinning existed) are auto-adjusted, only when the user applies a plan. */
   pinned?: true;
@@ -123,6 +127,73 @@ export type CartItem = {
 
 const PRICE = /^(?:0|[1-9]\d{0,6})(?:\.\d{1,2})?$/;
 export const paise = (inr: string) => Math.round(Number(inr) * 100);
+
+/** A mark that can't be read counts as the most there can be: rather bought again by hand than paid twice. */
+const mark = (opened: unknown) =>
+  Number.isInteger(opened) &&
+  (opened as number) >= 1 &&
+  (opened as number) <= MAX_QUANTITY
+    ? (opened as number)
+    : MAX_QUANTITY;
+
+function readMark(value: unknown): unknown {
+  const row = value as (Partial<CartItem> & { released?: unknown }) | null;
+  if (row?.opened === undefined) return value;
+  const { released, uncertain, ...line } = row;
+  return {
+    ...line,
+    ...(uncertain !== undefined && released !== true ? { uncertain } : {}),
+    opened: mark(row.opened),
+  };
+}
+
+/** A build that doesn't know `opened` would add such a line again, so it is saved as locked, and as released for this one. */
+export function savedCart(items: readonly CartItem[]) {
+  return JSON.stringify(
+    items.map((item) =>
+      item.opened && !needsReview(item)
+        ? { ...item, uncertain: true, released: true }
+        : item,
+    ),
+  );
+}
+
+/** What was deleted but may still be in a store's cart, or paid: how many, by the line's key. */
+export type Marks = Readonly<Record<string, number>>;
+
+export function parseMarks(raw: string | null): Marks {
+  try {
+    return Object.fromEntries(
+      Object.entries(JSON.parse(raw ?? "{}")).map(([key, n]) => [key, mark(n)]),
+    );
+  } catch {
+    return {};
+  }
+}
+
+/** A mark outlives its line until the user has `answered` for the store. A line added again gets it back. */
+export function keepMarks(
+  before: readonly CartItem[],
+  after: readonly CartItem[],
+  marks: Marks,
+  answered: readonly Provider[],
+) {
+  const deleted = before.flatMap(({ key, opened }) =>
+    opened && !after.some((line) => line.key === key)
+      ? [[key, opened] as const]
+      : [],
+  );
+  const kept: Marks = Object.fromEntries(
+    [...Object.entries(marks), ...deleted].filter(
+      ([key]) => !answered.some((store) => key.startsWith(`${store}:`)),
+    ),
+  );
+  const cart = after.map((line) => {
+    const opened = kept[line.key];
+    return line.opened || !opened ? line : { ...line, opened };
+  });
+  return { cart, marks: kept };
+}
 
 function validItem(value: unknown): value is CartItem {
   if (!value || typeof value !== "object") return false;
@@ -159,6 +230,7 @@ function validItem(value: unknown): value is CartItem {
     count(row.quantity, 1) &&
     count(row.added, 0) &&
     (row.uncertain === undefined || row.uncertain === true) &&
+    (row.opened === undefined || count(row.opened, 1)) &&
     (row.pinned === undefined || row.pinned === true) &&
     (row.imageUrl === undefined ||
       (text(row.imageUrl) && /^https:\/\//i.test(row.imageUrl as string)))
@@ -200,7 +272,7 @@ export function parseCart(
   try {
     const value: unknown = JSON.parse(raw ?? "[]");
     if (!Array.isArray(value)) return [];
-    const items = value.filter(validItem);
+    const items = value.map(readMark).filter(validItem);
     if (!items.every((item) => item.pin === items[0]?.pin)) return [];
     const clean = items.map(cleanCartImage);
     if (
@@ -325,24 +397,58 @@ export function needsReview(item: CartItem) {
   return !!item.uncertain || item.added > 0;
 }
 
+/** Whether only the user knows if this line was ordered. */
+export function maybeOrdered(item: CartItem) {
+  return needsReview(item) || !!item.opened;
+}
+
+export function openStore(cart: readonly CartItem[], provider: Provider) {
+  // Never fewer than before: "Check cart" opens it without asking whether those were paid.
+  return cart.map((entry) =>
+    entry.provider === provider
+      ? { ...entry, opened: Math.max(entry.quantity, entry.opened ?? 0) }
+      : entry,
+  );
+}
+
 export function clearStore(cart: readonly CartItem[], provider: Provider) {
   if (cart.some((entry) => entry.provider === provider && needsReview(entry)))
     return [...cart];
   return cart.filter((entry) => entry.provider !== provider);
 }
 
+/** `unsure`: not ordered, but perhaps in the store's cart. */
+export type Decision = "empty" | "unsure" | "finished";
+
 export function reconcileStore(
   cart: readonly CartItem[],
   provider: Provider,
-  decision: "empty" | "finished",
+  decision: Decision,
 ) {
+  // The lock goes, the mark stays: thriftto asks before the next checkout and never adds these again.
+  if (decision === "unsure")
+    return cart.map((entry) => {
+      if (entry.provider !== provider || !needsReview(entry)) return entry;
+      const { uncertain: _, opened = 0, ...rest } = entry;
+      return {
+        ...rest,
+        added: 0,
+        opened: Math.max(entry.quantity, entry.added, opened),
+      };
+    });
   if (decision === "empty")
     return cart.map((entry) => {
       if (entry.provider !== provider) return entry;
-      const { uncertain: _, ...rest } = entry;
+      const { uncertain: _, opened: __, ...rest } = entry;
       return { ...rest, added: 0 };
     });
-  return cart.filter((entry) => entry.provider !== provider);
+  // What was added to the list after checkout was opened isn't part of that order.
+  return cart.flatMap((entry) => {
+    if (entry.provider !== provider || !maybeOrdered(entry)) return [entry];
+    const { opened = 0, ...rest } = entry;
+    const quantity = entry.quantity - opened;
+    return needsReview(entry) || quantity < 1 ? [] : [{ ...rest, quantity }];
+  });
 }
 
 export function sections(cart: readonly CartItem[]) {
@@ -385,6 +491,8 @@ export type AddResult =
         | "not_quick"
         /** Several cards show this name, size and price. */
         | "two_alike"
+        /** The store asks which size first. */
+        | "pick_size"
         | "timed_out"
         | "too_slow"
         | "not_deliverable"
@@ -399,6 +507,7 @@ const REASONS = [
   "price_unreadable",
   "not_quick",
   "two_alike",
+  "pick_size",
   "too_slow",
   "not_deliverable",
   "another_place",
@@ -659,6 +768,7 @@ export function untouched(result: AddResult | undefined) {
       "price_unreadable",
       "not_quick",
       "two_alike",
+      "pick_size",
       "another_place",
     ].includes(result.reason)
   );

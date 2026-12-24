@@ -94,7 +94,7 @@ const within = (root: Element, selector: string) =>
 const said = (el: HTMLElement) =>
   // biome-ignore lint/performance/useDomNodeTextContent: Ignore hidden controls in rendered dialogs.
   el.innerText ?? el.textContent ?? "";
-function wording(dialog: HTMLElement) {
+export function wording(dialog: HTMLElement) {
   const labels = [
     dialog,
     ...within(dialog, "input,button,[role=button],label"),
