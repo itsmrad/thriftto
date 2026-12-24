@@ -484,8 +484,8 @@ const asks = "Select your location";
 const atJiomart = { ...add, productId: "123" };
 
 test("JioMart's header that asks for a place before it shows the user's ends neither the search nor the add", async (t) => {
+  // The products come before the place, with it or after it.
   for (const until of [1_000, 3_000, 4_500])
-    // The products come before the place, with it or after it.
     for (const cards of [500, until, until + 1_000]) {
       const options = (): Play => ({
         provider: "jiomart",
