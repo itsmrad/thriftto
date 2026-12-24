@@ -382,5 +382,8 @@ export function placeOf(
                 /^(?:home|work|office|other)$/.test(part))),
         ),
     );
-  return named ? { says: "place", text: header.text } : { says: "nothing" };
+  // Our PIN is a place to ask about, also with no name beside it: "Home 122002".
+  return named || (ownPin && asksUser(provider))
+    ? { says: "place", text: header.text }
+    : { says: "nothing" };
 }

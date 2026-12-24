@@ -1135,11 +1135,19 @@ function Compare({
    * same, or that can't be read, says nothing of the kind.
    */
   async function isLost(provider: Provider) {
-    if (!saidYes.includes(provider)) return true;
+    if (
+      !saidYes.includes(provider) &&
+      !(BY_HAND.includes(provider) && inDoubt.includes(provider))
+    )
+      return true;
     const same = await sameAsYes.current[provider];
     const header = latestPlaces.current[provider];
+    const { says } = placeOf(provider, header, area ?? { pin: "" });
+    // Where the user sets the place, they are asked again: a set-up of ours has nothing to press there.
     return (
-      !same && placeOf(provider, header, area ?? { pin: "" }).says !== "nothing"
+      !same &&
+      says !== "nothing" &&
+      !(says === "place" && BY_HAND.includes(provider))
     );
   }
   /** A yes stands only for exactly the header it was given for. `mapped`: the store's map proved it, so it needs no user. */
@@ -2677,7 +2685,10 @@ function Compare({
           pending={queue}
           syncAll={() => syncStores()}
           unshown={unshown}
-          waking={waking}
+          // Where the user sets the place, an open question stays open over a restart.
+          waking={waking.filter(
+            (store) => !(BY_HAND.includes(store) && inDoubt.includes(store)),
+          )}
           byYou={byYou}
           byMap={byMap}
           differs={differs}

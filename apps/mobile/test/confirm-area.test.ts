@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { PROVIDERS, type Provider } from "../capture.ts";
 import {
+  asksUser,
   BY_HAND,
   CUT,
   citiesByState,
@@ -168,11 +169,18 @@ test("no yes without a place in the header", () => {
     "Please select your delivery address",
     "Add your location\nTo see items in your area",
     "India",
-    "122009",
     "Sample Colony १२२००९",
   ])
     for (const place of [...says(text), ...says(`8 mins\n${text}`)])
       assert.deepEqual(place, { says: "nothing" }, text);
+  // Our PIN with no name beside it is asked about only where the user is asked after their Done.
+  for (const text of ["122009", "Home 122009"])
+    for (const provider of PROVIDERS)
+      assert.equal(
+        says(text, area, provider)[0]?.says,
+        asksUser(provider) ? "place" : "nothing",
+        provider,
+      );
   // Hidden text names nothing, and pieces that touch on the page are still seen.
   const parts = ["8 mins", "Home", "Chevron down", "Change"];
   for (const provider of PROVIDERS)

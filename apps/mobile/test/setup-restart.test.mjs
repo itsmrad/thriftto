@@ -378,7 +378,11 @@ for (const [rule, unshown] of [
     first.saved.set(ACCESS, JSON.stringify({ ...record, placeRule: rule }));
     const ui = await reopen(t, first);
     await openStores(ui);
-    ui.label(/^Blinkit, Connected$/);
+    ui.label(
+      rule === 1
+        ? /^Blinkit, Check your area.*Location not confirmed$/
+        : /^Blinkit, Connected$/,
+    );
     assert.deepEqual(JSON.parse(ui.saved.get(ACCESS)).unshown, unshown);
     await ui.press("Sync location to all stores");
     await runOut(ui);

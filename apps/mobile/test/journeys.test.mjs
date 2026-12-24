@@ -2875,7 +2875,12 @@ for (const [name, spoil] of Object.entries(spoiled))
     await sayYes(ui);
     const again = await restart(t, ui, spoil);
     await openStores(again);
-    again.label(/^Zepto, Connected/);
+    // What the list doesn't clear of doubt is asked about at once.
+    again.label(
+      name === "a store that isn't in that list"
+        ? /^Zepto, Connected$/
+        : /^Zepto, Check your area.*Location not confirmed$/,
+    );
     assert.ok(!again.labels().some((label) => byYou.test(label)));
     // Without a word on it, an answer waits for the next look. The others are gone.
     const { zepto } = JSON.parse(again.saved.get(access)).byYou ?? {};
@@ -5632,7 +5637,9 @@ test("a list saved under the older place rule doubts Blinkit and BigBasket once,
   for (const again of [false, true]) {
     if (again) ui = await restart(t, ui, undefined, dlf);
     await openStores(ui);
-    for (const name of ["Blinkit", "BigBasket", "Zepto"])
+    // The user sets Blinkit's place, so its open question shows at once.
+    ui.label(/^Blinkit, Check your area.*Location not confirmed$/);
+    for (const name of ["BigBasket", "Zepto"])
       ui.label(new RegExp(`^${name}, Connected$`));
     assert.doesNotMatch(ui.text(), /You confirmed this area/);
     await ui.press("Close store list");
@@ -5921,8 +5928,12 @@ for (const [name, spoil, marked] of [
     assert.deepEqual(markedIn(ui), marked);
     await openStores(ui);
     // Both are read again first.
-    ui.label(/^Blinkit, Connected$/);
-    ui.label(/^Zepto, Connected$/);
+    ui.label(/^Blinkit, Check your area.*Location not confirmed$/);
+    ui.label(
+      name === "without the list of marks"
+        ? /^Zepto, Connected$/
+        : /^Zepto, Check your area.*Location not confirmed$/,
+    );
     // Whatever the list lost, no price counts before the place is read.
     await ui.press("Close store list");
     ui.label("Blinkit");
@@ -7444,8 +7455,12 @@ for (const [end, parts, state] of [
     const again = await restart(t, ui, undefined, dlf);
     await openStores(again);
     if (parts) assert.deepEqual(markedIn(again), ["blinkit"]);
-    // It is read again before anything is said against it.
-    again.label(/^Blinkit, Connected$/);
+    // An open question shows at once. A confirmed place is read again before anything is said against it.
+    again.label(
+      parts
+        ? /^Blinkit, Check your area.*Location not confirmed$/
+        : /^Blinkit, Connected$/,
+    );
   });
 
 test("after a restart the prices of confirmed stores count only once each place was read again", async (t) => {
