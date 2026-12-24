@@ -3382,6 +3382,7 @@ function doneAfterMove(provider: Provider, moved: string, loads = false) {
       }),
     address: page.uri as string,
     source: () => web().source.uri as string,
+    says: () => JSON.stringify(renderer.toJSON()),
     disabled: () =>
       renderer.root.findByProps({ accessibilityLabel: label }).props.disabled,
     read:
@@ -3449,6 +3450,27 @@ for (const provider of PROVIDERS)
       assert.equal(page.source(), page.address, moved);
       assert.equal(page.disabled(), true, moved);
       page.close();
+    }
+    if (provider === "flipkart-minutes") {
+      // Read, but no proof: the place stays unconfirmed. Nothing to go by: one clear sentence, and no new load.
+      const unproven = doneAfterMove(provider, picked.href);
+      unproven.answer("unknown", unproven.address);
+      unproven.priced();
+      assert.equal(
+        String(unproven.done.mock.calls[0]?.arguments),
+        "true,false,",
+      );
+      unproven.close();
+      const refused = doneAfterMove(provider, picked.href);
+      refused.answer("manual", refused.address);
+      assert.match(
+        refused.says(),
+        /Couldn’t confirm Sample Area on Flipkart Minutes\. Choose it, close any window, tap Done\./,
+      );
+      assert.equal(refused.source(), refused.address);
+      assert.equal(refused.disabled(), false);
+      assert.equal(refused.done.mock.callCount(), 0);
+      refused.close();
     }
     // A page without the store's header: its address page comes back at once.
     const blank = doneAfterMove(provider, elsewhere);
