@@ -281,6 +281,23 @@ test("the list says that no store is confirmed before its choices", (t) => {
   assert.ok(note > 0 && note < ui.text().indexOf("1 × milk"));
 });
 
+test("the list says at each price of an unconfirmed store that it is one, also if no store is confirmed", (t) => {
+  const cases: Provider[][] = [["blinkit"], ["blinkit", "zepto"]];
+  for (const unconfirmed of cases) {
+    const ui = preview(t);
+    ui.render("560001", ["blinkit", "zepto"], unconfirmed);
+    ui.press("Search stores for 1 × milk 500 ml");
+    ui.finish((provider) => [found(provider, "Toned Milk", "500 ml")]);
+    const [, baskets = ""] = ui.text().split("Complete baskets");
+    const marks = baskets.match(/Location not confirmed/g) ?? [];
+    assert.equal(marks.length, unconfirmed.length);
+    for (const chip of ["Blinkit · ₹27", "Zepto · ₹95"].slice(0, marks.length))
+      ui.pressStarting(
+        `Toned Milk · 500 ml · ${chip} each · Location not confirmed`,
+      );
+  }
+});
+
 test("the pasted list sets a store with only some items apart, below the complete one", (t) => {
   const ui = preview(t);
   // Blinkit, connected first, is cheaper but has no onion.

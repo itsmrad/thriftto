@@ -268,7 +268,7 @@ export const byMapText = (provider: Provider) =>
   `${STORES[provider].name}’s map confirmed this area`;
 export const NONE_CONFIRMED = `${UNCONFIRMED} on any store. Prices may be for another area.`;
 
-/** No connected store has a confirmed area, so say it once instead of on every price. */
+/** No connected store has a confirmed area, so say it above their prices too. */
 export function noneConfirmed(
   connected: readonly Provider[],
   unconfirmed: readonly Provider[],
@@ -346,9 +346,7 @@ export function totalNote(
   const names = unconfirmed
     .filter((p) => cart.some((item) => item.provider === p))
     .map((p) => STORES[p].name);
-  return names.length
-    ? `${UNCONFIRMED} on ${names.join(", ")}. This total may change.`
-    : undefined;
+  return names.length ? `${UNCONFIRMED} on ${names.join(", ")}.` : undefined;
 }
 
 export function cartSummary(
