@@ -110,10 +110,8 @@ import {
 const TOTAL = {
   short: "Subtotal",
   read: "Total with store fees",
-  estimated: "Estimated total",
   unknown: "Incomplete total",
 };
-/** "From" only where it is a floor: an estimate may be too high as well as too low. */
 const fromPrice = (paise: number, state: keyof typeof TOTAL) =>
   `${state === "unknown" ? "From " : ""}${price(paise)}`;
 
@@ -1456,7 +1454,7 @@ export function CartSheet({
       {cartSummary(cart)
         .stores.filter((store) => !active || active === store.provider)
         .map((store) => {
-          const { provider, items, subtotalPaise, lines, threshold } = store;
+          const { provider, items, subtotalPaise, lines } = store;
           const read = Object.values(lines).find((fee) => fee.state === "read");
           const name = STORES[provider].name;
           const out = elsewhere.includes(provider);
@@ -1465,9 +1463,6 @@ export function CartSheet({
           const ready = pending.some((item) => isCurrent(item));
           const outdated = items.some((item) => !isCurrent(item));
           const solo = (stores.length === 1 || !!orders) && !suggestion;
-          const progress = threshold
-            ? Math.min(100, Math.floor((subtotalPaise * 100) / threshold))
-            : 0;
           return (
             <View key={provider} style={s.card}>
               <View style={s.storeRow}>
@@ -1654,17 +1649,13 @@ export function CartSheet({
                           <Text style={s.note}>
                             {fee.state === "unknown"
                               ? "Unknown, shown at store"
-                              : `${price(fee.paise)} · ${fee.state === "read" ? `from your ${name} cart` : "estimated"}`}
+                              : `${price(fee.paise)} · from your ${name} cart`}
                           </Text>
                         </View>
                       ))}
                       <View style={s.summary}>
                         <Text style={s.name}>
-                          {store.short
-                            ? "Subtotal"
-                            : store.state === "estimated"
-                              ? "Store estimate"
-                              : "Store total"}
+                          {store.short ? "Subtotal" : "Store total"}
                         </Text>
                         <Text style={s.name}>
                           {fromPrice(store.from, store.state)}
@@ -1680,29 +1671,6 @@ export function CartSheet({
                   )}
                   {!outdated && store.minimumNote && (
                     <Text style={s.note}>{store.minimumNote}</Text>
-                  )}
-                  {!outdated && threshold !== null && threshold > 0 && (
-                    <View style={s.delivery}>
-                      <Text style={s.note}>
-                        {subtotalPaise >= threshold
-                          ? "Free delivery"
-                          : `Add ${price(threshold - subtotalPaise)} for free delivery`}
-                        {" · estimated"}
-                      </Text>
-                      <View
-                        accessibilityRole="progressbar"
-                        accessibilityLabel={`Free delivery on ${name}`}
-                        accessibilityValue={{ min: 0, max: 100, now: progress }}
-                        style={s.track}
-                      >
-                        <View
-                          style={[
-                            s.filled,
-                            { height: 6, width: `${progress}%` },
-                          ]}
-                        />
-                      </View>
-                    </View>
                   )}
                   {!outdated && orders && (
                     <Text style={s.fine}>{feeNote(Object.values(lines))}</Text>
@@ -1830,13 +1798,6 @@ const s = StyleSheet.create({
   save: { ...type.bodyStrong, color: c.green, ...numerals },
   explanation: { ...type.body, color: c.ivory },
   apply: { backgroundColor: c.ink, gap: space.s },
-  delivery: { gap: space.s },
-  track: {
-    height: 4,
-    borderRadius: 2,
-    backgroundColor: c.border,
-    overflow: "hidden",
-  },
   progress: { flex: 1, height: 4, borderRadius: 2, backgroundColor: c.border },
   filled: { backgroundColor: c.green },
   grow: { flex: 1, minWidth: 0 },

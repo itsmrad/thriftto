@@ -1,12 +1,9 @@
 import assert from "node:assert/strict";
-import "./some-known-fees.ts";
 import test from "node:test";
 import {
   type CartBill,
   FEE_CONFIG,
   feeLines,
-  feesFor,
-  freeAt,
   lowestOf,
   lowestSum,
   type Minimum,
@@ -78,15 +75,9 @@ test("one unread fee on a read bill keeps the total unknown, whichever fee it is
   }
 });
 
-test("constructed JioMart cart: the estimate stays, and a total of read and estimated fees is estimated", () => {
-  const jiomart = at("jiomart", "36");
-  const { state, total, stores } = cartSummary([line(jiomart)]);
-  assert.deepEqual([state, total], ["estimated", 6600]);
-  assert.equal(stores[0]?.lines.delivery.state, "estimated");
-  assert.deepEqual(summary([at("blinkit", "86"), jiomart], bill()), [
-    "estimated",
-    17900,
-  ]);
+test("a store with read fees beside one with unknown fees gives no total", () => {
+  const cart = [at("blinkit", "86"), at("jiomart", "36")];
+  assert.deepEqual(summary(cart, bill()), ["unknown", null]);
 });
 
 test("constructed JioMart cart: only a minimum known to stop the order keeps a plan from winning", () => {
@@ -116,12 +107,6 @@ test("constructed JioMart cart: only a minimum known to stop the order keeps a p
   assert.deepEqual(best(known), ["amazon-now", 6000]);
   assert.deepEqual(best({ ...known, paise: 3600 }), wins);
   assert.deepEqual(best(known, jiomart), ["amazon-now", 6000]);
-});
-
-test("a read bill replaces the guide's free-delivery limit", () => {
-  const rule = { ...FEE_CONFIG.stores.jiomart, bill: bill() };
-  assert.equal(freeAt(rule, 8600), null);
-  assert.equal(freeAt(rule, 8700), 19900);
 });
 
 test("fees read from one store's cart change nothing in the comparison: one rule for every store", () => {
@@ -350,11 +335,10 @@ test("JioMart's cart says the minimum the store names, below ₹199 only", () =>
   );
 });
 
-test("JioMart below the minimum it names still has a total, and still competes", () => {
+test("JioMart below the minimum it names still competes", () => {
   const jiomart = at("jiomart", "36");
   const amazonNow = at("amazon-now", "60");
-  const { short, total } = cartSummary([line(jiomart)]);
-  assert.deepEqual([short, total], [false, 6600]);
+  assert.equal(cartSummary([line(jiomart)]).short, false);
   const { best, left } = optimizeBasket({
     cart: [line(amazonNow)],
     offers: [jiomart, amazonNow],
@@ -367,30 +351,17 @@ test("JioMart below the minimum it names still has a total, and still competes",
   assert.ok(!left.some(({ provider }) => provider === "jiomart"));
 });
 
-test("a total starts with only what is certain when one store's fees are unknown", () => {
-  const { from, total } = cartSummary([
-    line(at("blinkit", "45")),
-    line(at("jiomart", "60")),
-  ]);
-  // JioMart's ₹30 is our estimate, so it is no part of the least to pay.
-  assert.deepEqual([from, total], [10500, null]);
+test("without a total the cart starts with what is certain: the items and the fees read", () => {
+  const cart = [line(at("blinkit", "86")), line(at("jiomart", "60"))];
+  const { from, total } = cartSummary(cart, rules("blinkit", bill()));
+  assert.deepEqual([from, total], [17300, null]);
 });
 
-test("the line under the cart's total says which fees are known and which are estimates", () => {
+test("the line under the cart's total says which fees are known", () => {
   const said = (offers: ReviewItem[], fees?: ReturnType<typeof rules>) =>
     feesKnown(cartSummary(offers.map(line), fees));
   const blinkit = at("blinkit", "86");
-  const bigbasket = at("bigbasket", "100");
   const jiomart = at("jiomart", "36");
-  assert.equal(
-    said([at("blinkit", "45"), bigbasket]),
-    "₹145 items · about ₹17 estimated fees at BigBasket · fees not known at Blinkit",
-  );
-  // A guide's free delivery is still only our estimate.
-  assert.equal(
-    said([blinkit, at("amazon-now", "300")]),
-    "₹386 items · ₹0 estimated fees at Amazon Now · fees not known at Blinkit",
-  );
   const partly = bill({
     itemsPaise: 3600,
     fees: { ...bill().fees, other: null },
@@ -405,35 +376,34 @@ test("the line under the cart's total says which fees are known and which are es
     said([blinkit, jiomart], both),
     "₹122 items · ₹27 fees at Blinkit · fees not known at JioMart",
   );
-  assert.equal(
-    said([blinkit, bigbasket, jiomart], both),
-    "₹222 items · ₹27 fees at Blinkit · about ₹17 estimated fees at BigBasket · fees not known at JioMart",
-  );
   assert.equal(said([blinkit]), "₹86 items · fees not known");
   assert.equal(
     said([blinkit, jiomart], rules("jiomart", partly)),
     "₹122 items · fees not known",
   );
-  // Known everywhere, read or estimated: one sum, as before.
+  // Known everywhere: one sum.
   assert.equal(said([blinkit], read), "₹86 items · ₹27 delivery & fees");
-  assert.equal(said([jiomart]), "₹36 items · ₹30 delivery & fees");
+  const all = {
+    ...read,
+    jiomart: {
+      ...FEE_CONFIG.stores.jiomart,
+      bill: bill({ itemsPaise: 3600 }),
+    },
+  };
   assert.equal(
-    said([blinkit, jiomart], read),
-    "₹122 items · ₹57 delivery & fees",
+    said([blinkit, jiomart], all),
+    "₹122 items · ₹54 delivery & fees",
   );
 });
 
 test("with many stores the line counts them, and an order too small gets no fee details", () => {
   const cart = PROVIDERS.map((provider) => line(at(provider, "100")));
-  const nothing = { ...FEE_CONFIG.stores.blinkit };
-  const fees = {
-    ...FEE_CONFIG.stores,
-    zepto: nothing,
-    "amazon-now": nothing,
-  };
+  const read = { bill: bill({ itemsPaise: 10000 }) };
   assert.equal(
-    feesKnown(cartSummary(cart, fees)),
-    "₹700 items · about ₹96.56 estimated fees at 4 stores · fees not known at 3 stores",
+    feesKnown(
+      cartSummary(cart, { ...FEE_CONFIG.stores, blinkit: read, zepto: read }),
+    ),
+    "₹700 items · ₹54 fees at 2 stores · fees not known at 5 stores",
   );
   const minimum = { state: "known", paise: 19900 } as const;
   const small = cartSummary(

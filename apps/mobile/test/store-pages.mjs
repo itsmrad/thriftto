@@ -252,7 +252,7 @@ export async function answer(ui, provider, page) {
 }
 /** "Sync to stores" against one made-up page. */
 export async function putBack(t, provider, opts) {
-  const ui = await launch(t, false, [...PROVIDERS], undefined, undefined, {
+  const ui = await launch(t, false, [...PROVIDERS], undefined, {
     area,
   });
   await openStores(ui);

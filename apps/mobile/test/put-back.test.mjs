@@ -115,7 +115,7 @@ for (const provider of PROVIDERS)
 
 /** The page is loaded `loads` times by the store itself, each time before the last look has ended. */
 async function reloaded(t, provider, answers) {
-  const ui = await launch(t, false, [provider], undefined, undefined, { area });
+  const ui = await launch(t, false, [provider], undefined, { area });
   await openStores(ui);
   await ui.press("Sync location to all stores");
   await turnOf(ui, provider);
@@ -264,7 +264,7 @@ test("a place control whose middle is covered or that is switched off is never p
 });
 
 test("Blinkit's open page isn't opened again after a load, and Done is passed on as the user's word", async (t) => {
-  const ui = await launch(t, false, ["blinkit"], undefined, undefined, {
+  const ui = await launch(t, false, ["blinkit"], undefined, {
     area,
   });
   await openStores(ui);

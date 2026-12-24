@@ -4,10 +4,8 @@ export const rupees = (paise: number) =>
   `₹${(paise / 100).toFixed(paise % 100 ? 2 : 0)}`;
 
 export type FeeKind = "delivery" | "handling" | "smallCart" | "other";
-export type FeeState = "read" | "estimated" | "unknown";
 export type FeeLine =
   | { state: "read"; paise: number; observedAt: string }
-  | { state: "estimated"; paise: number }
   | { state: "unknown"; paise: null };
 
 /** Known: the store takes no smaller order. Unclear: it names an amount, but not whether a smaller order is refused. */
@@ -27,37 +25,22 @@ export type CartBill = {
 };
 
 export type StoreFees = {
-  deliveryPaise: number | null;
-  freeAtPaise: number | null;
-  handlingPaise: number | null;
-  smallCartPaise: number | null;
-  smallBelowPaise: number | null;
-  smallDeliveryPaise?: number;
   /** A minimum the store was seen to name, with its own date and source. A read bill goes before it. */
   minimum?: Minimum & { asOf: string; source: string };
   bill?: CartBill | undefined;
 };
 
-const unknownFees = (): StoreFees => ({
-  deliveryPaise: null,
-  freeAtPaise: null,
-  handlingPaise: null,
-  smallCartPaise: null,
-  smallBelowPaise: null,
-});
-
 /** No store's fees are known. A price guide's were wrong in the real carts, and one cart shows them for its own total only. */
 export const FEE_CONFIG = {
   version: 1,
   stores: {
-    blinkit: unknownFees(),
-    zepto: unknownFees(),
-    instamart: unknownFees(),
-    bigbasket: unknownFees(),
-    "amazon-now": unknownFees(),
-    "flipkart-minutes": unknownFees(),
+    blinkit: {},
+    zepto: {},
+    instamart: {},
+    bigbasket: {},
+    "amazon-now": {},
+    "flipkart-minutes": {},
     jiomart: {
-      ...unknownFees(),
       // Seen in JioMart's own cart. Whether it refuses a smaller order is not known.
       minimum: {
         state: "unclear",
@@ -77,66 +60,26 @@ export function feeLines(
   subtotal: number,
 ): Record<FeeKind, FeeLine> {
   const bill = read(rule, subtotal);
-  const line = (paise: number | null): FeeLine =>
-    paise === null
-      ? { state: "unknown", paise }
-      : bill
-        ? { state: "read", paise, observedAt: bill.observedAt }
-        : { state: "estimated", paise };
-  const fees = bill?.fees ?? estimates(rule, subtotal);
+  const line = (kind: FeeKind): FeeLine => {
+    const paise = bill?.fees[kind] ?? null;
+    return bill && paise !== null
+      ? { state: "read", paise, observedAt: bill.observedAt }
+      : { state: "unknown", paise: null };
+  };
   return {
-    delivery: line(fees.delivery),
-    handling: line(fees.handling),
-    smallCart: line(fees.smallCart),
-    other: line(fees.other),
+    delivery: line("delivery"),
+    handling: line("handling"),
+    smallCart: line("smallCart"),
+    other: line("other"),
   };
 }
 
-function estimates(rule: StoreFees, subtotal: number) {
-  const {
-    freeAtPaise,
-    handlingPaise,
-    smallBelowPaise,
-    smallCartPaise,
-    deliveryPaise,
-  } = rule;
-  const small = subtotal < (smallBelowPaise ?? 0);
-  const penalty =
-    smallBelowPaise === null && smallCartPaise !== 0
-      ? null
-      : small
-        ? smallCartPaise
-        : 0;
-  const delivery =
-    freeAtPaise !== null && subtotal >= freeAtPaise
-      ? 0
-      : freeAtPaise === null && deliveryPaise !== 0
-        ? null
-        : smallBelowPaise === null && rule.smallDeliveryPaise !== undefined
-          ? null
-          : small
-            ? (rule.smallDeliveryPaise ?? deliveryPaise)
-            : deliveryPaise;
-  return { delivery, handling: handlingPaise, smallCart: penalty, other: null };
-}
-
-/** A guide never covers other fees, so an estimate leaves them out. A read bill must account for them. */
+/** Null while one of them is unknown. */
 export function feesFor(rule: StoreFees, subtotal: number): number | null {
-  const { other, ...known } = feeLines(rule, subtotal);
-  const lines = Object.values(known);
-  if (read(rule, subtotal)) lines.push(other);
-  return lines.reduce<number | null>(
+  return Object.values(feeLines(rule, subtotal)).reduce<number | null>(
     (sum, { paise }) => (sum === null || paise === null ? null : sum + paise),
     0,
   );
-}
-
-export function feeState(rule: StoreFees, subtotal: number): FeeState {
-  return feesFor(rule, subtotal) === null
-    ? "unknown"
-    : read(rule, subtotal)
-      ? "read"
-      : "estimated";
 }
 
 /** The one wording of "Lowest" for an item's price: plain, with the number of stores compared, or none. */
@@ -156,10 +99,6 @@ export const lowestSum = (count: number) =>
   count < 2
     ? undefined
     : `Lowest item prices of the ${count} stores checked. Delivery and fees not included.`;
-
-/** Where the guide says delivery is free. A read bill already shows the real delivery fee. */
-export const freeAt = (rule: StoreFees, subtotal: number) =>
-  read(rule, subtotal) ? null : rule.freeAtPaise;
 
 /** Only a minimum known to stop the order counts; an unclear one is just shown. */
 export const belowMinimum = (rule: StoreFees, subtotal: number) =>

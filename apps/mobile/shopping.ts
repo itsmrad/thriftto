@@ -1,11 +1,4 @@
-import {
-  belowMinimum,
-  feeLines,
-  feeState,
-  freeAt,
-  minimumNote,
-  rupees,
-} from "./basket/fees.ts";
+import { belowMinimum, feeLines, minimumNote, rupees } from "./basket/fees.ts";
 import {
   FEE_CONFIG,
   feesFor,
@@ -362,23 +355,18 @@ export function cartSummary(
   const stores = sections(cart).map((store) => {
     const rule = rules[store.provider];
     const lines = feeLines(rule, store.subtotalPaise);
-    const state = feeState(rule, store.subtotalPaise);
-    // With an unknown fee this is the least to pay, so our estimates stay out of it.
-    const from = Object.values(lines).reduce<number>(
-      (sum, fee) =>
-        state === "unknown" && fee.state !== "read"
-          ? sum
-          : sum + (fee.paise ?? 0),
+    const fee = feesFor(rule, store.subtotalPaise);
+    // With an unknown fee this is the least to pay.
+    const from = Object.values(lines).reduce(
+      (sum, { paise }) => sum + (paise ?? 0),
       store.subtotalPaise,
     );
     return {
       ...store,
       lines,
       from,
-      floor: state === "estimated" ? store.subtotalPaise : from,
-      fee: feesFor(rule, store.subtotalPaise),
-      state,
-      threshold: freeAt(rule, store.subtotalPaise),
+      fee,
+      state: fee === null ? ("unknown" as const) : ("read" as const),
       /** The store takes no order this small, so there is no total yet. */
       short: belowMinimum(rule, store.subtotalPaise),
       minimumNote: minimumNote(
@@ -400,21 +388,13 @@ export function cartSummary(
     items,
     fees,
     short,
-    state:
-      fees === null
-        ? ("unknown" as const)
-        : stores.every((store) => store.state === "read")
-          ? ("read" as const)
-          : ("estimated" as const),
-    from:
-      fees === null
-        ? stores.reduce((sum, store) => sum + store.floor, 0)
-        : items + fees,
+    state: fees === null ? ("unknown" as const) : ("read" as const),
+    from: stores.reduce((sum, store) => sum + store.from, 0),
     total: fees === null || short ? null : items + fees,
   };
 }
 
-/** Stands under the cart's total. Estimates are called that, and a store with only some fees read counts as not known. */
+/** Stands under the cart's total. A store with only some fees read counts as not known. */
 export function feesKnown({
   stores,
   items,
@@ -423,13 +403,12 @@ export function feesKnown({
 }: ReturnType<typeof cartSummary>) {
   const start = `${rupees(items)} items`;
   if (fees !== null) return `${start} · ${rupees(fees)} delivery & fees`;
-  const said = (["read", "estimated", "unknown"] as const).flatMap((state) => {
+  const said = (["read", "unknown"] as const).flatMap((state) => {
     const some = stores.filter((store) => store.state === state);
     if (!some[0]) return [];
     const sum = some.reduce((sum, store) => sum + (store.fee ?? 0), 0);
     const what = {
       read: `${rupees(sum)} fees`,
-      estimated: `${sum ? "about " : ""}${rupees(sum)} estimated fees`,
       unknown: "fees not known",
     }[state];
     // One name at most per part, so it stays short on a small phone; the store cards show the rest.

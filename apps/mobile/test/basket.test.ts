@@ -1,10 +1,7 @@
 import assert from "node:assert/strict";
-import "./known-fees.ts";
 import test from "node:test";
 import {
-  FEE_CONFIG,
   feeNote,
-  feesFor,
   optimizeBasket,
   planRecheck,
   startRecheck,
@@ -35,18 +32,6 @@ function offer(provider: Provider, price: number, label = "Milk"): ReviewItem {
 function line(o: ReviewItem, quantity = 1): CartItem {
   return { ...o, key: o.id, quantity, added: 0 };
 }
-
-test("fee tiers are inclusive at the threshold", () => {
-  const { stores } = FEE_CONFIG;
-  for (const store of PROVIDERS) {
-    const rule = stores[store];
-    assert.equal(feesFor(rule, rule.freeAtPaise as number), rule.handlingPaise);
-  }
-  assert.equal(feesFor(stores.bigbasket, 9899), 4800);
-  assert.equal(feesFor(stores.bigbasket, 9900), 1700);
-  assert.equal(feesFor(stores.bigbasket, 19900), 800);
-  assert.equal(feesFor(stores.blinkit, 9900), 3900);
-});
 
 test("only fresh, connected, in-stock, exact product and pack offers qualify", () => {
   const milk = offer("blinkit", 250);

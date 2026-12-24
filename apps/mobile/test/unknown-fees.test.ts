@@ -53,7 +53,6 @@ test("with the real settings a cart has no total, whatever store it is from", ()
       `₹${offer.priceInr} items · fees not known`,
     );
     const [store] = summary.stores;
-    assert.equal(store?.threshold, null);
     assert.equal(
       store?.minimumNote,
       offer.provider === "jiomart"

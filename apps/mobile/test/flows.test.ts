@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import "./known-fees.ts";
 import { readdirSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import test from "node:test";
@@ -7461,7 +7460,7 @@ test("L16: two rendered packs announce separate store, pack and live quantity la
   act(() => renderer.unmount());
 });
 
-test("the cart names each fee as read, estimated or unknown", () => {
+test("the cart names each fee as read or unknown", () => {
   const { blinkit } = basket.FEE_CONFIG.stores;
   const texts = () => {
     const { renderer } = renderScreen("Cart", {
@@ -7477,11 +7476,9 @@ test("the cart names each fee as read, estimated or unknown", () => {
     act(() => renderer.unmount());
     return text;
   };
-  const estimated = texts();
-  assert.match(estimated, /Estimated total \| 12900/);
-  assert.match(estimated, /Delivery \| 3000 · estimated/);
-  assert.match(estimated, /Other fees \| Unknown, shown at store/);
-  assert.match(estimated, /for free delivery · estimated/);
+  const unknown = texts();
+  assert.match(unknown, /Incomplete total \| From 6000 \| ₹60 items/);
+  assert.match(unknown, /Delivery \| Unknown, shown at store/);
   const withBill = (
     other: number | null,
     minimum: basket.Minimum = { state: "unknown" },
@@ -11085,13 +11082,13 @@ test("every amount in the cart can drop below its label at large text, whole, an
     return `${texts.slice(0, -1).map(words).join("")}: ${words(amount)}`;
   });
   assert.deepEqual(seen, [
-    "Estimated total: ₹125074.50",
+    "Incomplete total: From ₹125065.50",
     "Item subtotal: ₹124999.50",
-    "Delivery: ₹0 · estimated",
-    "Handling: ₹9 · estimated",
-    "Small cart: ₹0 · estimated",
+    "Delivery: Unknown, shown at store",
+    "Handling: Unknown, shown at store",
+    "Small cart: Unknown, shown at store",
     "Other fees: Unknown, shown at store",
-    "Store estimate: ₹125008.50",
+    "Store total: From ₹124999.50 · fees not known",
     "Item subtotal: ₹36",
     "Delivery: ₹30 · from your Zepto cart",
     "Handling: ₹0 · from your Zepto cart",
