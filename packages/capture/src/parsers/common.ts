@@ -356,7 +356,7 @@ export const SAYS_NO =
   /notify me|sold out|out of stock|unavailable|not available|(?:not|no longer) in stock|back in stock soon/i;
 
 /** "− 1 +" or a number between two buttons with pictures only: what stands where ADD was, once it is in the basket. */
-function isCounter(el: Element) {
+export function isCounter(el: Element) {
   const [less, count, more, extra] = el.children;
   if (!less || !count || !more || extra || count.childElementCount)
     return false;
