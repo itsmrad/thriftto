@@ -2827,6 +2827,11 @@ function Compare({
           read={(header, mapped) =>
             void readPlace(page.provider, header, mapped)
           }
+          saidYes={saidYes.includes(page.provider)}
+          hasPrices={() =>
+            connected.includes(page.provider) &&
+            pricesRead.current.has(page.provider)
+          }
           pin={area?.pin}
           locality={area?.locality}
           reconcile={
