@@ -189,9 +189,7 @@ test("addresses: the words and the product code must be the ones asked for", () 
   ])
     assert.ok(!flipkart.shows(SEARCH, href), href);
   assert.ok(flipkart.shows(PRODUCT, `https://www.flipkart.com${LINK}`));
-  assert.ok(
-    !flipkart.shows(PRODUCT, flipkart.product(PID.replace("1", "2"))),
-  );
+  assert.ok(!flipkart.shows(PRODUCT, flipkart.product(PID.replace("1", "2"))));
   assert.ok(!flipkart.shows(PRODUCT, SEARCH));
   // A page that is neither is never "the same" as another such page.
   assert.ok(

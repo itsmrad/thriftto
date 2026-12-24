@@ -151,9 +151,10 @@ test("an amount that needs an offer goes beside the price, never into it", () =>
   };
   const less = "<div>₹99 with Bank offer</div>";
   assert.deepEqual(read(PAIR, less), [11100, 9900]);
-  assert.deepEqual(read(PAIR, "<div>₹99</div><div>with 2 offers</div>"), [
-    11100, 9900,
-  ]);
+  assert.deepEqual(
+    read(PAIR, "<div>₹99</div><div>with 2 offers</div>"),
+    [11100, 9900],
+  );
   assert.deepEqual(read("<div>₹99</div><div>with 2 offers</div>"), [
     null,
     9900,

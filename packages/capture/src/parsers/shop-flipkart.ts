@@ -463,7 +463,7 @@ const EMPTY_WORDS = new Set(
     "boy boys girl girls kid kids man men mens woman women womens"
   ).split(" "),
 );
-const wordsOf = (text: string) =>
+const wordsOf = (text: string): string[] =>
   text
     .normalize("NFKC")
     .toLowerCase()
