@@ -75,8 +75,8 @@ export function confirmExternal(
   url: string,
   /** The payment app this link opens, as `checkoutDecision` says. */
   app?: string,
-  /** Called once the question is gone, before the app opens. */
-  answered?: () => void,
+  /** Called once the question is gone: whether the user chose to open it. */
+  answered?: (opens: boolean) => void,
 ) {
   const target = URL.parse(url);
   if (
@@ -90,11 +90,11 @@ export function confirmExternal(
       ? `Open ${app} to pay?`
       : `Open ${target.hostname || target.protocol} in another app?`,
     [
-      { text: "Cancel", style: "cancel", onPress: () => answered?.() },
+      { text: "Cancel", style: "cancel", onPress: () => answered?.(false) },
       {
         text: "Open",
         onPress: () => {
-          answered?.();
+          answered?.(true);
           void Linking.openURL(url).catch(() =>
             app
               ? Alert.alert(
@@ -107,7 +107,7 @@ export function confirmExternal(
       },
     ],
     // Android takes it away without an answer when another alert comes.
-    { onDismiss: () => answered?.() },
+    { onDismiss: () => answered?.(false) },
   );
 }
 

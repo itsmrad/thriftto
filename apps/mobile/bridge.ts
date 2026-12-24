@@ -179,14 +179,6 @@ export function checkoutDecision(
   return visibleDecision(href, top, store, true);
 }
 
-// Exact hosts, as anybody can have a page of their own on another host of the same company.
-const PAYMENT_HOSTS = [
-  "api.razorpay.com",
-  "api.juspay.in",
-  "secure.payu.in",
-  "securegw.paytm.in",
-  "pgi.billdesk.com",
-];
 /** A store's own hosts, and every host below them. */
 export function ownHosts(provider: Provider) {
   const own = [STORES[provider].host.replace(/^www\./, "")];
@@ -198,10 +190,6 @@ export const ownHost = (provider: Provider, host: string) =>
   ownHosts(provider).some(
     (store) => host === store || host.endsWith(`.${store}`),
   );
-/** Whether a page at checkout may stand under "Pay on (store)": the store's own, or a known payment page. */
-export function payHost(provider: Provider, host: string) {
-  return PAYMENT_HOSTS.includes(host) || ownHost(provider, host);
-}
 
 export function signInRedirect(start: string, target: string) {
   const url = URL.parse(target);

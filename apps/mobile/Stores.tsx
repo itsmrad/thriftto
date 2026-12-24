@@ -46,7 +46,6 @@ import {
   openStoreControl,
   ownHost,
   pageDocument,
-  payHost,
   renewable,
   STILL_LOADING,
   searchDestinations,
@@ -155,12 +154,13 @@ type WebProps = {
   javaScriptCanOpenWindowsAutomatically?: boolean;
   webviewDebuggingEnabled?: boolean;
   allowsBackForwardNavigationGestures?: boolean;
-  onLoad?: (event: NativeEvent<{ url: string }>) => void;
-  onNavigationStateChange?: (nav: { url: string; canGoBack?: boolean }) => void;
+  onLoad?: (event: NativeEvent<{ url: string; loading?: boolean }>) => void;
+  onNavigationStateChange?: (nav: { url: string }) => void;
   onLoadStart?: (event: NativeEvent<{ url: string }>) => void;
   onShouldStartLoadWithRequest?: (request: {
     url: string;
     isTopFrame?: boolean;
+    navigationType?: string;
   }) => boolean;
   onOpenWindow?: (event: NativeEvent<{ targetUrl: string }>) => void;
   onMessage?: (event: NativeEvent<{ data: string; url: string }>) => void;
@@ -169,6 +169,8 @@ type WebProps = {
   ) => void;
   onError?: (event: NativeEvent<{ url: string }>) => void;
   renderError?: () => null;
+  onContentProcessDidTerminate?: () => void;
+  onRenderProcessGone?: () => void;
 };
 
 // Platform prop types intersect to never under exactOptionalPropertyTypes.
@@ -719,7 +721,7 @@ const wantsShare = (result?: StoreResult) =>
 /** For an empty page: the place script gives up after a minute, a slow phone's a little later. */
 const BLANK_MS = 90_000;
 /** The bar has room for one short line; a screen reader gets the whole text. A failure has the strip at the bottom. */
-type Notice = { text: string; short?: string; failed?: true };
+type Notice = { text: string; short?: string; failed?: true; unsure?: true };
 const QUIET: Notice = { text: "" };
 const UNLOADED: Notice = {
   text: "Couldn’t load the store. Close and retry.",
@@ -858,8 +860,6 @@ export function StorePage({
   );
   useEffect(() => () => verification.current?.cancel(), []);
   const name = STORES[page.provider].name;
-  /** At checkout: thriftto can't know whether a payment went through. */
-  const unsure = `If you were paying, check with ${name} or your bank before you pay again.`;
   const signIn =
     page.mode === "buy" || page.mode === "checkout" ? undefined : page.provider;
   const chooseAddress =
@@ -1117,12 +1117,10 @@ export function StorePage({
       (page.mode === "session" && page.provider !== "instamart")
     ) {
       settled.current = true;
-      if (busy)
+      // At checkout the page's trouble is already told, without an invitation to try again.
+      if (busy && page.mode !== "checkout")
         setNotice({
-          text:
-            page.mode === "checkout"
-              ? `Instamart is busy. ${unsure}`
-              : INSTAMART_BUSY,
+          text: INSTAMART_BUSY,
           short: "Instamart is busy",
           failed: true,
         });
@@ -1287,12 +1285,22 @@ export function StorePage({
   }, [syncing, blank, name, page.provider, moves]);
   const [checkoutLogin, setCheckoutLogin] = useState(false);
   const [shownHost, setShownHost] = useState("");
-  /** At checkout, for whichever page didn't load: the payment may have gone through before it. */
-  const pageUnloaded: Notice = {
-    text: `This page didn’t load. ${unsure}`,
-    short: "Couldn’t load. Check before paying again",
-    failed: true,
-  };
+  /** Android ends the load of a page that answered with an error only after it has told the error. */
+  const itsOwnLoad = useRef(false);
+  /** At checkout, whatever happened to a page: thriftto can't know whether a payment went through before it. */
+  function warn(what: string, ownLoad = false) {
+    itsOwnLoad.current = ownLoad;
+    freshLoad.current = false;
+    setNotice({
+      text: `${what} If you were paying, check your ${name} orders or your bank before you pay again.`,
+      failed: true,
+      unsure: true,
+    });
+  }
+  function ended() {
+    setLoaded(false);
+    warn("Your phone closed this page.");
+  }
   /** The open question about a payment app, and since when: a page that asks again gets no second one. */
   const asking = useRef<{ at: number }>(undefined);
   const paying = page.mode === "checkout";
@@ -1307,18 +1315,21 @@ export function StorePage({
     });
     return () => left.remove();
   }, [paying]);
-  /** At checkout: the page left the store's, and can go back there. */
-  const [away, setAway] = useState(false);
+  /** At checkout: a page that isn't the store's was opened, or a payment app. */
+  const [paid, setPaid] = useState(false);
   /** Whether a page at checkout isn't the store's: nothing it answers is the store's doing. */
   const paysAt = (url: string) => {
     const host = page.mode === "checkout" && URL.parse(url)?.hostname;
     return !!host && !ownHost(page.provider, host);
   };
-  /** At checkout: the host of a page that is neither the store's nor a known payment page. */
-  const foreign =
-    page.mode === "checkout" &&
-    !!shownHost &&
-    !payHost(page.provider, shownHost);
+  /** At checkout: the page isn't the store's, so the bar names its host. */
+  const foreign = paying && !!shownHost && !ownHost(page.provider, shownHost);
+  /** The one way back from paying: the store's page, asked for anew. Going back a page could send a payment again. */
+  function backToStore() {
+    itsOwnLoad.current = false;
+    setShownHost("");
+    reload();
+  }
   const [retry, setRetry] = useState(false);
   /** The page that asked Minutes' price check for a sign-in. */
   const [askedAt, setAskedAt] = useState<string>();
@@ -1521,7 +1532,8 @@ export function StorePage({
         return false;
       const question = { at: Date.now() };
       asking.current = question;
-      confirmExternal(decision.url, decision.app, () => {
+      confirmExternal(decision.url, decision.app, (opens) => {
+        if (opens) setPaid(true);
         if (asking.current === question) asking.current = undefined;
       });
     } else if (decision === "external") confirmExternal(url);
@@ -1553,18 +1565,20 @@ export function StorePage({
           ...(page.mode === "checkout" &&
             design.ios && { renderError: () => null }),
           ...(page.mode === "checkout" && {
-            onNavigationStateChange: ({
-              url,
-              canGoBack,
-            }: {
-              url: string;
-              canGoBack?: boolean;
-            }) => {
+            onContentProcessDidTerminate: ended,
+            onRenderProcessGone: ended,
+            onNavigationStateChange: ({ url }: { url: string }) => {
               // Another address, such as about:blank or an app link, doesn't tell whose page it is.
               const web = URL.parse(url);
               if (!web || !/^https?:$/.test(web.protocol)) return;
-              setShownHost(web.hostname);
-              setAway(!!canGoBack && paysAt(url));
+              const own = !paysAt(url);
+              if (!own) setPaid(true);
+              // iOS says so before anything loads, and never says that a page stopped it: the store's name waits for the load.
+              setShownHost((shown) =>
+                design.ios && own && shown && !ownHost(page.provider, shown)
+                  ? shown
+                  : web.hostname,
+              );
             },
           }),
           onLoadStart: function begin({ nativeEvent }, same?: boolean) {
@@ -1842,11 +1856,10 @@ export function StorePage({
             }
             if (page.mode === "checkout") {
               setLoaded(false);
-              freshLoad.current = false;
               // iOS names the page before, which is the one still seen.
               const seen = URL.parse(event.nativeEvent.url)?.hostname;
               if (seen) setShownHost(seen);
-              return setNotice(pageUnloaded);
+              return warn("This page didn’t load.");
             }
             verification.current?.cancel();
             verification.current = undefined;
@@ -1857,6 +1870,7 @@ export function StorePage({
           },
           onHttpError: ({ nativeEvent }) => {
             clearTimeout(silence.current);
+            if (paying) warn("This page has a problem.", !design.ios);
             // Only the main page reports here, wherever on the store it is.
             if (settled.current || paysAt(nativeEvent.url)) return;
             if (refusedStatus(nativeEvent.statusCode)) {
@@ -1881,11 +1895,17 @@ export function StorePage({
               notLoaded.current = undefined;
               return;
             }
-            // iOS says so for a mere change of address too: the page that didn't load is still the last one asked for.
-            if (freshLoad.current)
-              setNotice((said) =>
-                said.text === pageUnloaded.text ? QUIET : said,
-              );
+            if (paying) {
+              // iOS says so for a mere change of address too, without a start.
+              if (itsOwnLoad.current) freshLoad.current = false;
+              itsOwnLoad.current = false;
+              if (freshLoad.current)
+                setNotice((said) => (said.unsure ? QUIET : said));
+              // While iOS is still loading, the address may be that of a page that never comes.
+              const host = URL.parse(event.nativeEvent.url)?.hostname;
+              if (host && !(design.ios && event.nativeEvent.loading))
+                setShownHost(host);
+            }
             if (paysAt(event.nativeEvent.url)) {
               setCheckoutLogin(false);
               return setLoaded(true);
@@ -1970,7 +1990,8 @@ export function StorePage({
             storefront.current?.injectJavaScript(script);
           },
           style: s.web,
-          allowsBackForwardNavigationGestures: true,
+          // After a payment page a swipe could ask for it again.
+          allowsBackForwardNavigationGestures: !paid,
           onShouldStartLoadWithRequest: (request) => {
             // After the halt nothing of the store loads any more.
             if (uri === EMPTY) return request.url === EMPTY;
@@ -1992,6 +2013,13 @@ export function StorePage({
               else fallback(noteSignIn(request.url) ? "login" : "address");
               return false;
             }
+            // iOS asks before it sends a form once more, whether the user or the page goes back. Android never sends it.
+            if (paying && request.navigationType === "formresubmit") {
+              warn(
+                "Going back could send your payment again, so it was stopped.",
+              );
+              return false;
+            }
             return opens(request.url, request.isTopFrame);
           },
           onOpenWindow: (event) => {
@@ -2006,7 +2034,7 @@ export function StorePage({
             )
               return Alert.alert(
                 "This can’t open here",
-                "It opens in its own window, which thriftto can’t show on iPhone yet. If you were paying, choose another way to pay on this page.",
+                "It opens in its own window, which thriftto can’t show on iPhone yet. If you haven’t paid yet, choose another way to pay on this page.",
               );
             if (opens(target, true) && hosted(target)) setUri(target);
           },
@@ -2023,7 +2051,7 @@ export function StorePage({
     if (starts) started();
   }, [starts, attempt]);
   const hint: Notice =
-    page.mode === "session" || page.mode === "buy" || foreign
+    page.mode === "session" || page.mode === "buy" || paid
       ? QUIET
       : page.mode === "checkout"
         ? checkoutLogin
@@ -2061,16 +2089,44 @@ export function StorePage({
                     ? "Sign in, then tap Done"
                     : "Finish the check, then tap Done",
             };
-  // The cart's own button already stands at the bottom, and there is only ever one.
-  const inStrip = notice.failed && !reconcile;
-  const line = busy || inStrip ? QUIET : notice.text ? notice : hint;
+  // The cart's own button already stands at the bottom, and there is only ever one, unless a payment is in doubt.
+  const inStrip = notice.failed && (notice.unsure || !reconcile);
+  const line =
+    busy || inStrip
+      ? QUIET
+      : notice.text
+        ? notice
+        : foreign
+          ? { text: `For your ${name} order` }
+          : hint;
   const strip =
-    busy || reconcile ? null : inStrip ? (
-      <View style={[s.strip, page.mode === "checkout" && s.whole]}>
+    busy || (reconcile && !foreign && !notice.unsure) ? null : foreign ||
+      notice.unsure ? (
+      <View style={notice.unsure && s.doubt}>
+        {notice.unsure && (
+          <Text
+            accessibilityLiveRegion="polite"
+            maxFontSizeMultiplier={1.2}
+            style={[s.hint, s.doubted, s.warn]}
+          >
+            {notice.text}
+          </Text>
+        )}
+        <Button
+          accessibilityLabel={`Back to ${name}`}
+          style={s.stripButton}
+          onPress={backToStore}
+        >
+          <Text numberOfLines={1} maxFontSizeMultiplier={1.2} style={s.action}>
+            Back to {name}
+          </Text>
+        </Button>
+      </View>
+    ) : inStrip ? (
+      <View style={s.strip}>
         <Text
           accessibilityLiveRegion="polite"
-          // Whether a payment may have gone through is never cut off.
-          numberOfLines={page.mode === "checkout" ? undefined : 2}
+          numberOfLines={2}
           maxFontSizeMultiplier={1.2}
           style={[s.failure, s.warn]}
         >
@@ -2172,7 +2228,7 @@ export function StorePage({
       // iOS stops hidden store pages behind a "fullScreen" screen.
       presentationStyle="overFullScreen"
       // Android's back on a payment page leads back to the store. The X still closes it all.
-      onRequestClose={() => (away ? storefront.current?.goBack() : close())}
+      onRequestClose={foreign ? backToStore : close}
       statusBarTranslucent
     >
       <SafeAreaView
@@ -2297,7 +2353,7 @@ export function StorePage({
         {/* Around its content: Android gives an empty one no height, and the phone's home bar crossed the strip. */}
         <SafeAreaView edges={["bottom"]} style={strip && s.foot}>
           {strip}
-          {reconcile && (
+          {reconcile && !foreign && (
             <Button
               accessibilityLabel={`I checked my cart on ${name}`}
               disabled={!loaded}
@@ -3652,7 +3708,8 @@ const s = StyleSheet.create({
     gap: 12,
     paddingHorizontal: 20,
   },
-  whole: { height: "auto", minHeight: 44, paddingVertical: 4 },
+  doubt: { paddingTop: 8 },
+  doubted: { fontSize: 14, lineHeight: 18, paddingHorizontal: 20 },
   stripButton: { height: 44, minHeight: 44 },
   failure: { flex: 1, fontSize: 14, lineHeight: 18 },
   intro: { color: c.muted, fontSize: 15, lineHeight: 22, marginBottom: 10 },
