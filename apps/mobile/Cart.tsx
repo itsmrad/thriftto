@@ -1107,7 +1107,7 @@ export function CartSheet({
         !running && (
           <View style={s.card}>
             <Text accessibilityRole="header" style={s.name}>
-              When {STORES[handoff].name} delivers
+              If you ordered on {STORES[handoff].name}, on delivery
             </Text>
             <Text style={s.note}>
               • Check item count, variants and seals.{"\n"}• Read expiry and
