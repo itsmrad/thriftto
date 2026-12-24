@@ -499,6 +499,107 @@ test("three stores and a reading never have more than two pages at work", async 
   assert.equal(ui.asked(), 2);
 });
 
+test("back at Grocery's home nothing is searched once Amazon Now's place is read", async (t) => {
+  const ui = await afterAmazon(t);
+  await ui.go("Shop");
+  await ui.go("Grocery");
+  assert.ok(await ui.back());
+  await ui.proven();
+  await ui.tick(1000);
+  // A search without words opens no page, but holds up every other store until its time is over.
+  assert.equal(ui.mode("shop").groceriesBusy, false);
+  // The place alone. The next words ask it again.
+  assert.equal(ui.asked(), 1);
+  await ui.search("bread");
+  assert.equal(ui.searching().length, 1);
+});
+
+test("a search after Amazon Now's sign-in stop never has its place read beside it", async (t) => {
+  const ui = await afterAmazon(t);
+  await ui.capture("amazon", [], "login");
+  assert.match(ui.chip(), /Sign in on the store/);
+  await ui.go("Shop");
+  await ui.go("Grocery");
+  await ui.search("bread");
+  // Leaves room for a second page.
+  await ui.capture("blinkit", []);
+  assert.equal(ui.searching().length, 1);
+  assert.equal(ui.reading().length, 0);
+  // Its place is read after the search.
+  await ui.capture("amazon", []);
+  assert.equal(ui.searching().length, 0);
+  assert.equal(ui.reading().length, 1);
+});
+
+test("Amazon Now's row names another place that its page showed after a trip to Shop", async (t) => {
+  const ui = await afterAmazon(t);
+  await ui.go("Shop");
+  await ui.go("Grocery");
+  const [page] = ui.reading();
+  const script = await ui.load(page);
+  const { token } = JSON.parse(/const target=(.*?);/.exec(script)[1]);
+  const text = "Delivering to New Delhi 110005";
+  const place = JSON.stringify({ text, label: "", parts: [text] });
+  await ui.send(page, `thriftto-location:${token}:place:${place}`);
+  await ui.send(page, `thriftto-location:${token}:unknown`);
+  await ui.tick(1000);
+  assert.match(ui.chip(), /another place/);
+  assert.equal(ui.searching().length, 0);
+});
+
+test("Amazon opened by Shop while Grocery is in front has its place read at once", async (t) => {
+  const ui = await open(t, { stores: ["blinkit", "amazon-now"] });
+  await act(async () => ui.mode("shop").onVisit("amazon"));
+  assert.equal(
+    ui.webs().filter((w) => w.source.uri.includes("amazon")).length,
+    1,
+  );
+});
+
+test("a trip to Shop that puts nothing in doubt leaves the user's own look its second try", async (t) => {
+  const ui = await afterAmazon(t);
+  await ui.go("Shop");
+  await ui.go("Grocery");
+  await ui.unproven();
+  await ui.go("Shop");
+  await ui.go("Grocery");
+  assert.equal(ui.reading().length, 0);
+  ui.asked();
+  await ui.press(/^Connect your stores/);
+  await ui.press("Check Amazon Now’s place");
+  assert.equal(ui.asked(), 1);
+  // Its page stays silent.
+  await ui.tick(200_000);
+  assert.equal(ui.asked(), 1);
+});
+
+test("Amazon Now isn't searched once more while a pasted list is", async (t) => {
+  const ui = await afterAmazon(t);
+  // Blinkit's place is read again too, and Amazon Now's search waits for that.
+  await ui.go("Shop");
+  await ui.go("Grocery");
+  await ui.press(/^Connect your stores/);
+  await ui.press("Check sign-in on Blinkit");
+  await ui.press("Close Blinkit");
+  await ui.press("Close store list");
+  const amazonNow = ui
+    .reading()
+    .find((page) => page.source.uri.includes("amazon"));
+  const script = await ui.load(amazonNow);
+  const { token } = JSON.parse(/const target=(.*?);/.exec(script)[1]);
+  await ui.send(amazonNow, `thriftto-location:${token}:synced`);
+  assert.equal(ui.chip(), "Amazon Now: Searching…");
+  assert.equal(ui.reading().length, 1);
+  assert.equal(ui.searching().length, 0);
+  // The list ends that reading.
+  await ui.press("Ask thriftto or paste a list");
+  await ui.change("Shopping list", "500 ml milk");
+  await ui.press("Preview list");
+  await ui.press(/^Search stores for/);
+  assert.equal(ui.reading().length, 0);
+  assert.equal(ui.searching().length, 1);
+});
+
 test("ending Amazon Now's page leaves the other stores' search alone", async (t) => {
   const ui = await afterAmazon(t);
   await ui.search("bread");

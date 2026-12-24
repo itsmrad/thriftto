@@ -755,7 +755,11 @@ function Compare({
       ? []
       : working
         ? wanted.filter(
-            (store) => store === reread && pages < PRODUCTION_PARALLEL,
+            (store) =>
+              store === reread &&
+              pages < PRODUCTION_PARALLEL &&
+              // After a sign-in stop the search on screen asks the store itself.
+              ![...jobs, ...extraJobs].some((job) => job.provider === store),
           )
         : activeSyncStores(wanted);
   const { cut, setCut, gone } = useSavedSetup(
@@ -867,7 +871,7 @@ function Compare({
   );
   /**
    * A store that isn't read yet since the app was opened has no answer until its place is. One that was left out is
-   * still to come while its place is read.
+   * still to come while its place is read. If that shows another place, its row says so instead.
    */
   const answers = Object.fromEntries(
     Object.entries(storeResults).map(([provider, outcome]) => [
@@ -877,7 +881,9 @@ function Compare({
         (outcome.status === "found" || outcome.status === "no_results")) ||
       (leftOut(outcome) && (provider === reread || provider === backIn))
         ? "loading"
-        : outcome,
+        : leftOut(outcome) && elsewhere.includes(provider as Provider)
+          ? undefined
+          : outcome,
     ]),
   ) as typeof storeResults;
   const missing = missingStores(answers, counting);
@@ -1022,7 +1028,10 @@ function Compare({
   useLayoutEffect(() => {
     confirmed.current = connected.filter((store) => !unshown.includes(store));
   }, [connected, unshown]);
-  /** From here on the store's prices count nowhere, old or new, until its place is confirmed again. */
+  /**
+   * From here on the store's prices count nowhere, old or new, until its place is confirmed again. False for a store
+   * that didn't count before either.
+   */
   function doubt(provider: Provider) {
     keepPlace(provider);
     // Its place changes a second time, so what was read after the first change can't be confirmed any more.
@@ -1032,12 +1041,13 @@ function Compare({
       !confirmed.current.includes(provider) &&
       !(connected.includes(provider) && elsewhere.includes(provider))
     )
-      return;
+      return doubted.includes(provider);
     connect(provider, true, true);
     setDoubted((stores) => [
       ...stores.filter((store) => store !== provider),
       provider,
     ]);
+    return true;
   }
   function keepPlace(provider: Provider, header?: Header | null) {
     latestPlaces.current = { ...latestPlaces.current, [provider]: header };
@@ -1109,8 +1119,9 @@ function Compare({
   const visit = useEffectEvent((provider: Provider) => {
     located.current.delete(`${syncRun.current}:${provider}`);
     visited?.(provider);
-    doubt(provider);
+    const inDoubtNow = doubt(provider);
     if (provider === lateStore) closeLatePage();
+    return inDoubtNow;
   });
   /**
    * The place may change in Shop, so a page loaded before that says nothing any more, and neither does what was
@@ -1130,7 +1141,7 @@ function Compare({
         [provider]: leftOutResult(provider),
       }));
     }
-    visit(provider);
+    if (!visit(provider)) return;
     setAfterShop(provider);
     // One look for each trip, also where the page stays silent. A set-up keeps its second try.
     if (!queue.includes(provider))
@@ -1467,10 +1478,13 @@ function Compare({
   // It waits as a repeated search does. Any new search takes its place, as it asks all stores.
   useEffect(() => {
     if (!backIn || !showing || typing || page || cartOpen || unanswered) return;
-    if (checking || extraJobs.length) return;
+    // Back at Grocery's home there are no words to search for.
+    if (!query.trim() || listSearching || checking || extraJobs.length) return;
     searchBackIn(backIn);
   }, [
     backIn,
+    query,
+    listSearching,
     showing,
     typing,
     page,
