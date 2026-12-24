@@ -38,7 +38,7 @@ function clean(raw: string) {
     .toLowerCase()
     .replace(/[\s\p{Cc}]+/gu, " ")
     .replace(/[‐‑−]/g, "-")
-    .replace(/[➕✙-✜∔⊕⧾]/gu, "+")
+    .replace(/➕/gu, "+")
     .replace(/×/g, "x")
     .replace(/\bw\//g, "with ")
     .replace(/\bgrey\b/g, "gray")
@@ -200,7 +200,7 @@ function memory(title: string, line: string) {
 }
 
 /** Numbers said more than once in one text, as "8GB + 8GB" is not "8GB", and
- *  signs that are no letters, such as a red dot. */
+ *  signs that are no letters, such as a red dot or the cross of "S24✚". */
 function oddities({ attributes, ...offer }: Offer) {
   const twice = [offer.title, offer.variantText].flatMap((text) => {
     const numbers = wordsOf(clean(text ?? ""))
@@ -213,7 +213,7 @@ function oddities({ attributes, ...offer }: Offer) {
     .concat(brand, model, modelNumber, colour, size)
     .join(" ")
     .slice(0, 2000)
-    .match(/[^\P{So}®©]/gu);
+    .match(/[^\P{So}®©]|[∔⊕⧾]/gu);
   return [...twice.sort(), ...new Set(signs?.sort())].join(" ");
 }
 

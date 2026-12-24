@@ -650,6 +650,7 @@ const DOUBTS: [string, Offer, Offer][] = [
     "a pouch is no part of a short name",
     ...grocery("Amul Toned 1 L Pouch", "Amul Toned 1 L Pouch"),
   ],
+  ["nor is a cross", ...grocery("Amul ✙ Toned 1 L", "Amul ✙ Toned 1 L")],
   [
     "storage unclear on one side, RAM on the other",
     amazon("Samsung Galaxy S24 5G (Black, 256GB)", { storageGb: 128 }),
