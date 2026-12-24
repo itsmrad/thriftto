@@ -243,7 +243,8 @@ function OpenOutside() {
       </Button>
       <Text style={s.note}>
         Opens in your browser. Prices and your cart there don’t show in
-        thriftto.
+        thriftto. You may need to sign in again there, and items added in
+        thriftto may be missing.
       </Text>
     </View>
   );

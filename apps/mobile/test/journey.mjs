@@ -355,6 +355,7 @@ export async function launch(
       NotificationFeedbackType: { Success: "success" },
     },
     "expo-location": {},
+    expo: { requireOptionalNativeModule: () => ({}) },
     "expo-web-browser": {
       openBrowserAsync: (...call) =>
         new Promise((resolve, reject) => {

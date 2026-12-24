@@ -17,33 +17,41 @@ function phone(
   browsers: () => Promise<{ preferredBrowserPackage?: string }> = async () => ({
     preferredBrowserPackage: "browser.one",
   }),
+  hasPackage = true,
 ) {
   t.mock.timers.enable({ apis: ["Date"], now: 1_800_000_000_000 });
   /** Every sheet asked for, as the arguments of its call. */
   const sheets: unknown[][] = [];
   const answers: ((answer: Answer) => void)[] = [];
   const outside = t.mock.fn();
+  const fatal = t.mock.fn();
   const module = { exports: {} as typeof import("../instamart-sheet.ts") };
   new Function("module", "exports", "require", code)(
     module,
     module.exports,
-    (id: string) =>
-      id === "react-native"
-        ? { Platform: { OS } }
-        : {
-            getCustomTabsSupportingBrowsersAsync: browsers,
-            openBrowserAsync: (...call: unknown[]) =>
-              new Promise((resolve, reject) => {
-                sheets.push(call);
-                answers.push((answer) =>
-                  answer instanceof Error ? reject(answer) : resolve(answer),
-                );
-              }),
-          },
+    (id: string) => {
+      if (id === "react-native") return { Platform: { OS } };
+      if (id === "expo")
+        return { requireOptionalNativeModule: () => (hasPackage ? {} : null) };
+      // Metro doesn't throw: it ends the app and hands over nothing.
+      if (!hasPackage) return void fatal();
+      return {
+        getCustomTabsSupportingBrowsersAsync: browsers,
+        openBrowserAsync: (...call: unknown[]) =>
+          new Promise((resolve, reject) => {
+            sheets.push(call);
+            answers.push((answer) =>
+              answer instanceof Error ? reject(answer) : resolve(answer),
+            );
+          }),
+      };
+    },
   );
   const settle = () => new Promise((done) => setImmediate(done));
   return {
     sheets,
+    /** How often the app was ended. */
+    fatal: () => fatal.mock.callCount(),
     /** How often the button did what it did before there was a sheet. */
     outside: () => outside.mock.callCount(),
     wait: (ms: number) => t.mock.timers.tick(ms),
@@ -60,10 +68,8 @@ function phone(
 const SHEET = {
   // Nothing of ours goes with the address.
   ios: [URL_OF_BUTTON],
-  android: [
-    URL_OF_BUTTON,
-    { browserPackage: "browser.one", createTask: false },
-  ],
+  // No `createTask: false`: Android would close that sheet when the user comes back by thriftto's icon.
+  android: [URL_OF_BUTTON, { browserPackage: "browser.one" }],
 };
 const CLOSED = { ios: { type: "cancel" }, android: { type: "opened" } };
 
@@ -112,6 +118,19 @@ for (const OS of ["ios", "android"] as const) {
     assert.equal(app.sheets.length, 2);
   });
 }
+
+test("an app built without the package starts, and the button goes the old way", async (t) => {
+  for (const OS of ["ios", "android"] as const)
+    await t.test(OS, async (t) => {
+      const app = phone(t, OS, undefined, false);
+      await app.tap();
+      assert.equal(app.outside(), 1);
+      app.wait(1000);
+      await app.tap();
+      assert.equal(app.outside(), 2);
+      assert.equal(app.fatal(), 0);
+    });
+});
 
 test("ios: a sheet the phone didn't open goes the old way", async (t) => {
   const app = phone(t, "ios");

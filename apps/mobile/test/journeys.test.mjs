@@ -3630,7 +3630,10 @@ test("a refused Instamart sync keeps the store connected and says that it doesn�
   assert.doesNotMatch(ui.text(), /busy|minute/);
   // The one button of the row opens the phone's own browser over thriftto.
   assert.ok(!ui.labels().includes("Open Instamart’s page"));
-  assert.match(ui.text(), /Prices and your cart there don’t show in thriftto/);
+  assert.match(
+    ui.text(),
+    /Prices and your cart there don’t show in thriftto\. You may need to sign in again there, and items added in thriftto may be missing\./,
+  );
   const asked = ui.alerts.length;
   const shown = [ui.text(), ui.labels(), new Map(ui.saved), ui.loads.length];
   await ui.press(OUTSIDE);

@@ -1,7 +1,4 @@
-import {
-  getCustomTabsSupportingBrowsersAsync,
-  openBrowserAsync,
-} from "expo-web-browser";
+import { requireOptionalNativeModule } from "expo";
 import { Platform } from "react-native";
 
 const DOUBLE_TAP_MS = 1000;
@@ -26,6 +23,12 @@ export async function openSheet(url: string, outside: () => void) {
   waiting = call;
   let opened = false;
   try {
+    // An app built before this package lacks its native part. Loading it would end the app: at the start if
+    // imported, and here too, since Metro reports a late `require` that fails as fatal instead of throwing.
+    if (!requireOptionalNativeModule("ExpoWebBrowser"))
+      throw new Error("no native part");
+    const { getCustomTabsSupportingBrowsersAsync, openBrowserAsync } =
+      require("expo-web-browser") as typeof import("expo-web-browser");
     if (Platform.OS === "ios")
       opened = (await openBrowserAsync(url)).type !== "locked";
     else {
@@ -34,8 +37,7 @@ export async function openSheet(url: string, outside: () => void) {
         await getCustomTabsSupportingBrowsersAsync();
       if (waiting !== call) return;
       if (browserPackage) {
-        // In thriftto's own task: closing it leads back here, and there is never a second one.
-        await openBrowserAsync(url, { browserPackage, createTask: false });
+        await openBrowserAsync(url, { browserPackage });
         opened = true;
       }
     }
