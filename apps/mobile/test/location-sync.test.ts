@@ -2030,6 +2030,19 @@ test("Zepto's row may split our area into its block and its phase, and its heade
   );
 });
 
+test("Zepto's row with our area's whole name goes before one that splits it, wherever it stands", () => {
+  const whole = [
+    "DLF Phase 3-U Block",
+    "DLF Phase 3-U Block, Sector 24, Gurgaon, Haryana, India",
+  ];
+  for (const [found, row] of [
+    [[whole, uBlock], "row0"],
+    [[uBlock, whole], "row1"],
+    [[uBlock, uBlock, whole, whole], "row2"],
+  ] as const)
+    assert.deepEqual(splitRun([...found], uHeader), [[row], "unknown"], row);
+});
+
 test("a split name is ours only with exactly our block, our phase and our city", () => {
   for (const [name, address] of [
     ["U Block", "U Block, DLF Phase 2, Sector 24, Gurgaon, Haryana, India"],

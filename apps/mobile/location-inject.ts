@@ -4008,15 +4008,16 @@ export function sync() {
         if (full.length) choices = full.slice(0, 1);
       }
       // Rows with exactly our area's name in our city are one place, whatever sector each shows: the first will do.
-      // A row named by its stage, or with our area in two parts, has to be the only one.
-      if (
-        (unmarked &&
-          choices.every((row) => {
-            const parts = partsBare(row);
-            return wholeBlock(parts) === parts;
-          })) ||
-        (suggested &&
-          choices.every((row) => shownPlace(row)[0] === chosenPlace().area))
+      // They go before one with our area in two parts. That one, or one named by its stage, has to be the only one.
+      if (unmarked) {
+        const full = choices.filter((row) => {
+          const parts = partsBare(row);
+          return wholeBlock(parts) === parts;
+        });
+        if (full.length) choices = full.slice(0, 1);
+      } else if (
+        suggested &&
+        choices.every((row) => shownPlace(row)[0] === chosenPlace().area)
       )
         choices = choices.slice(0, 1);
       if (choices.length > 1 || (found && !choices.length))
