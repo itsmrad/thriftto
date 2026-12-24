@@ -9,6 +9,9 @@ import { parseHTML } from "linkedom";
 import { pageScripts } from "../scripts/page-scripts.mjs";
 import myntra from "../shop/myntra-source.ts";
 
+/** The address of a search these words can make. */
+const asks = (words: string) => myntra.search(words) as string;
+
 const require = createRequire(import.meta.url);
 
 /** run.ts around stand-ins, with this shop's source and bundled page script. */
@@ -54,7 +57,7 @@ test("the page script's answer passes the app's checks", () => {
   for (const [page, asked, href, price] of [
     [
       "search",
-      myntra.search("men tshirts"),
+      asks("men tshirts"),
       "https://www.myntra.com/men-tshirts?rawQuery=men%20tshirts",
       41200,
     ],
@@ -103,7 +106,7 @@ function read(
 
 test("a search answer for other words, path or filter is not believed", () => {
   const run = runner();
-  const asked = myntra.search("men tshirts");
+  const asked = asks("men tshirts");
   for (const href of [
     "https://www.myntra.com/men-tshirts?rawQuery=women%20tshirts",
     "https://www.myntra.com/men-shirts?rawQuery=men%20tshirts",
@@ -115,15 +118,15 @@ test("a search answer for other words, path or filter is not believed", () => {
 
 test("addresses: what is asked and what counts as that page", () => {
   assert.equal(
-    myntra.search(" Blue  Kurta "),
+    asks(" Blue  Kurta "),
     "https://www.myntra.com/blue-kurta?rawQuery=Blue%20%20Kurta",
   );
   // Punctuation stays out of the path; a vowel sign is part of its word.
   assert.equal(
-    myntra.search("kurta & 2-set, \u0928\u0940\u0932\u093e"),
+    asks("kurta & 2-set, \u0928\u0940\u0932\u093e"),
     `https://www.myntra.com/kurta-2set-${encodeURIComponent("\u0928\u0940\u0932\u093e")}?rawQuery=kurta%20%26%202-set%2C%20%E0%A4%A8%E0%A5%80%E0%A4%B2%E0%A4%BE`,
   );
-  const list = myntra.search("kurta");
+  const list = asks("kurta");
   assert.ok(myntra.shows(list, list));
   // The shop may choose another path; the reader holds it against the data.
   assert.ok(myntra.shows(list, "https://www.myntra.com/kurtas?rawQuery=kurta"));
@@ -142,4 +145,25 @@ test("addresses: what is asked and what counts as that page", () => {
   );
   assert.ok(!myntra.shows(item, "https://www.myntra.com/2000002"));
   assert.ok(!myntra.shows(item, list));
+});
+
+test("words that would open another page of the shop search nothing", () => {
+  for (const words of [
+    "login",
+    " Log in ",
+    "LOGOUT",
+    "sign-out",
+    "wish list",
+    "checkout",
+    "cart",
+    "bag",
+    "my orders",
+    "12345",
+    "20 00001",
+    "1234567890",
+    "!!!",
+  ])
+    assert.equal(myntra.search(words), undefined, words);
+  for (const words of ["kurta", "login tshirt", "cart bag", "501 jeans"])
+    assert.ok(myntra.search(words), words);
 });

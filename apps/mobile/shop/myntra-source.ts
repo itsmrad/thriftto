@@ -8,9 +8,22 @@ const id = (href: string) => {
     : undefined;
 };
 
+// Myntra's own pages live where a one-word search would go. Compared without
+// spaces or punctuation, so "log out" is "logout".
+const PAGES = new Set(
+  (
+    "about aboutus account address addresses bag careers cart checkout contact " +
+    "contactus coupons faqs giftcard giftcards help insider login logout " +
+    "mynsiderpage myntrainsider myorders offers orders payment payments " +
+    "privacypolicy profile register returns settings shop signin signout " +
+    "signup sitemap studio tac termsofuse user wallet wishlist"
+  ).split(" "),
+);
+
 /**
  * The address of a search typed into the shop's own box, seen once for two plain
  * words. NOT PROVEN: opening it directly, one word, punctuation.
+ * Nothing: these words would open another page, so no address is asked.
  */
 function search(words: string) {
   const asked = words.trim();
@@ -21,6 +34,8 @@ function search(words: string) {
     .map((word) => word.replace(/[^\p{L}\p{M}\p{N}]/gu, ""))
     .filter(Boolean)
     .join("-");
+  // No letter: the home page, or a product's address (5 to 10 digits).
+  if (!/\p{L}/u.test(path) || PAGES.has(path.replaceAll("-", ""))) return;
   return `https://www.myntra.com/${encodeURIComponent(path)}?rawQuery=${encodeURIComponent(asked)}`;
 }
 

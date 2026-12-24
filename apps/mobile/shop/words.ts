@@ -43,10 +43,16 @@ function clock(retryAt: string) {
 
 /** Said when a shop gave no result. `open`: the user has something to do on its page. */
 export function problem(
-  read: Exclude<ShopRead, { state: "ok" }>,
+  read: Exclude<ShopRead, { state: "ok" }> | { state: "no-search" },
   name: string,
 ): { title: string; text: string; open?: true } {
   switch (read.state) {
+    case "no-search":
+      return {
+        title: `${name} can’t be searched for this`,
+        text: `Open ${name} and search there, or try other words.`,
+        open: true,
+      };
     case "empty":
       return {
         title: `${name} found nothing`,

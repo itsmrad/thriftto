@@ -15,6 +15,7 @@ import {
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { pageScripts, sources } from "../capture.bundle.ts";
 import { mediaUrl } from "../capture.ts";
+import myntraSource from "../shop/myntra-source.ts";
 import type { Load, ShopRead } from "../shop/run.ts";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
@@ -1235,6 +1236,17 @@ test("a read still waiting for a place loses no load to a grocery search", async
   await s.answer({ url: PHONE, name: "product" });
   assert.equal((read as ShopRead | undefined)?.state, "ok");
   assert.equal(s.loads(), 6);
+});
+
+test("a search the shop's address can't carry loads nothing and offers the shop", async (t) => {
+  const s = await screen(t, undefined, [myntraSource]);
+  await s.search("login");
+  assert.equal(s.loads(myntraSource), 0);
+  assert.equal(s.loads(), 1);
+  assert.match(s.text(), /Myntra can’t be searched for this/);
+  assert.doesNotMatch(s.text(), /Searching Myntra|Try again/);
+  await s.press("Open Myntra");
+  assert.equal(s.web(myntraSource).source.uri, "https://www.myntra.com/");
 });
 
 test("a read that was ended before it began answers and loads nothing", async (t) => {
