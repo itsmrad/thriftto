@@ -6457,7 +6457,7 @@ test("who didn't order unlocks the items in the cart, without the store's page a
     );
     await answer(ui, "Keep locked");
     assert.equal(ui.saved.get("thriftto.cart"), saved);
-    await answer(ui, "In cart, or not sure");
+    await answer(ui, "Yes, or not sure");
     assert.deepEqual(
       [
         blinkitLine(ui).added,
@@ -6485,12 +6485,12 @@ test("items unlocked as perhaps in the store's cart are never added again by thr
   await ui.press("Edit cart");
   await ui.press(unlock);
   await answer(ui, "Not ordered");
-  await answer(ui, "In cart, or not sure");
+  await answer(ui, "Yes, or not sure");
   const asked = ui.alerts.length;
   await ui.press("Checkout on Blinkit");
   assert.equal(ui.alerts.length, asked + 1);
   assert.equal(ui.alerts.at(-1).title, "Did you order on Blinkit?");
-  await answer(ui, "Not ordered, go to checkout");
+  await answer(ui, "Not ordered");
   assert.ok(!ui.labels().some((label) => /^Review on/.test(label)));
   assert.deepEqual(uris(ui), ["https://blinkit.com/"]);
   // A guest whose cart shows only a sign-in has a true answer on the page too.
@@ -6498,7 +6498,7 @@ test("items unlocked as perhaps in the store's cart are never added again by thr
   await ui.tick(1000);
   await ui.press("I checked my cart on Blinkit");
   await answer(ui, "Not ordered");
-  await answer(ui, "In cart, or not sure");
+  await answer(ui, "Yes, or not sure");
   assert.equal(blinkitLine(ui).opened, 1);
   assert.ok(!has(ui, "Close Blinkit"));
   ui.label("Checkout on Blinkit");
@@ -6529,7 +6529,7 @@ test("a new PIN is reached from its own sheet, once the user has unlocked the it
   await answer(ui, "Keep locked");
   assert.match(ui.text(), /Items may already be in a store cart/);
   await answer(ui, "Not ordered");
-  await answer(ui, "In cart, or not sure");
+  await answer(ui, "Yes, or not sure");
   await ui.press("Switch to 560001");
   assert.equal(blinkitLine(ui).pin, "560001");
   assert.equal(blinkitLine(ui).opened, 1);
@@ -6540,7 +6540,7 @@ test("the mark of unlocked items outlives a new PIN, plus and minus, a restart a
   await ui.press(/^View cart/);
   await ui.press(unlock);
   await answer(ui, "Not ordered");
-  await answer(ui, "In cart, or not sure");
+  await answer(ui, "Yes, or not sure");
   await ui.press(oneMore);
   await ui.press(oneMore);
   await ui.press(fewer);
@@ -6580,7 +6580,7 @@ test("with one in the store's cart and two in the line, thriftto asks at the nex
   await ui.press("Edit cart");
   await ui.press(unlock);
   await answer(ui, "Not ordered");
-  await answer(ui, "In cart, or not sure");
+  await answer(ui, "Yes, or not sure");
   await ui.press(oneMore);
   await ui.press("Checkout on Blinkit");
   assert.match(
@@ -6588,7 +6588,7 @@ test("with one in the store's cart and two in the line, thriftto asks at the nex
     /may still be in its cart, so thriftto won't add it again\./,
   );
   assert.deepEqual(uris(ui), []);
-  await answer(ui, "Not ordered, go to checkout");
+  await answer(ui, "Not ordered");
   // The store's own cart for the user, and no page that adds.
   assert.deepEqual(uris(ui), ["https://blinkit.com/"]);
   await ui.press("Close Blinkit");
@@ -6610,7 +6610,7 @@ test("both questions close without an answer as Keep locked, and none unlocks be
   await ui.press("Check cart on Blinkit");
   assert.ok(!has(ui, unlock));
   const saved = ui.saved.get("thriftto.cart");
-  for (const text of ["Not in cart", "In cart, or not sure"])
+  for (const text of ["Not in cart", "Yes, or not sure"])
     await answer(ui, text);
   await answer(ui, "Order completed", ui.alerts.at(-2));
   assert.equal(ui.saved.get("thriftto.cart"), saved);
@@ -6627,7 +6627,7 @@ async function unsureCart(t) {
   await ui.press("Edit cart");
   await ui.press(unlock);
   await answer(ui, "Not ordered");
-  await answer(ui, "In cart, or not sure");
+  await answer(ui, "Yes, or not sure");
   return ui;
 }
 /** The user takes the line out of the list, and adds the same product on Blinkit again. */
@@ -6662,7 +6662,7 @@ test("an unlocked item that is deleted and added again is asked about at checkou
     await ui.press("Checkout on Blinkit");
     assert.equal(ui.alerts.length, asked + 1);
     assert.equal(ui.alerts.at(-1).title, "Did you order on Blinkit?");
-    await answer(ui, "Not ordered, go to checkout");
+    await answer(ui, "Not ordered");
     assert.ok(!ui.labels().some((label) => /^Review on/.test(label)));
     assert.deepEqual(uris(ui), ["https://blinkit.com/"]);
     t.mock.timers.reset();
@@ -6674,7 +6674,7 @@ test("the mark of a deleted item ends with the user's answer, and with nothing e
     [
       true,
       async (ui) => {
-        await answer(ui, "Not ordered, go to checkout");
+        await answer(ui, "Not ordered");
         await ui.load(ui.webs()[0]);
         await ui.tick(1000);
         await ui.press("I checked my cart on Blinkit");
@@ -6684,7 +6684,7 @@ test("the mark of a deleted item ends with the user's answer, and with nothing e
     [
       false,
       async (ui) => {
-        await answer(ui, "Not ordered, go to checkout");
+        await answer(ui, "Not ordered");
         await ui.press("Close Blinkit");
       },
     ],
@@ -6759,7 +6759,7 @@ test("the second question has the careful answer where the first had Not ordered
       .map(({ buttons }) => buttons.map((b) => b.text));
     assert.equal(second.length, 3);
     assert.equal(
-      second.indexOf("In cart, or not sure"),
+      second.indexOf("Yes, or not sure"),
       first.indexOf("Not ordered"),
       phone,
     );
@@ -6855,11 +6855,11 @@ test("what was perhaps added by hand and paid is never offered again without a q
     assert.match(note, /first check your orders on Blinkit, or your bank\./);
     assert.deepEqual(
       buttons.map((b) => b.text),
-      ["Cancel", "Order completed", "Not ordered, go to checkout"],
+      ["Cancel", "Order completed", "Not ordered"],
     );
     await answer(ui, "Cancel");
     assert.ok(!has(ui, "Close Blinkit"));
-    await answer(ui, "Not ordered, go to checkout");
+    await answer(ui, "Not ordered");
     assert.equal(ui.alerts.length, asked + 1, "one question");
     // The store's own cart, and no page that adds.
     assert.ok(has(ui, "Close Blinkit"));
@@ -6882,7 +6882,7 @@ test("the store's checkout loads only once its mark is saved", async (t) => {
     new Promise((done) => {
       save = () => done(setItem(...args));
     });
-  await answer(ui, "Not ordered, go to checkout");
+  await answer(ui, "Not ordered");
   assert.ok(!has(ui, "Close Blinkit"));
   await act(async () => save());
   assert.equal(blinkitLine(ui).opened, 1);
@@ -6902,7 +6902,7 @@ test("an item that never got into the store's cart can be added again after Not 
 
 test("an item added after checkout was opened is asked for once with the others, and stays when their order is done", async (t) => {
   for (const [reply, add] of [
-    ["Not ordered, go to checkout", true],
+    ["Not ordered", true],
     ["Order completed", false],
   ]) {
     const ui = await byHandAtCheckout(t);
@@ -6981,7 +6981,7 @@ test("Not ordered opens checkout with all of a raised line, and no order leaves 
   await ui.press("Close Blinkit");
   await ui.press(oneMore);
   await ui.press("Checkout on Blinkit");
-  await answer(ui, "Not ordered, go to checkout");
+  await answer(ui, "Not ordered");
   assert.equal(blinkitLine(ui).opened, 2);
   await ui.load(ui.webs()[0]);
   await ui.press("I checked my cart on Blinkit");
@@ -7008,7 +7008,7 @@ test("no savings plan moves an item that may be paid to another store", async (t
   assert.ok(!has(ui, plan));
   // Only the mark held it back.
   await ui.press("Checkout on Blinkit");
-  await answer(ui, "Not ordered, go to checkout");
+  await answer(ui, "Not ordered");
   await ui.load(ui.webs()[0]);
   await ui.press("I checked my cart on Blinkit");
   await notInCart(ui);
@@ -7030,12 +7030,12 @@ test("no savings plan moves an unlocked item that may be in the store's cart", a
   await ui.press("Edit cart");
   await ui.press(unlock);
   await answer(ui, "Not ordered");
-  await answer(ui, "In cart, or not sure");
+  await answer(ui, "Yes, or not sure");
   assert.ok(!has(ui, plan));
   // Only the mark held it back.
   await ui.tick(1000);
   await ui.press("Checkout on Blinkit");
-  await answer(ui, "Not ordered, go to checkout");
+  await answer(ui, "Not ordered");
   await ui.load(ui.webs()[0]);
   await ui.press("I checked my cart on Blinkit");
   await notInCart(ui);

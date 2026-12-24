@@ -435,7 +435,7 @@ export function askLocked(
           [
             // Where "Not ordered" stood, a second quick tap must hit the careful answer.
             { text: "Not in cart", onPress: () => resolve("empty") },
-            { text: "In cart, or not sure", onPress: () => resolve("unsure") },
+            { text: "Yes, or not sure", onPress: () => resolve("unsure") },
           ],
         ),
     },
@@ -946,7 +946,7 @@ export function CartSheet({
       `If you may have paid, first check your orders on ${name}, or your bank. What you added there may still be in its cart, so thriftto won't add it again.`,
       "Cancel",
       () => finish(provider),
-      { text: "Not ordered, go to checkout", onPress: next },
+      { text: "Not ordered", onPress: next },
     );
   }
 
