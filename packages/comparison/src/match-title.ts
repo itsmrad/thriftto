@@ -316,14 +316,17 @@ function packOf({ attributes: { pack }, packText }: Offer, title: string) {
     /** "2 pcs" of an earphone is two of them. */
     pieces: new Set([...counts, ...pieces, ...unclear([...inName, ...pieces])]),
     /** What the pack says besides one weight or volume and a count. */
-    unread: [...(weighed && more.length === 1 ? [] : more), ...wordsOf(rest)],
+    unread: [
+      ...(weighed && more.length === 1 ? [] : more),
+      ...new Set([...wordsOf(rest), ...(title.match(/\bpouch\b/g) ?? [])]),
+    ],
     counts,
     nameText: (inTitle && inTitle.unit === first?.unit
       ? title.replace(inTitle.raw, " ")
       : title
     )
       .replace(COUNT, " ")
-      .replace(/\bhomogeni[sz]ed\b/g, " "),
+      .replace(/\b(?:homogeni[sz]ed|pouch)\b/g, " "),
   };
 }
 
