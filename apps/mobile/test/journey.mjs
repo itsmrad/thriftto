@@ -275,7 +275,7 @@ export async function launch(
     },
     // Only the tabs use them, and only with a switch on.
     "@react-navigation/bottom-tabs": { createBottomTabNavigator: noop },
-    "@react-navigation/native": {},
+    "@react-navigation/native": { DefaultTheme: { fonts: {} } },
     "react-native-screens": {
       screensEnabled: () => true,
       ScreenContainer: "TabScenes",
