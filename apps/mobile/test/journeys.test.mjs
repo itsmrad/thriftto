@@ -3287,7 +3287,7 @@ test("a yes for Instamart stays when it refuses a search, and the refusal is sai
   ui.label(/^Instamart, Didn’t load\. .*You confirmed this area$/);
   assert.match(
     ui.text(),
-    /Instamart is busy\. Retry in a minute \| You confirmed this area/,
+    /Instamart is busy\. Try again later \| You confirmed this area/,
   );
   assert.ok(!ui.labels().some((label) => label.startsWith("Yes, ")));
 });

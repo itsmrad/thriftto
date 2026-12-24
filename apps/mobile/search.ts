@@ -696,7 +696,7 @@ export function lateText(
     return `Couldn’t confirm quick delivery at ${STORES[provider].name}`;
 }
 
-export const INSTAMART_BUSY = "Instamart is busy. Retry in a minute";
+export const INSTAMART_BUSY = "Instamart is busy. Try again later";
 export const ATTENTION_TEXT: Record<Attention, string> = {
   login: "Sign in on the store",
   location: "Set your delivery location on the store",

@@ -17,7 +17,7 @@ appId: host.exp.Exponent
     env:
       QUERY: "refusal"
 - extendedWaitUntil:
-    visible: "Instamart is busy. Retry in a minute"
+    visible: "Instamart is busy. Try again later"
     timeout: 60000
 - runFlow:
     file: search.yaml
@@ -26,5 +26,5 @@ appId: host.exp.Exponent
 - extendedWaitUntil:
     visible: "Sign in to Blinkit"
     timeout: 60000
-- assertVisible: "Instamart is busy. Retry in a minute"
+- assertVisible: "Instamart is busy. Try again later"
 - takeScreenshot: dark-store-recovery
