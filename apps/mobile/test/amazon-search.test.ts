@@ -367,6 +367,31 @@ test("Now's home field is pressed again until the page listens, and nothing is t
   }
 });
 
+test("the development line says how far Now's search came", () => {
+  const now = (options: Parameters<typeof storefront>[0]) => {
+    const { raw, result } = storefront(options);
+    // The app takes the line: one it doesn't know would cost the whole reading.
+    assert.match(
+      (result && "diagnostic" in result && result.diagnostic) || "",
+      /0 cards · searchIncomplete/,
+    );
+    return JSON.parse(raw ?? "").diagnostic.facts;
+  };
+  const page = "none ready-0 loading hidden undrawn 0x0";
+  assert.equal(
+    now({ opener: Infinity }),
+    `${page} now-home fields-1 shown-1 free-1 presses-3 untyped unsent`,
+  );
+  assert.equal(
+    now({ covered: true }),
+    `${page} now-home fields-1 shown-0 free-0 presses-0 untyped unsent`,
+  );
+  assert.equal(
+    now({ noSubmit: true }),
+    `${page} now-home fields-1 shown-1 free-1 presses-1 typed unsent`,
+  );
+});
+
 test("Now never interacts with an address sheet before or after submission", () => {
   for (const sheet of ["before", "after"] as const) {
     const { clicks, result, replies } = storefront({ sheet });

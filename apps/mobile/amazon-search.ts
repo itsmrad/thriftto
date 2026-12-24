@@ -32,6 +32,28 @@ export function needsNowLocation() {
   ].some(visible);
 }
 
+const FIELDS =
+  'input[data-testid="search-input"],input[role="searchbox"]:not([data-testid*="address" i]):not([data-testid*="location" i])';
+/** How far the search came, over home and the search page. */
+let presses = 0;
+let wrote = false;
+let sent = false;
+
+/** Why no search was sent: numbers and fixed words only, nothing that stands on the page. */
+export function nowFacts() {
+  const fields = [...document.querySelectorAll<HTMLElement>(FIELDS)];
+  const seen = fields.filter(visible);
+  return [
+    location.pathname === "/tez/browse/home" ? "now-home" : "now-search",
+    `fields-${Math.min(fields.length, 99)}`,
+    `shown-${Math.min(seen.length, 99)}`,
+    `free-${Math.min(seen.filter((field) => pressable(field)).length, 99)}`,
+    `presses-${presses}`,
+    wrote ? "typed" : "untyped",
+    sent ? "sent" : "unsent",
+  ].join(" ");
+}
+
 export function nowSearch(query: string) {
   let pressAt = 0;
   let pause = 2_000;
@@ -44,9 +66,7 @@ export function nowSearch(query: string) {
     if (location.href !== href || document !== original) return false;
     if (submitted) return true;
     const fields = [
-      ...document.querySelectorAll<HTMLInputElement>(
-        'input[data-testid="search-input"],input[role="searchbox"]:not([data-testid*="address" i]):not([data-testid*="location" i])',
-      ),
+      ...document.querySelectorAll<HTMLInputElement>(FIELDS),
     ].filter(visible);
     const field = fields[0];
     if (
@@ -74,6 +94,7 @@ export function nowSearch(query: string) {
         pressAt = Date.now() + pause;
         // Longer each time: a press while the search page is on its way may start that anew.
         pause *= 2;
+        presses++;
         field.click();
       }
       return false;
@@ -95,6 +116,7 @@ export function nowSearch(query: string) {
         interruption()
       )
         return false;
+      wrote = true;
       setter.call(field, query);
       field.dispatchEvent(
         typeof InputEvent === "function"
@@ -125,7 +147,7 @@ export function nowSearch(query: string) {
       field.form.querySelectorAll("input").length === 1 &&
       !field.form.hasAttribute("action")
     ) {
-      submitted = true;
+      submitted = sent = true;
       field.form.requestSubmit();
       return false;
     }
@@ -136,7 +158,7 @@ export function nowSearch(query: string) {
       !field.closest("form") &&
       typeof KeyboardEvent === "function"
     ) {
-      submitted = true;
+      submitted = sent = true;
       for (const type of ["keydown", "keypress", "keyup"])
         field.dispatchEvent(
           new KeyboardEvent(type, {
@@ -152,7 +174,7 @@ export function nowSearch(query: string) {
     }
     if (buttons.length !== 1 || !buttons[0] || !pressable(buttons[0]))
       return false;
-    submitted = true;
+    submitted = sent = true;
     buttons[0].click();
     return false;
   };
