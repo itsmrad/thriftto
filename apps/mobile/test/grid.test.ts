@@ -9,10 +9,11 @@ import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { PROVIDERS, type Provider, type ReviewItem } from "../capture.ts";
 import * as cart from "../cart.ts";
 import * as grid from "../grid.ts";
-import { groupByPack } from "../search.ts";
+import * as search from "../search.ts";
 import { addSelection, type ProductPacks } from "../shopping.ts";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+const { groupByPack } = search;
 const require = createRequire(import.meta.url);
 const now = new Date();
 const old = new Date(now.getTime() - 31 * 60_000).toISOString();
@@ -201,7 +202,12 @@ function render(
     "./grid": grid,
     "./tokens": require("../tokens.ts"),
     "./quotes": require("../quotes.ts"),
+    "./search": search,
     "./shopping": require("../shopping.ts"),
+    "./Stores": {
+      connectionLabel: (provider: string, state: unknown) =>
+        `${provider} ${typeof state === "object" ? "closed" : state}`,
+    },
     "./products": {
       price: (p: number) => `₹${(p / 100).toFixed(p % 100 ? 2 : 0)}`,
     },
@@ -757,6 +763,98 @@ test("the product page's button keeps its place in the cart, in a row of its own
       `${width} ${fontScale}`,
     );
   }
+});
+
+test("the product page says why a store has no price, below every price", () => {
+  const stopped = (reason: string) => ({
+    status: "attention",
+    reason,
+    url: "https://example.org",
+  });
+  const page = (props: Record<string, unknown>) => {
+    const { renderer, texts } = render("ProductSheet", {
+      product: product([quote("zepto", "25"), quote("jiomart", "27")]),
+      cart: [],
+      connected: ["zepto", "jiomart", "bigbasket"],
+      now,
+      reduced: true,
+      ...props,
+    });
+    const said = renderer.root
+      .findAll((node) => String(node.type) === "View" && node.props.accessible)
+      .map((node) => String(node.props.accessibilityLabel));
+    const shown = texts();
+    act(() => renderer.unmount());
+    return { said, shown };
+  };
+  const { said, shown } = page({
+    missing: ["blinkit", "instamart", "amazon-now", "flipkart-minutes"],
+    unconfirmed: ["bigbasket"],
+    results: {
+      blinkit: stopped("blocked"),
+      zepto: stopped("blocked"),
+      instamart: stopped("blocked"),
+      bigbasket: { status: "no_results" },
+      "amazon-now": stopped("leftOut"),
+      "flipkart-minutes": { status: "timed_out", url: "https://example.org" },
+    },
+  });
+  assert.deepEqual([...said].sort(), [
+    "Amazon Now: Not in these results, as its location may have changed",
+    "BigBasket: Location not confirmed",
+    "Blinkit: The store blocked this search",
+    "Flipkart Minutes: Didn’t load in time",
+    "Instamart doesn’t open inside thriftto right now",
+  ]);
+  const reason = shown.indexOf("The store blocked this search");
+  assert.ok(reason > shown.indexOf("₹25"));
+  assert.ok(reason > shown.indexOf("₹27"));
+
+  // A store at another place says that it has no price, unless something stopped it.
+  const away = (results: Record<string, unknown>) =>
+    page({ elsewhere: ["bigbasket"], missing: ["bigbasket"], results }).said;
+  assert.deepEqual(away({}), ["BigBasket, No price for your area"]);
+  assert.deepEqual(away({ bigbasket: "loading" }), [
+    "BigBasket, No price for your area",
+  ]);
+  assert.deepEqual(away({ bigbasket: stopped("captcha") }), [
+    "BigBasket: The store wants you to complete a check",
+  ]);
+  assert.deepEqual(away({ bigbasket: stopped("location") }), [
+    "BigBasket: bigbasket address",
+  ]);
+  // Nothing to say of a store that is still asked, or that has no such product.
+  for (const result of ["loading", { status: "no_results" }])
+    assert.deepEqual(page({ results: { bigbasket: result } }).said, []);
+});
+
+test("the product page covers the tab bar, and its button stands below the scrolled prices, clear of the system bar", () => {
+  const { renderer } = render("ProductSheet", {
+    product: product(quotes),
+    cart: [],
+    now,
+    reduced: true,
+  });
+  const only = (type: string) =>
+    renderer.root.find((node) => String(node.type) === type);
+  // Over the whole window, tab bar included.
+  assert.equal(only("Modal").props.presentationStyle, "overFullScreen");
+  const page = renderer.root.find(
+    (node) => node.props.accessibilityViewIsModal,
+  );
+  assert.ok(!page.props.edges.includes("bottom"));
+  const parts = page.children.filter((part) => typeof part !== "string");
+  const bar = parts.at(-1);
+  assert.equal(String(parts.at(-2)?.type), "scroll");
+  assert.equal(String(bar?.type), "SafeArea");
+  assert.deepEqual(Array.from(bar?.props.edges), ["bottom"]);
+  assert.equal(flat(bar?.props.style).position, undefined);
+  renderer.root.find(
+    (node) =>
+      node.parent === bar &&
+      /^Add Amul/.test(node.props.accessibilityLabel ?? ""),
+  );
+  act(() => renderer.unmount());
 });
 
 test("a refused tap on the product page can be repeated", () => {

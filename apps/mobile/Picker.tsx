@@ -8,13 +8,21 @@ import {
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { type Provider, type ReviewItem, STORES } from "./capture";
+import { PROVIDERS, type Provider, type ReviewItem, STORES } from "./capture";
 import { type CartItem, MAX_QUANTITY, needsReview, paise } from "./cart";
 import { cartLines, current, lowest, lowestClaim } from "./grid";
 import { ProductImage } from "./ProductImage";
 import { price } from "./products";
 import { alternative, quoteAge, rankedPacks, unitPrice } from "./quotes";
-import type { StoreResult } from "./search";
+import { connectionLabel } from "./Stores";
+import {
+  ATTENTION_TEXT,
+  connectionState,
+  INSTAMART_BUSY,
+  instamartRefused,
+  STATUS_TEXT,
+  type StoreResult,
+} from "./search";
 import {
   availableQuantity,
   NO_PRICE,
@@ -34,7 +42,7 @@ type Props = {
   elsewhere?: readonly Provider[];
   unconfirmed: readonly Provider[];
   missing: readonly Provider[];
-  /** What each store answered in this search. */
+  /** What each store answered in this search, or what stopped it, as the results list has it. */
   results: Partial<Record<Provider, StoreResult | "loading">>;
   reduced: boolean;
   buy: (item: ReviewItem) => void;
@@ -46,6 +54,17 @@ type Props = {
 /** As in the cart: an offer's `id` changes each time its store is read. */
 const keyOf = (item: ReviewItem) => `${item.provider}:${item.productId}`;
 const size = (pack: string) => pack.toLowerCase().replace(/\s/g, "");
+
+/** Why a store that was asked has no price, in the words of the results list. */
+function reason(provider: Provider, result?: StoreResult | "loading") {
+  if (typeof result !== "object") return undefined;
+  if (instamartRefused(provider, result)) return INSTAMART_BUSY;
+  const state = connectionState(result);
+  if (typeof state === "object" || state === "address")
+    return connectionLabel(provider, state);
+  if (result.status === "attention") return ATTENTION_TEXT[result.reason];
+  return result.status === "timed_out" ? STATUS_TEXT.timed_out : undefined;
+}
 
 /** Full-page product view: every store's price on the first screen, over a sticky add bar. */
 export function ProductSheet({
@@ -111,6 +130,22 @@ export function ProductSheet({
   const name = STORES[item.provider].name;
   const unsure = (entry: ReviewItem) => unconfirmed.includes(entry.provider);
   const allUnsure = product.packs.every((pack) => pack.items.every(unsure));
+  /** The stores without a row of their own that have something to say for it. */
+  const silent = PROVIDERS.flatMap((provider) => {
+    const on = connected.includes(provider);
+    const away = on && elsewhere.includes(provider);
+    if (!away && group.items.some((entry) => entry.provider === provider))
+      return [];
+    const answered = on && results[provider] !== "loading" && !allUnsure;
+    const why =
+      reason(provider, results[provider]) ??
+      (away
+        ? NO_PRICE
+        : answered && unconfirmed.includes(provider)
+          ? UNCONFIRMED
+          : undefined);
+    return why ? [{ provider, why }] : [];
+  });
   const best = lowest(group, now, unconfirmed)?.pricePaise;
   const claim = lowestClaim(group, now, connected, missing, unconfirmed);
   const savings =
@@ -244,22 +279,29 @@ export function ProductSheet({
                 />
               ))}
             </View>
-            {connected
-              .filter((provider) => elsewhere.includes(provider))
-              .map((provider) => (
+            {silent.map(({ provider, why }) => {
+              const store = STORES[provider].name;
+              return (
                 <View
                   key={provider}
                   accessible
-                  accessibilityLabel={`${STORES[provider].name}, ${NO_PRICE}`}
+                  accessibilityLabel={
+                    why === NO_PRICE
+                      ? `${store}, ${why}`
+                      : why.includes(store)
+                        ? why
+                        : `${store}: ${why}`
+                  }
                   style={[s.offer, s.away]}
                 >
                   <StoreMark provider={provider} size={32} />
                   <View style={s.grow}>
-                    <Text style={s.rowText}>{STORES[provider].name}</Text>
-                    <Text style={s.meta}>{NO_PRICE}</Text>
+                    <Text style={s.rowText}>{store}</Text>
+                    <Text style={s.meta}>{why}</Text>
                   </View>
                 </View>
-              ))}
+              );
+            })}
             {gap && other && (
               <Button
                 accessibilityLabel={`Choose ${other.pack} from ${STORES[other.provider].name}`}
