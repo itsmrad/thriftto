@@ -21,6 +21,10 @@ const results = readFileSync(
 );
 const target = searchTarget("amazon-now", "milk");
 const provider = "amazon-now";
+/** The cards of the results page under its own address. */
+const listing = `<div data-csa-c-search-result-count="1"><div role="button">
+      <img alt="Sample Milk"><p>500 ml</p><p><span>₹</span><span>32</span></p>
+      <button data-csa-c-content-id="AsinFaceout-AddToCart-TESTASIN01">Add</button></div></div>`;
 
 function storefront(
   options: {
@@ -44,9 +48,11 @@ function storefront(
     check?: boolean | number;
     /** A slow page, in ms: ready so long after the search opened it, results so long after "Search". */
     slow?: { ready: number; results: number };
+    /** Home's field can be typed in, stands in no form and only opens the search page. The page listens to it after so many ms. */
+    opener?: number;
   } = {},
 ) {
-  const { slow } = options;
+  const { slow, opener } = options;
   const { document, window: dom } = parseHTML(`<html><body>
   <div role="search">
     <input type="search" data-testid="search-input" role="searchbox">
@@ -72,9 +78,7 @@ function storefront(
     location.href = `${NOW_SEARCH}&searchKeyword=milk`;
     location.pathname = "/tez/browse/search";
     document.body.innerHTML = `<p>Sign in to see products and offers available near you</p>
-      <div data-csa-c-search-result-count="1"><div role="button">
-      <img alt="Sample Milk"><p>500 ml</p><p><span>₹</span><span>32</span></p>
-      <button data-csa-c-content-id="AsinFaceout-AddToCart-TESTASIN01">Add</button></div></div>`;
+      ${listing}`;
   }
   const sheet = `<div role="dialog" ${options.sheetText ? "" : 'data-testid="address-bottom-sheet"'}>${options.sheetText ?? ""}<button>REDACTED</button></div>`;
   if (options.sheet === "before")
@@ -113,6 +117,40 @@ function storefront(
   });
   if (options.noSubmit) button.remove();
   const front: Element[] = [];
+  const place = (e: Element) => {
+    front.push(e);
+    const left = front.length * 100;
+    Object.defineProperty(e, "getBoundingClientRect", {
+      value: () => ({ width: 40, height: 20, left, top: 20 }),
+    });
+  };
+  if (opener !== undefined) {
+    document.body.innerHTML =
+      '<div><div><input data-testid="search-input"></div></div>';
+    const home = document.querySelector("input") as unknown as HTMLElement;
+    home.addEventListener("input", () => clicks.push("typed at home"));
+    home.addEventListener("click", () => {
+      clicks.push(ms < opener ? "unheard" : "open");
+      if (ms < opener) return;
+      location.href = NOW_SEARCH;
+      location.pathname = "/tez/browse/search";
+      document.body.innerHTML =
+        '<form><input type="search" data-testid="search-input" role="searchbox"></form>';
+      const form = document.querySelector("form") as unknown as HTMLFormElement;
+      const input = document.querySelector(
+        "input",
+      ) as unknown as HTMLInputElement;
+      place(input);
+      input.addEventListener("input", () => clicks.push("input"));
+      Object.defineProperty(input, "form", { value: form });
+      form.requestSubmit = () => {
+        clicks.push("submit");
+        assert.equal(input.value, "milk");
+        location.href = `${NOW_SEARCH}&searchKeyword=milk`;
+        document.body.innerHTML = listing;
+      };
+    });
+  }
   if (options.gate) {
     const address = document.createElement("input");
     address.setAttribute("data-testid", "address-selection-search-input");
@@ -124,13 +162,8 @@ function storefront(
     });
     document.body.append(address);
   }
-  for (const e of document.querySelectorAll("input,button")) {
-    front.push(e as unknown as Element);
-    const left = front.length * 100;
-    Object.defineProperty(e, "getBoundingClientRect", {
-      value: () => ({ width: 40, height: 20, left, top: 20 }),
-    });
-  }
+  for (const e of document.querySelectorAll("input,button"))
+    place(e as unknown as Element);
   Object.defineProperty(document, "elementFromPoint", {
     value: (x: number) =>
       options.covered ? null : (front[Math.floor(x / 100) - 1] ?? null),
@@ -310,6 +343,53 @@ test("Now can reopen a home field that was inert before hydration without repeat
   const { clicks, result } = storefront({ lateHydration: true });
   assert.deepEqual(clicks, ["open", "open", "input", "submit"]);
   assert.ok(result && result.status === "found");
+});
+
+test("Now's home field is pressed again until the page listens, and nothing is typed there", () => {
+  for (const [listens, unheard] of [
+    [0, 0],
+    [2_000, 1],
+    [6_000, 2],
+    [14_000, 3],
+  ] as const) {
+    const { clicks, result, replies } = storefront({
+      opener: listens,
+      slow: { ready: 0, results: 0 },
+    });
+    const name = `listens after ${listens} ms`;
+    assert.deepEqual(
+      clicks,
+      [...Array(unheard).fill("unheard"), "open", "input", "submit"],
+      name,
+    );
+    assert.equal(replies.length, 1, name);
+    assert.ok(result && result.status === "found", name);
+  }
+});
+
+test("the development line says how far Now's search came", () => {
+  const now = (options: Parameters<typeof storefront>[0]) => {
+    const { raw, result } = storefront(options);
+    // The app takes the line: one it doesn't know would cost the whole reading.
+    assert.match(
+      (result && "diagnostic" in result && result.diagnostic) || "",
+      /0 cards · searchIncomplete/,
+    );
+    return JSON.parse(raw ?? "").diagnostic.facts;
+  };
+  const page = "none ready-0 loading hidden undrawn 0x0";
+  assert.equal(
+    now({ opener: Infinity }),
+    `${page} now-home fields-1 shown-1 free-1 presses-3 untyped unsent`,
+  );
+  assert.equal(
+    now({ covered: true }),
+    `${page} now-home fields-1 shown-0 free-0 presses-0 untyped unsent`,
+  );
+  assert.equal(
+    now({ noSubmit: true }),
+    `${page} now-home fields-1 shown-1 free-1 presses-1 typed unsent`,
+  );
 });
 
 test("Now never interacts with an address sheet before or after submission", () => {

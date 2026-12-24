@@ -6,7 +6,7 @@ import {
   signInFacts,
   signInWall,
 } from "./address-search";
-import { needsNowLocation, nowSearch } from "./amazon-search";
+import { needsNowLocation, nowFacts, nowSearch } from "./amazon-search";
 import {
   ELSEWHERE,
   NOW_HOME,
@@ -97,7 +97,7 @@ let advert: string | undefined;
 let over: { since: number; what: ReturnType<typeof jiomartWindow> } | undefined;
 /** Whether the page draws at all while nobody sees it. */
 let drawn = false;
-if (blinkit && typeof requestAnimationFrame === "function")
+if ((blinkit || nowStore) && typeof requestAnimationFrame === "function")
   requestAnimationFrame(() => {
     drawn = true;
   });
@@ -168,6 +168,18 @@ function hold(cards: typeof steady & object) {
   later(250);
 }
 
+/** Whether the page has ended, is seen, draws and has a size. */
+const pageFacts = () =>
+  [
+    `ready-${ready}`,
+    document.readyState === "complete" ? "complete" : "loading",
+    document.visibilityState === "visible" ? "visible" : "hidden",
+    drawn ? "drawn" : "undrawn",
+    measurable()
+      ? `${Math.round(innerWidth)}x${Math.round(innerHeight)}`
+      : "0x0",
+  ].join(" ");
+
 /** Why Blinkit's page may show no cards: numbers and fixed words only, nothing that stands on it. */
 function blinkitFacts() {
   const cards = [
@@ -188,13 +200,6 @@ function blinkitFacts() {
     el.closest('[class*="cart" i],[id*="cart" i],a[href*="cart"]'),
   );
   return [
-    `ready-${ready}`,
-    document.readyState === "complete" ? "complete" : "loading",
-    document.visibilityState === "visible" ? "visible" : "hidden",
-    drawn ? "drawn" : "undrawn",
-    measurable()
-      ? `${Math.round(innerWidth)}x${Math.round(innerHeight)}`
-      : "0x0",
     `cards-${cards.length}`,
     `skipped-${cards.filter((el) => el.closest('[hidden],[aria-hidden="true"]')).length}`,
     `asked-${calls?.asked ?? "none"}`,
@@ -224,7 +229,10 @@ function facts(rule: string, gate: Page | undefined, more: string[]) {
     // One that leads off the search ends it as "navigation".
     advert?.startsWith("advert-closed") &&
       `page-${location.href === href ? "same" : "changed"}`,
-    blinkit && blinkitFacts(),
+    blinkit && `${pageFacts()} ${blinkitFacts()}`,
+    nowStore &&
+      !new URL(location.href).searchParams.has("searchKeyword") &&
+      `${pageFacts()} ${nowFacts()}`,
   ]
     .filter(Boolean)
     .join(" ");
@@ -278,7 +286,7 @@ function poll() {
         diagnostic: {
           cards: 0,
           reason: covered || gate === "ok" ? "searchIncomplete" : "none",
-          ...(gate !== "ok" && { facts: facts("none", gate, []) }),
+          facts: facts("none", gate === "ok" ? undefined : gate, []),
         },
       });
       // Behind a sheet nothing is typed or pressed, so waiting on brings nothing.
