@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
+import "./known-fees.ts";
 import test from "node:test";
 import { optimizeBasket, startRecheck } from "../basket/index.ts";
 import { PROVIDERS, type ReviewItem } from "../capture.ts";
 import type { Job } from "../search.ts";
 import {
+  autoAdjust,
   basketAdvice,
   currentPrice,
   recheckQueue,
@@ -137,8 +139,12 @@ test("uncertain lines stay fixed; unresolved or inapplicable plans have no price
       connected,
       unconfirmed: [],
       now,
-    }).best?.provider,
+    }).best?.orders[0]?.provider,
     "blinkit",
+  );
+  assert.equal(
+    autoAdjust([uncertain], offers, connected, [], now).split,
+    undefined,
   );
   for (const item of [
     uncertain,
@@ -151,8 +157,8 @@ test("uncertain lines stay fixed; unresolved or inapplicable plans have no price
     assert.equal(advice.plan, undefined);
   }
   assert.equal(
-    basketAdvice([line], [milk], connected, [], now).plan?.best.itemsPaise,
-    15000,
+    basketAdvice([line], [milk], connected, [], now).plan?.split?.totalPaise,
+    18900,
   );
 });
 
@@ -171,7 +177,7 @@ test("a rechecked price from an unconfirmed store is kept but suggests no move",
   const advice = (unconfirmed: ReviewItem["provider"][]) =>
     basketAdvice(next, offers, PROVIDERS, unconfirmed, now);
   assert.equal(advice(["zepto"]).suggestion, undefined);
-  assert.equal(advice(["zepto"]).plan?.best.provider, "blinkit");
+  assert.equal(advice(["zepto"]).plan?.split?.orders[0]?.provider, "blinkit");
   assert.equal(advice([]).suggestion?.moves[0]?.to, "zepto");
   assert.equal(advice(["blinkit", "zepto"]).plan, undefined);
 });

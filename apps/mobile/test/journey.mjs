@@ -12,8 +12,10 @@ import { act, create } from "react-test-renderer";
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 const require = createRequire(import.meta.url);
-const settings = {
+/** The whole app with the fees of one test file, or with the real settings when that is null. */
+const settings = (inject) => ({
   entryPoints: [require.resolve("../App.tsx")],
+  inject,
   resolveExtensions: [".ts", ".tsx", ".js"],
   loader: { ".png": "empty" },
   bundle: true,
@@ -26,22 +28,25 @@ const settings = {
     __DEV__: "false",
     "process.env.EXPO_PUBLIC_PRICES_ENDPOINT": '"https://example.invalid"',
   },
-};
+});
 /**
  * Grocery alone, as with the Rides switch for "coming soon" off: these tests have no tab library.
  * The shipped bar is in rides-soon.test.mjs.
  */
-const app = () =>
-  (bundles.app ??= buildSync(settings).outputFiles[0].text.replace(
+const bundle = (inject) =>
+  buildSync(settings(inject)).outputFiles[0].text.replace(
     "var RIDES_SOON = true;",
     "var RIDES_SOON = false;",
-  ));
+  );
 const bundles = {};
+const app = (fees) =>
+  (bundles[fees] ??= bundle(fees ? [require.resolve(`./${fees}.ts`)] : []));
 /** With the Shop and Rides tabs of `modes`, and the real tab and screen libraries. */
 const tabbedApp = async (modes, define) => {
+  const base = settings([require.resolve("./known-fees.ts")]);
   bundles[modes] ??= build({
-    ...settings,
-    define: { ...settings.define, ...define },
+    ...base,
+    define: { ...base.define, ...define },
     resolveExtensions: [".ts", ".tsx", ".native.js", ".js"],
     packages: "bundle",
     external: [
@@ -220,6 +225,7 @@ export async function launch(
   first = false,
   stores = ["blinkit", "zepto"],
   replay,
+  fees = "known-fees",
   {
     area = { pin: "560001", locality: "Test City" },
     /** What the phone kept from an earlier start. */
@@ -359,7 +365,7 @@ export async function launch(
     },
   };
   const module = { exports: {} };
-  const code = tabs ? await tabbedApp(modes, define) : app();
+  const code = tabs ? await tabbedApp(modes, define) : app(fees);
   new Function(
     "module",
     "require",

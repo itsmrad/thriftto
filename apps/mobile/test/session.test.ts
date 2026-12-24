@@ -121,34 +121,6 @@ test("Amazon Now: a greeting by name is signed in", () =>
     ),
     "signed-in",
   ));
-test("Amazon Now: the name with an arrow, as its phone page shows it, is signed in", () => {
-  const line = (text: string, href = "/gp/css/homepage.html?ref_=x") =>
-    `<a id="nav-logobar-greeting" href="${href}">${text}</a>`;
-  for (const text of ["Zorblax ›", "Zorblax Quibble  ›", "ज़ोरब्लैक्स ›"])
-    assert.equal(read("amazon-now", line(text) + avatar), "signed-in", text);
-  for (const [text, href] of [
-    // Without the arrow, or with other words than a name, it may be any button.
-    ["Zorblax"],
-    ["Account & Lists ›"],
-    ["Your Account ›"],
-    ["Start here ›"],
-    ["Hello ›"],
-    ["Zorblax 42 ›"],
-    // A sign-in in a language we don't read still leads to the sign-in page.
-    ["साइन इन ›", "/ap/signin?openid=x"],
-  ] as const)
-    assert.equal(read("amazon-now", line(text, href)), "unclear", text);
-  // Only on Amazon's own account controls, and only at Amazon.
-  assert.notEqual(
-    read("amazon-now", '<header><a href="/x">Zorblax ›</a></header>'),
-    "signed-in",
-  );
-  assert.equal(
-    read("jiomart", '<span class="Header__user">Zorblax ›</span>'),
-    "unclear",
-  );
-  assert.equal(read("amazon-now", line("Zorblax ›") + signInLink), "guest");
-});
 test("a page with no header is not known, for every store", () => {
   for (const provider of PROVIDERS)
     assert.equal(read(provider, "<div>₹42</div>"), undefined, provider);

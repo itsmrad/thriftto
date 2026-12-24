@@ -43,7 +43,13 @@ import {
   setQuantity,
   unconfirmPrices,
 } from "./cart";
-import { type Header, hasCity, placeOf, withCity } from "./confirm-area";
+import {
+  asksUser,
+  type Header,
+  hasCity,
+  placeOf,
+  withCity,
+} from "./confirm-area";
 import type { TestAdd } from "./dev-e2e";
 import {
   brands,
@@ -680,7 +686,6 @@ function Compare({
     connected,
     states = {},
     sessions,
-    amazonGuest = false,
     observe,
     record,
     connect,
@@ -836,8 +841,9 @@ function Compare({
     >
       <Text style={s.disclosure}>
         When you tap Ask thriftto, thriftto sends the selected line or product
-        descriptions to Anthropic. Our API uses a random installation ID for
-        rate limits. Don’t include personal details.
+        descriptions to Anthropic. Plan explanations send only stores, counts
+        and amounts to Anthropic; names stay on our server. Our API uses a
+        random installation ID for rate limits. Don’t include personal details.
       </Text>
       <Button
         accessibilityLabel="Allow AI for this session"
@@ -2025,6 +2031,9 @@ function Compare({
         setDoubted((stores) => [...stores, page.provider]);
       }
       compareAgain(page.provider);
+      // What the store showed is the user's to judge, right away.
+      if (pinNotShown && page.mode === "address" && asksUser(page.provider))
+        setStoresOpen(page.provider);
     }
     setPage(undefined);
   }
@@ -2523,7 +2532,6 @@ function Compare({
               }}
               key={`${runId}:${area.scope ?? area.pin}:${provider}:${retry}:${recheck}:${cut.includes(provider)}:${recheck || placing.includes(provider) ? returns : ""}`}
               checkOnly={recheck}
-              keepsOwn={placing.includes(provider)}
               movedAway={() => doubt(provider)}
               read={(header, mapped) =>
                 void readPlace(provider, header, mapped)
@@ -2703,8 +2711,10 @@ function Compare({
       )}
       {cartOpen && (
         <CartSheet
+          consent={consent?.task === "savings" && consentSheet}
           listingAdd={listingAdd}
           testAdd={testAdd}
+          ask={ask}
           handoff={handoff}
           choosePin={() => {
             setCartOpen(false);
@@ -2731,7 +2741,6 @@ function Compare({
           connected={counting}
           elsewhere={elsewhere}
           unconfirmed={unshown}
-          amazonGuest={amazonGuest}
           rechecking={[...doubted, ...waking]}
           waking={waking}
           reading={reading}

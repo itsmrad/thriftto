@@ -1290,7 +1290,7 @@ async function site(
     else web().onLoadStart(native(href, false));
     web()?.onNavigationStateChange?.(native(href, false).nativeEvent);
   }
-  ui = await launch(t, false, stores, undefined, {
+  ui = await launch(t, false, stores, undefined, undefined, {
     area: chosen,
     WebView: StoreWeb,
     injected: (script, uri) => {

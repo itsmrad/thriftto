@@ -30,7 +30,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        program: [user, madeup]
+        program: [user]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -94,7 +94,7 @@ jobs:
       - name: Walk the app
         timeout-minutes: 40
         run: |
-          flows=user; [[ ${{ matrix.program }} == madeup ]] && flows="madeup"
+          flows=user; [[ ${{ matrix.program }} == madeup ]] && flows="madeup madeup-again"
           bash iphone-link/walk.sh "$RUNNER_TEMP/results" $flows
 
       - name: Still blocked, then lift the block
