@@ -169,6 +169,11 @@ test("Amazon's own page puts Amazon Now's place in doubt; it is read once Grocer
   await ui.go("Grocery");
   await ui.tick(1000);
   assert.equal(reads(), before + 1);
+  // That page can still be open in Shop, so each way back reads the place anew.
+  await ui.go("Shop");
+  await ui.go("Grocery");
+  await ui.tick(1000);
+  assert.equal(reads(), before + 2);
 });
 
 test("the bar grows with the text, up to twice the size", async (t) => {
