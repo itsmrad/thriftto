@@ -145,29 +145,51 @@ export function visibleDecision(
   return instamart ? "external" : decision;
 }
 
-// Exact hosts, as anybody can have a page of their own on another host of the same company.
-const PAYMENT_HOSTS = [
-  "api.razorpay.com",
-  "api.juspay.in",
-  "secure.payu.in",
-  "securegw.paytm.in",
-  "pgi.billdesk.com",
-];
+/** The payment apps a store's checkout may open, by the scheme of their links. */
+const PAY_APPS: Partial<Record<string, string>> = {
+  "upi:": "your UPI app",
+  "tez:": "Google Pay",
+  "gpay:": "Google Pay",
+  "phonepe:": "PhonePe",
+  "paytmmp:": "Paytm",
+  "bhim:": "BHIM",
+  "credpay:": "CRED",
+};
+/** Android's intent link as the plain address it stands for. The app it asks for is left out: the phone picks one. */
+function plainAddress(href: string) {
+  const [, rest, extras] = /^intent:(.*?)#Intent;(.*)$/is.exec(href) ?? [];
+  const scheme = /(?:^|;)scheme=([^;]+)/i.exec(extras ?? "")?.[1];
+  return scheme ? `${scheme}:${rest}` : href;
+}
+/**
+ * For the page the user pays on, and no other. The store hands the payment to pages nobody can list, such as a bank's,
+ * and only this web view has their session. A payment app's link gives that app's name and its plain address.
+ */
+export function checkoutDecision(
+  href: string,
+  top: boolean | undefined,
+  store: Provider,
+) {
+  const url = URL.parse(plainAddress(href));
+  if (url && !url.username && !url.password) {
+    const app = PAY_APPS[url.protocol];
+    if (app) return { app, url: url.href };
+    if (/^https:/i.test(href)) return "load";
+  }
+  return visibleDecision(href, top, store, true);
+}
+
 /** A store's own hosts, and every host below them. */
 export function ownHosts(provider: Provider) {
   const own = [STORES[provider].host.replace(/^www\./, "")];
   if (provider === "instamart") own.push("swiggy.in", "instamart.in");
   return own;
 }
-/** Whether a page at checkout may stand under "Pay on (store)": the store's own, or a known payment page. */
-export function payHost(provider: Provider, host: string) {
-  return (
-    PAYMENT_HOSTS.includes(host) ||
-    ownHosts(provider).some(
-      (store) => host === store || host.endsWith(`.${store}`),
-    )
+/** Whether this host is the store's own. */
+export const ownHost = (provider: Provider, host: string) =>
+  ownHosts(provider).some(
+    (store) => host === store || host.endsWith(`.${store}`),
   );
-}
 
 export function signInRedirect(start: string, target: string) {
   const url = URL.parse(target);

@@ -608,9 +608,16 @@ test("the company's own price and rules stand under the driver's warning, for bo
     await app.ask();
     assert.match(
       app.words(),
-      /^This can call a real driver\.\nAlder's own price, fees and rules apply\. To cancel, use its page\.$/m,
+      /^This can call a real driver\.\n(Book|Sign in) on Alder's page\?\nAlder's own price, fees and rules apply\. To cancel, use its page\.$/m,
       why,
     );
+    // The largest text: nothing above the warning, and a title that stops growing.
+    const [first, title] =
+      app
+        .all("ScrollView")[0]
+        ?.findAll((node) => (node.type as unknown) === "Text") ?? [];
+    assert.equal(first?.props.children, "This can call a real driver.", why);
+    assert.equal(title?.props.maxFontSizeMultiplier, 2, why);
     t.mock.timers.reset();
   }
 });
@@ -751,12 +758,79 @@ test("back from an open page, the person is asked whether they booked; we never 
   // Also when they left the page and open it again.
   await app.reopen();
   assert.match(app.words(), /Did you book on Alder\?/);
+  await app.wait(ARM_MS);
   await app.press(/^No, I didn't/);
   assert.doesNotMatch(app.words(), /Did you book|can't see your ride/);
   await app.ask();
   assert.doesNotMatch(app.words(), RUNNING);
   await app.reopen();
   assert.doesNotMatch(app.words(), /Did you book/);
+});
+
+const RIDE = { url: `${ORIGIN}/c/alder/ride` };
+
+test("the page moves on after Book: the person is still asked, and no tap storm answers No", async (t) => {
+  for (const way of ["in sight", "behind another tab", "opened anew"]) {
+    const app = await phone(t);
+    await app.signIn();
+    await app.lift();
+    await app.tap();
+    if (way === "behind another tab") await app.tab(false);
+    if (way === "opened anew") await app.reopen();
+    await app.told("onNavigationStateChange", RIDE);
+    if (way === "behind another tab") {
+      await app.wait(LONG);
+      await app.tab(true);
+    }
+    await app.wait(200);
+    await app.covered();
+    assert.match(app.words(), /Did you book on Alder\?/, way);
+    for (let at = 0; at < LONG; at += 50) {
+      await app.press(/^No, I didn't/);
+      await app.wait(50);
+    }
+    assert.match(app.words(), /Did you book on Alder\?/, `${way}, a storm`);
+    await app.ask();
+    assert.match(app.words(), RUNNING, way);
+    await app.press(/^Keep the page covered/);
+    await app.press(/^No, I didn't/);
+    assert.match(app.words(), /Did you book on Alder\?/, `${way}, too soon`);
+    await app.wait(ARM_MS);
+    await app.press(/^No, I didn't/);
+    assert.doesNotMatch(app.words(), /Did you book/, way);
+    t.mock.timers.reset();
+  }
+});
+
+test("a cover that comes by itself just before Back: that Back doesn't close the page", async (t) => {
+  for (const [way, back] of BACKS) {
+    const app = await phone(t);
+    await app.signIn();
+    await app.lift();
+    await app.tap();
+    await app.told("onNavigationStateChange", RIDE);
+    await app.covered();
+    await app.wait(ARM_MS - 1);
+    await back(app);
+    assert.equal(app.left(), 0, way);
+    await app.wait(1);
+    await back(app);
+    assert.equal(app.left(), 1, way);
+    t.mock.timers.reset();
+  }
+});
+
+test("the same address in a spelling that isn't on the list covers an open page, for good", async (t) => {
+  const app = await phone(t);
+  await app.lift();
+  await app.told("onNavigationStateChange", {
+    url: FARES.replace("http:", "HTTP:"),
+  });
+  assert.equal(app.isOpen(), false);
+  await app.covered();
+  assert.match(app.words(), /can't tell which page this is/);
+  await app.told("onNavigationStateChange", { url: FARES });
+  assert.equal(app.isOpen(), false, "only a second yes opens it");
 });
 
 test("a page that fails after it was open says a ride may be running, and so does the next question", async (t) => {

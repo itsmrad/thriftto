@@ -1,6 +1,6 @@
 # 0011 Tabs from React Navigation, as plain views
 
-**State:** built, and switched off until Shop or Rides is ready. With both off the app is Grocery alone, without a bar.
+**State:** built, and shown with two tabs: Grocery, and a Rides tab that only says ride compare is coming (`RIDES_SOON` in [`rides/switch.ts`](../../apps/mobile/rides/switch.ts)). Shop and the real ride screen stay off. With `RIDES_SOON` off too, the app is Grocery alone, without a bar.
 
 **Problem.** Grocery, Shop and Rides sit side by side, and a search has to go on while the user looks at another tab. Its store pages must stay loaded and readable there.
 
@@ -24,6 +24,6 @@ A trip changes nothing for an Amazon Now whose place wasn't confirmed before it,
 - _Native tabs or native screens._ They end or hide the pages, see above.
 - _Our own bar._ Focus, Back and screen readers would be ours to get right on both systems.
 
-**Cost.** `enableScreens(false)` holds for the whole app: a native stack added later needs another way to keep the tabs' pages. All tabs' pages use memory at once, which isn't measured yet on a cheap Android phone. The libraries add about 0.4 MB to the app, also while the tabs are off.
+**Cost.** `enableScreens(false)` holds for the whole app: a native stack added later needs another way to keep the tabs' pages. All tabs' pages use memory at once, which isn't measured yet on a cheap Android phone. The libraries add about 0.4 MB to the app.
 
 **We would change it if** the screen library could keep a hidden tab's pages running and sized, or the memory proved too much.

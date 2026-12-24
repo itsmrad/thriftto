@@ -6876,6 +6876,132 @@ test("JioMart confirms only on its map step, never on an address of the user's o
   }
 });
 
+test("JioMart's row named by its stage is our area's stage, if it is the only one, and only our PIN confirms it", () => {
+  const over = "position:fixed;background-color:rgb(255, 255, 255);z-index:10";
+  const rest = "Bengaluru, Karnataka, India";
+  const go = (
+    rows: readonly (readonly [string, string])[],
+    {
+      locality = "Indiranagar 1st Stage, Bengaluru",
+      pin = "560038",
+      /** What stands in the window before anything is typed. */
+      own = "",
+    } = {},
+  ) =>
+    setUp(
+      `<header box="0 0 400 60"><div ${headers.jiomart} id="open" box="20 10 300 40">Delivery to: Other City 400001</div></header><div role="dialog" id="picker" box="0 60 400 740" style="${over}"><p box="20 70 300 30">Select delivery location</p><input type="text" placeholder="Search for area, landmark or pincode" box="20 110 360 40">${own}<div class="AddressListModal__search-results" box="0 190 400 600"></div></div>`,
+      "jiomart",
+      locality,
+      undefined,
+      {
+        target: { pin: "560038" },
+        look: (document) => {
+          const results = document.querySelector(
+            ".AddressListModal__search-results",
+          );
+          if (
+            !results ||
+            results.innerHTML ||
+            !document.querySelector("input")?.value
+          )
+            return;
+          results.innerHTML = rows
+            .map(([name, place], i) => {
+              const top = 200 + i * 60;
+              return `<button type="button" class="AddressListModal__search-result-item" id="row${i}" box="20 ${top} 360 50"><span class="AddressListModal__search-result-title" id="row${i}" box="20 ${top} 360 20">${name}</span> <span class="AddressListModal__search-result-description" id="row${i}" box="20 ${top + 25} 360 20">${place}</span></button>`;
+            })
+            .join("");
+        },
+        after: (id, document) => {
+          if (id.startsWith("row")) {
+            document.querySelector("#picker")?.remove();
+            document.body.insertAdjacentHTML(
+              "beforeend",
+              `<div role="dialog" id="window" box="0 0 400 800" style="${over}"><div class="gm-style" box="0 50 400 500"></div><div box="0 560 400 240"><p box="20 570 300 30">Sample Road, Indiranagar</p><p box="20 600 300 30">Bengaluru, Karnataka ${pin}</p><button type="button" id="confirm" box="20 720 360 50">Confirm Location</button></div></div>`,
+            );
+          }
+          if (id !== "confirm") return;
+          document.querySelector("#window")?.remove();
+          const header = document.querySelector("#open");
+          if (header) header.textContent = `Delivery to: Bengaluru ${pin}`;
+        },
+      },
+    );
+  /** The shape of the list seen at the store, 24 Dec 2026, with made-up names for the words that weren't kept. */
+  const others = [
+    ["1st Stage", `Sample Nagar, Stage 1, Indiranagar, ${rest}`],
+    ["Indiranagar", `Made Up Test Road, Stage 1, Indiranagar, ${rest}`],
+    ["Sample Road", `Test 2nd Stage, 1st Stage, Indiranagar, ${rest}`],
+    ["Test Sample Road", `Test I Stage, 1st Stage, Indiranagar, ${rest}`],
+  ] as const;
+  const stage = ["Stage 1", `Indiranagar, ${rest}`] as const;
+  const nth = ["1st Stage", `Indiranagar, ${rest}`] as const;
+  const full = ["Indiranagar 1st Stage", rest] as const;
+  for (const own of [stage, nth]) {
+    const { pressed, state } = go([own, ...others]);
+    assert.deepEqual(pressed, ["row0", "confirm"], own[0]);
+    assert.equal(state, "synced", own[0]);
+    assert.equal(go([...others, own]).pressed[0], "row4", own[0]);
+  }
+  // Written the other way round by the user.
+  assert.deepEqual(
+    go([stage], { locality: "Indiranagar Stage 1, Bengaluru" }).pressed,
+    ["row0", "confirm"],
+  );
+  // The full name is still taken first, as ever.
+  assert.equal(go([stage, nth, full]).pressed[0], "row2");
+  // Two rows named by the stage: which one is ours can't be told.
+  for (const rows of [
+    others,
+    [stage, nth],
+    [stage, stage],
+    ...[
+      ["2nd Stage", `Indiranagar, ${rest}`],
+      ["Stage 2", `Indiranagar, ${rest}`],
+      ["Stage 11", `Indiranagar, ${rest}`],
+      ["Stage I", `Indiranagar, ${rest}`],
+      ["Stage", `Indiranagar, ${rest}`],
+      ["Indiranagar 2nd Stage", rest],
+      ["Indiranagar", `2nd Stage, ${rest}`],
+      ["Test 1st Stage", `Indiranagar, ${rest}`],
+      ["Stage 1", `Sample Nagar, ${rest}`],
+      ["Stage 1", rest],
+      ["Stage 1", `Indiranagar, 2nd Stage, ${rest}`],
+      ["Stage 1", `Indiranagar, Sample Nagar, ${rest}`],
+      ["Stage 1", `Indiranagar Market, ${rest}`],
+      ["Stage 1", "Indiranagar, Mysuru, Karnataka, India"],
+      ["Stage 1", "Indiranagar, Bengaluru, Kerala, India"],
+      ["Stage 1", `Indiranagar, ${rest} 560075`],
+      ["Stage 1…", `Indiranagar, ${rest}`],
+      ["Home", `Stage 1, Indiranagar, ${rest}`],
+      ["Mum", `Stage 1, Indiranagar, ${rest}`],
+    ].map((row) => [row as [string, string]]),
+  ]) {
+    const { pressed, state } = go(rows);
+    assert.deepEqual(pressed, [], JSON.stringify(rows));
+    assert.equal(state, "manual", JSON.stringify(rows));
+  }
+  // The same address stood there before we typed: it is the user's own.
+  for (const name of ["", "<i>Home</i>"])
+    assert.deepEqual(
+      go([stage], {
+        own: `<div data-testid="address-suggestion" id="own" box="20 155 360 30">${name}<b>Stage 1</b><p>Indiranagar, ${rest}</p></div>`,
+      }).pressed,
+      [],
+    );
+  // An area without a stage, or another stage, never takes the row.
+  for (const locality of [
+    "Indiranagar, Bengaluru",
+    "Indiranagar 2nd Stage, Bengaluru",
+    "Domlur 1st Stage, Bengaluru",
+  ])
+    assert.deepEqual(go([stage], { locality }).pressed, [], locality);
+  // JioMart puts the row at another PIN: its map isn't confirmed.
+  const elsewhere = go([stage], { pin: "560075" });
+  assert.deepEqual(elsewhere.pressed, ["row0"]);
+  assert.equal(elsewhere.state, "manual");
+});
+
 test("JioMart's place is searched by area and city, and its first row of that name is taken and confirmed", () => {
   const over = "position:fixed;background-color:rgb(255, 255, 255);z-index:10";
   const rest = "Gurugram, Haryana, India";

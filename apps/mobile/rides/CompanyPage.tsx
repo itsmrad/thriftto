@@ -113,19 +113,20 @@ export function CompanyPage({
   const [armed, setArmed] = useState(false);
   /** Where the page says it is. */
   const [at, setAt] = useState(url);
-  const [ride, setRide] = useState<"none" | "maybe" | "said">(
+  /** "first": the taps reached only the page's first address, where a move is mostly a sign-in. */
+  const [ride, setRide] = useState<"none" | "first" | "maybe" | "said">(
     opened.has(id) ? "maybe" : "none",
   );
-  /** The address the person last let their taps reach. */
-  const [openedAt, setOpenedAt] = useState(opened.has(id) ? url : undefined);
   const taken = useRef<ReturnType<typeof loads.take>>(undefined);
-  /** When Back last covered the page or closed the question. */
+  /** When the cover last came back over the open page, or Back closed the question. */
   const stepped = useRef(0);
+  /** When "Did you book" came up, or "No" was last tapped too soon. */
+  const asked = useRef(0);
   const field = useRef<ComponentRef<typeof TextInput>>(null);
   const allowed = mayUncover(url);
   const known = address(at) !== undefined && mayUncover(at);
   const moved = address(at) !== address(url);
-  const open = active && state.step === "open";
+  const open = active && known && state.step === "open";
   /** The page is made and shown only while our window is over it, or open. */
   const { there, onShow } = useWindow(active && !open);
 
@@ -136,8 +137,8 @@ export function CompanyPage({
     return () => subscription.remove();
   }, []);
   useEffect(() => {
-    if (!active) dispatch({ type: "cover" });
-  }, [active]);
+    if (!active || !known) dispatch({ type: "cover" });
+  }, [active, known]);
   useEffect(() => {
     if (!there || load !== "asking") return;
     let here = true;
@@ -168,9 +169,16 @@ export function CompanyPage({
   useEffect(() => {
     if (state.step !== "open") return;
     opened.add(id);
-    setRide((now) => (now === "said" ? now : "maybe"));
-    setOpenedAt(at);
-  }, [state.step, id, at]);
+    setRide((now) =>
+      now === "said" || now === "maybe" ? now : moved ? "maybe" : "first",
+    );
+  }, [state.step, id, moved]);
+  useLayoutEffect(() => {
+    if (!open) return;
+    return () => {
+      stepped.current = Date.now();
+    };
+  }, [open]);
   // An iPhone leaves the keys with the page's own field, also when the page is covered or behind
   // another tab. A field of ours takes them and lets go, so nothing of ours runs on the page.
   useEffect(() => {
@@ -206,9 +214,19 @@ export function CompanyPage({
   const purpose = `${why === "book" ? "Book" : "Sign in"} on ${name}'s page`;
   const asks =
     load === "yes" &&
-    ride === "maybe" &&
     known &&
-    address(at) === address(openedAt ?? "");
+    (ride === "maybe" || (ride === "first" && !moved));
+  useLayoutEffect(() => {
+    if (asks && there && state.step === "covered") asked.current = Date.now();
+  }, [asks, there, state.step]);
+  /** The question can come up under a finger: "No" counts only after a pause without a tap on it. */
+  function no() {
+    const early = Date.now() - asked.current < ARM_MS;
+    asked.current = Date.now();
+    if (early) return;
+    opened.delete(id);
+    setRide("none");
+  }
   const keep = () => dispatch({ type: "cover" });
   /**
    * Back covers the page first, as a ride may be running on it. The next Back leaves it, but not
@@ -310,11 +328,15 @@ export function CompanyPage({
               {state.step === "asking" ? (
                 <>
                   <ScrollView style={s.words} contentContainerStyle={s.lines}>
-                    <Text accessibilityRole="header" style={s.title}>
-                      {again ? `Open ${name}'s page again` : purpose}?
-                    </Text>
                     {/* First, as large text pushes the rest out of sight until it is scrolled. */}
                     <Text style={s.warn}>This can call a real driver.</Text>
+                    <Text
+                      maxFontSizeMultiplier={GROWS}
+                      accessibilityRole="header"
+                      style={s.title}
+                    >
+                      {again ? `Open ${name}'s page again` : purpose}?
+                    </Text>
                     <Text style={s.body}>
                       {name}'s own price, fees and rules apply. To cancel, use
                       its page.
@@ -422,10 +444,7 @@ export function CompanyPage({
                       </Button>
                       <Button
                         accessibilityLabel="No, I didn't"
-                        onPress={() => {
-                          opened.delete(id);
-                          setRide("none");
-                        }}
+                        onPress={no}
                         style={s.secondary}
                       >
                         <Text maxFontSizeMultiplier={GROWS} style={s.quietText}>
