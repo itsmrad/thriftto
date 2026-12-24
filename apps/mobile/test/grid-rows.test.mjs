@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createElement as h } from "react";
-import { launch } from "./journey.mjs";
+import { launch, platform } from "./journey.mjs";
 
 const farms = "One Two Three Four Five Six Seven Eight Nine".split(" ");
 const names = farms.map((farm) => `Farm ${farm} Milk`);
@@ -40,12 +40,14 @@ function high(node, width) {
   const style = styleOf(node);
   if (style.height !== undefined) return style.height;
   if (style.aspectRatio) return width / style.aspectRatio;
-  const { borderWidth = 0, paddingTop = 0, paddingBottom = 0 } = style;
+  const { borderWidth = 0, paddingVertical = 0 } = style;
+  const above = style.paddingTop ?? paddingVertical;
+  const below = style.paddingBottom ?? paddingVertical;
   const parts = inside(node)
     .filter((part) => styleOf(part).position !== "absolute")
     .map((part) => {
-      const { marginTop = 0 } = styleOf(part);
-      return marginTop + high(part, width - 2 * borderWidth);
+      const { marginTop = 0, marginBottom = 0 } = styleOf(part);
+      return marginTop + high(part, width - 2 * borderWidth) + marginBottom;
     });
   const content =
     style.flexDirection === "row"
@@ -55,7 +57,7 @@ function high(node, width) {
   return Math.max(
     style.minHeight ?? 0,
     style.lineHeight ?? 0,
-    content + paddingTop + paddingBottom + edges,
+    content + above + below + edges,
   );
 }
 
@@ -87,9 +89,28 @@ function List({
   );
 }
 
+/** What a phone keeps of two connected stores, one of them with a place that nothing has confirmed. */
+function saved(unconfirmed) {
+  const scope = "5c1d2f0e-8a44-4c1b-9d55-0f6a7b8c9d01";
+  const stores = { blinkit: "connected", zepto: "connected" };
+  const area = { pin: "560001", locality: "Test City", scope };
+  const access = { scope, placeRule: 2, unshown: [unconfirmed], ...stores };
+  return new Map([
+    ["thriftto.confirmedPin", JSON.stringify(area)],
+    ["thriftto.storeAccess", JSON.stringify(access)],
+  ]);
+}
+
 /** The app as shipped, with its tab bar, and without the note that a price server of ours needs. */
-async function grid(t, phone = {}) {
+async function grid(t, phone = {}, unconfirmed) {
+  // With something kept, the app under test leaves the clock to the test.
+  if (unconfirmed)
+    t.mock.timers.enable({
+      apis: ["setTimeout", "setInterval", "Date"],
+      now: Date.parse("2026-01-01T09:00:00Z"),
+    });
   const ui = await launch(t, false, undefined, undefined, undefined, {
+    ...(unconfirmed && { kept: saved(unconfirmed), restarted: false }),
     modes: "../shell/modes.ts",
     define: { "process.env.EXPO_PUBLIC_PRICES_ENDPOINT": '""' },
     tabs: {
@@ -143,29 +164,42 @@ async function grid(t, phone = {}) {
       // The last one is the innermost.
       return high(ui.hosts().filter(both).at(-1), 390);
     },
+    /** The tab bar above what the phone itself keeps at the bottom. */
     bar: () => {
       const list = ui.hosts().find(({ props }) => props.role === "tablist");
-      return styleOf(list.parent).height;
+      const { height, paddingBottom } = styleOf(list.parent);
+      return height - paddingBottom;
     },
   };
 }
 
-test("three whole rows of three cards stand between the search bar and the tab bar of a 390 x 844 phone", async (t) => {
-  const ui = await grid(t);
-  await ui.search();
-  await ui.capture("blinkit", nine);
-  const counts = ui.rows().map((row) => inside(row).length);
-  assert.deepEqual(counts, [3, 3, 3]);
-  const heights = ui.heights();
-  assert.equal(new Set(heights).size, 1, heights.join());
-  const [card] = heights;
-  const { marginBottom } = styleOf(ui.rows()[0]);
-  // Measured: 583.3 in 588.7.
-  const rows = 3 * card + 2 * marginBottom;
-  const statusBar = 47;
-  const room = 844 - statusBar - ui.top() - ui.bar();
-  assert.ok(rows <= room, `${rows} in ${room}`);
-});
+/** Of each phone: what it keeps for itself at the top and at the bottom. */
+for (const [os, width, height, top, bottom] of [
+  // Measured: 572 in 588.7.
+  ["ios", 390, 844, 47, 34],
+  // 574.4 in 584.7.
+  ["ios", 393, 852, 59, 34],
+  // With three buttons at the bottom: 548 in 549.7.
+  ["android", 360, 800, 24, 48],
+])
+  test(`${os} ${width} x ${height}: scrolled and with an empty cart, three whole rows of three cards stand above the tab bar`, async (t) => {
+    platform.OS = os;
+    t.after(() => {
+      platform.OS = "ios";
+    });
+    const ui = await grid(t, { width, height });
+    await ui.search();
+    await ui.capture("blinkit", nine);
+    const counts = ui.rows().map((row) => inside(row).length);
+    assert.deepEqual(counts, [3, 3, 3]);
+    const heights = ui.heights();
+    assert.equal(new Set(heights).size, 1, heights.join());
+    const [card] = heights;
+    const { marginBottom } = styleOf(ui.rows()[0]);
+    const rows = 3 * card + 2 * marginBottom;
+    const room = height - top - ui.top() - ui.bar() - bottom;
+    assert.ok(rows <= room, `${rows} in ${room}`);
+  });
 
 test("cards keep their place, pack and height while another store answers", async (t) => {
   const ui = await grid(t);
@@ -187,6 +221,40 @@ test("cards keep their place, pack and height while another store answers", asyn
   ui.label(`Add ${names[4]}, 500 ml, 2 options`);
 });
 
+test("a price from a store with no confirmed place says so on its picture, and no card moves when a confirmed store answers", async (t) => {
+  const note = "Location not confirmed";
+  const ui = await grid(t, { width: 360 }, "zepto");
+  const says = ({ type, props }) => type === "Text" && props.children === note;
+  await ui.search();
+  await ui.capture(
+    "zepto",
+    names.map((name, i) => milk("zepto", `${101 + i}`, name, 30)),
+  );
+  const cards = ui.cards();
+  const heights = ui.heights();
+  assert.equal(cards.length, 9);
+  assert.equal(new Set(heights).size, 1, heights.join());
+  for (const tile of ui.tiles()) {
+    const [text] = tile.findAll(says);
+    assert.ok(text);
+    // Nothing cuts it, and on two lines it ends above ADD.
+    assert.equal(text.props.numberOfLines, undefined);
+    const box = styleOf(text.parent);
+    assert.equal(box.position, "absolute");
+    const end = box.top + 2 * (box.paddingVertical + styleOf(text).lineHeight);
+    const add = styleOf(ui.button(/^Add Farm One/));
+    const picture = high(inside(tile)[0], styleOf(tile).width);
+    assert.ok(end <= picture - add.bottom - add.minHeight, `${end}`);
+  }
+  ui.label(/^Farm One Milk, 500 ml, ₹30, on Zepto, Location not confirmed/);
+
+  await ui.capture("blinkit", nine.slice(0, 4));
+  assert.deepEqual(ui.cards(), cards);
+  assert.deepEqual(ui.heights(), heights);
+  const noted = ui.tiles().filter((tile) => tile.findAll(says).length);
+  assert.equal(noted.length, 5);
+});
+
 for (const [what, phone] of [
   ["a 390 pt phone", {}],
   ["a 360 pt phone", { width: 360 }],
@@ -201,39 +269,71 @@ for (const [what, phone] of [
       const { width } = styleOf(tile);
       return `${width} x ${high(tile, width).toFixed(2)}`;
     });
-    const { columnGap, rowGap } = styleOf(loading);
+    const { columnGap, rowGap, marginTop } = styleOf(loading);
     await ui.capture("blinkit", nine);
     const [tile] = ui.tiles();
     const { width } = styleOf(tile);
     const real = `${width} x ${high(tile, width).toFixed(2)}`;
-    assert.ok(sizes.length);
+    assert.equal(sizes.length, 3 * inside(ui.rows()[0]).length);
     assert.deepEqual(new Set(sizes), new Set([real]));
     const row = styleOf(ui.rows()[0]);
     assert.deepEqual([row.gap, row.marginBottom], [columnGap, rowGap]);
+
+    // The first ones stand where the cards come: below the sort buttons and the line on stores left out.
+    const strip = ui
+      .hosts()
+      .find(({ props }) => props.contentContainerStyle?.paddingVertical);
+    const said = ui
+      .hosts()
+      .find(({ props }) => /^Not compared/.test(props.children));
+    const line = styleOf(said);
+    const filters =
+      2 * strip.props.contentContainerStyle.paddingVertical +
+      styleOf(ui.button(/^Sort by price/)).minHeight +
+      Math.ceil(line.lineHeight * (phone.fontScale ?? 1)) +
+      line.marginBottom;
+    assert.equal(marginTop, filters);
   });
 
-test("another pack in the cart is named beside the card's own, and no row gets higher", async (t) => {
-  const ui = await grid(t);
+test("another pack in the cart has a line of its own on a 360 pt phone, and no row gets higher", async (t) => {
+  const ui = await grid(t, { width: 360 });
   const words = () => {
     const texts = ui.tiles()[0].findAll(({ type }) => type === "Text");
     return texts.map(({ props }) => [props.children].flat().join(""));
   };
   await ui.search();
   await ui.capture("blinkit", nine);
-  await ui.capture("zepto", [milk("zepto", "201", names[0], 60, "1 l")]);
+  await ui.capture("zepto", [
+    milk("zepto", "201", names[0], 60, "200 ml"),
+  ]);
   assert.equal(ui.cards()[0], `${names[0]}, 500 ml`);
   const heights = ui.heights();
   assert.ok(words().includes(" · 2 options"));
 
   await ui.press(`Add ${names[0]}, 500 ml, 2 options`);
-  await ui.press("1 l");
+  await ui.press("200 ml");
   await ui.press(/^Add 1 Farm One/);
   assert.ok(words().includes("500 ml"));
-  assert.ok(words().includes(" · 1 l in cart"), words().join());
+  assert.ok(words().includes(" · 2 options"));
   assert.deepEqual(ui.heights(), heights);
+  const said = "200 ml in cart";
+  const [tile] = ui.tiles();
+  const [note] = tile.findAll(({ props }) => props.children === said);
+  assert.ok(note, words().join());
+  const [name, own, ...more] = inside(note.parent);
+  assert.equal(own, note);
+  assert.equal(more.length, 0, "nothing stands beside it");
+  // Both have their room in what the name alone has on other cards.
+  const lines =
+    name.props.numberOfLines * styleOf(name).lineHeight +
+    styleOf(note).lineHeight;
+  assert.ok(lines <= styleOf(note.parent).height, `${lines}`);
+  // A letter of these words is on average under 0.55 of the text's size wide.
+  const wide = said.length * 0.55 * styleOf(note).fontSize;
+  assert.ok(wide <= styleOf(tile).width, `${wide}`);
 
   // Nor with plus and minus on the card.
-  await ui.press(`Add ${names[0]}, 500 ml, 2 options, 1 l in cart`);
+  await ui.press(`Add ${names[0]}, 500 ml, 2 options, 200 ml in cart`);
   await ui.press(/^Add 1 Farm One/);
   ui.label(`Remove one ${names[0]}, 500 ml`);
   assert.deepEqual(ui.heights(), heights);

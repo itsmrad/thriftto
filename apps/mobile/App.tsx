@@ -2247,7 +2247,7 @@ function Compare({
               />
             )}
             {showing && loading && !products.length && (
-              <GridSkeleton width={tileWidth} count={columns * 2} />
+              <GridSkeleton width={tileWidth} count={columns * 3} />
             )}
             {showing && searched && matches.canAsk && (
               <>

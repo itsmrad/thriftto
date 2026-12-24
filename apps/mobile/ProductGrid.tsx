@@ -1,5 +1,5 @@
 import * as Haptics from "expo-haptics";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import {
   Image,
   ScrollView,
@@ -54,6 +54,8 @@ export function gridColumns(width: number, fontScale: number) {
 function tileLines(width: number, fontScale: number) {
   const k = Math.min(fontScale || 1, GRID_TEXT_SCALE);
   return {
+    /** The tile's width as if the text had its normal size. */
+    wide: width / k,
     tight: width / k < NARROWEST,
     room: (style: { lineHeight: number }, count = 1) => ({
       height: Math.ceil(style.lineHeight * count * k),
@@ -61,6 +63,11 @@ function tileLines(width: number, fontScale: number) {
   };
 }
 
+/** About how wide a price is, in its text's size: a digit or "₹" up to 0.65, the signs between them 0.3. */
+const ems = (text: string) =>
+  [...text].reduce((sum, sign) => sum + (/[.,]/.test(sign) ? 0.3 : 0.65), 0);
+
+const CHIP = 32;
 /** A finger needs 44 pt; these are drawn about 30 high. */
 const REACH = { top: 7, bottom: 7 };
 /** Plus and minus are 37 wide on a 360 pt phone. */
@@ -79,6 +86,9 @@ export function FilterBar({
   brand: string | undefined;
   openBrands: (() => void) | undefined;
 }) {
+  /** The line on stores left out keeps its room, or the cards would move up as the last store answers. */
+  const held = useRef(false);
+  if (missing.length) held.current = true;
   return (
     <>
       <ScrollView
@@ -127,8 +137,10 @@ export function FilterBar({
         </View>
       </ScrollView>
       {/* Said once for the whole list. No line limit, so names wrap and are never cut. */}
-      {!!missing.length && (
-        <Text style={s.left}>{notCompared(missing, true)}</Text>
+      {held.current && (
+        <Text aria-hidden={!missing.length} style={s.left}>
+          {missing.length ? notCompared(missing, true) : " "}
+        </Text>
       )}
     </>
   );
@@ -245,12 +257,18 @@ export function GridSkeleton({
 }) {
   const { fontScale } = useWindowDimensions();
   const { tight, room } = tileLines(width, fontScale);
+  // The sort buttons and the line on stores left out come above the cards, so their room is kept.
+  const filters =
+    2 * space.s +
+    Math.max(CHIP, Math.ceil(t.meta.lineHeight * fontScale)) +
+    Math.ceil(t.caption.lineHeight * fontScale) +
+    space.s;
   return (
     <View
       accessible
       accessibilityLabel="Loading prices"
       accessibilityRole="progressbar"
-      style={s.skeletons}
+      style={[s.skeletons, { marginTop: filters }]}
     >
       {Array.from({ length: count }, (_, index) => `tile-${index}`).map(
         (id) => (
@@ -306,7 +324,7 @@ export function ProductTile({
 }) {
   const { fontScale } = useWindowDimensions();
   // Every line keeps its room, so the grid stays put while stores answer.
-  const { tight, room } = tileLines(width, fontScale);
+  const { wide, tight, room } = tileLines(width, fontScale);
   const pack = product.packs[0];
   const first = pack?.items[0];
   if (!pack || !first) return null;
@@ -336,11 +354,21 @@ export function ProductTile({
   const others = low?.others
     ? `, ${low.others} more store${low.others === 1 ? "" : "s"}`
     : "";
+  const cost = low ? price(low.pricePaise) : "";
+  const mrp = low?.mrpPaise ? price(low.mrpPaise) : "";
   const summary = low
-    ? `${price(low.pricePaise)}, ${claim ? `${claim.label.toLowerCase()} ` : ""}on ${store}${unsure ? `, ${UNCONFIRMED}` : others}${low.mrpPaise ? `, MRP ${price(low.mrpPaise)}` : ""}${unit ? `, ${unit}` : ""}`
+    ? `${cost}, ${claim ? `${claim.label.toLowerCase()} ` : ""}on ${store}${unsure ? `, ${UNCONFIRMED}` : others}${mrp && `, MRP ${mrp}`}${unit ? `, ${unit}` : ""}`
     : stale
       ? "price outdated"
       : "out of stock";
+  // Whole or not at all: a price cut half-way reads as another one.
+  const mrpFits =
+    ems(cost) * t.price.fontSize + ems(`.${mrp}`) * t.micro.fontSize <= wide;
+  // Never both: a price that may be for another area is not called the lowest.
+  const badge =
+    claim?.short ??
+    (unsure && !noneConfirmed(connected, unconfirmed) ? UNCONFIRMED : "");
+  const nameLines = tight ? 3 : 2;
   return (
     <View style={{ width }}>
       <View>
@@ -359,15 +387,15 @@ export function ProductTile({
             uri={pack.imageUrl}
           />
         </Button>
-        {claim && (
-          <View pointerEvents="none" style={s.claim}>
+        {!!badge && (
+          <View pointerEvents="none" style={s.badge}>
+            {/* No line limit, so the words wrap and are never cut. */}
             <Text
-              numberOfLines={1}
               maxFontSizeMultiplier={GRID_TEXT_SCALE}
-              accessibilityLabel={claim.label}
-              style={s.claimText}
+              accessibilityLabel={claim?.label}
+              style={s.badgeText}
             >
-              {claim.short}
+              {badge}
             </Text>
           </View>
         )}
@@ -428,10 +456,8 @@ export function ProductTile({
       >
         {low ? (
           <>
-            <Text style={s.price}>{price(low.pricePaise)}</Text>
-            {low.mrpPaise ? (
-              <Text style={s.mrp}> {price(low.mrpPaise)}</Text>
-            ) : null}
+            <Text style={s.price}>{cost}</Text>
+            {!!mrp && mrpFits && <Text style={s.mrp}> {mrp}</Text>}
           </>
         ) : (
           <Text style={s.status}>
@@ -439,21 +465,32 @@ export function ProductTile({
           </Text>
         )}
       </Text>
-      <Text
-        numberOfLines={tight ? 3 : 2}
-        maxFontSizeMultiplier={GRID_TEXT_SCALE}
-        style={[s.name, room(t.meta, tight ? 3 : 2)]}
-      >
-        {shown.label}
-      </Text>
+      {/* Another pack in the cart takes the name's last line, so no row gets higher and neither pack is cut. */}
+      <View style={room(t.meta, nameLines)}>
+        <Text
+          numberOfLines={inCart ? nameLines - 1 : nameLines}
+          maxFontSizeMultiplier={GRID_TEXT_SCALE}
+          style={s.name}
+        >
+          {shown.label}
+        </Text>
+        {!!inCart && (
+          <Text
+            numberOfLines={1}
+            maxFontSizeMultiplier={GRID_TEXT_SCALE}
+            style={s.meta}
+          >
+            {inCart}
+          </Text>
+        )}
+      </View>
       <Text
         numberOfLines={1}
         maxFontSizeMultiplier={GRID_TEXT_SCALE}
         style={[s.meta, room(t.caption)]}
       >
         <Text style={s.packText}>{pack.pack}</Text>
-        {/* Another pack in the cart stands in place of the options: a line more would make its row higher. */}
-        {!!(inCart || options) && <Text> · {inCart || options}</Text>}
+        {!!options && <Text> · {options}</Text>}
       </Text>
       {sort === "Unit price" && (
         <Text
@@ -474,11 +511,6 @@ export function ProductTile({
           {store ?? ""}
         </Text>
       </View>
-      {unsure && !noneConfirmed(connected, unconfirmed) && (
-        <Text maxFontSizeMultiplier={GRID_TEXT_SCALE} style={s.meta}>
-          {UNCONFIRMED}
-        </Text>
-      )}
     </View>
   );
 }
@@ -755,7 +787,7 @@ const s = StyleSheet.create({
   chips: { gap: space.s, paddingVertical: space.s },
   sorts: { flexDirection: "row", gap: space.s },
   chip: {
-    minHeight: 32,
+    minHeight: CHIP,
     minWidth: 0,
     gap: space.xs,
     paddingHorizontal: space.m,
@@ -792,11 +824,10 @@ const s = StyleSheet.create({
     flexWrap: "wrap",
     columnGap: space.m,
     rowGap: space.s,
-    marginTop: space.s,
   },
   bone: { flex: 1, backgroundColor: c.press, borderRadius: space.xs },
   // As high as a tile's picture.
-  boneTile: { width: "100%", aspectRatio: 1.2 },
+  boneTile: { width: "100%", aspectRatio: 1.25 },
   boneLine: { paddingTop: space.xs },
   bonePrice: { width: "45%" },
   boneName: { width: "90%" },
@@ -813,7 +844,7 @@ const s = StyleSheet.create({
     backgroundColor: c.tile,
     overflow: "hidden",
   },
-  claim: {
+  badge: {
     position: "absolute",
     top: space.xs,
     left: space.xs,
@@ -823,7 +854,7 @@ const s = StyleSheet.create({
     borderRadius: radius.s,
     backgroundColor: c.pack,
   },
-  claimText: { ...t.micro, fontWeight: "600", color: c.onpack },
+  badgeText: { ...t.micro, fontWeight: "600", color: c.onpack },
   control: {
     position: "absolute",
     right: space.xs,

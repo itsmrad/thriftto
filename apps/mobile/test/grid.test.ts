@@ -317,6 +317,49 @@ test("sorted by unit price a tile shows it, and the pack size stays", () => {
   }
 });
 
+test("an MRP stands whole beside the price or not at all, and is always spoken", () => {
+  for (const [width, whole] of [
+    [104, false],
+    [160, true],
+  ] as const) {
+    const { renderer, label, texts } = render("ProductTile", {
+      product: product([quote("zepto", "129.50", { mrpInr: "145.75" })]),
+      cart: [],
+      now,
+      width,
+    });
+    assert.ok(texts().includes("₹129.50"));
+    assert.equal(texts().includes("₹145.75"), whole, `${width}`);
+    label(/^Amul Taaza.*, MRP ₹145.75/);
+    act(() => renderer.unmount());
+  }
+});
+
+test("the line on stores left out keeps its room once every store has answered", () => {
+  const props = { sort: "Relevance", missing: ["jiomart"] };
+  const { renderer } = render("FilterBar", props);
+  const { type } = renderer.root;
+  const line = () =>
+    renderer.root.findAll(
+      (node) =>
+        String(node.type) === "Text" &&
+        /^(Not compared.*| )$/.test(String(node.props.children)),
+    );
+  const [before] = line().map((node) => node.props);
+  assert.equal(before?.children, "Not compared: JioMart");
+  assert.equal(before?.["aria-hidden"], false);
+  act(() => renderer.update(createElement(type, { ...props, missing: [] })));
+  const [after] = line().map((node) => node.props);
+  assert.equal(after?.children, " ");
+  assert.equal(after?.["aria-hidden"], true);
+  assert.equal(after?.style, before?.style);
+  act(() => renderer.unmount());
+  // A list that never had the line keeps no room for it.
+  const full = render("FilterBar", { ...props, missing: [] });
+  assert.ok(!full.texts().some((text) => !text));
+  act(() => full.renderer.unmount());
+});
+
 test("three columns from a 360 pt phone on, two with larger text or on a 320 pt one", () => {
   const { gridColumns } = load("ProductTile").exports as unknown as {
     gridColumns: (width: number, text: number) => { columns: number };

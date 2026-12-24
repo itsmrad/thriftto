@@ -81,7 +81,7 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   bare: { borderRadius: 0, borderWidth: 0 },
-  wide: { aspectRatio: 1.2 },
+  wide: { aspectRatio: 1.25 },
   inset: {
     position: "absolute",
     top: space.s,
