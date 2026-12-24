@@ -50,6 +50,8 @@ function storefront(
     slow?: { ready: number; results: number };
     /** Home's field can be typed in, stands in no form and only opens the search page. The page listens to it after so many ms. */
     opener?: number;
+    /** What that home page says besides. */
+    says?: string;
   } = {},
 ) {
   const { slow, opener } = options;
@@ -125,8 +127,7 @@ function storefront(
     });
   };
   if (opener !== undefined) {
-    document.body.innerHTML =
-      '<div><div><input data-testid="search-input"></div></div>';
+    document.body.innerHTML = `<div><div><input data-testid="search-input"></div></div><p>${options.says ?? ""}</p>`;
     const home = document.querySelector("input") as unknown as HTMLElement;
     home.addEventListener("input", () => clicks.push("typed at home"));
     home.addEventListener("click", () => {
@@ -365,6 +366,19 @@ test("Now's home field is pressed again until the page listens, and nothing is t
     assert.equal(replies.length, 1, name);
     assert.ok(result && result.status === "found", name);
   }
+});
+
+test("Now's home field is not pressed again on a page that says a refusal", () => {
+  for (const says of ["Access denied", "Too many requests"]) {
+    const { clicks, result } = storefront({ opener: Infinity, says });
+    assert.deepEqual(clicks, ["unheard"], says);
+    assert.ok(result && result.status === "attention");
+    assert.equal(result.reason, "blocked", says);
+  }
+  // The first press goes ahead: such words may be a product's.
+  const { clicks, result } = storefront({ opener: 0, says: "Access denied" });
+  assert.deepEqual(clicks, ["open", "input", "submit"]);
+  assert.ok(result && result.status === "found");
 });
 
 test("the development line says how far Now's search came", () => {

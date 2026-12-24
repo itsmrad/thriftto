@@ -528,7 +528,13 @@ export function AddSheet({
   const count = wait ? quantity : Math.max(0, Math.min(quantity, limit));
   const name =
     (low?.item ?? pack.items[0] ?? product.packs[0]?.items[0])?.label ?? "";
-  const total = wait ?? (picked ? price(paise(picked.priceInr) * count) : "—");
+  /** A price whose place isn't confirmed stands in no total. */
+  const each = count > 1 && !!picked && unconfirmed.includes(picked.provider);
+  const total =
+    wait ??
+    (picked
+      ? `${price(paise(picked.priceInr) * (each ? 1 : count))}${each ? " each" : ""}`
+      : "—");
   const where = choice === "auto" ? "auto-adjust" : STORES[choice].name;
   return (
     <Sheet
@@ -576,7 +582,9 @@ export function AddSheet({
             }}
             style={s.primary}
           >
-            <Text style={s.primaryText}>{wait ?? `Add · ${total}`}</Text>
+            <Text style={s.primaryText}>
+              {wait ?? `Add ${each ? `${count} ` : ""}· ${total}`}
+            </Text>
           </Button>
         </View>
       }

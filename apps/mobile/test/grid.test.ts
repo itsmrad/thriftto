@@ -420,6 +420,67 @@ test("auto-adjust promises nothing when the cheapest store is unsure or its fees
   }
 });
 
+test("an unconfirmed price is never added up on the add button or the product page", () => {
+  const item = "Amul Taaza Toned Milk";
+  const sheet = render("AddSheet", {
+    product: product([quote("zepto", "20"), quote("jiomart", "30")]),
+    cart: [],
+    connected: ["zepto", "jiomart"],
+    unconfirmed: ["zepto"],
+    now,
+    reduced: true,
+    close: () => {},
+    add: () => {},
+  });
+  // Auto-adjust goes by the store of the price it shows, here the confirmed one.
+  assert.ok(sheet.texts().includes("Add · ₹30"));
+  act(() => sheet.label(/^Zepto, ₹20/).props.onPress());
+  assert.ok(sheet.texts().includes("Add · ₹20"));
+  sheet.label(`Add 1 ${item}, 500 ml, Zepto, ₹20`);
+  act(() => sheet.label("Increase quantity").props.onPress());
+  assert.ok(sheet.texts().includes("Add 2 · ₹20 each"));
+  sheet.label(`Add 2 ${item}, 500 ml, Zepto, ₹20 each`);
+  assert.ok(!sheet.texts().join().includes("₹40"));
+  assert.ok(sheet.texts().includes("Location not confirmed"));
+  act(() => sheet.label(/^JioMart, ₹30/).props.onPress());
+  assert.ok(sheet.texts().includes("Add · ₹60"));
+  sheet.label(`Add 2 ${item}, 500 ml, JioMart, ₹60`);
+  act(() => sheet.renderer.unmount());
+
+  const auto = render("AddSheet", {
+    product: product([quote("zepto", "20"), quote("blinkit", "25")]),
+    cart: [],
+    connected: ["zepto", "blinkit"],
+    unconfirmed: ["zepto", "blinkit"],
+    now,
+    reduced: true,
+    close: () => {},
+    add: () => {},
+  });
+  act(() => auto.label("Increase quantity").props.onPress());
+  auto.label(`Add 2 ${item}, 500 ml, auto-adjust, ₹20 each`);
+  assert.ok(auto.texts().includes("Add 2 · ₹20 each"));
+  act(() => auto.renderer.unmount());
+
+  for (const [quantity, unconfirmed, amount, spoken] of [
+    [2, ["zepto"], "₹20 each", "2 items · ₹20 each · In cart from Zepto"],
+    [1, ["zepto"], "₹20", "1 item · ₹20 · In cart from Zepto"],
+    [2, [], "₹40", "2 items · ₹40 · In cart from Zepto"],
+  ] as const) {
+    const page = render("ProductSheet", {
+      product: product([quote("zepto", "20")]),
+      cart: addSelection([], quote("zepto", "20"), quantity),
+      connected: ["zepto"],
+      unconfirmed,
+      now,
+      reduced: true,
+    });
+    page.label(spoken);
+    assert.ok(page.texts().includes(amount));
+    act(() => page.renderer.unmount());
+  }
+});
+
 test("the add sheet never calls a store cheapest for the whole cart", () => {
   // The cart holds atta that only Zepto has; milk is cheapest at JioMart.
   const atta = quote("zepto", "250", { label: "Atta", pack: "5 kg" });

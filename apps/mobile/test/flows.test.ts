@@ -2943,7 +2943,7 @@ test("connected stores with unconfirmed location keep prices but do not inflate 
   const chooser = renderScreen("Stores", props, {}, "ConnectStores");
   assert.ok(
     chooser.renderer.root.findByProps({
-      children: "Location synced on 1 of 2 stores. Not synced: Zepto",
+      children: "Location set on 1 of 2 stores. Not set: Zepto",
     }),
   );
   const zepto = chooser.renderer.root.findByProps({
@@ -2987,7 +2987,7 @@ test("the synced count names a store that was set up without its place, not one 
     const [line] = renderer.root.findAll(
       (node) =>
         String(node.type) === "Text" &&
-        String(node.props.children).startsWith("Location synced on "),
+        String(node.props.children).startsWith("Location set on "),
     );
     const text = line?.props.children;
     act(() => renderer.unmount());
@@ -2996,23 +2996,47 @@ test("the synced count names a store that was set up without its place, not one 
   for (const state of ["address", "login", "retry"])
     assert.equal(
       says(six, { jiomart: state }),
-      "Location synced on 6 of 7 stores. Not synced: JioMart",
+      "Location set on 6 of 7 stores. Not set: JioMart",
     );
-  assert.equal(says(six, {}), "Location synced on 6 of 6 connected stores");
+  assert.equal(says(six, {}), "Location set on 6 of 6 connected stores");
   // A first set-up that was cut short: the others were never tried.
   assert.equal(
     says(["blinkit"], {}),
-    "Location synced on 1 of 1 connected stores",
+    "Location set on 1 of 1 connected stores",
   );
   assert.equal(
     says([...PROVIDERS], {}),
-    "Location synced on 7 of 7 connected stores",
+    "Location set on 7 of 7 connected stores",
   );
   const open = PROVIDERS.filter((provider) => provider !== "flipkart-minutes");
   assert.equal(
     says(open, { "flipkart-minutes": { opens: "6 AM" } }),
-    "Location synced on 6 of 6 connected stores",
+    "Location set on 6 of 6 connected stores",
   );
+});
+
+test("the user's yes sets a store's place, but only the store's own proof is called synced", () => {
+  const connected = ["blinkit", "zepto", "jiomart"];
+  const { renderer } = renderScreen(
+    "Stores",
+    {
+      states: Object.fromEntries(connected.map((p) => [p, "connected"])),
+      area: { locality: "Sample Area", pin: offer.pin },
+      results: {},
+      connected,
+      byYou: ["blinkit"],
+      unshown: ["zepto"],
+      reduced: true,
+    },
+    {},
+    "ConnectStores",
+  );
+  const texts = renderer.root
+    .findAll((node) => String(node.type) === "Text")
+    .map((node) => String(node.props.children));
+  assert.ok(texts.includes("Location set on 2 of 3 stores. Not set: Zepto"));
+  assert.equal(texts.filter((x) => x.startsWith("Location synced")).length, 1);
+  act(() => renderer.unmount());
 });
 
 test("a store's shown place can be read in large text, and a tap keeps the screen reader there", () => {
@@ -9742,7 +9766,7 @@ test("results hidden by typing don't come back without a store checked meanwhile
   app.search();
   app.answer();
   app.type("milky");
-  app.press("Connect your stores. 2 of 7 connected");
+  app.press("Connect your stores. 1 of 7 connected");
   act(() =>
     app.find("chooser").props.open({
       provider: "blinkit",
@@ -10301,7 +10325,7 @@ test("a line added while its store is being checked needs a refresh once the sto
     ["blinkit"],
     { "./list": require("../list.ts") },
   );
-  app.press("Connect your stores. 2 of 7 connected");
+  app.press("Connect your stores. 1 of 7 connected");
   act(() => app.find("chooser").props.syncAll());
   // The check holds on to what the app knew when it started.
   const { done } = app.renderer.root.find(
