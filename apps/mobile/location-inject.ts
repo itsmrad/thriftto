@@ -1548,29 +1548,20 @@ const showsOtherPin = (el: HTMLElement) =>
   !!label(el)
     .match(/(?:^|\D)\d{6}(?!\d)/g)
     ?.some((pin) => pin.slice(-6) !== target.pin);
-/** Zepto's button on that window since 24 Dec 2026, in exactly these words. */
-const goesOn = (el: HTMLElement) =>
-  // biome-ignore lint/performance/useDomNodeTextContent: only what the button shows.
-  /^confirm\s*&\s*continue$/i.test((el.innerText ?? "").trim());
 const zeptoConfirms = () =>
   innermost(
     visible("body *").filter(
       (el) =>
         seenText(el) === "confirm action" ||
-        goesOn(el) ||
         words(el.getAttribute("aria-label") ?? "") === "confirm action",
     ),
   );
 const zeptoSentence = "order will be delivered here";
-/**
- * Zepto's "Confirm Action" or "Confirm & Continue", or "theirs" where its window asks for more or speaks of an address,
- * a cart or money. The second one is only known on the window behind our own row: `stood` are the page's texts before it.
- */
-function zeptoConfirm(stood: Set<string>) {
+/** Zepto's "Confirm Action", or "theirs" where its window asks for more or speaks of an address, a cart or money. */
+function zeptoConfirm() {
   const buttons = zeptoConfirms();
   const [button] = buttons;
   if (!button) return;
-  if (goesOn(button) && stood.has(seenText(button))) return "theirs";
   const box = sheetAround(button) ?? document.body;
   // Its own line about the order is no order. It has to stand there alone, as the page draws it.
   const lines = innermost(
@@ -3575,7 +3566,7 @@ export function sync() {
     }
     // Zepto ends the choice of our row in a window of its own, which has to name our place.
     if (target.provider === "zepto" && selected && !confirmed) {
-      const last = zeptoConfirm(stood);
+      const last = zeptoConfirm();
       if (last === "theirs") return verdict("manual");
       const button = last?.address && last.button;
       if (button && pressable(button)) {
@@ -4102,7 +4093,7 @@ export function sync() {
       !confirmed &&
       // Minutes and JioMart confirm on their map only. Blinkit takes a row at once: a button there is on a saved address.
       !minutes &&
-      // Zepto asks for its own button only, see `zeptoConfirm`: another button may take one of the user's own addresses.
+      // Zepto asks for its own "Confirm Action" only: another button may take one of the user's own addresses.
       !["blinkit", "jiomart", "zepto"].includes(target.provider) &&
       dialogs.length === 1 &&
       dialogs[0]
