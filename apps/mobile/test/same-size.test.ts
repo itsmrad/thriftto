@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { packText } from "@thriftto/capture";
-import { PROVIDERS, type Provider, type ReviewItem } from "../capture.ts";
 import { optimizeBasket } from "../basket/index.ts";
+import { PROVIDERS, type Provider, type ReviewItem } from "../capture.ts";
 import { addToCart } from "../cart.ts";
-import { cartLines, lowest, lowestClaim } from "../grid.ts";
-import { packSize } from "../quotes.ts";
+import { cartLines, keepPlaces, lowest, lowestClaim } from "../grid.ts";
+import { packKey, packSize } from "../quotes.ts";
 import { addSelection, productsByName, refreshPrices } from "../shopping.ts";
 
 const now = new Date();
@@ -167,4 +167,23 @@ test("a store's own product in a new unit isn't re-priced under the old text", (
     now,
   );
   assert.equal(next[0]?.priceInr, "62");
+});
+
+test("a card keeps its pack when a late store turns its heading into another unit", () => {
+  const five = quote("zepto", "500 ml", "30");
+  const late = quote("blinkit", "1000 ml", "58");
+  const shown = productsByName(
+    [quote("instamart", "1 L", "62"), five],
+    PROVIDERS,
+    [],
+  );
+  const heading = shown[0]?.packs[0]?.pack;
+  const next = productsByName(
+    [late, quote("instamart", "1 L", "62"), five],
+    PROVIDERS,
+    [],
+  );
+  const [kept] = keepPlaces(next, shown, "", []);
+  assert.ok(heading && kept?.packs[0]);
+  assert.equal(packKey(kept.packs[0].pack), packKey(heading));
 });

@@ -21,6 +21,7 @@ import {
 } from "./capture.ts";
 import { closedMinutes } from "./minutes-hours.ts";
 import { sensitivePath } from "./paths.ts";
+import { packKey } from "./quotes.ts";
 
 export const ADDRESS_PAGES: Partial<Record<Provider, string>> = {
   "amazon-now": NOW_HOME,
@@ -1056,14 +1057,16 @@ export function groupByPack(
 ): PackGroup[] {
   const groups = new Map<string, ReviewItem[]>();
   for (const item of items) {
-    const key = normalize(item.pack);
+    const key = packKey(item.pack);
     groups.set(key, [...(groups.get(key) ?? []), item]);
   }
   const paise = (item: ReviewItem) => Math.round(Number(item.priceInr) * 100);
   const rank = (item?: ReviewItem) =>
     !item?.available ? 2 : Number(unconfirmed.includes(item.provider));
   return [...groups.entries()]
-    .map(([pack, group]) => {
+    .map(([, group]) => {
+      // The heading is one store's own text; each row keeps its own.
+      const pack = normalize(group[0]?.pack ?? "");
       const sorted = [...group].sort(
         (a, b) => rank(a) - rank(b) || paise(a) - paise(b),
       );

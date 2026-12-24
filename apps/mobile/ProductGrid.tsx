@@ -22,7 +22,7 @@ import {
 } from "./grid";
 import { ProductImage } from "./ProductImage";
 import { price } from "./products";
-import { quoteAge } from "./quotes";
+import { packKey, quoteAge } from "./quotes";
 import type { StoreResult } from "./search";
 import {
   availableQuantity,
@@ -496,7 +496,9 @@ export function AddSheet({
   const [quantity, setQuantity] = useState(1);
   if (!size) return null;
   // By name: a store that answers late can change the order. Only the user's tap changes the pack or a chosen store.
-  const listed = product.packs.find((entry) => entry.pack === size);
+  const listed = product.packs.find(
+    (entry) => packKey(entry.pack) === packKey(size),
+  );
   const pack = listed ?? { pack: size, items: [] };
   const packs = listed ? product.packs : [...product.packs, pack];
   const best = lowest(pack, now, unconfirmed);
