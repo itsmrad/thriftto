@@ -1324,6 +1324,54 @@ test("map opens on first run, accepts a corrected PIN, and saves the settled poi
   });
 });
 
+test("in large text, Use current location lies in the scrolling part, not over the map and the search box", async () => {
+  const phone = {
+    fontScale: 1,
+    "./locationPermission": { permit: async () => false },
+  };
+  const map = renderScreen(
+    "MapPicker",
+    { close() {}, select() {}, manual() {} },
+    phone,
+    "MapPicker",
+  );
+  const { type, props } = map.renderer.root;
+  // The text size changes while the map is open.
+  for (const [fontScale, floats] of [
+    [1, true],
+    [1.4, true],
+    [1.41, false],
+    [3.5, false],
+    [1, true],
+  ] as const) {
+    phone.fontScale = fontScale;
+    act(() => map.renderer.update(createElement(type, { ...props })));
+    const [button, second] = map.renderer.root.findAll(
+      (node) =>
+        String(node.type) === "button" &&
+        node.props.accessibilityLabel === "Use current location",
+    );
+    assert.ok(button);
+    assert.equal(second, undefined);
+    const style = Object.assign(
+      {},
+      ...[button.props.style].flat().filter(Boolean),
+    );
+    assert.equal(style.position === "absolute", floats, String(fontScale));
+    let above = button.parent;
+    while (above && String(above.type) !== "scroll") above = above.parent;
+    assert.equal(!!above, !floats);
+    // It still works there.
+    await act(async () => map.press("Use current location"));
+    assert.ok(
+      map.renderer.root.findByProps({
+        children: "Location permission denied. Search or move the map instead.",
+      }),
+    );
+  }
+  act(() => map.renderer.unmount());
+});
+
 /** The store list of a saved area, with the real map point lookup behind fake map services. */
 function setupWithLookup(
   saved: object,

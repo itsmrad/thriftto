@@ -97,6 +97,7 @@ import {
   jobEnds,
   LATE_PAGE_MS,
   lateText,
+  leftOut,
   openStoreCount,
   restoreConnections,
   STATUS_TEXT,
@@ -3025,7 +3026,9 @@ export function ConnectStores({
         const result = results[provider];
         const attention =
           typeof result === "object" &&
-          (result.status === "attention" || result.status === "timed_out")
+          (result.status === "attention" || result.status === "timed_out") &&
+          // That is about the results on screen, not about the store.
+          !leftOut(result)
             ? result
             : undefined;
         const name = STORES[provider].name;

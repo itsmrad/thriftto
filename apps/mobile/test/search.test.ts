@@ -892,6 +892,48 @@ test("a cancelled search frees the late place, and its late answer counts nowher
   assert.equal(updates.length, 0);
 });
 
+test("ending one store's page leaves the others' pages, answers and time limits alone", (t) => {
+  const { state, updates, alive, run } = lateSearch(t, [
+    "blinkit",
+    "amazon-now",
+    "zepto",
+    "bigbasket",
+  ]);
+  const error = (id: Provider) =>
+    run.event(id, { type: "error", url: searchUrl(id, "milk") });
+  const [first = "", second = ""] = state.open;
+  assert.equal(state.open.length, 2);
+  // Open: the next store takes its place, and the other page stays.
+  run.end(first as Provider);
+  assert.equal(state.open.length, 2);
+  assert.equal(state.open[0], second);
+  // Waiting: it never opens.
+  const waiting = ["blinkit", "amazon-now", "zepto", "bigbasket"].find(
+    (id) => id !== first && !state.open.includes(id),
+  );
+  run.end(waiting as Provider);
+  error(first as Provider);
+  assert.equal(updates.length, 0);
+  error(second as Provider);
+  assert.equal(state.open.length, 1);
+  assert.equal(state.done, 0);
+  // The last one is slow and holds the late place. Ended, it frees that place.
+  const last = state.open[0] as Provider;
+  alive(last);
+  t.mock.timers.tick(30_000);
+  assert.equal(state.late, last);
+  run.end(last);
+  assert.deepEqual([state.open, state.late, state.done], [[], "", 1]);
+  const release = takeLatePlace(() => {});
+  assert.ok(release);
+  release();
+  t.mock.timers.tick(LATE_PAGE_MS);
+  assert.deepEqual(
+    updates.map(([id]) => id),
+    [second],
+  );
+});
+
 test("with the late place taken a slow page ends at its limit", (t) => {
   const release = takeLatePlace(() => {});
   t.after(() => release?.());
