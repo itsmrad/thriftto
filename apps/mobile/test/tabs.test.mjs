@@ -75,7 +75,7 @@ async function open(t, options = {}) {
 }
 
 // A switch that is on would break this build: it stubs the tab library.
-test("with both switches off there is no tab and no bar, and nothing of rides runs", async (t) => {
+test("with every tab switch off there is no tab and no bar, and nothing of rides runs", async (t) => {
   const ui = await launch(t);
   await ui.tick(60_000);
   assert.ok(!ui.hosts().some((n) => n.props.role === "tablist"));
