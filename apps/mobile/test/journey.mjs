@@ -478,6 +478,8 @@ export async function launch(
     saved,
     /** What the app hands to its store list. */
     list: () => root.root.find((n) => n.type?.name === "ConnectStores").props,
+    /** What the tabs tell Grocery. */
+    tab: () => root.root.find((n) => n.type?.name === "Compare").props.tab,
     requests,
     /** What a screen reader was told, in all tests of this file. */
     announced,

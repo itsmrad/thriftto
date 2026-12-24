@@ -1,0 +1,20 @@
+# 0011 Tabs from React Navigation, as plain views
+
+**State:** built, and switched off until Shop or Rides is ready. With both off the app is Grocery alone, without a bar.
+
+**Problem.** Grocery, Shop and Rides sit side by side, and a search has to go on while the user looks at another tab. Its store pages must stay loaded and readable there.
+
+**Choice.** The bar comes from [React Navigation](https://reactnavigation.org) (`@react-navigation/bottom-tabs`, MIT). It handles the focus, Android's Back and the screen reader. [`shell/Tabs.tsx`](../../apps/mobile/shell/Tabs.tsx) calls `enableScreens(false)`, so each tab is a plain view and the one in front covers the others. All tabs are mounted from the start.
+
+**Why no native screens.** `react-native-screens` gives a tab behind another one `display: "none"`. An iPhone then ends that tab's pages, and Android gives them no size, so nothing on them can be read. With `enableScreens(false)` the options `detachInactiveScreens` and `freezeOnBlur` do nothing, so we don't set them.
+
+**A store that shares its site with a shop.** Amazon Now takes its place from Amazon, and the user can change that place in Shop. After Amazon was opened there, each trip to Shop puts Amazon Now's place in doubt; a trip to Rides doesn't. A search it hadn't answered is ended, its place is read once, and only a confirmed place is searched once more. Until then a new search leaves it out too, which is the one exception to showing its prices as "Location not confirmed" ([0003](0003-not-confirmed-instead-of-a-guess.md)). If the place isn't confirmed, its row says it is not in these results.
+
+**Turned down**
+
+- _Native tabs or native screens._ They end or hide the pages, see above.
+- _Our own bar._ Focus, Back and screen readers would be ours to get right on both systems.
+
+**Cost.** `enableScreens(false)` holds for the whole app: a native stack added later needs another way to keep the tabs' pages. All tabs' pages use memory at once, which isn't measured yet on a cheap Android phone. The libraries add about 0.4 MB to the app, also while the tabs are off.
+
+**We would change it if** the screen library could keep a hidden tab's pages running and sized, or the memory proved too much.

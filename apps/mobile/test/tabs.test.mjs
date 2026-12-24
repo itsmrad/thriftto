@@ -79,6 +79,8 @@ test("with both switches off there is no tab and no bar", async (t) => {
   assert.equal(shoppingOn || ridesOn, false);
   const ui = await launch(t);
   assert.ok(!ui.hosts().some((n) => n.props.role === "tablist"));
+  // Leaving a store out and reading its place beside a search both start from this alone.
+  assert.equal(ui.tab(), undefined);
   ui.label("Search groceries");
 });
 
@@ -225,6 +227,314 @@ test("Amazon's own page puts Amazon Now's place in doubt until it is read with G
   await act(async () => ui.mode("shop").onVisit("amazon"));
   await act(async () => ui.mode("shop").onVisit("amazon"));
   assert.equal(await inDoubt(), true);
+});
+
+const amazon = [
+  {
+    ...milk[0],
+    productUrl: "https://www.amazon.in/dp/B0ABCDEFGH",
+    productId: "B0ABCDEFGH",
+    priceInr: "27",
+  },
+];
+const LEFT_OUT = /Not in these results, as its location may have changed/;
+const STILL_TO_COME =
+  "Amazon Now: Searching…. Location not confirmed. Check in Amazon Now";
+
+/** Amazon was opened in Shop once, and its place read since. Then a search that Blinkit has answered. */
+async function afterAmazon(t, stores = ["blinkit", "amazon-now"]) {
+  const ui = await open(t, { stores });
+  const reading = () =>
+    ui.webs().filter((w) => w.injectedJavaScript?.includes("location-ready"));
+  const answer = async (result) => {
+    const [page] = reading();
+    assert.ok(page, "its place is not being read");
+    const script = await ui.load(page);
+    const { token } = JSON.parse(/const target=(.*?);/.exec(script)[1]);
+    await ui.send(page, `thriftto-location:${token}:${result}`);
+  };
+  const more = {
+    reading,
+    proven: () => answer("synced"),
+    unproven: () => answer("unverified"),
+    visit: () => act(async () => ui.mode("shop").onVisit("amazon")),
+    searching: () =>
+      ui
+        .webs()
+        .filter((w) => w.source.uri.includes("amazon"))
+        .filter((w) => !reading().includes(w)),
+    /** Loads of Amazon since the last call. */
+    asked: () =>
+      ui.loads.splice(0).filter((uri) => uri.includes("amazon")).length,
+    chip: () => ui.labels().find((l) => /^Amazon Now/.test(l)),
+  };
+  await ui.go("Shop");
+  await more.visit();
+  await ui.go("Grocery");
+  await more.proven();
+  await ui.search();
+  await ui.capture("blinkit", milk);
+  for (const store of ["zepto", "bigbasket"])
+    if (stores.includes(store)) await ui.capture(store, []);
+  ui.loads.length = 0;
+  return { ...ui, ...more };
+}
+
+test("a search runs on through Rides after Amazon was opened in Shop", async (t) => {
+  const ui = await afterAmazon(t);
+  await ui.go("Rides");
+  await ui.capture("amazon", amazon);
+  await ui.go("Grocery");
+  assert.match(ui.text(), /₹27/);
+  assert.equal(ui.chip(), "Amazon Now: 1 found");
+  for (let i = 0; i < 5; i++) {
+    await ui.go("Rides");
+    await ui.go("Grocery");
+  }
+  assert.equal(ui.asked(), 0);
+});
+
+test("Amazon Now's slow page stays open behind Rides", async (t) => {
+  const ui = await afterAmazon(t);
+  const [page] = ui.searching();
+  await ui.load(page);
+  await ui.send(page, "thriftto-alive");
+  await ui.tick(31_000);
+  assert.equal(ui.chip(), "Amazon Now: Loading prices");
+  await ui.go("Rides");
+  await ui.go("Grocery");
+  assert.equal(ui.chip(), "Amazon Now: Loading prices");
+  assert.equal(ui.searching().length, 1);
+});
+
+test("a trip to Shop ends Amazon Now's search, and one more follows once its place is read", async (t) => {
+  const ui = await afterAmazon(t);
+  await ui.go("Shop");
+  // Its page was loaded before the place may change, so it says nothing any more.
+  assert.equal(ui.searching().length, 0);
+  await ui.visit();
+  await ui.visit();
+  await ui.tick(60_000);
+  assert.equal(ui.asked(), 0);
+  await ui.go("Grocery");
+  assert.equal(ui.reading().length, 1);
+  assert.equal(ui.searching().length, 0);
+  assert.equal(ui.chip(), STILL_TO_COME);
+  await ui.proven();
+  assert.equal(ui.searching().length, 1);
+  await ui.capture("amazon", amazon);
+  assert.match(ui.text(), /₹27/);
+  ui.label("Blinkit: 1 found");
+  assert.equal(ui.chip(), "Amazon Now: 1 found");
+  await ui.tick(60_000);
+  // Its place and one search.
+  assert.equal(ui.asked(), 2);
+  // A complete answer from a confirmed place outlasts the next trip: only the place is read.
+  await ui.go("Shop");
+  await ui.go("Grocery");
+  await ui.proven();
+  await ui.tick(60_000);
+  assert.equal(ui.chip(), "Amazon Now: 1 found");
+  assert.equal(ui.asked(), 1);
+});
+
+test("Amazon Now is said to be missing when its place isn't confirmed after a trip to Shop", async (t) => {
+  const ui = await afterAmazon(t);
+  await ui.go("Shop");
+  await ui.go("Grocery");
+  await ui.unproven();
+  await ui.tick(60_000);
+  assert.match(ui.chip(), LEFT_OUT);
+  assert.doesNotMatch(ui.text(), /₹27/);
+  assert.equal(ui.searching().length, 0);
+  assert.equal(ui.asked(), 1);
+  // The user's own search asks it again.
+  await ui.press("Compare prices");
+  assert.equal(ui.searching().length, 1);
+});
+
+test("Amazon Now's slow page ends with a trip to Shop and is searched once more", async (t) => {
+  const ui = await afterAmazon(t);
+  const [page] = ui.searching();
+  await ui.load(page);
+  await ui.send(page, "thriftto-alive");
+  await ui.tick(31_000);
+  await ui.go("Shop");
+  assert.equal(ui.searching().length, 0);
+  await ui.go("Grocery");
+  await ui.proven();
+  await ui.capture("amazon", amazon);
+  assert.equal(ui.chip(), "Amazon Now: 1 found");
+  assert.equal(ui.asked(), 2);
+});
+
+test("a second trip before the repeated search has answered costs one more, not two", async (t) => {
+  const ui = await afterAmazon(t);
+  for (let trip = 0; trip < 2; trip++) {
+    await ui.go("Shop");
+    await ui.go("Grocery");
+    await ui.proven();
+    assert.equal(ui.searching().length, 1);
+    assert.equal(ui.asked(), 2);
+  }
+  await ui.capture("amazon", amazon);
+  await ui.tick(60_000);
+  assert.equal(ui.chip(), "Amazon Now: 1 found");
+  assert.equal(ui.asked(), 0);
+});
+
+test("quick tab changes cost no more than one reading and one search for each trip to Shop", async (t) => {
+  const ui = await afterAmazon(t);
+  await ui.go("Shop");
+  // Rides and back, again and again, while the place is being read: that reading goes on.
+  for (const name of ["Grocery", "Rides", "Grocery", "Rides", "Grocery"])
+    await ui.go(name);
+  assert.equal(ui.reading().length, 1);
+  assert.equal(ui.asked(), 1);
+  // To Shop again before the reading has ended: a second trip.
+  await ui.go("Shop");
+  assert.equal(ui.reading().length, 0);
+  await ui.go("Rides");
+  await ui.go("Grocery");
+  await ui.proven();
+  for (const name of ["Rides", "Grocery"]) await ui.go(name);
+  assert.equal(ui.searching().length, 1);
+  await ui.capture("amazon", amazon);
+  await ui.tick(60_000);
+  assert.equal(ui.chip(), "Amazon Now: 1 found");
+  assert.equal(ui.asked(), 2);
+});
+
+test("new words while the place is read after Shop cost one search, for the last of them", async (t) => {
+  const ui = await afterAmazon(t);
+  await ui.go("Shop");
+  await ui.go("Grocery");
+  for (const word of ["bread", "eggs"]) {
+    await ui.search(word);
+    assert.equal(ui.chip(), STILL_TO_COME);
+    assert.equal(ui.searching().length, 0);
+    // The same page goes on, and with it no more than two are open.
+    assert.equal(ui.reading().length, 1);
+    assert.equal(ui.webs().length, 2);
+  }
+  await ui.proven();
+  assert.equal(ui.searching().length, 1);
+  assert.equal(ui.webs().length, 2);
+  await ui.capture("amazon", [
+    { ...amazon[0], label: "Eggs", variant: "Eggs", pack: "6 pcs" },
+  ]);
+  await ui.capture("blinkit", []);
+  await ui.tick(60_000);
+  assert.equal(ui.chip(), "Amazon Now: 1 found");
+  assert.equal(ui.asked(), 2);
+});
+
+test("a new word while the place is read isn't asked at Amazon Now if that place isn't confirmed", async (t) => {
+  for (const end of ["unproven", "silent"]) {
+    const ui = await afterAmazon(t);
+    await ui.go("Shop");
+    await ui.go("Grocery");
+    await ui.search("bread");
+    if (end === "unproven") await ui.unproven();
+    await ui.capture("blinkit", []);
+    await ui.tick(200_000);
+    await ui.tick(200_000);
+    assert.match(ui.chip(), LEFT_OUT);
+    assert.equal(ui.reading().length, 0);
+    assert.equal(ui.asked(), 1, end);
+    await ui.quit();
+    t.mock.timers.reset();
+  }
+});
+
+test("long after a trip to Shop a doubt of another kind keeps its own rule", async (t) => {
+  const ui = await afterAmazon(t);
+  await ui.capture("amazon", amazon);
+  // Its own page puts the place in doubt, and is closed again without an answer.
+  await ui.press(/^Connect your stores/);
+  await ui.press(/^Amazon Now, /);
+  await ui.press("Close Amazon Now");
+  await ui.press("Close store list");
+  assert.equal(ui.reading().length, 1);
+  await ui.search("bread");
+  // Asked at once, and its price is marked.
+  assert.equal(ui.searching().length, 1);
+});
+
+test("three stores and a reading never have more than two pages at work", async (t) => {
+  const ui = await afterAmazon(t, [
+    "blinkit",
+    "zepto",
+    "bigbasket",
+    "amazon-now",
+  ]);
+  await ui.go("Shop");
+  await ui.go("Grocery");
+  await ui.search("bread");
+  const seen = [];
+  const step = async (what) => {
+    assert.ok(ui.webs().length <= 2, `${ui.webs().length} after ${what}`);
+    seen.push(what);
+  };
+  await step("search");
+  await ui.proven();
+  await step("place");
+  for (const store of ["blinkit", "zepto", "bigbasket"]) {
+    await ui.capture(store, []);
+    await step(store);
+  }
+  await ui.capture("amazon", []);
+  assert.equal(seen.length, 5);
+  assert.equal(ui.asked(), 2);
+});
+
+test("ending Amazon Now's page leaves the other stores' search alone", async (t) => {
+  const ui = await afterAmazon(t);
+  await ui.search("bread");
+  const blinkit = () =>
+    ui.webs().filter((w) => w.source.uri.includes("blinkit"));
+  assert.equal(blinkit().length, 1);
+  ui.loads.length = 0;
+  await ui.go("Shop");
+  assert.equal(ui.searching().length, 0);
+  assert.equal(blinkit().length, 1);
+  assert.equal(ui.mode("shop").groceriesBusy, true);
+  await ui.capture("blinkit", [
+    { ...milk[0], label: "Bread", variant: "Bread" },
+  ]);
+  await ui.go("Grocery");
+  ui.label("Blinkit: 1 found");
+  assert.match(ui.text(), /₹29/);
+  assert.equal(ui.loads.filter((uri) => uri.includes("blinkit")).length, 0);
+});
+
+test("a search that starts behind Shop leaves its keyboard open", async (t) => {
+  let closed = 0;
+  const ui = await open(t, {
+    first: true,
+    tabs: {
+      Keyboard: {
+        addListener: () => ({ remove() {} }),
+        dismiss: () => closed++,
+      },
+    },
+  });
+  await ui.send(ui.webs()[0], JSON.stringify({ lat: 12, lng: 77 }));
+  await ui.tick(401);
+  await ui.press("Confirm location");
+  await ui.press("Close store list");
+  await ui.search();
+  const page = () => ui.webs().find((w) => w.source.uri.includes("blinkit"));
+  const script = await ui.load(page());
+  const { token } = JSON.parse(/const target=(.*?);/.exec(script)[1]);
+  await ui.go("Shop");
+  closed = 0;
+  await ui.send(page(), `thriftto-location:${token}:session:signed-in`);
+  await ui.send(page(), `thriftto-location:${token}:synced`);
+  await ui.capture("blinkit", milk);
+  await ui.tick(1000);
+  ui.label("Blinkit: Searching…");
+  assert.equal(closed, 0);
 });
 
 test("the bar grows with the text, up to twice the size", async (t) => {
