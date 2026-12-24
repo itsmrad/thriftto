@@ -33,11 +33,11 @@ import { useBack } from "./back";
 import { CartSheet, checkoutPage, useCart } from "./Cart.tsx";
 import { PROVIDERS, type Provider, type ReviewItem, STORES } from "./capture";
 import {
-  type AddResult,
   type CartItem,
   type Drops,
   dropped,
   needsReview,
+  type Outcome,
   reconcileStore,
   setPinned,
   setQuantity,
@@ -554,7 +554,7 @@ function Compare({
   const [basketOffers, setBasketOffers] = useState<ReviewItem[]>([]);
   const [basketHeard, setBasketHeard] = useState<readonly string[]>([]);
   // Here, because the cart closes when a store's page opens.
-  const [asks, setAsks] = useState<Record<string, AddResult>>({});
+  const [asks, setAsks] = useState<Record<string, Outcome>>({});
   const hear: Hear = (item, answered, asked = PROVIDERS) =>
     setBasketHeard((previous) => {
       const old = asked.map((provider) => heardKey(provider, item));
@@ -650,6 +650,20 @@ function Compare({
     readSaved,
     startNewCart,
   } = useCart();
+  // It holds only for the line it was learned for, so not after a new price or quantity, nor once that was deleted.
+  useEffect(() => {
+    const kept = Object.entries(asks).filter(([key, { item }]) =>
+      cart.some(
+        (line) =>
+          line.key === key &&
+          line.pin === item.pin &&
+          line.priceInr === item.priceInr &&
+          line.quantity === item.quantity,
+      ),
+    );
+    if (kept.length < Object.keys(asks).length)
+      setAsks(Object.fromEntries(kept));
+  }, [asks, cart]);
   const {
     connected,
     states = {},
@@ -2535,9 +2549,9 @@ function Compare({
           heard={basketHeard}
           hear={hear}
           asks={asks}
-          setAsks={(key, result) =>
-            setAsks(({ [key]: _, ...rest }) =>
-              result ? { ...rest, [key]: result } : rest,
+          setAsks={(item, result) =>
+            setAsks(({ [item.key]: _, ...rest }) =>
+              result ? { ...rest, [item.key]: { item, result } } : rest,
             )
           }
           orders={orders}

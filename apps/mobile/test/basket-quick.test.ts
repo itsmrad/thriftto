@@ -583,6 +583,35 @@ test("JioMart: a button that says it has options is never pressed, and the line 
   assert.deepEqual(mild.pressed, [first.jiomart]);
 });
 
+test("JioMart: a piece that is on our card already is told at once, and nothing is pressed", async () => {
+  const counter = (html: string) =>
+    html.replace(
+      /<button[^>]*add-button__addButton[\s\S]*?<\/button>/,
+      "<div><button>-</button><span>1</span><button>+</button></div>",
+    );
+  const html = counter(jiomartPage);
+  assert.notEqual(html, jiomartPage);
+  const { result, pressed, elapsed, coded } = await add("jiomart", { html });
+  assert.deepEqual(pressed, []);
+  assert.deepEqual(result, {
+    type: "thriftto-cart",
+    status: "failed",
+    reason: "not_confirmed",
+    added: 0,
+    observed: 1,
+  });
+  // So the line is locked.
+  assert.ok(!coded);
+  assert.ok(elapsed < 3_000, `${elapsed}`);
+  // Another product's counter says nothing about ours.
+  const [head, mine, ...rest] = jiomartCards as [string, string, ...string[]];
+  const other = await add("jiomart", {
+    html: head + mine + counter(rest.join("")),
+  });
+  assert.equal(other.result.status, "added");
+  assert.deepEqual(other.pressed, [first.jiomart]);
+});
+
 test("JioMart: a size window that stood there before the press says nothing about it", async () => {
   const { result, pressed } = await add("jiomart", {
     tick: (_, doc) => {

@@ -331,7 +331,7 @@ function outcomeText(item: CartItem, result: AddResult | undefined) {
         price_unreadable:
           "Not added: couldn’t read the price in time. Try again.",
         not_quick: `Not added: ${STORES[item.provider].name} doesn’t show quick delivery for this item now.`,
-        two_alike: `Not added: ${STORES[item.provider].name} shows more than one of these at ${price(paise(item.priceInr))}, and thriftto can’t tell them apart. Add yours on ${STORES[item.provider].name}.`,
+        two_alike: `Not added by thriftto: ${STORES[item.provider].name} shows more than one of these at ${price(paise(item.priceInr))}, and thriftto can’t tell them apart. Add yours on ${STORES[item.provider].name}.`,
         pick_size: `Not added by thriftto: ${STORES[item.provider].name} asks you to choose the size. Add ${item.pack} on its page.`,
         too_slow: `Not added: ${STORES[item.provider].name} was too slow. Try again.`,
         timed_out: "Quantity not confirmed.",
@@ -393,9 +393,10 @@ export function CartSheet({
   /** Which store answered the last search for which item. */
   heard: readonly string[];
   hear: Hear;
-  /** By line: thriftto pressed nothing there, because only the user can say which one is meant. */
-  asks?: Readonly<Record<string, AddResult>>;
-  setAsks?: (key: string, result: AddResult | undefined) => void;
+  /** By line, as it was then: thriftto pressed nothing there, because only the user can say which one is meant. */
+  asks?: Readonly<Record<string, Outcome>>;
+  /** Puts the line last, or forgets it. */
+  setAsks?: (item: CartItem, result: AddResult | undefined) => void;
   update: (change: (current: CartItem[]) => CartItem[]) => Promise<boolean>;
   /** Without the stores of `elsewhere`: nothing is searched, planned or bought there. */
   connected: readonly Provider[];
@@ -692,8 +693,13 @@ export function CartSheet({
       return;
     }
     const fresh = pending.filter((item) => isCurrent(item, new Date()));
+    // With only such lines left, the one looked at longest ago.
     const first =
-      fresh.find((item) => !byHand(item) && !asks[item.key]) ?? fresh[0];
+      fresh.find((item) => !byHand(item) && !asks[item.key]) ??
+      Object.keys(asks)
+        .map((key) => fresh.find((item) => item.key === key))
+        .find(Boolean) ??
+      fresh[0];
     if (!first) {
       step?.reply("Refresh a price before adding this item.", "blocked");
       setMessage("Refresh a price before adding this item.");
@@ -772,12 +778,17 @@ export function CartSheet({
             }),
           );
         }
-        if (
+        const asking =
           result?.status === "failed" &&
-          ["pick_size", "two_alike"].includes(result.reason)
-        )
-          setAsks?.(first.key, result);
-        else if (!free) setAsks?.(first.key, undefined);
+          ["pick_size", "two_alike"].includes(result.reason);
+        setAsks?.(
+          first,
+          asking
+            ? result
+            : free && result?.status !== "price_changed"
+              ? asks[first.key]?.result
+              : undefined,
+        );
         run.current = undefined;
         setRunning(undefined);
         step?.reply(
@@ -793,7 +804,7 @@ export function CartSheet({
             ...outcomes,
             ...pending
               .filter((item) => item !== first)
-              .map((item) => ({ item, result: asks[item.key] })),
+              .map((item) => ({ item, result: asks[item.key]?.result })),
           ],
         });
       },
@@ -1418,7 +1429,7 @@ export function CartSheet({
                             <Text style={s.note}>
                               {item.uncertain
                                 ? "Quantity not confirmed."
-                                : outcomeText(item, asks[item.key])}
+                                : outcomeText(item, asks[item.key]?.result)}
                             </Text>
                           )}
                           <Button
@@ -1449,7 +1460,7 @@ export function CartSheet({
                                   };
                                 }),
                               );
-                              setAsks?.(item.key, undefined);
+                              setAsks?.(item, undefined);
                               setReview(undefined);
                             }}
                             style={s.left}

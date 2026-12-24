@@ -587,7 +587,8 @@ function scopedListing(id: string, readback: boolean) {
         (asksSize(el) && ADD.test(label(el).replace(OPTIONS, ""))),
   );
   const button = adds[0];
-  if (!readback) {
+  // At JioMart a piece that is there before our press is read as well, so that it can be told.
+  if (!readback && (adds.length || provider !== "jiomart")) {
     if (
       !button ||
       adds.length !== 1 ||

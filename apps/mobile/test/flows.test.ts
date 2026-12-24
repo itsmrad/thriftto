@@ -8587,7 +8587,7 @@ test("a cart line stays free after a page too slow to tap, and locked when a tap
     [
       "two_alike",
       true,
-      "Not added: Blinkit shows more than one of these at ₹30, and thriftto can’t tell them apart. Add yours on Blinkit.",
+      "Not added by thriftto: Blinkit shows more than one of these at ₹30, and thriftto can’t tell them apart. Add yours on Blinkit.",
     ],
     [
       "pick_size",
@@ -8643,88 +8643,108 @@ test("a cart line stays free after a page too slow to tap, and locked when a tap
   }
 });
 
+/** The whole app with Milk 500 ml and Milk 1 l at Blinkit: the cart closes when a store's page opens, and what it learned must outlast that. */
+function cartApp() {
+  let current: typeof lines = [];
+  let change!: (next: (previous: typeof lines) => typeof lines) => void;
+  const tried: string[] = [];
+  const savedArea = { pin: "110001", locality: "Sample Area" };
+  let options!: Parameters<typeof cart.startCheckout>[0];
+  const { CartSheet } = loadScreen("Cart", {
+    "./cart": {
+      ...cart,
+      startCheckout: (next: typeof options) => {
+        options = next;
+        const [item] = next.cart;
+        assert.ok(item);
+        tried.push(item.key);
+        next.mount([
+          { ...item, kind: "cart", id: item.key, url: item.productUrl },
+        ]);
+        return { cancel() {} };
+      },
+    },
+  }) as unknown as typeof import("../Cart.tsx");
+  const app = renderScreen(
+    "App",
+    {},
+    {
+      "./Cart.tsx": {
+        useCart: () => {
+          const [state, setState] = useState(lines);
+          current = state;
+          change = setState;
+          return {
+            cart: state,
+            ready: true,
+            savedArea,
+            update: async (edit: (previous: typeof lines) => typeof lines) => {
+              setState(edit);
+              return true;
+            },
+          };
+        },
+        CartSheet,
+      },
+      "./Stores": {
+        useConnected: () => ({
+          connected: stores,
+          states: {},
+          record() {},
+          connect() {},
+        }),
+        HiddenPages: "jobs",
+        StorePage: "page",
+        Results: "results",
+      },
+    },
+  );
+  const openCart = () =>
+    act(() =>
+      app.renderer.root
+        .find(
+          (node) =>
+            String(node.type) === "button" &&
+            /^View cart/.test(node.props.accessibilityLabel ?? ""),
+        )
+        .props.onPress(),
+    );
+  const checkout = async (result: object) => {
+    app.press("Checkout on Blinkit");
+    await act(async () => app.find("approval").props.onConfirm());
+    const [item] = options.cart;
+    assert.ok(item);
+    await act(async () =>
+      options.done([{ item, result: result as cart.AddResult }]),
+    );
+  };
+  const marks = (pack = "500 ml") =>
+    app.renderer.root.findAllByProps({
+      accessibilityLabel: `Mark Milk, ${pack}, as added on Blinkit`,
+    }).length;
+  /** What the screen says of a line that only the user can settle. */
+  const told = () =>
+    app.renderer.root
+      .findAll((node) => String(node.type) === "Text")
+      .map((node) => String(node.props.children))
+      .filter((words) => /choose the size|can’t tell them apart/.test(words));
+  return {
+    app,
+    openCart,
+    checkout,
+    marks,
+    told,
+    tried,
+    current: () => current,
+    change: (next: Parameters<typeof change>[0]) => act(() => change(next)),
+  };
+}
+
 test("a line that only the user can choose lets the next one go first, and can be marked as added by hand", async () => {
   const [milk, bread] = lines;
   assert.ok(milk && bread);
-  const savedArea = { pin: "110001", locality: "Sample Area" };
   for (const reason of ["pick_size", "two_alike"] as const) {
-    let current: typeof lines = [];
-    const tried: string[] = [];
-    let options!: Parameters<typeof cart.startCheckout>[0];
-    const { CartSheet } = loadScreen("Cart", {
-      "./cart": {
-        ...cart,
-        startCheckout: (next: typeof options) => {
-          options = next;
-          const [item] = next.cart;
-          assert.ok(item);
-          tried.push(item.key);
-          next.mount([
-            { ...item, kind: "cart", id: item.key, url: item.productUrl },
-          ]);
-          return { cancel() {} };
-        },
-      },
-    }) as unknown as typeof import("../Cart.tsx");
-    // The whole app: the cart closes when a store's page opens, and what it learned must outlast that.
-    const app = renderScreen(
-      "App",
-      {},
-      {
-        "./Cart.tsx": {
-          useCart: () => {
-            const [state, setState] = useState(lines);
-            current = state;
-            return {
-              cart: state,
-              ready: true,
-              savedArea,
-              update: async (
-                change: (previous: typeof lines) => typeof lines,
-              ) => {
-                setState(change);
-                return true;
-              },
-            };
-          },
-          CartSheet,
-        },
-        "./Stores": {
-          useConnected: () => ({
-            connected: stores,
-            states: {},
-            record() {},
-            connect() {},
-          }),
-          HiddenPages: "jobs",
-          StorePage: "page",
-          Results: "results",
-        },
-      },
-    );
-    const openCart = () =>
-      act(() =>
-        app.renderer.root
-          .find(
-            (node) =>
-              String(node.type) === "button" &&
-              /^View cart/.test(node.props.accessibilityLabel ?? ""),
-          )
-          .props.onPress(),
-      );
-    const checkout = async (result: object) => {
-      app.press("Checkout on Blinkit");
-      await act(async () => app.find("approval").props.onConfirm());
-      const [item] = options.cart;
-      assert.ok(item);
-      await act(async () =>
-        options.done([{ item, result: result as cart.AddResult }]),
-      );
-    };
-    const marks = () =>
-      app.renderer.root.findAllByProps({
-        accessibilityLabel: "Mark Milk, 500 ml, as added on Blinkit",
-      }).length;
+    const { app, openCart, checkout, marks, told, tried, current } = cartApp();
     openCart();
     assert.equal(marks(), 0);
     await checkout({ status: "failed", added: 0, reason });
@@ -8741,21 +8761,15 @@ test("a line that only the user can choose lets the next one go first, and can b
     // The next checkout reaches the bread, and still says what the milk needs.
     await checkout({ status: "added", added: 1, readback: true });
     assert.deepEqual(tried, [milk.key, bread.key]);
-    app.renderer.root.find(
-      (node) =>
-        String(node.type) === "Text" &&
-        /choose the size|can’t tell them apart/.test(
-          String(node.props.children),
-        ),
-    );
-    assert.equal(current[1]?.added, 1);
+    assert.equal(told().length, 1);
+    assert.equal(current()[1]?.added, 1);
     // Alone, it is looked at again.
     app.press("Edit cart");
     await checkout({ status: "failed", added: 0, reason: "too_slow" });
     assert.deepEqual(tried, [milk.key, bread.key, milk.key]);
     app.press("Mark Milk, 500 ml, as added on Blinkit");
     assert.deepEqual(
-      current.map(({ added, quantity, uncertain }) => [
+      current().map(({ added, quantity, uncertain }) => [
         added,
         quantity,
         uncertain,
@@ -8768,6 +8782,74 @@ test("a line that only the user can choose lets the next one go first, and can b
     assert.equal(marks(), 0);
     act(() => app.renderer.unmount());
   }
+});
+
+test("what was learned of a line is forgotten with its price, its quantity or the line itself", async () => {
+  const [milk, big] = lines;
+  assert.ok(milk && big);
+  const alike = { status: "failed", added: 0, reason: "two_alike" };
+  const edits: [string, (cart: ReturnType<typeof cartApp>) => void][] = [
+    [
+      "price",
+      ({ change }) => change((now) => cart.updatePrice(now, milk.key, "35")),
+    ],
+    ["quantity", ({ app }) => app.press("Add one Milk, 500 ml, Blinkit")],
+    [
+      "deleted and added again, exactly as it was",
+      ({ app, change, current }) => {
+        app.press("Remove one Milk, 500 ml, Blinkit");
+        assert.deepEqual(
+          current().map(({ key }) => key),
+          [big.key],
+        );
+        change(() => lines);
+      },
+    ],
+  ];
+  for (const [name, edit] of edits) {
+    const shown = cartApp();
+    shown.openCart();
+    await shown.checkout(alike);
+    shown.app.press("Edit cart");
+    assert.equal(shown.told().length, 1, name);
+    edit(shown);
+    assert.deepEqual(shown.told(), [], name);
+    assert.equal(shown.marks(), 0, name);
+    await shown.checkout(alike);
+    assert.deepEqual(shown.tried, [milk.key, milk.key], name);
+    act(() => shown.app.renderer.unmount());
+  }
+});
+
+test("of two lines that only the user can choose, the one looked at longest ago goes first", async () => {
+  const [milk, big] = lines;
+  assert.ok(milk && big);
+  const { app, openCart, checkout, marks, tried } = cartApp();
+  const alike = { status: "failed", added: 0, reason: "two_alike" };
+  openCart();
+  // A look that ends too early is one as well.
+  const slow = { status: "failed", added: 0, reason: "too_slow" };
+  for (const result of [alike, alike, alike, slow, slow]) {
+    await checkout(result);
+    app.press("Edit cart");
+  }
+  const { key: a } = milk;
+  const { key: b } = big;
+  assert.deepEqual(tried, [a, b, a, b, a]);
+  assert.deepEqual([marks(), marks("1 l")], [1, 1]);
+  // The store names a new price: what was learned at the old one is gone.
+  await checkout({
+    status: "price_changed",
+    added: 0,
+    priceInr: "35",
+    untapped: true,
+  });
+  app.press("Edit cart");
+  assert.deepEqual(tried.slice(5), [b]);
+  assert.deepEqual([marks(), marks("1 l")], [1, 0]);
+  await checkout(alike);
+  assert.deepEqual(tried.slice(6), [b]);
+  act(() => app.renderer.unmount());
 });
 
 test("a later check that asks for no sign-in ends Sign in required, and nothing else", () => {
