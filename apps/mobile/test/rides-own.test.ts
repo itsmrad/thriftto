@@ -112,7 +112,11 @@ function phone(t: TestContext, code = onBuild, ios = false) {
   const made: string[] = [];
   /** What another app was asked to open, and the questions before it. */
   const handed: string[] = [];
-  const questions: { text: string; answer: (label: string) => void }[] = [];
+  const questions: {
+    text: string;
+    answer: (label: string) => void;
+    dismiss?: (() => void) | undefined;
+  }[] = [];
   const phoneHas = { app: true };
   const listen =
     <T>(list: T[]) =>
@@ -130,9 +134,11 @@ function phone(t: TestContext, code = onBuild, ios = false) {
           _: string,
           text: string,
           buttons: { text: string; onPress: () => void }[],
+          options?: { onDismiss?: () => void },
         ) {
           questions.push({
             text,
+            dismiss: options?.onDismiss,
             answer: (label) =>
               buttons.find((one) => one.text === label)?.onPress(),
           });
@@ -340,6 +346,19 @@ test("nothing of ours runs in the page and nothing is read from it", async (t) =
     code,
     /graphql|postMessage|injectJavaScript|fetch\(|reload|goBack/,
   );
+});
+
+test("the page and its window never replace each other, and every link is ours to judge", async (t) => {
+  const app = phone(t);
+  await app.open();
+  await app.window("https://help.example/ride");
+  assert.equal(app.pages(), 2);
+  for (const { props } of app.all("WebView")) {
+    // Off, Android loads a new window over a running booking.
+    assert.equal(props.setSupportMultipleWindows, true);
+    // Any narrower, the library opens the company's app by itself.
+    assert.deepEqual(props.originWhitelist, ["*"]);
+  }
 });
 
 test("Ola opens with the trip, Uber without it", async (t) => {
@@ -689,6 +708,17 @@ test("an iPhone keeps the page when only the next one doesn't load", async (t) =
   assert.doesNotMatch(app.words(), /That didn't load/);
 });
 
+test("on Android a next page that doesn't load takes the page away", async (t) => {
+  const app = phone(t);
+  await app.open();
+  await app.tell("onLoad");
+  await app.tell("onError", { nativeEvent: {} });
+  assert.equal(app.pages(), 0, "Android shows an error page in its place");
+  assert.ok(
+    app.words().includes("If you booked, your ride may still be running."),
+  );
+});
+
 test("on an iPhone a first page that doesn't load is taken away", async (t) => {
   const app = phone(t, onBuild, true);
   await app.open();
@@ -811,6 +841,10 @@ test("a payment app opens after one question, and the page stays as it is", asyn
   );
   await app.answer("Cancel");
   assert.deepEqual(app.handed, []);
+  // Android's Back or a tap beside the question answers it too.
+  await app.go(link);
+  await act(async () => app.questions.at(-1)?.dismiss?.());
+  assert.deepEqual(app.handed, []);
   await app.go(link);
   await app.answer("Open");
   assert.deepEqual(app.handed, [link]);
@@ -830,7 +864,7 @@ test("a payment app opens after one question, and the page stays as it is", asyn
   await app.go("tel:000");
   await app.go(link);
   assert.equal(app.handed.length, 2);
-  assert.equal(app.questions.length, 3);
+  assert.equal(app.questions.length, 4);
   await app.press(/^Go on on Uber's page/);
   await app.confirm();
   assert.match(app.words(), /wanted to open another app while it was covered/);
