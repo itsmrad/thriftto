@@ -452,7 +452,7 @@ function run(provider: Provider, mode = "match", places?: string[]) {
             ? `${area.locality} 560001`
             : mode === "hydrate"
               ? `Deliver to ${area.pin}`
-              : provider === "instamart"
+              : provider === "instamart" || provider === "blinkit"
                 ? `${area.locality}, ${area.pin}`
                 : area.pin;
       });
@@ -1411,10 +1411,18 @@ test("Blinkit and BigBasket confirm a place without a PIN only by the area with 
     ["Sector 5, Gurgaon", "Sector 5, Gurugram, Haryana, India"],
     ["MG Road, Bangalore", "MG Road, Bengaluru, Karnataka, India", "560001"],
     ["MG Road, Bengaluru", "MG Road, Bangalore, Karnataka, India", "560001"],
-    // Our PIN is proof as before, whatever else stands there.
-    [chosen, "Tower 2, 122001"],
     ["Sector 5", "Sector 5, 122001"],
   ]);
+  // Our PIN is proof as before, whatever else stands there. Not at Blinkit: its header has to name our area.
+  const pinOnly = [chosen, "Tower 2, 122001"] as const;
+  assert.equal(
+    look("bigbasket", ...pinOnly).at(-1),
+    "thriftto-location:test:synced",
+  );
+  assert.equal(
+    look("blinkit", ...pinOnly).at(-1),
+    "thriftto-location:test:unknown",
+  );
   answers("manual", [
     [chosen, "Sector 5, Gurugram 201301"],
     [chosen, "Sector 5, Gurugram 122001, 201301"],
@@ -6055,7 +6063,8 @@ test("a page the store moved on to proves the place only by its delivery header"
   for (const provider of ["zepto", "blinkit", "flipkart-minutes"] as const) {
     assert.equal(
       moved(provider, header(provider, "Sector 9, Gurugram, Haryana 122009")),
-      "manual",
+      // At Blinkit our PIN speaks neither for nor against us: the user is asked.
+      provider === "blinkit" ? "unknown" : "manual",
       provider,
     );
     assert.equal(
@@ -8062,15 +8071,25 @@ test("a moved page's header with our PIN beside a label is our place, beside oth
       true,
     );
   for (const provider of PROVIDERS_HERE.filter((p) => p !== "instamart")) {
+    // Blinkit's header has to name our area too. Without it nothing is confirmed, and the user is asked.
+    const blinkit = provider === "blinkit";
     for (const place of ["Pincode: 122009", "Deliver to 122009 Change"])
-      assert.equal(moved(provider, place), "synced", `${provider} ${place}`);
+      assert.equal(
+        moved(provider, place),
+        blinkit ? "unknown" : "synced",
+        `${provider} ${place}`,
+      );
     for (const place of [
       "Sector 9, Gurugram 122009",
       // A name and another area under our PIN look alike: the user says whether this is the place.
       "Deliver to Rahul - Gurugram 122009",
       "Deliver to Sohna Road - Gurugram 122009",
     ])
-      assert.equal(moved(provider, place), "manual", `${provider} ${place}`);
+      assert.equal(
+        moved(provider, place),
+        blinkit ? "unknown" : "manual",
+        `${provider} ${place}`,
+      );
   }
 });
 
