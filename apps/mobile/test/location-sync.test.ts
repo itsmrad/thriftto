@@ -2480,7 +2480,7 @@ for (const provider of PROVIDERS) {
         assert.deepEqual(run(provider, mode), [
           "open",
           // The app goes on to amazon.in, which takes a PIN.
-          `thriftto-location:test:${provider === "amazon-now" && mode !== "map" ? "no-control" : "manual"}`,
+          `thriftto-location:test:${provider === "amazon-now" ? "no-control" : "manual"}`,
         ]);
       return;
     }
