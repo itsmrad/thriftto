@@ -564,6 +564,18 @@ export function runJobs<T>(options: {
         (options.timeoutMs ?? storeTimeout(run.job.provider)) - left,
       );
     },
+    /** Closes this store's page and says nothing of it. The other stores go on. */
+    end(provider: Provider) {
+      if (stopped) return;
+      drop(provider);
+      for (const [id, run] of active)
+        if (run.job.provider === provider) {
+          timers.clear(run.timer);
+          run.release?.();
+          active.delete(id);
+        }
+      fill();
+    },
     cancel() {
       if (stopped) return;
       stopped = true;
@@ -586,7 +598,9 @@ export type Attention =
   | "error"
   | "unreadable"
   | "quickService"
-  | "unverified";
+  | "unverified"
+  /** Its place may have changed on a shop's page, which took its answer. No page says this. */
+  | "leftOut";
 
 type StoreSays = "laterOnly" | "notHere" | HoursOnly;
 
@@ -692,7 +706,19 @@ export const ATTENTION_TEXT: Record<Attention, string> = {
   unreadable: "Couldn’t read this store’s results",
   quickService: "Prices found, but quick delivery wasn’t confirmed",
   unverified: "Prices unverified",
+  leftOut: "Not in these results, as its location may have changed",
 };
+
+/** What stands for a store that a trip to Shop left out, until it is searched once more. */
+export const leftOutResult = (provider: Provider): StoreResult => ({
+  status: "attention",
+  reason: "leftOut",
+  url: STORES[provider].start,
+});
+export const leftOut = (result: StoreResult | "loading" | undefined) =>
+  typeof result === "object" &&
+  result.status === "attention" &&
+  result.reason === "leftOut";
 
 /** The store refused us, or wants a check: nothing but the user's tap loads it again. */
 export function stopped(result: StoreResult | "loading" | undefined) {
