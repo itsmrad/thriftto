@@ -252,6 +252,7 @@ const s = StyleSheet.create({
     alignItems: "center",
     alignSelf: "flex-start",
     maxWidth: "100%",
+    flexShrink: 1,
     gap: space.xs,
     paddingHorizontal: space.s,
     paddingVertical: space.xs,
@@ -303,7 +304,8 @@ const s = StyleSheet.create({
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: c.border,
   },
-  words: { flex: 1, gap: space.xs },
+  // A long tag beside it wraps before the title gets less than this.
+  words: { flex: 1, minWidth: "40%", gap: space.xs },
   title: { ...t.bodyStrong, color: c.ivory },
   detail: { ...t.meta, color: c.muted },
 });

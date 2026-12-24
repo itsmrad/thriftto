@@ -35,6 +35,7 @@ import { amazonPlacePage, samePlacePage } from "./amazon-press";
 import {
   bridge,
   canInspect,
+  checkoutDecision,
   checkRedirect,
   ELSEWHERE,
   minutesAddressSwitch,
@@ -43,8 +44,8 @@ import {
   nowListing,
   openSignIn,
   openStoreControl,
+  ownHost,
   pageDocument,
-  payHost,
   renewable,
   STILL_LOADING,
   searchDestinations,
@@ -97,6 +98,7 @@ import {
   jobEnds,
   LATE_PAGE_MS,
   lateText,
+  leftOut,
   openStoreCount,
   restoreConnections,
   STATUS_TEXT,
@@ -152,12 +154,13 @@ type WebProps = {
   javaScriptCanOpenWindowsAutomatically?: boolean;
   webviewDebuggingEnabled?: boolean;
   allowsBackForwardNavigationGestures?: boolean;
-  onLoad?: (event: NativeEvent<{ url: string }>) => void;
+  onLoad?: (event: NativeEvent<{ url: string; loading?: boolean }>) => void;
   onNavigationStateChange?: (nav: { url: string }) => void;
   onLoadStart?: (event: NativeEvent<{ url: string }>) => void;
   onShouldStartLoadWithRequest?: (request: {
     url: string;
     isTopFrame?: boolean;
+    navigationType?: string;
   }) => boolean;
   onOpenWindow?: (event: NativeEvent<{ targetUrl: string }>) => void;
   onMessage?: (event: NativeEvent<{ data: string; url: string }>) => void;
@@ -165,6 +168,9 @@ type WebProps = {
     event: NativeEvent<{ statusCode: number; url: string }>,
   ) => void;
   onError?: (event: NativeEvent<{ url: string }>) => void;
+  renderError?: () => null;
+  onContentProcessDidTerminate?: () => void;
+  onRenderProcessGone?: () => void;
 };
 
 // Platform prop types intersect to never under exactOptionalPropertyTypes.
@@ -221,15 +227,44 @@ function LocalWeb({ ref, ...props }: WebProps) {
     onError: (e) => props.onError?.(event(e)),
   });
 }
+/** The way out after a refusal: the store in the user's own browser or its app, once they say yes. */
+function OpenOutside() {
+  return (
+    <Button
+      accessibilityLabel="Open Instamart outside thriftto"
+      onPress={() => confirmExternal(STORES.instamart.start)}
+    >
+      <Text style={s.action}>Open Instamart in your browser or app</Text>
+    </Button>
+  );
+}
 let instamartBlockedUntil = 0;
+/** The end of that pause, so that closing the app doesn't end it. */
+const PAUSE_KEY = "thriftto.instamartPause";
+const PAUSE_MS = 60_000;
 /** Every Instamart refusal, by status or by page, starts the pause here. */
 function noteRefusal(provider: Provider, refused: boolean) {
   if (provider !== "instamart" || !refused) return false;
-  instamartBlockedUntil = Date.now() + 60_000;
+  instamartBlockedUntil = Date.now() + PAUSE_MS;
+  void AsyncStorage.setItem(PAUSE_KEY, `${instamartBlockedUntil}`).catch(
+    () => undefined,
+  );
   return true;
 }
 const EMPTY = "about:blank";
-const refusedStatus = (status: number) => [403, 429].includes(status);
+/**
+ * An address that is no web page, such as `intent:` or `data:`. Android doesn't say when a frame asks for it, and
+ * reports the refused one as loaded. We never load it, so the page that is open stays: that ends nothing.
+ */
+const noPage = (url: string) =>
+  !design.ios &&
+  /^[a-z][a-z\d+.-]*:/i.test(url) &&
+  !/^(?:https?|about):/i.test(url);
+/** What a page's HTTP status alone says: a refusal, or a check, which Instamart shows with a 405. */
+function stopStatus(status: number): "blocked" | "captcha" | undefined {
+  if (status === 405) return "captcha";
+  return [401, 403, 429].includes(status) ? "blocked" : undefined;
+}
 export function instamartBusy() {
   return Date.now() < instamartBlockedUntil;
 }
@@ -246,7 +281,7 @@ type Yes = {
   salt: string;
   pin: string;
   held: boolean;
-  /** The store's map proved it, not the user. Such a header is too short to show that the user chose another place. */
+  /** The store's map proved it, not the user. Zepto's header is then too short to show that the user chose another place. */
   mapped?: boolean;
 };
 const digestOf = (provider: Provider, header: Header, salt: string) =>
@@ -413,10 +448,15 @@ export function useConnected(ready: boolean, area: Area | undefined) {
         CONNECTED_KEY,
         "thriftto.verifiedStores",
         "thriftto.connectedStores",
+        PAUSE_KEY,
       ]);
     void read()
       .catch(read)
-      .then(([current, verified, legacy]) => {
+      .then(([current, verified, legacy, pause]) => {
+        const until = Number(pause?.[1]);
+        // A clock that was set back must not make it longer.
+        if (until > instamartBlockedUntil && until <= Date.now() + PAUSE_MS)
+          instamartBlockedUntil = until;
         if (!active) return;
         setList("read");
         setFirstRun(!current?.[1] && !verified?.[1] && !legacy?.[1]);
@@ -596,7 +636,9 @@ export function useConnected(ready: boolean, area: Area | undefined) {
     takeBack: dropYes,
     /** The user opened the store's own page. */
     visited: (provider: Provider) => {
-      if (yes[provider]?.mapped) dropYes(provider);
+      // Minutes' header is the card's whole line, so a place chosen there since shows in it.
+      if (yes[provider]?.mapped && provider !== "flipkart-minutes")
+        dropYes(provider);
     },
     /** A page with the store's prices or basket surely shows another place. */
     away: (provider: Provider) => {
@@ -715,7 +757,14 @@ const wantsShare = (result?: StoreResult) =>
 /** For an empty page: the place script gives up after a minute, a slow phone's a little later. */
 const BLANK_MS = 90_000;
 /** The bar has room for one short line; a screen reader gets the whole text. A failure has the strip at the bottom. */
-type Notice = { text: string; short?: string; failed?: true };
+type Notice = {
+  text: string;
+  short?: string;
+  failed?: true;
+  unsure?: true;
+  /** Outlives the load of the page below it, until the user goes on there. */
+  stays?: true;
+};
 const QUIET: Notice = { text: "" };
 const UNLOADED: Notice = {
   text: "Couldn’t load the store. Close and retry.",
@@ -776,7 +825,8 @@ export function StorePage({
   background?: boolean;
   /** Another store waits: a set-up page that stays silent gives up its place early. */
   hurry?: boolean;
-  synced?: () => void;
+  /** The place was read: whether the page proved it. */
+  synced?: (proven: boolean) => void;
   /** The page's own location question is about to be answered. */
   answering?: () => void;
   /** The store took the location; only its prices are left to check. */
@@ -820,10 +870,21 @@ export function StorePage({
   const storefront = useRef<WebView>(null);
   /** From the last look at this page. It can hold a home address: it is only shown. */
   const header = useRef<Header | null>(null);
-  /** Zepto: that header was proven by its map window. */
+  /** Zepto and Minutes: that header was proven by the store's map. */
   const byMap = useRef(false);
+  /** What Minutes' card said at the last "Confirm" on its map page. Like the header it is never logged or saved. */
+  const card = useRef("");
+  // biome-ignore lint/correctness/useExhaustiveDependencies: it proved the place it was read for, and no other.
+  useEffect(
+    () => () => {
+      card.current = "";
+    },
+    [pin, locality],
+  );
   const opened = useRef(false);
   const [loaded, setLoaded] = useState(false);
+  /** Android: whether a load has ended in the page that is open, and since the last "load started". */
+  const loadEnded = useRef({ page: false, start: false });
   const [jobs, setJobs] = useState<readonly Job[]>([]);
   const [notice, setNotice] = useState(QUIET);
   const [knownSignedIn, setKnownSignedIn] = useState(false);
@@ -860,11 +921,18 @@ export function StorePage({
     signIn && page.mode !== "address" && (ADDRESS_PAGES[signIn] || locality);
   /** The short line for a place the user picks on the store's page. */
   const pick = `Tap Done after picking ${locality?.split(",")[0]}`;
-  /** Zepto after Done: without new words the bar reads as before, and the tap seems to have done nothing. */
+  /** Zepto and Minutes after Done: without new words the bar reads as before, and the tap seems to have done nothing. */
   const unread: Notice = {
-    text: `Couldn’t confirm ${locality?.split(",")[0]} on Zepto. Choose it, close any window, tap Done.`,
+    text: `Couldn’t confirm ${locality?.split(",")[0]} on ${name}. Choose it, close any window, tap Done.`,
     // Not `failed`: the strip it would take holds the sign-in offer.
     short: "Area not confirmed. Choose it, tap Done",
+  };
+  const saysUnread =
+    page.provider === "zepto" || page.provider === "flipkart-minutes";
+  /** Minutes' map page, where the user has to press the store's own button. */
+  const onMap: Notice = {
+    text: `Check the address, then tap Confirm on ${name}.`,
+    short: "Check the address, then tap Confirm",
   };
   const guest =
     initialConnection(page.provider) === "address" && page.mode === "address";
@@ -891,6 +959,8 @@ export function StorePage({
   const leg = useRef<"start" | "row" | "map" | "over">("start");
   /** Minutes' "Confirm" was pressed. There is no second time on this page, whatever comes after it. */
   const confirmed = useRef(false);
+  /** Minutes came back to its window after "Confirm", and its own page was opened for that, once. */
+  const wentHome = useRef(false);
   /** The script for a page that was only about to come: that page gets it again when it is there. */
   const early = useRef<(() => void) | undefined>(undefined);
   const [moves, setMoves] = useState(0);
@@ -1087,7 +1157,8 @@ export function StorePage({
     settled.current = false;
     opened.current = false;
     restarted.current = false;
-    leg.current = "start";
+    // After "Confirm" the guard in `fallback` against a second round of presses stays.
+    leg.current = confirmed.current ? "map" : "start";
     // The old page's one-time codes go with it.
     channel.current = watching.current = "";
     ownAddress.current = activeUrl.current = page.uri;
@@ -1111,10 +1182,11 @@ export function StorePage({
       (page.mode === "session" && page.provider !== "instamart")
     ) {
       settled.current = true;
-      if (busy)
+      // At checkout the page's trouble is already told, without an invitation to try again.
+      if (busy && page.mode !== "checkout")
         setNotice({
           text: INSTAMART_BUSY,
-          short: "Instamart is busy",
+          short: "Instamart doesn’t open here now",
           failed: true,
         });
       else if (accountOnly)
@@ -1152,6 +1224,7 @@ export function StorePage({
       ],
       token: watching.current,
       watch: true,
+      ...(card.current && { card: card.current }),
       ...(point && { hasPoint: true }),
     };
     storefront.current?.injectJavaScript(
@@ -1208,10 +1281,15 @@ export function StorePage({
           check: check || checkOnly || (confirmed.current && !map),
           ...((checkOnly || confirmed.current) && { waits: true }),
           ...(confirmed.current && { confirmed: true }),
+          // Not from a window the user opened after our steps were over.
+          ...(confirmed.current &&
+            !wentHome.current &&
+            leg.current !== "over" && { goHome: true }),
           ...(map &&
             leg.current !== "over" &&
             !confirmed.current && { picked: true }),
           ...(leg.current !== "start" && { byHand: true }),
+          ...(card.current && { card: card.current }),
           ...(done && { done: true }),
         };
     if (!accountOnly) {
@@ -1253,7 +1331,7 @@ export function StorePage({
     });
   }
   const onBlank = useEffectEvent(noHeader);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: each page Minutes moves on to gets its own time.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: each page Minutes moves on to gets its own time, and JioMart's steps after our row.
   useEffect(() => {
     if (!syncing) return;
     const timer = setTimeout(
@@ -1262,7 +1340,7 @@ export function StorePage({
         setSyncing(false);
         if (blank) return onBlank();
         setNotice(
-          saidDone.current && page.provider === "zepto"
+          saidDone.current && saysUnread
             ? unread
             : { text: `Finish location on ${name}` },
         );
@@ -1278,11 +1356,124 @@ export function StorePage({
   }, [syncing, blank, name, page.provider, moves]);
   const [checkoutLogin, setCheckoutLogin] = useState(false);
   const [shownHost, setShownHost] = useState("");
-  /** At checkout: the host of a page that is neither the store's nor a known payment page. */
-  const foreign =
-    page.mode === "checkout" &&
-    !!shownHost &&
-    !payHost(page.provider, shownHost);
+  /** At checkout: the store's cart is the page there, and not a later step, where a payment may be on its way. */
+  const [atCart, setAtCart] = useState(true);
+  /** At checkout: the page asked for has ended its first load, and is not gone since. Unlike `loaded`, its own later moves, which Android never ends, change nothing. */
+  const [there, setThere] = useState(false);
+  /** Android ends the load of a page that answered with an error only after it has told the error. */
+  const itsOwnLoad = useRef(false);
+  const doubt = `If you were paying, check your ${name} orders or your bank before you pay again.`;
+  const standing: Notice = {
+    text: doubt,
+    failed: true,
+    unsure: true,
+    stays: true,
+  };
+  /** At checkout, whatever happened to a page: thriftto can't know whether a payment went through before it. */
+  function warn(what: string, ownLoad = false) {
+    itsOwnLoad.current = ownLoad;
+    freshLoad.current = false;
+    const text = `${what} ${doubt}`;
+    setNotice((said) =>
+      said.stays && !touched.current
+        ? { ...standing, text }
+        : { text, failed: true, unsure: true },
+    );
+  }
+  /** At checkout: the page was ended or never loaded, so leaving it loses nothing. */
+  const gone = useRef(false);
+  /** Android tells a page that didn't load as end, error, and then its start: that one start is no new load. */
+  const lateStart = useRef<string>(undefined);
+  function ended() {
+    gone.current = true;
+    setLoaded(false);
+    setThere(false);
+    warn("Your phone closed this page.");
+  }
+  /** The open question about a payment app, and since when: a page that asks again gets no second one. */
+  const asking = useRef<{ at: number }>(undefined);
+  /** The same for the question before a payment page is left. */
+  const leaving = useRef<{ at: number }>(undefined);
+  const paying = page.mode === "checkout";
+  useEffect(() => {
+    if (!paying) return;
+    // A question raised while the app goes behind another is lost without an answer, and must not block the next one.
+    // One that stood there longer still stands on iOS. Android takes it away by itself for the next.
+    const left = AppState.addEventListener("change", (state) => {
+      for (const open of [asking, leaving]) {
+        const at = open.current?.at ?? 0;
+        if (state === "background" && (!design.ios || Date.now() - at < 1000))
+          open.current = undefined;
+      }
+    });
+    return () => left.remove();
+  }, [paying]);
+  /** At checkout: a page that isn't the store's was opened, or a payment app. */
+  const [paid, setPaid] = useState(false);
+  /** Whether a page at checkout isn't the store's: nothing it answers is the store's doing. */
+  const paysAt = (url: string) => {
+    const host = page.mode === "checkout" && URL.parse(url)?.hostname;
+    return !!host && !ownHost(page.provider, host);
+  };
+  /** At checkout: the page isn't the store's, so the bar names its host. */
+  const foreign = paying && !!shownHost && !ownHost(page.provider, shownHost);
+  /** The user has touched the store's page that was asked for anew: where they go next is their own step. Unset until it is there. */
+  const touched = useRef<boolean>(undefined);
+  /** At checkout the bar follows the page that is there: `sure` unless the system may still give this one up. */
+  function shows(url: string, sure: boolean) {
+    // Another address, such as about:blank or an app link, doesn't tell whose page it is.
+    const web = URL.parse(url);
+    if (!web || !/^https?:$/.test(web.protocol)) return;
+    const own = !paysAt(url);
+    if (!own) setPaid(true);
+    const cart = own && /^\/cart(\/bag)?\/?$/.test(web.pathname);
+    // Back at the cart only once it is there: a start may be given up, and a later step still be the page.
+    setAtCart((was) => cart && (sure || was));
+    // Android ends no load when a sign-in comes back to the cart inside the page.
+    if (cart && sure) setCheckoutLogin(false);
+    if (touched.current) setNotice((said) => (said.stays ? QUIET : said));
+    setShownHost((shown) =>
+      !sure && own && shown && !ownHost(page.provider, shown)
+        ? shown
+        : web.hostname,
+    );
+  }
+  /** The one way back from paying: the store's page, asked for anew. Going back a page could send a payment again. */
+  function backToStore() {
+    itsOwnLoad.current = false;
+    touched.current = undefined;
+    setThere(false);
+    setShownHost("");
+    reload();
+    if (paid) setNotice(standing);
+  }
+  /** A payment page can't be opened again, so every way off it asks first. */
+  function leave(go: () => void) {
+    if (!foreign || gone.current) return go();
+    // A tap twice brings one question. Later taps only get here once it is gone, however it went.
+    if (Date.now() - (leaving.current?.at ?? 0) < 1000) return;
+    const question = { at: Date.now() };
+    leaving.current = question;
+    const answered = () => {
+      if (leaving.current === question) leaving.current = undefined;
+    };
+    Alert.alert(
+      "Leave this payment?",
+      `This page can’t be opened again. If you may have paid, check your ${name} orders or your bank first.`,
+      [
+        { text: "Stay", style: "cancel", onPress: answered },
+        {
+          text: "Leave",
+          style: "destructive",
+          onPress: () => {
+            answered();
+            go();
+          },
+        },
+      ],
+      { cancelable: true, onDismiss: answered },
+    );
+  }
   const [retry, setRetry] = useState(false);
   /** The page that asked Minutes' price check for a sign-in. */
   const [askedAt, setAskedAt] = useState<string>();
@@ -1300,7 +1491,7 @@ export function StorePage({
       return done(pinNotShown);
     }
     if (sync) accepted?.(pinNotShown);
-    if (sync && !pinNotShown) synced?.();
+    if (sync) synced?.(!pinNotShown);
     pricesAway.current = false;
     setRetry(false);
     setAskedAt(undefined);
@@ -1473,10 +1664,38 @@ export function StorePage({
       />
     </PlaceWatchContext>
   );
+  /** Whether the open page may go there. An address for another app is asked about, and the page stays. */
+  function opens(url: string, top?: boolean) {
+    const decision =
+      page.mode === "checkout"
+        ? checkoutDecision(url, top, page.provider)
+        : visibleDecision(url, top, page.provider, !signIn);
+    // One question at a time.
+    if (decision !== "load" && (asking.current || leaving.current))
+      return false;
+    if (typeof decision === "object") {
+      // Neither system shows a question in the background.
+      if (AppState.currentState === "background") return false;
+      const question = { at: Date.now() };
+      asking.current = question;
+      confirmExternal(decision.url, decision.app, (opens) => {
+        if (opens) setPaid(true);
+        if (asking.current === question) asking.current = undefined;
+      });
+    } else if (decision === "external") confirmExternal(url);
+    return decision === "load";
+  }
   const browser = (
     <>
       {verificationPages}
-      <View style={s.grow}>
+      <View
+        style={s.grow}
+        {...(paying && {
+          onTouchStart: () => {
+            if (touched.current === false) touched.current = true;
+          },
+        })}
+      >
         {createElement(Web, {
           ...shared,
           key: attempt,
@@ -1495,18 +1714,22 @@ export function StorePage({
               }
             },
           }),
+          // The library's error view would lie over the page before, which iOS keeps and the user can go on with.
+          ...(page.mode === "checkout" &&
+            design.ios && { renderError: () => null }),
           ...(page.mode === "checkout" && {
-            onNavigationStateChange: ({ url }: { url: string }) => {
-              // Another address, such as about:blank or an app link, doesn't tell whose page it is.
-              const web = URL.parse(url);
-              if (web && /^https?:$/.test(web.protocol))
-                setShownHost(web.hostname);
-            },
+            onContentProcessDidTerminate: ended,
+            onRenderProcessGone: ended,
           }),
           onLoadStart: function begin({ nativeEvent }, same?: boolean) {
             if (same) return sameStart(nativeEvent.url);
             freshLoad.current = true;
-            if (nativeEvent.url) {
+            // Android says so once the page is there. iOS before anything loads, and never says that a page stopped it.
+            if (paying) shows(nativeEvent.url, !design.ios);
+            if (!lateStart.current || lateStart.current !== nativeEvent.url)
+              gone.current = false;
+            lateStart.current = undefined;
+            if (nativeEvent.url && !paysAt(nativeEvent.url)) {
               const { url } = nativeEvent;
               // Opened after all, by the user: its end counts.
               if (url === notLoaded.current) notLoaded.current = undefined;
@@ -1529,17 +1752,24 @@ export function StorePage({
               if (from) channel.current = randomUUID();
               const code = from ? { from, to: channel.current } : undefined;
               const decided = (is: boolean) => begin({ nativeEvent }, is);
+              if (!code) setLoaded(false);
+              loadEnded.current.start = false;
               identity.ask(
                 over ? null : storefront.current,
                 page.uri,
                 code,
                 code && decided,
-                (is) => !code && is && sameStart(nativeEvent.url),
+                (is) => {
+                  if (!is) loadEnded.current.page = loadEnded.current.start;
+                  if (code || !is) return;
+                  sameStart(nativeEvent.url);
+                  // A mere change of address ends no load, so Done would stay off. A page still on its first load waits.
+                  if (loadEnded.current.page) setLoaded(true);
+                },
               );
               if (code) return;
-            }
+            } else setLoaded(false);
             dropSignIn();
-            setLoaded(false);
             // The reload cut the first look off: once more, but never in a loop, and in the setup not after a choice.
             const again =
               !restarted.current &&
@@ -1567,7 +1797,22 @@ export function StorePage({
                     minutesStep(url) &&
                     (background || leg.current !== "over")
                   )
-                    beginLocation(url, true);
+                    return beginLocation(url, true);
+                  if (background || halted.current || verification.current)
+                    return;
+                  // The user's own way. Android tells of it only here.
+                  if (minutesMapPage(url)) {
+                    setNotice(onMap);
+                    watchPick();
+                  } else
+                    setNotice((now) =>
+                      now.text === onMap.text
+                        ? {
+                            text: `Choose ${locality} on ${name}, then tap Done.`,
+                            short: pick,
+                          }
+                        : now,
+                    );
                 },
               }),
             onMessage: ({
@@ -1593,13 +1838,23 @@ export function StorePage({
                 )
                   return;
                 const said = nativeEvent.data.slice(look.length);
+                if (said.startsWith("card:")) {
+                  card.current = said.slice(5);
+                  return;
+                }
+                if (said.startsWith("place:")) {
+                  header.current = parseHeader(said.slice(6));
+                  return;
+                }
                 watching.current = channel.current = "";
                 setSyncing(false);
                 if (said === "captcha" || said === "blocked") return stop(said);
-                if (said !== "synced") return;
+                const mapped = said === "mapped";
+                if (said !== "synced" && !mapped) return;
+                byMap.current = mapped;
                 settled.current = false;
                 dropRefusal?.();
-                return finish(false);
+                return finish(mapped);
               }
               // Android names only the sender's origin; the one-time code below ties the reply to this page.
               if (
@@ -1648,8 +1903,9 @@ export function StorePage({
                 return stop(state);
               }
               if (accountOnly || !sync) return;
-              // The page Done read shows no header: the address page comes back.
+              // The page that was read shows no header: the address page comes back.
               if (state === "away") {
+                wentHome.current = true;
                 setSyncing(false);
                 return reload();
               }
@@ -1666,6 +1922,12 @@ export function StorePage({
               if (state === "choosing") {
                 chose.current = true;
                 if (leg.current === "start") leg.current = "row";
+                // JioMart's map and then its header each take their time after our row.
+                if (page.provider === "jiomart") setMoves((count) => count + 1);
+                return;
+              }
+              if (state.startsWith("card:")) {
+                card.current = state.slice(5);
                 return;
               }
               if (state === "confirming") {
@@ -1705,7 +1967,7 @@ export function StorePage({
                 });
                 return;
               }
-              // Zepto's map window named our place, and the header is a part of what it said.
+              // The store's map named our place, and the header is what it said, or at Zepto a part of it.
               const mapped = state === "mapped";
               byMap.current = mapped;
               // On an open page the user can still change the place: there it is read when the page closes as done.
@@ -1757,22 +2019,41 @@ export function StorePage({
                             text: `Tap “Share location” on ${name} to use ${locality}, then tap Done.`,
                             short: "Tap “Share location”, then Done",
                           }
-                        : saidDone.current && page.provider === "zepto"
+                        : saidDone.current && saysUnread
                           ? unread
-                          : {
-                              text:
-                                page.provider === "instamart"
-                                  ? `Finish location on ${name}. Search for ${locality} by name in ${name}’s location search, pick it and tap Done.`
-                                  : `Finish location on ${name}. Choose ${locality} and tap Done.`,
-                              short: pick,
-                            },
+                          : page.provider === "flipkart-minutes" &&
+                              minutesMapPage(activeUrl.current)
+                            ? onMap
+                            : {
+                                text:
+                                  page.provider === "instamart"
+                                    ? `Finish location on ${name}. Search for ${locality} by name in ${name}’s location search, pick it and tap Done.`
+                                    : `Finish location on ${name}. Choose ${locality} and tap Done.`,
+                                short: pick,
+                              },
                 );
             },
           }),
-          onError: () => {
+          onError: (event) => {
             if (background) {
               fallback("retry", false, false, "page didn't load");
               return;
+            }
+            if (page.mode === "checkout") {
+              // iOS keeps the page before: leaving that one may still lose a payment.
+              if (!design.ios) {
+                gone.current = true;
+                lateStart.current = event.nativeEvent.url;
+              }
+              setLoaded(false);
+              setThere(false);
+              // iOS names the page before, which is the one still seen.
+              shows(event.nativeEvent.url, true);
+              return warn(
+                design.ios
+                  ? "The next page didn’t load."
+                  : "This page didn’t load.",
+              );
             }
             verification.current?.cancel();
             verification.current = undefined;
@@ -1783,11 +2064,20 @@ export function StorePage({
           },
           onHttpError: ({ nativeEvent }) => {
             clearTimeout(silence.current);
+            if (paying) warn("This page has a problem.", !design.ios);
             // Only the main page reports here, wherever on the store it is.
-            if (settled.current) return;
-            if (refusedStatus(nativeEvent.statusCode)) {
-              logInstamartBusy(page.provider, nativeEvent.statusCode);
-              return stop("blocked");
+            if (settled.current || paysAt(nativeEvent.url)) return;
+            const reason = stopStatus(nativeEvent.statusCode);
+            if (reason) {
+              // A checkout or an account page may answer a guest so: it goes on, and after a checkout the app stays away.
+              if (
+                (paying || accountOnly) &&
+                [401, 405].includes(nativeEvent.statusCode)
+              )
+                return paying ? limited?.(reason) : undefined;
+              if (reason === "blocked")
+                logInstamartBusy(page.provider, nativeEvent.statusCode);
+              return stop(reason);
             }
             // A store too busy to answer isn't asked again by the set-up itself.
             if (nativeEvent.statusCode !== 503) return;
@@ -1807,8 +2097,34 @@ export function StorePage({
               notLoaded.current = undefined;
               return;
             }
+            if (paying) {
+              // Android ends a load that was refused too, under the address that never opened.
+              if (!/^(?:https?|about):/i.test(event.nativeEvent.url)) return;
+              if (!design.ios) gone.current = false;
+              // iOS says so for a mere change of address too, without a start.
+              if (itsOwnLoad.current) freshLoad.current = false;
+              itsOwnLoad.current = false;
+              // The page is there only once all of it is: on iOS its own moves end a load too.
+              if (!(design.ios && event.nativeEvent.loading)) {
+                touched.current ??= false;
+                setThere(true);
+              }
+              if (freshLoad.current)
+                setNotice((said) =>
+                  said.stays ? standing : said.unsure ? QUIET : said,
+                );
+              // While iOS is still loading, the address may be that of a page that never comes.
+              if (design.ios)
+                shows(event.nativeEvent.url, !event.nativeEvent.loading);
+            }
+            if (paysAt(event.nativeEvent.url)) {
+              setCheckoutLogin(false);
+              return setLoaded(true);
+            }
+            if (noPage(event.nativeEvent.url)) return setLoaded(true);
             shown.current = event.nativeEvent.url;
             if (identity.wait(() => load(event))) return;
+            loadEnded.current = { page: true, start: true };
             if (endless("load", shown.current)) return setLoaded(true);
             noteSignIn(event.nativeEvent.url);
             // Done must work after a refusal: the user's tap is what tries again.
@@ -1887,7 +2203,8 @@ export function StorePage({
             storefront.current?.injectJavaScript(script);
           },
           style: s.web,
-          allowsBackForwardNavigationGestures: true,
+          // After a payment page a swipe could ask for it again.
+          allowsBackForwardNavigationGestures: !paid,
           onShouldStartLoadWithRequest: (request) => {
             // After the halt nothing of the store loads any more.
             if (uri === EMPTY) return request.url === EMPTY;
@@ -1904,32 +2221,37 @@ export function StorePage({
             }
             if (background) {
               if (request.isTopFrame === false) return false;
+              if (noPage(request.url)) return false;
               if (isLocationPage(request.url)) return true;
               if (checkRedirect(request.url)) stop("captcha");
               else fallback(noteSignIn(request.url) ? "login" : "address");
               return false;
             }
-            const decision = visibleDecision(
-              request.url,
-              request.isTopFrame,
-              page.provider,
-              !signIn,
-            );
-            if (decision === "load") return true;
-            if (decision === "external") confirmExternal(request.url);
-            return false;
+            // iOS asks before it sends a form once more, whether the user or the page goes back. Android never sends it
+            // on the way back. A known limit: it does when a payment page loads itself again, and doesn't ask us.
+            if (paying && request.navigationType === "formresubmit") {
+              warn(
+                "Going back could send your payment again, so it was stopped.",
+              );
+              return false;
+            }
+            return opens(request.url, request.isTopFrame);
           },
           onOpenWindow: (event) => {
             if (background) return;
             const target = event.nativeEvent.targetUrl;
-            const decision = visibleDecision(
-              target,
-              true,
-              page.provider,
-              !signIn,
-            );
-            if (decision === "load" && hosted(target)) setUri(target);
-            else if (decision === "external") confirmExternal(target);
+            // Android opens it in the same page and never asks. iOS gives only an address: a form's data and the store's
+            // hold on the window are gone, so no payment can end there. An empty window would be filled later.
+            if (
+              page.mode === "checkout" &&
+              (paysAt(target) || !hosted(target)) &&
+              /^(?:$|https:|about:|blob:|data:)/i.test(target ?? "")
+            )
+              return Alert.alert(
+                "This can’t open here",
+                "It opens in its own window, which thriftto can’t show on iPhone yet. If you haven’t paid yet, choose another way to pay on this page.",
+              );
+            if (opens(target, true) && hosted(target)) setUri(target);
           },
         })}
       </View>
@@ -1943,8 +2265,18 @@ export function StorePage({
   useEffect(() => {
     if (starts) started();
   }, [starts, attempt]);
+  // JioMart's cart was seen to stay empty at its first opening and to be right when opened anew. Why isn't known.
+  // Only the user can tell: at checkout thriftto reads nothing, so nothing is opened anew by itself.
+  const again =
+    paying &&
+    page.provider === "jiomart" &&
+    atCart &&
+    !paid &&
+    !checkoutLogin &&
+    !notice.failed &&
+    !busy;
   const hint: Notice =
-    page.mode === "session" || page.mode === "buy" || foreign
+    page.mode === "session" || page.mode === "buy" || paid
       ? QUIET
       : page.mode === "checkout"
         ? checkoutLogin
@@ -1958,11 +2290,13 @@ export function StorePage({
                 short: "Sign in to check out",
               }
           : {
-              text: `Check your ${name} cart, choose payment and pay on ${name}.${page.provider === "blinkit" || page.provider === "amazon-now" ? " If the cart stays closed, tap the store’s cart button." : page.provider === "jiomart" ? " If JioMart asks you to sign in, do that first." : ""}`,
+              text: `Check your ${name} cart, choose payment and pay on ${name}.${page.provider === "blinkit" || page.provider === "amazon-now" ? " If the cart stays closed, tap the store’s cart button." : page.provider === "jiomart" ? " If JioMart asks you to sign in, do that first." : ""}${again && there ? " If the page stays empty, tap “Open JioMart’s cart again”." : ""}`,
               short:
                 page.provider === "blinkit" || page.provider === "amazon-now"
                   ? "Cart closed? Tap the cart button"
-                  : "Check your cart, then pay",
+                  : again && there
+                    ? "Page blank? Tap below"
+                    : "Check your cart, then pay",
             }
         : chooseAddress
           ? {
@@ -1982,11 +2316,46 @@ export function StorePage({
                     ? "Sign in, then tap Done"
                     : "Finish the check, then tap Done",
             };
-  // The cart's own button already stands at the bottom, and there is only ever one.
-  const inStrip = notice.failed && !reconcile;
-  const line = busy || inStrip ? QUIET : notice.text ? notice : hint;
+  // The cart's own button already stands at the bottom, and there is only ever one, unless a payment is in doubt.
+  const inStrip = notice.failed && (notice.unsure || !reconcile);
+  const line =
+    busy || inStrip
+      ? QUIET
+      : notice.text
+        ? notice
+        : foreign
+          ? { text: `For your ${name} order` }
+          : hint;
   const strip =
-    busy || reconcile ? null : inStrip ? (
+    busy || (reconcile && !foreign && !notice.unsure) ? null : foreign ||
+      notice.unsure ? (
+      <View style={notice.unsure && s.doubt}>
+        {notice.unsure && (
+          <Text
+            accessibilityLiveRegion="polite"
+            maxFontSizeMultiplier={1.2}
+            style={[s.hint, s.doubted, s.warn]}
+          >
+            {notice.text}
+          </Text>
+        )}
+        {(foreign || notice.text !== doubt) && (
+          <Button
+            accessibilityLabel={`Back to ${name}`}
+            style={s.stripButton}
+            onPress={() => leave(backToStore)}
+          >
+            <Text
+              numberOfLines={1}
+              maxFontSizeMultiplier={1.2}
+              style={s.action}
+            >
+              Back to {name}
+            </Text>
+          </Button>
+        )}
+      </View>
+    ) : inStrip ? (
       <View style={s.strip}>
         <Text
           accessibilityLiveRegion="polite"
@@ -2091,7 +2460,8 @@ export function StorePage({
       animationType={reduced ? "none" : "slide"}
       // iOS stops hidden store pages behind a "fullScreen" screen.
       presentationStyle="overFullScreen"
-      onRequestClose={close}
+      // Android's back on a payment page leads back to the store. The X still closes it all.
+      onRequestClose={() => leave(foreign ? backToStore : close)}
       statusBarTranslucent
     >
       <SafeAreaView
@@ -2103,7 +2473,10 @@ export function StorePage({
           barStyle={scheme === "light" ? "dark-content" : "light-content"}
         />
         <Bar>
-          <Button accessibilityLabel={`Close ${name}`} onPress={close}>
+          <Button
+            accessibilityLabel={`Close ${name}`}
+            onPress={() => leave(close)}
+          >
             <Icon name="close" />
           </Button>
           <View style={s.heading}>
@@ -2174,6 +2547,14 @@ export function StorePage({
                 settled.current = false;
                 if (!sync) return finish(!!pin);
                 const url = shown.current;
+                // Before "Confirm" there is nothing to read, and the pin has to stay.
+                if (page.provider === "flipkart-minutes" && minutesMapPage(url))
+                  return setNotice(onMap);
+                // Minutes' window has no header. Its own page is only read, as after our own "Confirm".
+                if (minutesLocationGate(url)) {
+                  confirmed.current = wentHome.current = true;
+                  return reload();
+                }
                 // Another site, or a sign-in, payment or cart page: the address page comes back.
                 if (
                   !isLocationPage(url) &&
@@ -2197,12 +2578,7 @@ export function StorePage({
             <Text accessibilityLiveRegion="polite" style={[s.note, s.warn]}>
               {INSTAMART_BUSY}.
             </Text>
-            <Button
-              accessibilityLabel="Open Instamart outside thriftto"
-              onPress={() => confirmExternal(page.uri)}
-            >
-              <Text style={s.action}>Open Instamart</Text>
-            </Button>
+            <OpenOutside />
           </View>
         ) : locating ? (
           <View style={[s.grow, s.instructions]}>
@@ -2214,12 +2590,29 @@ export function StorePage({
           browser
         )}
         {/* Around its content: Android gives an empty one no height, and the phone's home bar crossed the strip. */}
-        <SafeAreaView edges={["bottom"]} style={strip && s.foot}>
+        <SafeAreaView edges={["bottom"]} style={(strip || again) && s.foot}>
           {strip}
-          {reconcile && (
+          {again && (
+            <Button
+              accessibilityLabel="Open JioMart’s cart again"
+              disabled={!there}
+              onPress={backToStore}
+              style={s.stripButton}
+            >
+              <Text
+                numberOfLines={1}
+                maxFontSizeMultiplier={1.2}
+                style={s.action}
+              >
+                Open JioMart’s cart again
+              </Text>
+            </Button>
+          )}
+          {reconcile && !foreign && (
             <Button
               accessibilityLabel={`I checked my cart on ${name}`}
-              disabled={!loaded}
+              accessibilityHint={there ? undefined : `${name} isn’t loaded`}
+              disabled={!there}
               onPress={reconcile}
               style={[s.done, s.stripButton]}
             >
@@ -2230,7 +2623,9 @@ export function StorePage({
                 maxFontSizeMultiplier={1.2}
                 style={s.doneLabel}
               >
-                I checked my cart on {name}
+                {there
+                  ? `I checked my cart on ${name}`
+                  : `${name} isn’t loaded`}
               </Text>
             </Button>
           )}
@@ -2306,6 +2701,7 @@ function HiddenPage({
       style: StyleSheet.absoluteFill,
       onShouldStartLoadWithRequest: (request) => {
         if (request.isTopFrame === false) return false;
+        if (noPage(request.url)) return false;
         if (checkRedirect(request.url)) turnBack("captcha");
         return (
           request.url === switching ||
@@ -2314,10 +2710,11 @@ function HiddenPage({
         );
       },
       onHttpError: ({ nativeEvent }) => {
-        if (refusedStatus(nativeEvent.statusCode)) turnBack("blocked");
+        const reason = stopStatus(nativeEvent.statusCode);
+        if (reason) turnBack(reason);
       },
-      onLoad: () => {
-        if (turnedBack.current) return;
+      onLoad: ({ nativeEvent }) => {
+        if (turnedBack.current || noPage(nativeEvent.url)) return;
         report(job.id, { type: "loading", url: job.url, switched: true });
         setReturned(true);
         setSwitching(undefined);
@@ -2579,10 +2976,11 @@ function JobPage({
         report(job.id, { type: "loading", url: job.url });
     },
     onNavigationStateChange: (nav) => {
-      if (!channel.allows(nav.url)) reject(nav.url);
+      if (!noPage(nav.url) && !channel.allows(nav.url)) reject(nav.url);
     },
     onShouldStartLoadWithRequest: (request) => {
       if (request.isTopFrame === false) return false;
+      if (noPage(request.url)) return false;
       if (
         channel.allows(request.url) &&
         (!started.current ||
@@ -2598,7 +2996,9 @@ function JobPage({
       return false;
     },
     onOpenWindow: () => reject(),
-    onLoad: ({ nativeEvent }) => inject(nativeEvent.url),
+    onLoad: ({ nativeEvent }) => {
+      if (!noPage(nativeEvent.url)) inject(nativeEvent.url);
+    },
     onMessage: ({ nativeEvent }) => {
       if (identity.heard(nativeEvent.url, nativeEvent.data)) return;
       if (!started.current) return;
@@ -2690,16 +3090,16 @@ function JobPage({
     onHttpError: ({ nativeEvent }) => {
       if (!channel.allows(nativeEvent.url) || nativeEvent.statusCode < 400)
         return;
-      const refused = refusedStatus(nativeEvent.statusCode);
-      noteRefusal(job.provider, refused);
-      if (refused) logInstamartBusy(job.provider, nativeEvent.statusCode);
+      const reason = stopStatus(nativeEvent.statusCode);
+      if (noteRefusal(job.provider, reason === "blocked"))
+        logInstamartBusy(job.provider, nativeEvent.statusCode);
       diagnostic?.finish("uncertain", "http_error");
       channel.invalidate();
       report(job.id, {
         type: "error",
         url: job.url,
         statusCode: nativeEvent.statusCode,
-        ...(refused ? { reason: "blocked" as const } : {}),
+        ...(reason && { reason }),
       });
     },
     onError: failed,
@@ -2824,6 +3224,7 @@ export function ConnectStores({
   looking = [],
   places = {},
   look,
+  ask,
   confirmArea,
   takeBack,
   synced = [],
@@ -2855,8 +3256,11 @@ export function ConnectStores({
   looking?: readonly Provider[];
   places?: Partial<Record<Provider, Header | null>>;
   look: (provider: Provider) => void;
+  /** The list was opened for this store: it comes first, with the question about its place. */
+  ask?: Provider | undefined;
   confirmArea: (provider: Provider) => void;
   takeBack: (provider: Provider) => void;
+  /** Their place was confirmed since the last sync, and nothing spoke against it. */
   synced?: readonly Provider[];
   area?: Area | undefined;
   editLocation: () => void;
@@ -2879,12 +3283,28 @@ export function ConnectStores({
     (provider) =>
       !connected.includes(provider) && typeof states[provider] !== "object",
   );
-  const verified = connected.filter(
-    (provider) => !uncounted.includes(provider) && !byYou.includes(provider),
-  ).length;
+  /** Its place is confirmed. A failed price check, or a check at a later search, takes nothing from that. */
+  const isSynced = (provider: Provider) =>
+    connected.includes(provider)
+      ? !uncounted.includes(provider) &&
+        (!byYou.includes(provider) || byMap.includes(provider))
+      : synced.includes(provider) &&
+        (states[provider] === "retry" || sessions[provider] === "price-gate");
+  const verified = PROVIDERS.filter(isSynced);
+  // Every set-up leaves a state. What a store's own page said is no set-up.
+  const unsynced = PROVIDERS.filter(
+    (provider) =>
+      states[provider] &&
+      typeof states[provider] !== "object" &&
+      !verified.includes(provider),
+  );
+  const tried = verified.length + unsynced.length;
   // Not read yet since the start: no claim about the place, and no warning either.
   const unshown = uncounted.filter((provider) => !waking.includes(provider));
   const [asking, setAsking] = useState<Provider>();
+  // Once, as the list opens: a row that comes back later loads nothing by itself.
+  const [toAsk, setToAsk] = useState(ask);
+  useEffect(() => setToAsk(undefined), []);
   const next =
     remaining.find(
       (provider) =>
@@ -2974,7 +3394,7 @@ export function ConnectStores({
         {pending.length
           ? `Syncing locations · ${PROVIDERS.length - pending.length} of ${PROVIDERS.length}`
           : area?.locality && !waking.length
-            ? `Location synced on ${verified} of ${connected.length} connected stores`
+            ? `Location synced on ${verified.length} of ${tried} ${unsynced.length || tried > connected.length ? "stores" : "connected stores"}${unsynced.length ? `. Not synced: ${unsynced.map((provider) => STORES[provider].name).join(", ")}` : ""}`
             : `${connected.length} of ${openStoreCount(states)} connected`}
       </Text>
       <Button
@@ -3018,12 +3438,14 @@ export function ConnectStores({
             : "Start comparing"}
         </Text>
       </Button>
-      {PROVIDERS.map((provider) => {
+      {[...new Set([...(ask ? [ask] : []), ...PROVIDERS])].map((provider) => {
         const on = connected.includes(provider);
         const result = results[provider];
         const attention =
           typeof result === "object" &&
-          (result.status === "attention" || result.status === "timed_out")
+          (result.status === "attention" || result.status === "timed_out") &&
+          // That is about the results on screen, not about the store.
+          !leftOut(result)
             ? result
             : undefined;
         const name = STORES[provider].name;
@@ -3101,10 +3523,7 @@ export function ConnectStores({
                         ? INSTAMART_BUSY
                         : on && unshown.includes(provider)
                           ? UNCONFIRMED
-                          : on ||
-                              (synced.includes(provider) &&
-                                (access === "retry" ||
-                                  session === "price-gate"))
+                          : isSynced(provider)
                             ? `Location synced · ${area.locality}`
                             : session === "price-gate"
                               ? UNCONFIRMED
@@ -3133,6 +3552,7 @@ export function ConnectStores({
                 elsewhere={elsewhere.includes(provider)}
                 looking={looking.includes(provider)}
                 asking={asking === provider}
+                asks={toAsk === provider}
                 ask={() => {
                   setAsking(provider);
                   if (places[provider] === undefined) look(provider);
@@ -3146,7 +3566,12 @@ export function ConnectStores({
                 editLocation={editLocation}
               />
             )}
-            {!pending.includes(provider) && (
+            {pending.includes(provider) ? null : instamartRefused(
+                provider,
+                result,
+              ) ? (
+              <OpenOutside />
+            ) : (
               <Button
                 accessibilityLabel={
                   accountPage
@@ -3197,6 +3622,7 @@ export function Results({
   results,
   late,
   fix,
+  ask,
   hasProducts,
   reduced,
 }: {
@@ -3211,6 +3637,8 @@ export function Results({
   states: Connections;
   results: Partial<Record<Provider, StoreResult | "loading">>;
   fix: (provider: Provider, url: string, mode: "address" | "fix") => void;
+  /** Opens the store list with the question about this store's place. */
+  ask: (provider: Provider) => void;
   hasProducts: boolean;
 }) {
   const providers = [
@@ -3326,6 +3754,7 @@ export function Results({
       <Text style={[s.note, s.warn]}>
         {hint === INSTAMART_BUSY ? hint : `${STORES[provider].name}: ${hint}`}.
       </Text>
+      {hint === INSTAMART_BUSY && <OpenOutside />}
     </View>
   ));
   return (
@@ -3386,7 +3815,7 @@ export function Results({
                 : STATUS_TEXT.loading
               : moved
                 ? anotherPlace(provider)
-                : on && issue
+                : issue && (on || stopped(result))
                   ? (issue.address ??
                     (result?.status === "timed_out"
                       ? `${name} didn’t load. Open to check`
@@ -3413,8 +3842,12 @@ export function Results({
             : unreadable
               ? `${name}: couldn’t read this store’s results. Opens ${name}.`
               : (issue?.address ??
-                (access === "retry" && !retrySetup ? `Retry ${name}` : state));
-          const check = `${moved ? "Change it" : "Check"} in ${name}`;
+                (access === "retry" && !retrySetup
+                  ? `Retry ${name}${issue && stopped(result) ? `. ${issue.hint}` : ""}`
+                  : state));
+          const check = away.includes(provider)
+            ? `${moved ? "Change it" : "Check"} in ${name}`
+            : `Check ${name}’s place`;
           const content = (
             <>
               <StoreMark small provider={provider} />
@@ -3435,7 +3868,7 @@ export function Results({
                   ? "Sign in to Flipkart"
                   : retrySetup
                     ? `${name} · Prices unverified`
-                    : !on && access === "address"
+                    : !on && !stopped(result) && access === "address"
                       ? `${name} · Set location`
                       : on && !issue && result && result !== "loading"
                         ? // Only the mark tells the store otherwise.
@@ -3472,11 +3905,13 @@ export function Results({
               accessibilityLabel={`${moved ? state : `${name}: ${state}. ${UNCONFIRMED}`}. ${check}`}
               style={[s.chip, s.wrap]}
               onPress={() =>
-                fix(
-                  provider,
-                  ADDRESS_PAGES[provider] ?? STORES[provider].start,
-                  "address",
-                )
+                away.includes(provider)
+                  ? fix(
+                      provider,
+                      ADDRESS_PAGES[provider] ?? STORES[provider].start,
+                      "address",
+                    )
+                  : ask(provider)
               }
             >
               {content}
@@ -3569,6 +4004,8 @@ const s = StyleSheet.create({
     gap: 12,
     paddingHorizontal: 20,
   },
+  doubt: { paddingTop: 8 },
+  doubted: { fontSize: 14, lineHeight: 18, paddingHorizontal: 20 },
   stripButton: { height: 44, minHeight: 44 },
   failure: { flex: 1, fontSize: 14, lineHeight: 18 },
   intro: { color: c.muted, fontSize: 15, lineHeight: 22, marginBottom: 10 },

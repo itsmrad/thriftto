@@ -13,6 +13,7 @@ import {
   Appearance,
   AppState,
   Easing,
+  Image,
   KeyboardAvoidingView,
   Linking,
   Modal,
@@ -28,11 +29,13 @@ import {
   type ViewStyle,
 } from "react-native";
 import {
+  initialWindowMetrics,
   SafeAreaView,
   useSafeAreaInsets,
 } from "react-native-safe-area-context";
 import Svg, { Path } from "react-native-svg";
 import type { Provider } from "./products";
+import { useStoreIcon } from "./store-icons";
 import { motion, radius, space, themes, type } from "./tokens";
 
 const ios = Platform.OS === "ios";
@@ -75,26 +78,43 @@ void SystemUI.setBackgroundColorAsync(palette.ink).catch(() => undefined);
 
 export const serif = ios ? "Georgia" : "serif";
 
-export function confirmExternal(url: string) {
+export function confirmExternal(
+  url: string,
+  /** The payment app this link opens, as `checkoutDecision` says. */
+  app?: string,
+  /** Called once the question is gone: whether the user chose to open it. */
+  answered?: (opens: boolean) => void,
+) {
   const target = URL.parse(url);
   if (
     !target ||
-    !["https:", "http:", "tel:", "mailto:"].includes(target.protocol)
+    (!app && !["https:", "http:", "tel:", "mailto:"].includes(target.protocol))
   )
     return;
   Alert.alert(
     "Leave thriftto?",
-    `Open ${target.hostname || target.protocol} in another app?`,
+    app
+      ? `Open ${app} to pay?`
+      : `Open ${target.hostname || target.protocol} in another app?`,
     [
-      { text: "Cancel", style: "cancel" },
+      { text: "Cancel", style: "cancel", onPress: () => answered?.(false) },
       {
         text: "Open",
-        onPress: () =>
+        onPress: () => {
+          answered?.(true);
           void Linking.openURL(url).catch(() =>
-            Alert.alert("Couldn’t open the link."),
-          ),
+            app
+              ? Alert.alert(
+                  `Couldn’t open ${app}`,
+                  "It may not be on this phone. The payment page is still open, so you can pay another way.",
+                )
+              : Alert.alert("Couldn’t open the link."),
+          );
+        },
       },
     ],
+    // Android takes it away without an answer when another alert comes.
+    { onDismiss: () => answered?.(false) },
   );
 }
 
@@ -152,7 +172,14 @@ export function Sheet({
 }) {
   const { height } = useWindowDimensions();
   const { bottom } = useSafeAreaInsets();
-  const end = { paddingBottom: Math.max(bottom, space.l) };
+  // The sheet covers the whole window, but in a tab `bottom` ends above the tab bar.
+  const end = {
+    paddingBottom: Math.max(
+      bottom,
+      initialWindowMetrics?.insets.bottom ?? 0,
+      space.l,
+    ),
+  };
   const below = useRef(new Animated.Value(reduced ? 0 : 1)).current;
   // The phone's own fade takes the whole window and shows the page through the rising sheet. An iPhone can use it for closing only; Android would build the window again.
   const [fades, setFades] = useState(reduced || !ios);
@@ -252,7 +279,7 @@ export function Skeleton() {
   );
 }
 
-/** Wordmark initial, brand background, brand ink: one squircle per store, never a redrawn logo. */
+/** Wordmark initial, brand background, brand ink: what stands for a store until, or unless, its own icon is here. */
 const marks: Record<Provider, [string, string, string]> = {
   blinkit: ["b", "#F8CB46", "#1C1C1C"],
   zepto: ["z", "#4B1A8C", "#FFFFFF"],
@@ -273,6 +300,11 @@ export function StoreMark({
   size?: number;
 }) {
   const [mark, backgroundColor, color] = marks[provider];
+  const icon = useStoreIcon(provider);
+  /** The letter stays until the picture has really drawn, and for good if it can't. */
+  const [drawn, setDrawn] = useState<string>();
+  const [broken, setBroken] = useState<string>();
+  const shown = !!icon && drawn === icon;
   return (
     <View
       aria-hidden
@@ -285,22 +317,35 @@ export function StoreMark({
           borderRadius: Math.round(size * 0.28),
         },
         { backgroundColor },
+        shown && styles.icon,
       ]}
     >
-      <Text
-        allowFontScaling={false}
-        style={[
-          styles.mark,
-          { color },
-          mark.length > 1 && { fontSize: 19 },
-          small && { fontSize: mark.length > 1 ? 13 : 16 },
-          size !== undefined && {
-            fontSize: Math.round(size * (mark.length > 1 ? 0.4 : 0.5)),
-          },
-        ]}
-      >
-        {mark}
-      </Text>
+      {!shown && (
+        <Text
+          allowFontScaling={false}
+          style={[
+            styles.mark,
+            { color },
+            mark.length > 1 && { fontSize: 19 },
+            small && { fontSize: mark.length > 1 ? 13 : 16 },
+            size !== undefined && {
+              fontSize: Math.round(size * (mark.length > 1 ? 0.4 : 0.5)),
+            },
+          ]}
+        >
+          {mark}
+        </Text>
+      )}
+      {icon && icon !== broken && (
+        <Image
+          source={{ uri: icon }}
+          resizeMode="contain"
+          fadeDuration={0}
+          onLoad={() => setDrawn(icon)}
+          onError={() => setBroken(icon)}
+          style={[StyleSheet.absoluteFill, !shown && styles.unseen]}
+        />
+      )}
     </View>
   );
 }
@@ -335,6 +380,9 @@ const paths = {
     "M3 9.5 4.5 4h15L21 9.5M3 9.5a3 3 0 0 0 6 0 3 3 0 0 0 6 0 3 3 0 0 0 6 0M5 12v8h14v-8M10 20v-5h4v5",
   repeat:
     "M3 12a9 9 0 0 1 15.5-6.3L21 8M21 3v5h-5M21 12a9 9 0 0 1-15.5 6.3L3 16M3 21v-5h5",
+  basket: "M3 10h18l-2 10H5L3 10ZM8 10l3-6M16 10l-3-6",
+  tag: "M4 4h7.5L21 13.5 13.5 21 4 11.5V4ZM8 8h.01",
+  car: "M5 17H2v-4.5l3-1L8 6h7l4 5.5 3 1V17h-3M9 17h6M5 11.5h14M9 17a2 2 0 1 1-4 0 2 2 0 0 1 4 0ZM19 17a2 2 0 1 1-4 0 2 2 0 0 1 4 0Z",
 };
 
 export function Icon({
@@ -394,7 +442,7 @@ export function Button({
     if (ios && !ownPress)
       Animated.timing(press, {
         toValue,
-        duration: 120,
+        duration: motion.press,
         easing: easeOut,
         useNativeDriver: true,
       }).start();
@@ -570,6 +618,14 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   mark: { fontSize: 24, fontWeight: "700", letterSpacing: -1 },
+  // White behind a see-through icon, in dark too; the hairline shows where a white or a black one ends.
+  icon: {
+    backgroundColor: "#FFFFFF",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: palette.border,
+    overflow: "hidden",
+  },
+  unseen: { opacity: 0 },
   bar: {
     flexDirection: "row",
     alignItems: "center",

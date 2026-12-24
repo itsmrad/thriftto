@@ -1,4 +1,4 @@
-import { interruption } from "./address-search";
+import { interruption, wording } from "./address-search";
 import { covers, dialogs, measurable, shown, visible } from "./cover";
 import { capturePath } from "./paths";
 import { stopWords } from "./stop-words";
@@ -41,12 +41,14 @@ export function instamartWall() {
 export const addressPrompt =
   /(?:select|enter|detect|choose|set|add) (?:your )?(?:delivery )?(?:location|address|pincode)/i;
 
+const jiomart = () => /(^|\.)jiomart\.com$/.test(location.hostname);
+
 /**
  * JioMart's own question for a place (its words were seen 23 Dec 2026). Behind it stand products of a place that
  * JioMart chose by itself, so they say nothing about the user's. A closed one may wait beside the screen.
  */
 function jiomartAsks() {
-  if (!/(^|\.)jiomart\.com$/.test(location.hostname)) return false;
+  if (!jiomart()) return false;
   // biome-ignore lint/performance/useDomNodeTextContent: Ignore hidden words.
   const text = document.body?.innerText ?? "";
   if (!/select your location/i.test(text) || !/select manually/i.test(text))
@@ -64,6 +66,69 @@ function jiomartAsks() {
       box.left < innerWidth
     );
   });
+}
+
+/** What lies over JioMart's page and speaks of a place, in our own words, for the development log. Only its own question is sure to wait for the user. */
+export function jiomartWindow() {
+  if (jiomartAsks()) return "question";
+  const text = shown(dialogs).map(wording).join(" ");
+  if (/\b(?:get|open|download|install|use)\b[^.!?]{0,20}\bapp\b/i.test(text))
+    return "advert";
+  return addressPrompt.test(text) ||
+    /\b(?:use|enable|allow|share)\b[^.!?]{0,20}\blocation\b/i.test(text)
+    ? "place"
+    : "other";
+}
+
+/**
+ * JioMart's header can ask for a place, or show JioMart's default one, for a moment before it shows the user's.
+ * Assumed, not timed: as long as a window over its results gets.
+ */
+const PLACE_MS = 5_000;
+let opened: number | undefined;
+/**
+ * Whether JioMart's header still has time to show the user's place: one wait for the whole page. `early`: another
+ * place stands there, but no products yet. JioMart's own question and other windows get no time here.
+ */
+export function placeComes(page: Page, early = false) {
+  if (
+    !jiomart() ||
+    (page !== "location" && !early) ||
+    interruption() ||
+    jiomartAsks()
+  )
+    return false;
+  opened ??= Date.now();
+  return Date.now() - opened < PLACE_MS;
+}
+
+/** The set-up's own rule: its header shows the user's area, or surely another place. location-inject.ts puts it here. */
+export const setUp = { knowsHeader: () => false };
+/** JioMart's page has asked for a place, and its header has shown none since. */
+let asking = false;
+const headerPrompt =
+  /\b(?:select|enter|detect|choose|set|add) (?:(?:a|an|the|your) )?(?:delivery )?(?:location|address|pin ?code)\b/i;
+/** Words that stand in a header without a place, too. */
+const noPlace =
+  /\b(?:deliver(?:y|ing|s)?|quick|in|to|by|at|\d+ ?(?:min(?:ute)?s?)?|min(?:ute)?s?|please|wait|loading|fetching|detecting|updating|a|the|your|location|address|pin ?code|not|no|set|selected|found|available|unavailable)\b/gi;
+/** Whether JioMart's page asks for a place, and its header names none. `prompted`: the page's own words ask. */
+function placeless(prompted: boolean) {
+  const text = (el: HTMLElement) =>
+    // biome-ignore lint/performance/useDomNodeTextContent: Ignore hidden words.
+    el.innerText ?? el.textContent ?? "";
+  const header = shown(".DeliverySection__addressCntAndDropdown")
+    .map(text)
+    .join(" ");
+  if (/\b\d{6}\b/.test(header) || setUp.knowsHeader()) asking = false;
+  else if (prompted || headerPrompt.test(header)) asking = true;
+  // A name that the rule doesn't know may be a place or not: it counts only once the wait is over.
+  else if (
+    opened !== undefined &&
+    Date.now() - opened >= PLACE_MS &&
+    /\p{L}/u.test(header.replace(noPlace, ""))
+  )
+    asking = false;
+  return asking;
 }
 
 /** `ended`: this is the last look. */
@@ -102,7 +167,9 @@ export function pageState(found: number, ended = false): Page {
     /\bre-?check your (?:delivery )?address\b[^.]{0,30}\bdeliver/.test(text)
   )
     return "location";
-  if (!found && addressPrompt.test(text)) return "location";
+  const prompted = !found && addressPrompt.test(text);
+  // Products under a header that asks stand under no place that we know.
+  if ((jiomart() && placeless(prompted)) || prompted) return "location";
   if (found && jiomartAsks()) return "location";
   return "ok";
 }

@@ -1,7 +1,7 @@
 appId: host.exp.Exponent
 ---
 - extendedWaitUntil:
-    visible: "Location synced on .* connected stores"
+    visible: "Location synced on .* stores.*"
     timeout: 120000
 - assertVisible: "Blinkit, Connected.*"
 - assertVisible: "Zepto, Connected.*"

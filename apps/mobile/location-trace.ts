@@ -32,6 +32,8 @@ const steps = [
   "suggestions",
   "choose",
   "confirm",
+  "on window",
+  "on store",
   "manual",
   "login",
   "synced",

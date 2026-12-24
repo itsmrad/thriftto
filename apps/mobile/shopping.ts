@@ -52,9 +52,19 @@ const words = (text: string): string[] =>
       .match(/[\p{L}\p{M}\d]+/gu) ?? []
   ).map((word) => word.replace(/^([a-z]{2,}[^s])s$/, "$1"));
 
+/** Whether a pack is the size named in the search; undefined if the search names none. */
+export function searchedSize(query: string) {
+  const wanted = packSize(QUERY_SIZE.exec(query)?.[0] ?? "");
+  if (!wanted) return undefined;
+  return (pack: string) => {
+    const size = packSize(pack);
+    return size?.basis === wanted.basis && size.quantity === wanted.quantity;
+  };
+}
+
 export function relevance(query: string) {
   const size = QUERY_SIZE.exec(query)?.[0];
-  const wanted = size && packSize(size);
+  const wanted = searchedSize(query);
   const terms = words(size ? query.replace(size, " ") : query);
   const core = terms.filter(
     (term) =>
@@ -76,11 +86,7 @@ export function relevance(query: string) {
     )
       tokens.add("milk");
     if (required.some((term) => !tokens.has(term))) return 0;
-    const exact =
-      pack &&
-      wanted &&
-      pack.basis === wanted.basis &&
-      pack.quantity === wanted.quantity;
+    const exact = wanted?.(item.pack);
     if (!terms.length && wanted && !exact) return 0;
     return (
       1 +
@@ -378,7 +384,7 @@ export function cartSummary(
       short: belowMinimum(rule, store.subtotalPaise),
       minimumNote: minimumNote(
         STORES[store.provider].name,
-        rule.bill?.minimum,
+        rule,
         store.subtotalPaise,
       ),
     };
@@ -407,6 +413,33 @@ export function cartSummary(
         : items + fees,
     total: fees === null || short ? null : items + fees,
   };
+}
+
+/** Stands under the cart's total. Estimates are called that, and a store with only some fees read counts as not known. */
+export function feesKnown({
+  stores,
+  items,
+  fees,
+  short,
+}: ReturnType<typeof cartSummary>) {
+  const start = `${rupees(items)} items`;
+  if (fees !== null) return `${start} · ${rupees(fees)} delivery & fees`;
+  const said = (["read", "estimated", "unknown"] as const).flatMap((state) => {
+    const some = stores.filter((store) => store.state === state);
+    if (!some[0]) return [];
+    const sum = some.reduce((sum, store) => sum + (store.fee ?? 0), 0);
+    const what = {
+      read: `${rupees(sum)} fees`,
+      estimated: `${sum ? "about " : ""}${rupees(sum)} estimated fees`,
+      unknown: "fees not known",
+    }[state];
+    // One name at most per part, so it stays short on a small phone; the store cards show the rest.
+    return `${what} at ${some.length > 1 ? `${some.length} stores` : STORES[some[0].provider].name}`;
+  });
+  return [
+    start,
+    ...(short || said.length < 2 ? ["fees not known"] : said),
+  ].join(" · ");
 }
 
 export function basketAdvice(

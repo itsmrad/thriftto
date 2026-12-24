@@ -564,6 +564,18 @@ export function runJobs<T>(options: {
         (options.timeoutMs ?? storeTimeout(run.job.provider)) - left,
       );
     },
+    /** Closes this store's page and says nothing of it. The other stores go on. */
+    end(provider: Provider) {
+      if (stopped) return;
+      drop(provider);
+      for (const [id, run] of active)
+        if (run.job.provider === provider) {
+          timers.clear(run.timer);
+          run.release?.();
+          active.delete(id);
+        }
+      fill();
+    },
     cancel() {
       if (stopped) return;
       stopped = true;
@@ -586,7 +598,9 @@ export type Attention =
   | "error"
   | "unreadable"
   | "quickService"
-  | "unverified";
+  | "unverified"
+  /** Its place may have changed on a shop's page, which took its answer. No page says this. */
+  | "leftOut";
 
 type StoreSays = "laterOnly" | "notHere" | HoursOnly;
 
@@ -682,7 +696,9 @@ export function lateText(
     return `Couldn’t confirm quick delivery at ${STORES[provider].name}`;
 }
 
-export const INSTAMART_BUSY = "Instamart is busy. Retry in a minute";
+/** After a refusal. Why and for how long isn't known; elsewhere on the phone the store may open as usual. */
+export const INSTAMART_BUSY =
+  "Instamart doesn’t open inside thriftto right now";
 export const ATTENTION_TEXT: Record<Attention, string> = {
   login: "Sign in on the store",
   location: "Set your delivery location on the store",
@@ -692,7 +708,19 @@ export const ATTENTION_TEXT: Record<Attention, string> = {
   unreadable: "Couldn’t read this store’s results",
   quickService: "Prices found, but quick delivery wasn’t confirmed",
   unverified: "Prices unverified",
+  leftOut: "Not in these results, as its location may have changed",
 };
+
+/** What stands for a store that a trip to Shop left out, until it is searched once more. */
+export const leftOutResult = (provider: Provider): StoreResult => ({
+  status: "attention",
+  reason: "leftOut",
+  url: STORES[provider].start,
+});
+export const leftOut = (result: StoreResult | "loading" | undefined) =>
+  typeof result === "object" &&
+  result.status === "attention" &&
+  result.reason === "leftOut";
 
 /** The store refused us, or wants a check: nothing but the user's tap loads it again. */
 export function stopped(result: StoreResult | "loading" | undefined) {
@@ -719,6 +747,27 @@ export function instamartRefused(
     result.status === "attention" &&
     result.reason === "blocked"
   );
+}
+
+export type Stops = Partial<Record<Provider, StoreResult>>;
+
+/** Those of `stores` that stopped the app since `before`, and why, in the user's words. */
+export function stoppedSince(
+  before: Stops,
+  stops: Stops,
+  stores: readonly Provider[],
+) {
+  const left = PROVIDERS.filter(
+    (p) => stores.includes(p) && stops[p] && stops[p] !== before[p],
+  );
+  const why = left.flatMap((provider) => {
+    const result = stops[provider];
+    if (result?.status !== "attention") return [];
+    return instamartRefused(provider, result)
+      ? `${INSTAMART_BUSY}.`
+      : `${STORES[provider].name}: ${ATTENTION_TEXT[result.reason]}.`;
+  });
+  return { left, why: why.join(" ") };
 }
 
 const listings = new WeakMap<ReviewItem, string>();

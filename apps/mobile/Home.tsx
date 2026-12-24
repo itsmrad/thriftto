@@ -5,16 +5,17 @@ import { Action, Chip, Row, Warning } from "./kit/parts";
 import { ProductImage } from "./ProductImage";
 import { groceries, type RecentItem } from "./products";
 import { type Connections, openStoreCount } from "./search";
+import { UNCONFIRMED } from "./shopping";
 import { radius, space, type as t } from "./tokens";
 import { Button, palette as c, Icon, StoreMark } from "./ui";
 
 const RECENT = 4;
 const MARK = 48;
-/** The narrowest a store's name still reads in, at normal text size. */
+/** The narrowest that cuts no word of a store's name, at normal text size. */
 const STORE = 64;
 
-const needsYou = (state: Connections[Provider]) =>
-  state === "address" || state === "retry";
+const names = (stores: readonly Provider[]) =>
+  stores.map((provider) => STORES[provider].name);
 
 function Section({
   title,
@@ -45,23 +46,22 @@ function Section({
 
 /** What a store needs comes first: without it its prices are missing. */
 function Attention({
+  needs,
   states,
   manage,
 }: {
+  needs: readonly Provider[];
   states: Connections;
   manage: () => void;
 }) {
-  const names = PROVIDERS.filter((provider) => needsYou(states[provider])).map(
-    (provider) => STORES[provider].name,
-  );
-  if (!names.length) return null;
+  if (!needs.length) return null;
+  const signIn = needs.filter((provider) => states[provider] === "login");
+  const listed = (stores: readonly Provider[]) =>
+    stores.length > 2 ? `${stores.length} stores` : names(stores).join(" and ");
   return (
     <Row
-      title={
-        names.length > 2
-          ? `${names.length} stores need attention`
-          : `${names.join(" and ")} ${names.length > 1 ? "need" : "needs"} attention`
-      }
+      title={`${listed(needs)} ${needs.length > 1 ? "need" : "needs"} attention`}
+      detail={signIn.length ? `Sign in to ${listed(signIn)}` : ""}
       lead={<Warning size={space.xl} />}
       onPress={manage}
       last
@@ -73,20 +73,30 @@ function Stores({
   width,
   states,
   connected,
+  needs,
+  syncing,
+  unticked,
   unconfirmed,
   manage,
 }: {
   width: number;
   states: Connections;
   connected: readonly Provider[];
+  needs: readonly Provider[];
+  syncing: readonly Provider[];
+  /** Connected, but their place isn't confirmed now. */
+  unticked: readonly Provider[];
+  /** Those of `unticked` that were read since the start. */
   unconfirmed: readonly Provider[];
   manage: () => void;
 }) {
-  const { fontScale } = useWindowDimensions();
+  // A cell grows with the text, so that no word of a store's name is cut.
+  const least = STORE * Math.max(1, useWindowDimensions().fontScale);
   const columns = Math.max(
-    2,
-    Math.floor((width + space.m) / (STORE * fontScale + space.m)),
+    1,
+    Math.floor((width + space.m) / (least + space.m)),
   );
+  const alone = columns === 1;
   const cell = Math.floor((width - space.m * (columns - 1)) / columns);
   const open = openStoreCount(states);
   const order = [
@@ -96,7 +106,7 @@ function Stores({
   return (
     <Section
       title="Your stores"
-      detail={`${connected.length} of ${open} connected`}
+      detail={`${connected.length} of ${open} connected${unconfirmed.length ? `. ${UNCONFIRMED}: ${names(unconfirmed).join(", ")}` : ""}`}
       action={
         connected.length < open && (
           <Button
@@ -113,24 +123,39 @@ function Stores({
         {order.map((provider) => {
           const state = states[provider];
           const { name } = STORES[provider];
-          const on = state === "connected";
-          const ticked = on && !unconfirmed.includes(provider);
-          const attention = needsYou(state);
+          const on = connected.includes(provider);
+          const attention = needs.includes(provider);
           const closed = typeof state === "object";
+          const waits = syncing.includes(provider);
+          const ticked = on && !attention && !unticked.includes(provider);
+          const said = closed
+            ? `closed · opens ${state.opens}`
+            : attention
+              ? "needs attention"
+              : waits
+                ? "syncing"
+                : ticked
+                  ? "connected"
+                  : !on
+                    ? "not connected"
+                    : unconfirmed.includes(provider)
+                      ? "location not confirmed"
+                      : undefined;
+          const note = closed
+            ? `Opens ${state.opens}`
+            : waits
+              ? "Syncing…"
+              : undefined;
           return (
             <Button
               key={provider}
-              accessibilityLabel={
-                on && !ticked
-                  ? name
-                  : `${name}, ${closed ? `closed · opens ${state.opens}` : on ? "connected" : attention ? "needs attention" : "not connected"}`
-              }
+              accessibilityLabel={said ? `${name}, ${said}` : name}
               onPress={manage}
-              style={[s.store, { width: cell }]}
+              style={[s.store, { width: cell }, alone && s.line]}
             >
               <View>
                 <StoreMark provider={provider} size={MARK} />
-                {!closed && (ticked || !on) && (
+                {(ticked || attention || !(on || note)) && (
                   <View style={[s.sign, ticked && s.ticked]}>
                     {attention ? (
                       <Warning size={space.l} />
@@ -144,9 +169,16 @@ function Stores({
                   </View>
                 )}
               </View>
-              <Text style={[s.storeName, !on && s.muted]}>
-                {closed ? `${name}\nOpens ${state.opens}` : name}
-              </Text>
+              <View style={s.words}>
+                <Text style={[s.storeName, !on && s.muted, alone && s.beside]}>
+                  {name}
+                </Text>
+                {note && (
+                  <Text style={[s.storeName, s.muted, alone && s.beside]}>
+                    {note}
+                  </Text>
+                )}
+              </View>
             </Button>
           );
         })}
@@ -163,6 +195,7 @@ function FirstRun({ manage }: { manage: () => void }) {
           <StoreMark key={provider} provider={provider} small />
         ))}
       </View>
+      <Text style={s.introBody}>{names(PROVIDERS).join(", ")}</Text>
       <Text accessibilityRole="header" style={s.introTitle}>
         Compare your grocery apps in one search
       </Text>
@@ -180,6 +213,9 @@ export function Home({
   states,
   connected,
   unconfirmed = [],
+  waking = [],
+  elsewhere = [],
+  pending = [],
   recent,
   search,
   focus,
@@ -190,15 +226,31 @@ export function Home({
   connected: readonly Provider[];
   /** Only a place that is confirmed now has a tick. */
   unconfirmed?: readonly Provider[];
+  /** Those of `unconfirmed` not read yet since the start. Nothing is wrong with them. */
+  waking?: readonly Provider[];
+  /** Their page showed another place. */
+  elsewhere?: readonly Provider[];
+  /** Their place is being set, or about to be. */
+  pending?: readonly Provider[];
   recent: readonly RecentItem[];
   search: (query: string) => void;
   focus: () => void;
   manage: () => void;
 }) {
   const left = recent.slice(0, RECENT);
+  const syncing = pending.filter(
+    (provider) =>
+      !connected.includes(provider) && typeof states[provider] !== "object",
+  );
+  // As in the search results' store row, but a store that was never set up is only "not connected" here.
+  const needs = PROVIDERS.filter((provider) =>
+    connected.includes(provider)
+      ? elsewhere.includes(provider)
+      : typeof states[provider] === "string" && !syncing.includes(provider),
+  );
   return (
     <View style={s.home}>
-      <Attention states={states} manage={manage} />
+      <Attention needs={needs} states={states} manage={manage} />
       {!connected.length && <FirstRun manage={manage} />}
       {left.length > 0 && (
         <Section title="Where you left off">
@@ -242,7 +294,15 @@ export function Home({
           width={width}
           states={states}
           connected={connected}
-          unconfirmed={unconfirmed}
+          needs={needs}
+          syncing={syncing}
+          unticked={unconfirmed}
+          unconfirmed={connected.filter(
+            (provider) =>
+              unconfirmed.includes(provider) &&
+              !waking.includes(provider) &&
+              !needs.includes(provider),
+          )}
           manage={manage}
         />
       )}
@@ -284,6 +344,9 @@ const s = StyleSheet.create({
     overflow: "visible",
     gap: space.s,
   },
+  // With the largest text a store has the whole width, its name beside its mark.
+  line: { flexDirection: "row", gap: space.m },
+  words: { flexShrink: 1 },
   sign: {
     position: "absolute",
     right: -space.s,
@@ -299,6 +362,7 @@ const s = StyleSheet.create({
   },
   ticked: { backgroundColor: c.green },
   storeName: { ...t.caption, color: c.ivory, textAlign: "center" },
+  beside: { textAlign: "left" },
   muted: { color: c.muted },
   marks: { flexDirection: "row", flexWrap: "wrap", gap: space.s },
   introTitle: { ...t.heading, color: c.ivory },
