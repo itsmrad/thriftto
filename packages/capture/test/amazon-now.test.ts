@@ -373,3 +373,48 @@ test("another host is rejected and the parser does not touch the network", () =>
     /document\.cookie|localStorage|sessionStorage|indexedDB|XMLHttpRequest|\bfetch\s*\(|chrome\./,
   );
 });
+
+test("Now keeps a product that is already in its basket, and only by its own card's counter", () => {
+  const url = new URL(
+    "https://www.amazon.in/tez/browse/search?qcbrand=qqfsWw9RkO&searchKeyword=milk",
+  );
+  // Hand-written: the two buttons' names are our add reader's, their content ids are assumed.
+  const less = (name = "Sample Milk", id = `AsinFaceout-Decrease-${asin}`) =>
+    `<button data-csa-c-content-id="${id}" aria-label="Remove one ${name} from cart"></button>`;
+  const more = (name = "Sample Milk", id = `AsinFaceout-Increase-${asin}`) =>
+    `<button data-csa-c-content-id="${id}" aria-label="Add one more ${name} to cart"></button>`;
+  const read = (buttons: string, words = "", outside = "") =>
+    parseAmazonNow(
+      page(
+        `<div data-csa-c-search-result-count="1"><div role="button"><img alt="Sample Milk"><p>500 ml</p><p><span>₹</span><span>30</span></p><p>${words}</p>${buttons}</div>${outside}</div>`,
+      ).document,
+      url,
+    ).map((c) => [
+      c.productId,
+      c.label,
+      c.pack,
+      c.priceInr,
+      c.available,
+      c.quickService,
+    ]);
+  const kept = read(
+    `<button data-csa-c-content-id="AsinFaceout-AddToCart-${asin}">Add</button>`,
+  );
+  assert.equal(kept.length, 1);
+  const counter = `<div>${less()}<span>1</span>${more()}</div>`;
+  assert.deepEqual(read(counter), kept);
+  for (const words of ["Sold out", "Currently unavailable", "Notify me"])
+    assert.notEqual(read(counter, words)[0]?.[4], true);
+  for (const bad of [
+    less(),
+    more(),
+    less("Other Curd") + more("Other Curd"),
+    less("Sample Milk", "") + more("Sample Milk", ""),
+    less() + more("Sample Milk", "AsinFaceout-Increase-TESTASIN02"),
+    less() + more() + "<button>Save</button>",
+    less() + more().replace("<button", "<button hidden"),
+  ])
+    assert.deepEqual(read(bad), []);
+  // A counter outside the card, as the cart bar's, is not the card's.
+  assert.deepEqual(read("", "", counter), []);
+});

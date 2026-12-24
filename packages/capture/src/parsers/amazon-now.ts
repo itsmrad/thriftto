@@ -18,6 +18,7 @@ import {
   productImage,
   readNextData,
   readStore,
+  SAYS_NO,
   storeId,
   textField,
   visibleInrAmounts,
@@ -335,6 +336,37 @@ export function nowAddLabel(value: string, name: string) {
   );
 }
 
+/**
+ * The product of a card whose Add has made way for "Remove one" and "Add one more", both for this name.
+ * A card that says no has none, so it stays out.
+ */
+function nowInBasket(card: Element, name: string) {
+  const buttons = [...card.querySelectorAll("button")];
+  if (buttons.length !== 2 || SAYS_NO.test(card.textContent ?? "")) return;
+  const labels = buttons.map((button) =>
+    button.matches("[hidden],[aria-hidden=true]")
+      ? ""
+      : button
+          .getAttribute("aria-label")
+          ?.replace(/\s+/g, " ")
+          .trim()
+          .toLowerCase(),
+  );
+  const product = name.toLowerCase();
+  if (
+    !labels.includes(`remove one ${product} from cart`) ||
+    !labels.includes(`add one more ${product} to cart`)
+  )
+    return;
+  const ids = new Set(
+    buttons.flatMap((button) => {
+      const value = button.getAttribute("data-csa-c-content-id");
+      return value ? [/^AsinFaceout-[a-z]+-(.+)$/i.exec(value)?.[1]] : [];
+    }),
+  );
+  return ids.size === 1 ? asin([...ids][0]) : undefined;
+}
+
 const NUTRIENT =
   "(?:protein|fib(?:re|er)|fat|sugars?|carbs?|carbohydrates?|calcium)";
 // Two digits at most: "Sugar 500 g" is a pack.
@@ -437,15 +469,6 @@ function nowResults(doc: Document, url: URL): PageRead {
           'button[data-csa-c-content-id^="AsinFaceout-AddToCart-"]',
         )
       : null;
-    if (mobile && (!action || card.querySelectorAll("button").length !== 1))
-      continue;
-    const id = asin(
-      mobile
-        ? action
-            ?.getAttribute("data-csa-c-content-id")
-            ?.slice("AsinFaceout-AddToCart-".length)
-        : card.getAttribute("data-asin"),
-    );
     const name =
       textField(
         card
@@ -455,6 +478,21 @@ function nowResults(doc: Document, url: URL): PageRead {
       textField(
         card.querySelector('[data-testid="product-name"],h2,h3')?.textContent,
       );
+    const inBasket =
+      mobile && !action ? nowInBasket(card, name ?? "") : undefined;
+    if (
+      mobile &&
+      (action ? card.querySelectorAll("button").length !== 1 : !inBasket)
+    )
+      continue;
+    const id = asin(
+      mobile
+        ? (inBasket ??
+            action
+              ?.getAttribute("data-csa-c-content-id")
+              ?.slice("AsinFaceout-AddToCart-".length))
+        : card.getAttribute("data-asin"),
+    );
     if (!id || !name || seen.has(id)) continue;
     const paragraphs = mobile
       ? Array.from(card.querySelectorAll("p,span")).filter(
@@ -503,7 +541,8 @@ function nowResults(doc: Document, url: URL): PageRead {
         ),
     );
     const stock =
-      availabilityFromText(card.textContent ?? "") ?? (add ? true : undefined);
+      availabilityFromText(card.textContent ?? "") ??
+      (add || inBasket ? true : undefined);
     if (stock !== undefined) offer.available = stock;
     const photo = productImage(card, url);
     if (photo) offer.imageUrl = photo;
