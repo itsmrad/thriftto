@@ -124,6 +124,11 @@ export type DomPdp = {
 
 const PRICE_TEXT = /^(?:0|[1-9]\d{0,13})(?:\.\d{1,2})?$/;
 const MARKED_PRICE = /(?:₹|\brs\.?|\binr)\s*(\d[\d,]*(?:\.\d{1,2})?)/gi;
+// "Save ₹5" and "₹10 cashback" name what one gets back, never what one pays.
+const SAVING_BEFORE =
+  /\b(?:sav(?:e|ed|ings?)|cash\s?back)(?:\s+(?:up\s?to|of|extra|flat))*\s*:?\s*$/i;
+const SAVING_AFTER =
+  /^\s*(?:off\b|cash\s?back\b(?!\s*(?:up\s?to|of)?\s*:?\s*(?:₹|rs\b|inr\b)))/i;
 const MRP_LABEL = /\bm\.?\s*r\.?\s*p\.?\s*[:\-–—]?\s*$/i;
 const PACK =
   /\b(?:pack\s+of\s+(\d+)|(?:(\d+)\s*[x×]\s*)?(\d+(?:\.\d+)?)\s*(ml|millilitre|milliliter|l|ltr|litre|liter|g|gm|gms|gram|grams|kg|kilogram|pcs|pc|pack|packs|pieces|piece|units?)(?:\s*[x×]\s*(\d+))?)\b/gi;
@@ -1656,6 +1661,20 @@ function zeptoPrices(card: Element) {
   return hits.length ? hits : collectPrices(card);
 }
 
+/** The same words in elements of their own: "₹5" over "OFF" in a box with nothing else. */
+function savingBox(el: Element, text: string): boolean {
+  const amount = text.trim();
+  let box: Element | null = el;
+  while (box && visibleText(box).trim() === amount) box = box.parentElement;
+  const [before, after, more] = box ? visibleText(box).split(amount) : [];
+  return (
+    more === undefined &&
+    ((/^\s*(?:you\s+)?sav(?:e|ed|ings?)\s*:?\s*$/i.test(before ?? "") &&
+      !after?.trim()) ||
+      /^\s*(?:off|cash\s?back)\s*$/i.test(after ?? ""))
+  );
+}
+
 function collectPrices(
   root: Document | Element,
 ): { inr: string; mrp: boolean; labeled: boolean }[] {
@@ -1674,7 +1693,11 @@ function collectPrices(
       !mrp &&
       marked(el, ["selling", "sale-price", "offer-price", "final-price"], []);
     for (const match of text.matchAll(MARKED_PRICE)) {
-      if (/^\s*off\b/i.test(text.slice(match.index + match[0].length)))
+      if (
+        SAVING_BEFORE.test(text.slice(0, match.index)) ||
+        SAVING_AFTER.test(text.slice(match.index + match[0].length)) ||
+        savingBox(el, text)
+      )
         continue;
       const inr = parseInr(match[0]);
       if (inr)
