@@ -618,6 +618,38 @@ test("restart: a store that was in doubt before is read once more, too, and JioM
   assert.doesNotMatch(await ui.load(pageOf(ui, "jiomart")), /"waits":true/);
 });
 
+test("restart: the stores that answered the first search have their places read before the silent ones, with no more loads", async (t) => {
+  const stores = ["blinkit", "zepto", "instamart", "bigbasket", "amazon-now"];
+  const quick = ["bigbasket", "amazon-now"];
+  const item = {
+    ...milk("SAMPLE1234"),
+    productUrl: "https://www.amazon.in/dp/SAMPLE1234",
+  };
+  const ui = await restarted(t, stores);
+  await ui.search();
+  let shown;
+  for (let second = 1; second <= 600; second++) {
+    await ui.tick(1000);
+    assert.ok(ui.webs().length <= 2, "a third page");
+    for (const store of quick) {
+      if (!pageOf(ui, store)) continue;
+      if (setUps(ui).includes(pageOf(ui, store))) {
+        assert.equal(ui.hasPriceTile(), !!shown, "a price before its place");
+        await say(ui, store, "synced");
+      } else if (store === "bigbasket") await ui.capture(store);
+      else await ui.capture("amazon", [item]);
+    }
+    if (!shown && ui.hasPriceTile()) shown = second;
+  }
+  // One search and one look each.
+  assert.deepEqual(
+    stores.map((store) => times(ui, store)),
+    [2, 2, 2, 2, 2],
+  );
+  // The search ends with its slowest store after 40 s. A silent look alone takes 60 to 90 s.
+  assert.ok(shown <= 45, `the first price came after ${shown} s`);
+});
+
 test("restart: a look that gets no answer is not repeated, and only then the store says so", async (t) => {
   const ui = await restarted(t, ["blinkit"]);
   await ui.search();
