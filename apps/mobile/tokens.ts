@@ -2,8 +2,8 @@
 
 import { type Palette as Plain, themes as shared } from "@thriftto/core/themes";
 import {
-  motion as pace,
   radius as corner,
+  motion as pace,
   space as step,
 } from "@thriftto/core/tokens";
 

@@ -541,7 +541,8 @@ test("a sheet's end clears the home bar, also in a tab whose page ends above the
     [34, 0, 34],
     [0, 0, tokens.space.l],
   ] as const)
-    for (const footer of [undefined, createElement("Footer")]) {
+    for (const foot of [false, true]) {
+      const footer = foot && createElement("Footer");
       const root = show(
         "Sheet",
         { title: "Brand", closeLabel: "Close", close: nothing, footer },
@@ -549,9 +550,9 @@ test("a sheet's end clears the home bar, also in a tab whose page ends above the
       );
       const sheet = root.find(({ props }) => props.accessibilityViewIsModal);
       const content = only(sheet, "ScrollView").props.contentContainerStyle;
-      const at = `${page} ${window} ${footer ? "footer" : "no footer"}`;
+      const at = `${page} ${window} ${foot ? "footer" : "no footer"}`;
       assert.equal(
-        (footer ? styleOf(sheet) : flatten(content)).paddingBottom,
+        (foot ? styleOf(sheet) : flatten(content)).paddingBottom,
         room,
         at,
       );
