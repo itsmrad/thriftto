@@ -18,6 +18,8 @@ export async function phone(t, stores, { ios = false, cart } = {}) {
     platform.OS = "ios";
   });
   const scripts = [];
+  /** The app's questions to the page about itself. They run in it at once. */
+  const asked = [];
   let page;
   if (cart)
     t.mock.timers.enable({
@@ -44,8 +46,10 @@ export async function phone(t, stores, { ios = false, cart } = {}) {
     restarted: false,
     injected: (code) => {
       if (/const (?:context|target)=/.test(code)) scripts.push(code);
-      else if (code.includes("__thrifttoDocument")) page?.run(code);
-      else scripts.push(code);
+      else if (code.includes("__thrifttoDocument")) {
+        asked.push(code);
+        page?.run(code);
+      } else scripts.push(code);
     },
   });
   const web = (part) => ui.webs().find((w) => w.source.uri?.includes(part));
@@ -60,6 +64,8 @@ export async function phone(t, stores, { ios = false, cart } = {}) {
     ui,
     web,
     scripts,
+    asked,
+    tell,
     /** A new document: its start is told once it is there. */
     async open(part, url = web(part).source.uri) {
       const said = [];
@@ -103,6 +109,8 @@ export async function phone(t, stores, { ios = false, cart } = {}) {
         else if (code) page.run(code);
       };
       return {
+        /** The page's own mark, by which the app knows it again. */
+        mark: () => window.__thrifttoDocument,
         /** Everything the page itself is made of is there; pictures and frames may not be. */
         async drawn() {
           window.document.readyState = "interactive";

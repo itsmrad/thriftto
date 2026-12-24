@@ -281,7 +281,7 @@ function drawnPage() {
       web?.injectJavaScript(`(()=>{if(window!==top||!("__thrifttoDocument" in window))return;
         const say=()=>window.ReactNativeWebView.postMessage("thriftto-drawn:${code}:"+JSON.stringify([String(window.__thrifttoDocument),location.href]));
         if(document.readyState==="complete"||window.performance?.timing?.domContentLoadedEventStart)say();
-        else document.addEventListener("DOMContentLoaded",say,{once:true});
+        else window.addEventListener?.("DOMContentLoaded",say,{once:true});
       })();true;`);
     },
     /** The document that says so, and its address. */
@@ -1068,8 +1068,13 @@ export function StorePage({
   const restarted = useRef(false);
   const [identity] = useState(() => pageDocument(randomUUID));
   const [drawn] = useState(drawnPage);
-  /** Android: the document whose place step began when it was drawn. */
-  const drawnIn = useRef<string>(undefined);
+  /**
+   * Android: the document whose place step began when it was drawn. There is no second step in it, only a look.
+   * `held`: a new start would have allowed one, and it isn't known yet whether that was a new document.
+   */
+  const drawnIn = useRef<{ page: string; held?: true }>(undefined);
+  /** The address it stood under then. */
+  const drawnAt = useRef<string>(undefined);
   /** The place step has begun to set a place on this page. */
   const chose = useRef(false);
   const activeUrl = useRef(page.uri);
@@ -1126,9 +1131,6 @@ export function StorePage({
     guestHeader.current = false;
     observe?.(page.provider, "recheck");
     askAccount.current = true;
-    // Android: that page was read before its load had ended, and may still report that end.
-    if (drawnIn.current && !loadEnded.current.start)
-      notLoaded.current = shown.current;
     setUri("https://www.amazon.in/");
     return true;
   }
@@ -1308,6 +1310,7 @@ export function StorePage({
     begun.current = {};
     settled.current = false;
     opened.current = false;
+    drawnIn.current = undefined;
     restarted.current = false;
     // After "Confirm" the guard in `fallback` against a second round of presses stays.
     leg.current = confirmed.current ? "map" : "start";
@@ -1989,7 +1992,11 @@ export function StorePage({
                 code,
                 code && decided,
                 (is) => {
-                  if (!is) loadEnded.current.page = loadEnded.current.start;
+                  if (!is) {
+                    loadEnded.current.page = loadEnded.current.start;
+                    if (drawnIn.current?.held) opened.current = false;
+                    drawnIn.current = undefined;
+                  } else if (drawnIn.current) delete drawnIn.current.held;
                   if (code || !is) return;
                   sameStart(nativeEvent.url);
                   // A mere change of address ends no load, so Done would stay off. A page still on its first load waits.
@@ -2006,7 +2013,8 @@ export function StorePage({
               !restarted.current &&
               (page.provider === "zepto" || (background && !chose.current));
             if ((page.provider === "instamart" || again) && channel.current) {
-              opened.current = false;
+              if (drawnIn.current) drawnIn.current.held = true;
+              else opened.current = false;
               restarted.current = true;
             }
             channel.current = "";
@@ -2056,9 +2064,10 @@ export function StorePage({
                   background &&
                   addressUrl === page.uri &&
                   ready.url === shown.current &&
-                  ready.page !== drawnIn.current
+                  ready.page !== drawnIn.current?.page
                 ) {
-                  drawnIn.current = ready.page;
+                  drawnIn.current = { page: ready.page };
+                  drawnAt.current = ready.url;
                   beginLocation(ready.url, false, ready.page);
                 }
                 return;
@@ -2398,6 +2407,13 @@ export function StorePage({
               notLoaded.current = undefined;
               return;
             }
+            // Android: that page was left for the next one before its load had ended.
+            if (
+              event.nativeEvent.url === drawnAt.current &&
+              (drawnAt.current !== shown.current ||
+                !isLocationPage(drawnAt.current))
+            )
+              return;
             if (paying) {
               // Android ends a load that was refused too, under the address that never opened.
               if (!/^(?:https?|about):/i.test(event.nativeEvent.url)) return;
