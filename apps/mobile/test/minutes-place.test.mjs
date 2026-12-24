@@ -998,7 +998,7 @@ async function site(
         if (!page && web())
           if (seen.pressed.includes("confirm") && !home.startsWith?.("http")) {
             seen.loads.push(home);
-            page = open("", STORE);
+            page = open("", STORE, { setTimeout, clearTimeout });
             if (home === "error") web().onError({ nativeEvent: {} });
             else web().onHttpError({ nativeEvent: { statusCode: home } });
           } else go(seen.pressed.includes("confirm") ? home : STORE);
