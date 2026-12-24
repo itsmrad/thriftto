@@ -72,6 +72,7 @@ import {
   type Header,
   parseHeader,
   placeOf,
+  userSets,
 } from "./confirm-area";
 import type { Area, Coordinates } from "./location";
 import {
@@ -285,6 +286,8 @@ type Yes = {
   held: boolean;
   /** The store's map proved it, not the user. Zepto's header is then too short to show that the user chose another place. */
   mapped?: boolean;
+  /** The other PIN, city or state that the header named, if the user said yes to such a place. */
+  shown?: string;
 };
 const digestOf = (provider: Provider, header: Header, salt: string) =>
   digestStringAsync(
@@ -451,6 +454,14 @@ export function useConnected(ready: boolean, area: Area | undefined) {
     setYes(({ [provider]: _, ...rest }) => rest);
     setDiffers((stores) => stores.filter((store) => store !== provider));
   }
+  /** The yes counts again once exactly its header is read. */
+  function holdYes(provider: Provider) {
+    setYes((all) =>
+      all[provider]
+        ? { ...all, [provider]: { ...all[provider], held: true } }
+        : all,
+    );
+  }
   useEffect(() => {
     if (!ready || list) return;
     let active = true;
@@ -496,6 +507,7 @@ export function useConnected(ready: boolean, area: Area | undefined) {
           if (restored?.scope !== scope)
             return setStates((previous) => previous ?? {});
           // The area's name alone confirmed Zepto and Minutes before rule 1, Blinkit and BigBasket before rule 2: once more.
+          // Before rule 3 the PIN alone did at the stores where only the user's yes counts now: they are asked once.
           // A list that is broken, or gone though rule 1 writes it, leaves no store's warning known.
           // Without a place name no store's place was ever read, whatever an older version saved.
           const listed = Array.isArray(restored.unshown);
@@ -505,11 +517,18 @@ export function useConnected(ready: boolean, area: Area | undefined) {
               ? PROVIDERS
               : [
                   ...(listed ? restored.unshown : []),
-                  ...(restored.placeRule === 2
+                  ...(restored.placeRule === 3
                     ? []
-                    : restored.placeRule === 1
-                      ? ["blinkit", "bigbasket"]
-                      : ["blinkit", "bigbasket", "zepto", "flipkart-minutes"]),
+                    : restored.placeRule === 2
+                      ? BY_HAND
+                      : restored.placeRule === 1
+                        ? ["blinkit", "bigbasket", ...BY_HAND]
+                        : [
+                            "blinkit",
+                            "bigbasket",
+                            "zepto",
+                            "flipkart-minutes",
+                          ]),
                 ];
           // Missing before there was such a mark. Broken, it may have named any store.
           const away: readonly string[] = Array.isArray(restored.elsewhere)
@@ -529,7 +548,7 @@ export function useConnected(ready: boolean, area: Area | undefined) {
           setElsewhere((previous) =>
             PROVIDERS.filter((p) => previous.includes(p) || away.includes(p)),
           );
-          if (area?.locality && listed && restored.placeRule === 2)
+          if (area?.locality && listed && [2, 3].includes(restored.placeRule))
             setYes((previous) => ({
               ...savedYes(restored.byYou, restored.unshown, area?.pin),
               ...previous,
@@ -559,7 +578,7 @@ export function useConnected(ready: boolean, area: Area | undefined) {
           ...states,
           scope,
           unshown,
-          placeRule: 2,
+          placeRule: 3,
           ...(off.length && { off }),
           ...(Object.keys(yes).length && { byYou: yes }),
           // Only which stores, never what they showed.
@@ -572,8 +591,10 @@ export function useConnected(ready: boolean, area: Area | undefined) {
     [states],
   );
   function record(provider: Provider, state: Connection) {
-    // A yes outlasts the closed hours: after them the setup reads the place before the store counts.
-    if (
+    // What a store refuses, asks or doesn't answer is no other place: the yes waits until its header is read again.
+    // At the others a yes outlasts only the closed hours, after which the setup reads the place.
+    if (state !== "connected" && asksUser(provider)) holdYes(provider);
+    else if (
       state !== "connected" &&
       ![state, states?.[provider]].some((s) => typeof s === "object")
     )
@@ -605,6 +626,8 @@ export function useConnected(ready: boolean, area: Area | undefined) {
     ),
     /** The user said yes to their header, so the store itself can't prove it. */
     saidYes: PROVIDERS.filter((p) => yes[p]),
+    /** The other place that the user has said yes to: there it is no other place. */
+    yesTo: (provider: Provider) => yes[provider]?.shown,
     /** Its page was read after the start, or couldn't be, and didn't prove the place. */
     unproven: (provider: Provider) => {
       if (!waking.includes(provider)) return;
@@ -627,6 +650,7 @@ export function useConnected(ready: boolean, area: Area | undefined) {
       const salt = randomUUID();
       const digest = await digestOf(provider, header, salt);
       if (!still()) return false;
+      const place = placeOf(provider, header, area);
       dropYes(provider);
       markElsewhere(provider, false);
       // Its header was just read, so the yes needn't wait for that.
@@ -640,6 +664,8 @@ export function useConnected(ready: boolean, area: Area | undefined) {
           pin: area.pin,
           held: false,
           mapped,
+          // Only what a price page would warn about. A road called after a city stands for no yes to that city.
+          ...(place.says === "other" && place.sure && { shown: place.shown }),
         },
       }));
       logByYou(provider, true);
@@ -675,19 +701,22 @@ export function useConnected(ready: boolean, area: Area | undefined) {
         mark();
         return false;
       }
-      // A sheet over the page says nothing against the yes. Only a header that was read does.
-      if (!header && asksUser(provider)) return false;
-      const same =
-        !!header &&
-        says !== "nothing" &&
-        (await digestOf(provider, header, old.salt)) === old.digest;
+      // Nothing read, or no place in it, is no other place.
+      if (!header || says === "nothing") {
+        if (asksUser(provider)) holdYes(provider);
+        else {
+          dropYes(provider);
+          logByYou(provider, false);
+        }
+        return false;
+      }
+      const same = (await digestOf(provider, header, old.salt)) === old.digest;
       if (!still()) return false;
-      // The user has seen that other place, and said yes to it.
-      if (!same) mark();
       if (!same) {
+        // The user has not seen this place, nor said yes to it.
+        mark();
         dropYes(provider);
-        // Nothing read, or no place in it, is no other place.
-        if (says !== "nothing") setDiffers((stores) => [...stores, provider]);
+        setDiffers((stores) => [...stores, provider]);
         logByYou(provider, false);
       } else
         setYes((all) =>
@@ -724,12 +753,7 @@ export function useConnected(ready: boolean, area: Area | undefined) {
       if (!missing) {
         dropYes(provider);
         markElsewhere(provider, false);
-      } else if (held || wakes)
-        setYes((all) =>
-          all[provider]
-            ? { ...all, [provider]: { ...all[provider], held: true } }
-            : all,
-        );
+      } else if (held || wakes) holdYes(provider);
       setUnshown((previous) =>
         missing && previous.includes(provider)
           ? previous
@@ -3634,10 +3658,7 @@ export function ConnectStores({
         // A failed search never reads "Connected", and a check or a refusal shows either way.
         const failed = !late && (on || stopped(result)) ? attention : undefined;
         /** Its place waits for the user's word, so it isn't called connected yet. */
-        const waits =
-          on &&
-          (BY_HAND.includes(provider) || provider === "amazon-now") &&
-          unshown.includes(provider);
+        const waits = on && userSets(provider) && unshown.includes(provider);
         const state = pending.includes(provider)
           ? "Syncing…"
           : failed
@@ -3998,7 +4019,10 @@ export function Results({
                       ? emptyText(result)
                       : retrySetup
                         ? `${name}: Couldn’t verify prices. Retry`
-                        : connectionLabel(provider, access);
+                        : // The same words as in the store list.
+                          on && userSets(provider) && unshown.includes(provider)
+                          ? "Check your area"
+                          : connectionLabel(provider, access);
           const uncertain = on && unshown.includes(provider);
           // Minutes asked for a sign-in: few enough words for a small phone, the whole sentence aloud.
           const asked =
