@@ -1984,6 +1984,27 @@ test("Order completed takes off what checkout was opened with, and never leaves 
   assert.ok(line && !("opened" in line));
 });
 
+test("an unlocked line keeps the mark for all that may be in the store's cart, and an unlocked or other line stays as it is", () => {
+  const [line] = addToCart([], review(pvid));
+  assert.ok(line);
+  for (const [change, opened] of [
+    [{ uncertain: true }, 1],
+    [{ added: 3 }, 3],
+    [{ quantity: 2, added: 1 }, 2],
+    [{ added: 1, opened: 4 }, 4],
+  ] as const)
+    assert.deepEqual(
+      reconcileStore([{ ...line, ...change }], "zepto", "unsure"),
+      [{ ...line, ...change, added: 0, opened }].map(
+        ({ uncertain: _, ...rest }: CartItem) => rest,
+      ),
+    );
+  const free = [line, { ...line, opened: 1 }];
+  assert.deepEqual(reconcileStore(free, "zepto", "unsure"), free);
+  const other = [{ ...line, added: 1 }];
+  assert.deepEqual(reconcileStore(other, "blinkit", "unsure"), other);
+});
+
 test("a mark that can't be read keeps its line, asks, and counts all of it as ordered", () => {
   const [line] = setQuantity(
     addToCart([], review(pvid)),

@@ -4132,13 +4132,16 @@ test("visible store failures discard the failing URL and disable reconciliation"
       name === "Shop" ? /Close and retry/ : /before you pay again/,
     );
     assert.doesNotMatch(rendered, /private-marker/);
-    if (name === "Stores")
-      assert.equal(
-        modal.renderer.root.findByProps({
-          accessibilityLabel: "I checked my cart on Blinkit",
-        }).props.disabled,
-        true,
-      );
+    if (name === "Stores") {
+      const { disabled, accessibilityHint } = modal.renderer.root.findByProps({
+        accessibilityLabel: "I checked my cart on Blinkit",
+      }).props;
+      assert.equal(disabled, true);
+      // A grey button says why.
+      assert.equal(accessibilityHint, "Blinkit hasn’t loaded yet");
+      assert.match(rendered, /Blinkit hasn’t loaded yet/);
+      assert.doesNotMatch(rendered, /children":\["I checked my cart on/);
+    }
     act(() => modal.renderer.unmount());
   }
   assert.doesNotMatch(
@@ -11314,7 +11317,7 @@ test("in every store and mode the page starts right under the bar, with one shor
             said.join("|"),
             ends === "loaded"
               ? /^I checked my cart on [^|]+$/
-              : /pay again\.\|Back to [^|]+\|I checked my cart on [^|]+$/,
+              : /pay again\.\|Back to [^|]+\|(I checked my cart on [^|]+|[^|]+ hasn’t loaded yet)$/,
           );
         } else if (ends === "broken")
           assert.match(

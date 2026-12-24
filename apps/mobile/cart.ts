@@ -357,11 +357,25 @@ export function clearStore(cart: readonly CartItem[], provider: Provider) {
   return cart.filter((entry) => entry.provider !== provider);
 }
 
+/** `unsure`: not ordered, but perhaps in the store's cart. */
+export type Decision = "empty" | "unsure" | "finished";
+
 export function reconcileStore(
   cart: readonly CartItem[],
   provider: Provider,
-  decision: "empty" | "finished",
+  decision: Decision,
 ) {
+  // The lock goes, the mark stays: thriftto asks before the next checkout and never adds these again.
+  if (decision === "unsure")
+    return cart.map((entry) => {
+      if (entry.provider !== provider || !needsReview(entry)) return entry;
+      const { uncertain: _, opened = 0, ...rest } = entry;
+      return {
+        ...rest,
+        added: 0,
+        opened: Math.max(entry.quantity, entry.added, opened),
+      };
+    });
   if (decision === "empty")
     return cart.map((entry) => {
       if (entry.provider !== provider) return entry;

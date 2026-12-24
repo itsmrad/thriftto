@@ -30,7 +30,7 @@ import {
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { Assistant } from "./Assistant";
 import { useBack } from "./back";
-import { askOrdered, CartSheet, checkoutPage, useCart } from "./Cart.tsx";
+import { askLocked, CartSheet, checkoutPage, useCart } from "./Cart.tsx";
 import { PROVIDERS, type Provider, type ReviewItem, STORES } from "./capture";
 import {
   type CartItem,
@@ -2721,7 +2721,7 @@ function Compare({
                 entry.provider === page.provider && maybeOrdered(entry),
             )
               ? () => {
-                  const resolve = (decision: "empty" | "finished") => {
+                  askLocked(page.provider, (decision) => {
                     updateCart((current) =>
                       reconcileStore(current, page.provider, decision),
                     );
@@ -2729,19 +2729,7 @@ function Compare({
                       setOrders(nextOrder(orders, cart));
                     setPage(undefined);
                     setCartOpen(true);
-                  };
-                  const { name } = STORES[page.provider];
-                  askOrdered(
-                    page.provider,
-                    `Your cart there is also empty after you pay. If you may have paid, first check your orders on ${name}, or your bank. If you're not sure, keep your items locked, so you don't pay twice.`,
-                    "Keep locked",
-                    () => resolve("finished"),
-                    // False for whoever paid: an empty cart alone would be true for them too.
-                    {
-                      text: "No order, not in cart",
-                      onPress: () => resolve("empty"),
-                    },
-                  );
+                  });
                 }
               : undefined
           }
@@ -2814,6 +2802,13 @@ function Compare({
         <SwitchPin
           pin={switchTo.pin}
           cart={cart}
+          unlock={(provider) =>
+            askLocked(provider, (decision) =>
+              updateCart((current) =>
+                reconcileStore(current, provider, decision),
+              ),
+            )
+          }
           close={() => {
             setPendingStore(undefined);
             setSwitchTo(undefined);

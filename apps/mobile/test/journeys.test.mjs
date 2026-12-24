@@ -6337,7 +6337,11 @@ test("the place question, answered with another PIN than the cart's, asks about 
   assert.equal(JSON.parse(ui.saved.get("thriftto.cart"))[0].pin, "122009");
 });
 
-test("No order, not in cart frees a store's added line, so the PIN can change again", async (t) => {
+const notInCart = async (ui) => {
+  await answer(ui, "Not ordered");
+  await answer(ui, "Not in cart");
+};
+test("Not ordered, not in cart frees a store's added line, so the PIN can change again", async (t) => {
   const ui = await mixedCart(t);
   await ui.press(/^View cart/);
   const { says } = await adding(ui);
@@ -6352,7 +6356,7 @@ test("No order, not in cart frees a store's added line, so the PIN can change ag
   await ui.press("Check cart on Blinkit");
   await ui.load(ui.webs()[0]);
   await ui.press("I checked my cart on Blinkit");
-  await answer(ui, "No order, not in cart");
+  await notInCart(ui);
   assert.equal(blinkitLine(ui).added, 0);
   assert.equal(blinkitLine(ui).uncertain, undefined);
   // Unlocked: the place can change again.
@@ -6378,9 +6382,9 @@ test("after a possible payment the question sends the user to their orders, and 
     platform.OS = os;
   });
   for (const [phone, order] of [
-    ["ios", ["Keep locked", "Order completed", "No order, not in cart"]],
+    ["ios", ["Keep locked", "Order completed", "Not ordered"]],
     // The last button has the main place on Android.
-    ["android", ["Keep locked", "No order, not in cart", "Order completed"]],
+    ["android", ["Keep locked", "Not ordered", "Order completed"]],
   ]) {
     platform.OS = phone;
     const ui = await backFromBlinkit(t);
@@ -6401,6 +6405,212 @@ test("after a possible payment the question sends the user to their orders, and 
     ui.label("Check cart on Blinkit");
     t.mock.timers.reset();
   }
+});
+
+/** The app opened again with an add on Blinkit that nobody confirmed. */
+async function lockedCart(t, stores, change = { uncertain: true }) {
+  const first = await mixedCart(t);
+  const [line, ...others] = JSON.parse(first.saved.get("thriftto.cart"));
+  first.saved.set(
+    "thriftto.cart",
+    JSON.stringify([{ ...line, ...change }, ...others]),
+  );
+  t.mock.timers.reset();
+  t.mock.timers.enable({
+    apis: ["setTimeout", "setInterval", "Date"],
+    now: Date.parse("2026-01-01T09:01:00Z"),
+  });
+  if (stores) return later(t, first, undefined, dlf);
+  first.saved.delete("thriftto.confirmedPin");
+  return launch(t, false, undefined, undefined, undefined, {
+    kept: first.saved,
+  });
+}
+const unlock = "Unlock items from Blinkit";
+const fewer = /^Remove one Amul .*Blinkit$/;
+
+test("who didn't order unlocks the items in the cart, without the store's page and also when the store isn't connected", async (t) => {
+  for (const [stores, change] of [
+    [true, { uncertain: true }],
+    [true, { added: 1, opened: 1 }],
+    [false, { uncertain: true }],
+  ]) {
+    const ui = await lockedCart(t, stores, change);
+    await ui.press(/^View cart/);
+    assert.equal(ui.label(fewer).disabled, true);
+    const pages = uris(ui);
+    const saved = ui.saved.get("thriftto.cart");
+    await ui.press(unlock);
+    const { title, note } = ui.alerts.at(-1);
+    assert.equal(title, "Did you order on Blinkit?");
+    assert.match(note, /first check your orders on Blinkit, or your bank\./);
+    await answer(ui, "Keep locked");
+    await answer(ui, "Not ordered");
+    assert.equal(ui.saved.get("thriftto.cart"), saved, "one answer more");
+    assert.equal(
+      ui.alerts.at(-1).title,
+      "Are your items still in your Blinkit cart?",
+    );
+    await answer(ui, "Keep locked");
+    assert.equal(ui.saved.get("thriftto.cart"), saved);
+    await answer(ui, "In cart, or not sure");
+    assert.deepEqual(
+      [
+        blinkitLine(ui).added,
+        blinkitLine(ui).uncertain,
+        blinkitLine(ui).opened,
+      ],
+      [0, undefined, 1],
+    );
+    assert.deepEqual(uris(ui), pages, "nothing was loaded");
+    assert.ok(!has(ui, unlock));
+    await ui.press(oneMore);
+    assert.equal(blinkitLine(ui).quantity, 2);
+    await ui.press(fewer);
+    await ui.press(fewer);
+    assert.equal(blinkitLine(ui), undefined);
+    t.mock.timers.reset();
+  }
+});
+
+test("items unlocked as perhaps in the store's cart are never added again by thriftto", async (t) => {
+  const ui = await mixedCart(t);
+  await ui.press(/^View cart/);
+  const { says } = await adding(ui);
+  await says({ status: "added", added: 1, priceInr: "20" });
+  await ui.press("Edit cart");
+  await ui.press(unlock);
+  await answer(ui, "Not ordered");
+  await answer(ui, "In cart, or not sure");
+  const asked = ui.alerts.length;
+  await ui.press("Checkout on Blinkit");
+  assert.equal(ui.alerts.length, asked + 1);
+  assert.equal(ui.alerts.at(-1).title, "Did you order on Blinkit?");
+  await answer(ui, "Not ordered, go to checkout");
+  assert.ok(!ui.labels().some((label) => /^Review on/.test(label)));
+  assert.deepEqual(uris(ui), ["https://blinkit.com/"]);
+  // A guest whose cart shows only a sign-in has a true answer on the page too.
+  await ui.load(ui.webs()[0]);
+  await ui.press("I checked my cart on Blinkit");
+  await answer(ui, "Not ordered");
+  await answer(ui, "In cart, or not sure");
+  assert.equal(blinkitLine(ui).opened, 1);
+  assert.ok(!has(ui, "Close Blinkit"));
+  ui.label("Checkout on Blinkit");
+});
+
+test("Order completed and Not in cart are answers in the cart too", async (t) => {
+  const ui = await lockedCart(t, true);
+  await ui.press(/^View cart/);
+  await ui.press(unlock);
+  await answer(ui, "Not ordered");
+  await answer(ui, "Not in cart");
+  assert.equal(blinkitLine(ui).uncertain, undefined);
+  assert.equal(blinkitLine(ui).opened, undefined);
+  t.mock.timers.reset();
+  const again = await lockedCart(t, true);
+  await again.press(/^View cart/);
+  await again.press(unlock);
+  await answer(again, "Order completed");
+  assert.equal(blinkitLine(again), undefined);
+});
+
+test("a new PIN is reached from its own sheet, once the user has unlocked the items", async (t) => {
+  const ui = await lockedCart(t, true);
+  await ui.press(/^Delivery PIN/);
+  await choosePlace(ui, "Test City", "560001");
+  assert.match(ui.text(), /Items may already be in a store cart/);
+  await ui.press(unlock);
+  await answer(ui, "Keep locked");
+  assert.match(ui.text(), /Items may already be in a store cart/);
+  await answer(ui, "Not ordered");
+  await answer(ui, "In cart, or not sure");
+  await ui.press("Switch to 560001");
+  assert.equal(blinkitLine(ui).pin, "560001");
+  assert.equal(blinkitLine(ui).opened, 1);
+});
+
+test("the mark of unlocked items outlives a new PIN, plus and minus, a restart and the store disconnected and connected again", async (t) => {
+  let ui = await lockedCart(t, true);
+  await ui.press(/^View cart/);
+  await ui.press(unlock);
+  await answer(ui, "Not ordered");
+  await answer(ui, "In cart, or not sure");
+  await ui.press(oneMore);
+  await ui.press(oneMore);
+  await ui.press(fewer);
+  const marked = () => {
+    const { quantity, opened, added } = blinkitLine(ui);
+    assert.deepEqual([quantity, opened, added], [2, 1, 0]);
+  };
+  marked();
+  t.mock.timers.reset();
+  t.mock.timers.enable({
+    apis: ["setTimeout", "setInterval", "Date"],
+    now: Date.parse("2026-01-01T09:02:00Z"),
+  });
+  ui = await later(t, ui, undefined, dlf);
+  marked();
+  await openStores(ui);
+  await ui.press("Disconnect Blinkit");
+  await answer(ui, "Disconnect");
+  marked();
+  await ui.press("Close store list");
+  await connects["the store list"](ui);
+  await ui.press("Close Blinkit");
+  marked();
+  await ui.press("Close store list");
+  await ui.press(/^Delivery PIN/);
+  await choosePlace(ui, "Test City", "560001");
+  await ui.press("Switch to 560001");
+  assert.equal(blinkitLine(ui).pin, "560001");
+  marked();
+});
+
+test("with one in the store's cart and two in the line, thriftto asks at the next checkout and adds nothing", async (t) => {
+  const ui = await mixedCart(t);
+  await ui.press(/^View cart/);
+  const { says } = await adding(ui);
+  await says({ status: "added", added: 1, priceInr: "20" });
+  await ui.press("Edit cart");
+  await ui.press(unlock);
+  await answer(ui, "Not ordered");
+  await answer(ui, "In cart, or not sure");
+  await ui.press(oneMore);
+  await ui.press("Checkout on Blinkit");
+  assert.match(
+    ui.alerts.at(-1).note,
+    /may still be in its cart, so thriftto won't add it again\./,
+  );
+  assert.deepEqual(uris(ui), []);
+  await answer(ui, "Not ordered, go to checkout");
+  // The store's own cart for the user, and no page that adds.
+  assert.deepEqual(uris(ui), ["https://blinkit.com/"]);
+  await ui.press("Close Blinkit");
+  const { quantity, opened, added } = blinkitLine(ui);
+  assert.deepEqual([quantity, opened, added], [2, 2, 0]);
+});
+
+test("both questions close without an answer as Keep locked, and none unlocks beside the store's open page", async (t) => {
+  const ui = await lockedCart(t, true);
+  await ui.press(/^View cart/);
+  await ui.press(unlock);
+  await answer(ui, "Not ordered");
+  for (const { buttons } of ui.alerts.slice(-2)) {
+    assert.equal(buttons[0].text, "Keep locked");
+    assert.equal(buttons[0].style, "cancel");
+    assert.equal(buttons[0].onPress, undefined);
+  }
+  // Pressed before the page came, answered after.
+  await ui.press("Check cart on Blinkit");
+  assert.ok(!has(ui, unlock));
+  const saved = ui.saved.get("thriftto.cart");
+  for (const text of ["Not in cart", "In cart, or not sure"])
+    await answer(ui, text);
+  await answer(ui, "Order completed", ui.alerts.at(-2));
+  assert.equal(ui.saved.get("thriftto.cart"), saved);
+  await ui.press("Close Blinkit");
+  ui.label(unlock);
 });
 
 /** The store took nothing from thriftto, so nothing is locked, and its checkout is open to add by hand. */
@@ -6475,11 +6685,11 @@ test("the store's checkout loads only once its mark is saved", async (t) => {
   assert.ok(has(ui, "Close Blinkit"));
 });
 
-test("an item that never got into the store's cart can be added again after No order, not in cart", async (t) => {
+test("an item that never got into the store's cart can be added again after Not ordered, not in cart", async (t) => {
   const ui = await byHandAtCheckout(t);
   await ui.load(ui.webs()[0]);
   await ui.press("I checked my cart on Blinkit");
-  await answer(ui, "No order, not in cart");
+  await notInCart(ui);
   assert.equal(blinkitLine(ui).opened, undefined);
   const asked = ui.alerts.length;
   await adding(ui);
@@ -6571,7 +6781,7 @@ test("Not ordered opens checkout with all of a raised line, and no order leaves 
   assert.equal(blinkitLine(ui).opened, 2);
   await ui.load(ui.webs()[0]);
   await ui.press("I checked my cart on Blinkit");
-  await answer(ui, "No order, not in cart");
+  await notInCart(ui);
   assert.equal(blinkitLine(ui).quantity, 2);
   assert.equal(blinkitLine(ui).opened, undefined);
 });
@@ -6597,7 +6807,33 @@ test("no savings plan moves an item that may be paid to another store", async (t
   await answer(ui, "Not ordered, go to checkout");
   await ui.load(ui.webs()[0]);
   await ui.press("I checked my cart on Blinkit");
-  await answer(ui, "No order, not in cart");
+  await notInCart(ui);
+  await reread(ui, "blinkit");
+  ui.label(plan);
+});
+
+test("no savings plan moves an unlocked item that may be in the store's cart", async (t) => {
+  const ui = await results(t);
+  await ui.press(/^Add Amul/);
+  await ui.press(/^Add 1 Amul/);
+  await ui.press(/^Add Nandini/);
+  await ui.press(/^Zepto, ₹32/);
+  await ui.press(/^Add 1 Nandini/);
+  await ui.press(/^View cart/);
+  const plan = ui.label(/^Apply suggestion. Move Amul/).accessibilityLabel;
+  const { says } = await adding(ui);
+  await says({ status: "added", added: 1, priceInr: "29" });
+  await ui.press("Edit cart");
+  await ui.press(unlock);
+  await answer(ui, "Not ordered");
+  await answer(ui, "In cart, or not sure");
+  assert.ok(!has(ui, plan));
+  // Only the mark held it back.
+  await ui.press("Checkout on Blinkit");
+  await answer(ui, "Not ordered, go to checkout");
+  await ui.load(ui.webs()[0]);
+  await ui.press("I checked my cart on Blinkit");
+  await notInCart(ui);
   await reread(ui, "blinkit");
   ui.label(plan);
 });

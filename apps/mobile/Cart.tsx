@@ -26,6 +26,7 @@ import {
   CHECKOUT_PAGES,
   cleanCartImage,
   clearStore,
+  type Decision,
   maybeOrdered,
   needsReview,
   type Outcome,
@@ -353,23 +354,56 @@ export function checkoutPage(provider: Provider): Visible {
   return { provider, uri: CHECKOUT_PAGES[provider].url, mode: "checkout" };
 }
 
-export function askOrdered(
+function askUser(
+  title: string,
+  note: string,
+  stay: string,
+  answers: [main: AlertButton, other: AlertButton],
+) {
+  // Android gives the last button the main place, iOS the first.
+  if (Platform.OS === "android") answers.reverse();
+  Alert.alert(title, note, [{ text: stay, style: "cancel" }, ...answers]);
+}
+
+function askOrdered(
   provider: Provider,
   note: string,
   stay: string,
   finished: () => void,
   other: AlertButton,
 ) {
-  const answers: AlertButton[] = [
+  askUser(`Did you order on ${STORES[provider].name}?`, note, stay, [
     { text: "Order completed", onPress: finished },
     other,
-  ];
-  // Android gives the last button the main place, iOS the first.
-  if (Platform.OS === "android") answers.reverse();
-  Alert.alert(`Did you order on ${STORES[provider].name}?`, note, [
-    { text: stay, style: "cancel" },
-    ...answers,
   ]);
+}
+
+/** The way out of a store's lock. It needs no page of the store, only what the user knows. */
+export function askLocked(
+  provider: Provider,
+  resolve: (decision: Decision) => void,
+) {
+  const { name } = STORES[provider];
+  askOrdered(
+    provider,
+    `Your cart there is also empty after you pay. If you may have paid, first check your orders on ${name}, or your bank. If you're not sure, keep your items locked, so you don't pay twice.`,
+    "Keep locked",
+    () => resolve("finished"),
+    // Asked apart: an empty cart alone would be true for whoever paid too.
+    {
+      text: "Not ordered",
+      onPress: () =>
+        askUser(
+          `Are your items still in your ${name} cart?`,
+          "If they may be, thriftto won't add them again, so you don't buy them twice.",
+          "Keep locked",
+          [
+            { text: "In cart, or not sure", onPress: () => resolve("unsure") },
+            { text: "Not in cart", onPress: () => resolve("empty") },
+          ],
+        ),
+    },
+  );
 }
 
 export function CartSheet({
@@ -528,6 +562,14 @@ export function CartSheet({
       ? `Order ${orders.index + 1} of ${orders.providers.length}: ${STORES[active].name}`
       : undefined;
   useEffect(() => () => run.current?.cancel(), []);
+  /** The cart is shut, perhaps for the store's page: a question it left open unlocks nothing there. */
+  const shut = useRef(false);
+  useEffect(() => {
+    shut.current = false;
+    return () => {
+      shut.current = true;
+    };
+  }, []);
   useEffect(() => working?.(busy), [busy, working]);
   useEffect(() => () => working?.(false), [working]);
   // A store was connected or its area confirmed meanwhile, so what this refresh has read may be for another area.
@@ -840,6 +882,15 @@ export function CartSheet({
       setMessage("");
       setOrders(following);
     }
+  }
+
+  function unlock(provider: Provider) {
+    askLocked(provider, (decision) => {
+      if (shut.current) return;
+      setReview(undefined);
+      if (decision === "finished") return finish(provider);
+      void update((current) => reconcileStore(current, provider, decision));
+    });
   }
 
   function askCheckout(provider: Provider) {
@@ -1611,6 +1662,16 @@ export function CartSheet({
                   style={s.left}
                 >
                   <Text style={s.action}>Check cart on {name}</Text>
+                </Button>
+              )}
+              {items.some(needsReview) && (
+                <Button
+                  accessibilityLabel={`Unlock items from ${name}`}
+                  disabled={busy}
+                  onPress={() => unlock(provider)}
+                  style={s.left}
+                >
+                  <Text style={s.action}>Unlock items</Text>
                 </Button>
               )}
               {!out && !items.some(needsReview) && (
