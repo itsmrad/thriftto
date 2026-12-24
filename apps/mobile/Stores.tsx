@@ -168,6 +168,7 @@ type WebProps = {
     event: NativeEvent<{ statusCode: number; url: string }>,
   ) => void;
   onError?: (event: NativeEvent<{ url: string }>) => void;
+  renderError?: () => null;
 };
 
 // Platform prop types intersect to never under exactOptionalPropertyTypes.
@@ -723,11 +724,6 @@ const QUIET: Notice = { text: "" };
 const UNLOADED: Notice = {
   text: "Couldn’t load the store. Close and retry.",
   short: "Couldn’t load. Close and retry.",
-  failed: true,
-};
-const PAGE_UNLOADED: Notice = {
-  text: "Couldn’t load the payment page. Go back and try again.",
-  short: "Couldn’t load the payment page",
   failed: true,
 };
 const MINUTES_SIGN_IN = "https://www.flipkart.com/account/login";
@@ -1286,6 +1282,14 @@ export function StorePage({
   }, [syncing, blank, name, page.provider, moves]);
   const [checkoutLogin, setCheckoutLogin] = useState(false);
   const [shownHost, setShownHost] = useState("");
+  /** At checkout, for whichever page didn't load: the payment may have gone through before it. */
+  const pageUnloaded: Notice = {
+    text: `This page didn’t load. If you were paying, check with ${name} or your bank before you pay again.`,
+    short: "Couldn’t load. Check before paying again",
+    failed: true,
+  };
+  /** A question about a payment app is open: a page that asks again gets no second one. */
+  const asking = useRef(false);
   /** At checkout: the page left the store's, and can go back there. */
   const [away, setAway] = useState(false);
   /** Whether a page at checkout isn't the store's: nothing it answers is the store's doing. */
@@ -1494,9 +1498,13 @@ export function StorePage({
       page.mode === "checkout"
         ? checkoutDecision(url, top, page.provider)
         : visibleDecision(url, top, page.provider, !signIn);
-    if (typeof decision === "object")
-      confirmExternal(decision.url, decision.app);
-    else if (decision === "external") confirmExternal(url);
+    if (typeof decision === "object") {
+      if (asking.current) return false;
+      asking.current = true;
+      confirmExternal(decision.url, decision.app, () => {
+        asking.current = false;
+      });
+    } else if (decision === "external") confirmExternal(url);
     return decision === "load";
   }
   const browser = (
@@ -1521,6 +1529,9 @@ export function StorePage({
               }
             },
           }),
+          // The library's error view would lie over the page before, which iOS keeps and the user can go on with.
+          ...(page.mode === "checkout" &&
+            design.ios && { renderError: () => null }),
           ...(page.mode === "checkout" && {
             onNavigationStateChange: ({
               url,
@@ -1809,7 +1820,13 @@ export function StorePage({
               fallback("retry", false, false, "page didn't load");
               return;
             }
-            if (paysAt(event?.nativeEvent.url)) return setNotice(PAGE_UNLOADED);
+            if (page.mode === "checkout") {
+              setLoaded(false);
+              // iOS names the page before, which is the one still seen.
+              const seen = URL.parse(event.nativeEvent.url)?.hostname;
+              if (seen) setShownHost(seen);
+              return setNotice(pageUnloaded);
+            }
             verification.current?.cancel();
             verification.current = undefined;
             setJobs([]);
@@ -1843,7 +1860,9 @@ export function StorePage({
               notLoaded.current = undefined;
               return;
             }
-            setNotice((said) => (said === PAGE_UNLOADED ? QUIET : said));
+            setNotice((said) =>
+              said.text === pageUnloaded.text ? QUIET : said,
+            );
             if (paysAt(event.nativeEvent.url)) {
               setCheckoutLogin(false);
               return setLoaded(true);
@@ -1963,8 +1982,8 @@ export function StorePage({
               /^(?:$|https:|about:|blob:|data:)/i.test(target ?? "")
             )
               return Alert.alert(
-                "This way to pay can’t open here",
-                `${name} opens it in a new window, which thriftto can’t show on iPhone yet. Choose another way to pay on this page.`,
+                "This can’t open here",
+                "It opens in its own window, which thriftto can’t show on iPhone yet. If you were paying, choose another way to pay on this page.",
               );
             if (opens(target, true) && hosted(target)) setUri(target);
           },
@@ -2024,10 +2043,11 @@ export function StorePage({
   const line = busy || inStrip ? QUIET : notice.text ? notice : hint;
   const strip =
     busy || reconcile ? null : inStrip ? (
-      <View style={s.strip}>
+      <View style={[s.strip, page.mode === "checkout" && s.whole]}>
         <Text
           accessibilityLiveRegion="polite"
-          numberOfLines={2}
+          // Whether a payment may have gone through is never cut off.
+          numberOfLines={page.mode === "checkout" ? undefined : 2}
           maxFontSizeMultiplier={1.2}
           style={[s.failure, s.warn]}
         >
@@ -3609,6 +3629,7 @@ const s = StyleSheet.create({
     gap: 12,
     paddingHorizontal: 20,
   },
+  whole: { height: "auto", minHeight: 44, paddingVertical: 4 },
   stripButton: { height: 44, minHeight: 44 },
   failure: { flex: 1, fontSize: 14, lineHeight: 18 },
   intro: { color: c.muted, fontSize: 15, lineHeight: 22, marginBottom: 10 },
