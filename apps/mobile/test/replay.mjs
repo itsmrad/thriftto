@@ -161,7 +161,15 @@ async function inject(page, script) {
 const takesItself = (provider) =>
   provider === "bigbasket" || provider === "instamart";
 
-async function locationReplay(page, provider, chip, url, card = false) {
+/** `guest`: Amazon's page says that nobody is signed in. Only then is anything pressed there. */
+async function locationReplay(
+  page,
+  provider,
+  chip,
+  url,
+  card = false,
+  guest = true,
+) {
   // Blinkit's rows and header show the area with its city, never a PIN. Zepto's rows do, too (seen on 23 Dec 2026).
   const named = provider === "blinkit" || provider === "zepto";
   // Blinkit was seen to take a row without a confirm step. Zepto asks in a window of its own.
@@ -190,7 +198,7 @@ async function locationReplay(page, provider, chip, url, card = false) {
       ${saved ? "" : '<input placeholder="Search locality">'}
       ${row}
       <button type="button" hidden>Confirm location</button>
-    </div>${provider === "instamart" ? '<button data-testid="user-account-icon">Account</button>' : ""}`,
+    </div>${provider === "instamart" ? '<button data-testid="user-account-icon">Account</button>' : ""}${provider === "amazon-now" && guest ? '<a id="nav-link-accountList" href="#">Hello, sign in</a>' : ""}`,
   );
   await page.evaluate(
     ({ saved, header, direct, mapStep, ownStep }) => {
@@ -263,6 +271,8 @@ async function locationReplay(page, provider, chip, url, card = false) {
     message,
     `thriftto-location:replay:${card ? "manual" : !saved ? "synced" : provider === "amazon-now" ? "no-control" : "unknown"}`,
   );
+  if (provider === "amazon-now" && !guest)
+    return assert.deepEqual(await page.evaluate(() => window.steps), []);
   assert.deepEqual(await page.evaluate(() => window.steps), [
     "open",
     ...(saved ? [] : [provider === "jiomart" ? pin : locality]),
@@ -427,6 +437,15 @@ async function replay(page, { store, fixture, href, count, expected, chip }) {
     // The place is never set on a results page, and there Amazon's controls are none of ours.
     store === "amazon-now" ? "https://www.amazon.in/tez/browse/home" : url,
   );
+  if (store === "amazon-now")
+    await locationReplay(
+      page,
+      store,
+      chip,
+      "https://www.amazon.in/tez/browse/home",
+      false,
+      false,
+    );
   if (["blinkit", "zepto", "bigbasket", "flipkart-minutes"].includes(store))
     await hiddenReplay(page, store, chip, url);
   if (store in fixtures) await replayListing(page, store, url);
