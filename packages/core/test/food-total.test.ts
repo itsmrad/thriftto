@@ -26,6 +26,7 @@ import {
   MADE_UP_BASKET_LINE,
   MADE_UP_BASKET_PAGE,
   MADE_UP_BILL,
+  MADE_UP_CHARGES,
   MADE_UP_DISH,
   MADE_UP_MENU_PAGE,
 } from "./food-samples.ts";
@@ -49,15 +50,23 @@ const COFFEE_LINE = {
 };
 const PLACE = MADE_UP_BASKET_PAGE.place;
 
-const basket = (change: Record<string, unknown> = {}): BasketPage =>
-  basketPageSchema.parse({
+/** Read whole unless `change` says otherwise: as many cards seen as lines. */
+const basket = (change: Record<string, unknown> = {}): BasketPage => {
+  const lines = (change.lines ?? [DOSA_LINE, COFFEE_LINE]) as unknown[];
+  return basketPageSchema.parse({
     ...MADE_UP_BASKET_PAGE,
-    lines: [DOSA_LINE, COFFEE_LINE],
+    lines,
+    cardsSeen: lines.length,
     stopText: null,
     ...change,
   });
+};
+const items = (itemsPaise: number | null) => ({ ...MADE_UP_BILL, itemsPaise });
+/** 4000 more of items on the bill than the lines we read. */
+const MISSED = { ...items(34000), totalPaise: 37500 };
+const UNPRICED = [{ ...DOSA_LINE, paise: null }, COFFEE_LINE];
 const FULL = basket();
-const PART = basket({ lines: [DOSA_LINE] });
+const PART = basket({ lines: [DOSA_LINE], bill: items(20000) });
 const ONE_DOSA = basket({
   lines: [{ ...DOSA_LINE, quantity: 1 }, COFFEE_LINE],
 });
@@ -80,6 +89,9 @@ const NOT_OURS: Record<string, BasketPage> = {
   }),
   "an option": basket({
     lines: [{ ...DOSA_LINE, options: ["Extra chutney"] }, COFFEE_LINE],
+  }),
+  "options the page didn't name": basket({
+    lines: [{ ...DOSA_LINE, options: null }, COFFEE_LINE],
   }),
   "another restaurant, equal dish ids": basket({ restaurantId: "2002" }),
   "no restaurant": basket({ restaurantId: null }),
@@ -131,6 +143,7 @@ const total = (page: BasketPage, place: string | null = PLACE) => {
 test("a total is read from exactly the meal, in any order", () => {
   assert.deepEqual(mealTotal(MEAL, FULL, PLACE, MADE_UP_AT), {
     includes: "everything",
+    service: "swiggy",
     paise: 33500,
     at: MADE_UP_AT,
     bill: MADE_UP_BILL,
@@ -183,6 +196,18 @@ test("the page's reason for not ordering, then the lines, then the bill", () => 
   );
 });
 
+test("a line we missed is no total; what we can't judge goes to the bill", () => {
+  assert.equal(total(basket({ bill: MISSED })), "does-not-add-up");
+  for (const cardsSeen of [1, 3]) {
+    for (const change of [{}, { bill: null }, { lines: UNPRICED }]) {
+      const page = basket({ ...change, cardsSeen });
+      assert.equal(total(page), "does-not-add-up");
+    }
+  }
+  assert.equal(total(basket({ cardsSeen: null })), 33500);
+  assert.equal(total(basket({ cardsSeen: null, lines: UNPRICED })), 33500);
+});
+
 test("fill only an empty basket, never over a press that may still land", () => {
   assert.equal(mayFill(MEAL, "empty", null, NOW), "fill");
   for (const state of ["uncertain", "removing"] as const) {
@@ -219,11 +244,16 @@ test("added only when a fresh read shows exactly the meal", () => {
   for (const page of [...others, ...Object.values(NOT_OURS)]) {
     assert.equal(afterAdd(MEAL, page), "uncertain");
   }
+  assert.equal(afterAdd(MEAL, basket({ cardsSeen: 3 })), "uncertain");
+  assert.equal(afterAdd(MEAL, basket({ bill: MISSED })), "uncertain");
+  // Not knowing isn't "no".
+  assert.equal(afterAdd(MEAL, basket({ cardsSeen: null })), "added");
+  assert.equal(afterAdd(MEAL, basket({ lines: UNPRICED })), "added");
 });
 
 test("without asking, only our confirmed add, seen at most 10 minutes ago", () => {
   const remove = (change: Partial<OurBasket> = {}, page = FULL) =>
-    mayRemove(page, record(change), NOW, false);
+    mayRemove(page, record(change), NOW, null);
   assert.equal(remove(), "remove");
   assert.equal(remove({ at: ago(0) }), "remove");
   assert.equal(remove({ at: ago(10 * MINUTE) }), "remove");
@@ -239,9 +269,64 @@ test("without asking, only our confirmed add, seen at most 10 minutes ago", () =
   assert.equal(remove({}, ONE_DOSA), "ask-user");
 });
 
+test("without a tap, only a basket surely read whole is removed", () => {
+  const unasked = (change: Record<string, unknown>) =>
+    mayRemove(basket(change), record(), NOW, null);
+  assert.equal(unasked({}), "remove");
+  for (const change of [
+    { bill: MISSED },
+    { bill: MISSED, cardsSeen: 3 },
+    { bill: MISSED, cardsSeen: null },
+    { bill: MISSED, lines: UNPRICED },
+    // Each doubt alone.
+    { cardsSeen: 1 },
+    { cardsSeen: 3 },
+    { cardsSeen: null },
+    { lines: UNPRICED },
+    { bill: items(null) },
+    { bill: null },
+  ]) {
+    assert.equal(unasked(change), "ask-user", JSON.stringify(change));
+  }
+  for (const off of [-100, 100]) {
+    assert.equal(unasked({ bill: items(30000 + off) }), "remove");
+  }
+  for (const off of [-101, 101]) {
+    assert.equal(unasked({ bill: items(30000 + off) }), "ask-user");
+  }
+  // With a tap we press only on our own lines.
+  const missed = basket({ bill: MISSED });
+  assert.equal(mayRemove(missed, record(), NOW, MEAL), "remove");
+});
+
+test("a yes covers what the button named, or fewer", () => {
+  const dosas = (quantity: number): Meal => ({
+    ...MEAL,
+    lines: [{ ...DOSA, quantity }, COFFEE],
+  });
+  const tap = (
+    page: BasketPage,
+    agreed: Meal | null,
+    change: Partial<OurBasket> = {},
+  ) => mayRemove(page, record(change), NOW, agreed);
+  // A young "added" record: without a tap this would be "remove".
+  assert.equal(tap(FULL, null), "remove");
+  assert.equal(tap(FULL, dosas(1)), "ask-user");
+  assert.equal(tap(FULL, dosas(1), { state: "left" }), "ask-user");
+  assert.equal(tap(ONE_DOSA, dosas(1)), "remove");
+  assert.equal(tap(ONE_DOSA, dosas(2)), "remove");
+  const noCoffee = { ...MEAL, lines: [DOSA] };
+  assert.equal(tap(PART, noCoffee), "remove");
+  assert.equal(tap(FULL, noCoffee), "ask-user");
+  assert.equal(tap(FULL, OTHER_MEAL), "ask-user");
+  assert.equal(tap(FULL, { ...MEAL, restaurantId: "2002" }), "ask-user");
+  // A yes for more never reaches past what we added.
+  assert.equal(tap(THREE_DOSAS, dosas(3)), "changed");
+});
+
 test("the user's yes removes our meal or part of it, and nothing else", () => {
   const yes = (page: BasketPage, change: Partial<OurBasket> = {}) =>
-    mayRemove(page, record(change), NOW, true);
+    mayRemove(page, record(change), NOW, MEAL);
   assert.equal(yes(FULL, { state: "uncertain" }), "remove");
   assert.equal(yes(FULL, { state: "removing" }), "remove");
   assert.equal(yes(FULL, { state: "left", at: ago(11 * MINUTE) }), "remove");
@@ -249,14 +334,14 @@ test("the user's yes removes our meal or part of it, and nothing else", () => {
   assert.equal(yes(ONE_DOSA, { state: "removing" }), "remove");
   for (const [name, page] of Object.entries(NOT_OURS)) {
     assert.equal(yes(page), "changed", name);
-    assert.equal(mayRemove(page, record(), NOW, false), "changed", name);
+    assert.equal(mayRemove(page, record(), NOW, null), "changed", name);
   }
 });
 
 test("an empty basket is gone, unless a press may still land", () => {
-  for (const said of [false, true]) {
+  for (const agreed of [null, MEAL]) {
     const gone = (change: Partial<OurBasket>) =>
-      mayRemove("empty", record(change), NOW, said);
+      mayRemove("empty", record(change), NOW, agreed);
     assert.equal(gone({ state: "uncertain" }), "ask-user");
     assert.equal(gone({ state: "removing" }), "ask-user");
     assert.equal(gone({ state: "uncertain", at: ago(2 * MINUTE) }), "gone");
@@ -280,6 +365,7 @@ test("a record of another version or with an extra field is refused", () => {
 });
 
 function finalTotal(
+  service: WebFoodService,
   paise: number,
   seen = ago(MINUTE),
   account: "guest" | "signed-in" | null = "signed-in",
@@ -291,7 +377,7 @@ function finalTotal(
     discountPaise: 35500 - paise,
     totalPaise: paise,
   };
-  const result = totalOf("swiggy", bill, seen);
+  const result = totalOf(service, bill, seen);
   assert.ok(typeof result !== "string", String(result));
   return result;
 }
@@ -302,7 +388,7 @@ const row = (
 ): TotalRow => ({
   service,
   same: "rules",
-  total: finalTotal(paise),
+  total: finalTotal(service, paise),
   ...change,
 });
 
@@ -358,7 +444,7 @@ test("only totals seen in the last 10 minutes count", () => {
     lowestTotal(
       [
         row("swiggy", 33500),
-        row("zomato", 32000, { total: finalTotal(32000, when) }),
+        row("zomato", 32000, { total: finalTotal("zomato", 32000, when) }),
       ],
       NOW,
     )?.checked;
@@ -375,8 +461,12 @@ test("a guest's total is never set against a signed-in one", () => {
   ) =>
     lowestTotal(
       [
-        row("swiggy", 33500, { total: finalTotal(33500, ago(MINUTE), a) }),
-        row("zomato", 32000, { total: finalTotal(32000, ago(MINUTE), b) }),
+        row("swiggy", 33500, {
+          total: finalTotal("swiggy", 33500, ago(MINUTE), a),
+        }),
+        row("zomato", 32000, {
+          total: finalTotal("zomato", 32000, ago(MINUTE), b),
+        }),
       ],
       NOW,
     )?.checked;
@@ -387,4 +477,27 @@ test("a guest's total is never set against a signed-in one", () => {
   assert.equal(two(null, null), undefined);
   assert.equal(two("guest", null), undefined);
   assert.equal(two(null, "guest"), undefined);
+});
+
+test("a total read on another service isn't counted", () => {
+  const checked = (service: WebFoodService) => {
+    const total = finalTotal(service, 32000);
+    const rows = [row("swiggy", 33500), row("zomato", 32000, { total })];
+    return lowestTotal(rows, NOW)?.checked;
+  };
+  assert.equal(checked("zomato"), 2);
+  assert.equal(checked("swiggy"), undefined);
+});
+
+test("a bill with a tip or donation isn't compared", () => {
+  const checked = (paise: number) => {
+    const tip = { covers: ["optional" as const], text: "Tip", paise };
+    const bill = { ...MADE_UP_BILL, charges: [...MADE_UP_CHARGES, tip] };
+    const total = totalOf("zomato", bill, ago(MINUTE));
+    assert.ok(typeof total !== "string", String(total));
+    const rows = [row("swiggy", 33500), row("zomato", 33500, { total })];
+    return lowestTotal(rows, NOW)?.checked;
+  };
+  assert.equal(checked(0), 2);
+  assert.equal(checked(1), undefined);
 });

@@ -94,13 +94,13 @@ const cases = [
     "basketPage",
     basketPageSchema,
     MADE_UP_BASKET_PAGE,
-    ["restaurantId", "bill", "eta", "place", "stopText"],
+    ["restaurantId", "cardsSeen", "bill", "eta", "place", "stopText"],
   ],
   [
     "basketLine",
     basketPageSchema.shape.lines.element,
     MADE_UP_BASKET_LINE,
-    ["paise"],
+    ["options", "paise"],
   ],
   ["meal", mealSchema, MADE_UP_MEAL, []],
   ["mealLine", mealSchema.shape.lines.element, MADE_UP_MEAL_LINE, []],
@@ -188,9 +188,14 @@ test("a restaurant's url is https on its own service's host", () => {
     "https://:secret@www.swiggy.com/r/1",
     "https://bistro.blinkit.com/r/1",
     "not a url",
+    // Each parses to a good address, but isn't written as that address.
+    "https://www.swiggy.com:443/r/1",
+    "  https://www.swiggy.com/r/1",
+    "https://www.swiggy.com",
   ]) {
     assert.equal(at(url), true, url);
   }
+  assert.equal(at("https://www.swiggy.com/"), false);
   assert.equal(at("https://www.zomato.com/r/1", "zomato"), false);
   assert.equal(at("https://bistro.blinkit.com/r/1", "bistro"), false);
 });
@@ -249,6 +254,7 @@ test("a good bill gives the page's own total, when it was read, and what it incl
   for (const service of ["swiggy", "zomato"] as const) {
     assert.deepEqual(total({}, service), {
       includes: "everything",
+      service,
       paise: 33500,
       at: MADE_UP_AT,
       bill: MADE_UP_BILL,
@@ -257,10 +263,18 @@ test("a good bill gives the page's own total, when it was read, and what it incl
 });
 
 test("without a line for each fee the service must show, there is no total", () => {
-  for (const line of MADE_UP_CHARGES) {
-    const charges = MADE_UP_CHARGES.filter((c) => c !== line);
-    const totalPaise = MADE_UP_BILL.totalPaise - line.paise;
-    assert.equal(total({ charges, totalPaise }), "fees-not-read", line.text);
+  const all: readonly Charge[] = MADE_UP_CHARGES;
+  for (const service of webFoodServiceSchema.options) {
+    assert.equal(paise(total({}, service)), 33500, service);
+    for (const kind of FOOD_SERVICES[service].billMustShow) {
+      const charges = all.filter((c) => !c.covers.includes(kind));
+      const totalPaise = charges.reduce((n, c) => n + (c.paise ?? 0), 28000);
+      assert.equal(
+        total({ charges, totalPaise }, service),
+        "fees-not-read",
+        `${service} ${kind}`,
+      );
+    }
   }
   assert.equal(total({ charges: [] }), "fees-not-read");
 });
@@ -334,6 +348,8 @@ test("the user's own money used on the bill means no total", () => {
   assert.equal(total({ ownMoneyPaise: 1 }), "own-money-used");
   assert.equal(total({ ownMoneyPaise: 1, totalPaise: 1 }), "own-money-used");
   assert.equal(total({ ownMoneyPaise: 1, itemsPaise: null }), "fees-not-read");
+  const charges = [{ ...MADE_UP_CHARGE, paise: null }, ...MADE_UP_CHARGES];
+  assert.equal(total({ ownMoneyPaise: 1, charges }), "fees-not-read");
 });
 
 test("the lines may be 100 paise from the total, not 101", () => {
@@ -360,6 +376,7 @@ test("only totalOf makes a FinalTotal, and each price says what and when", () =>
   // @ts-expect-error a FinalTotal can't be written by hand
   const byHand: FinalTotal = {
     includes: "everything",
+    service: "swiggy",
     paise: 33500,
     at: MADE_UP_AT,
     bill: MADE_UP_BILL,

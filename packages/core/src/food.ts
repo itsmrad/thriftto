@@ -70,6 +70,7 @@ function onService(service: WebFoodService, value: string) {
       !url.username &&
       !url.password &&
       !url.port &&
+      url.href === value &&
       (FOOD_SERVICES[service].hosts as readonly string[]).includes(url.hostname)
     );
   } catch {
@@ -192,12 +193,16 @@ export const basketPageSchema = z.strictObject({
         dishId: id,
         name: text(200),
         quantity: z.int().positive(),
-        options: z.array(text(200)),
+        /** []: the page shows none. Null: it says there is a choice, but not
+         *  which. */
+        options: z.array(text(200)).nullable(),
         /** The whole line. */
         paise: positivePaiseSchema.nullable(),
       }),
     )
     .min(1),
+  /** Basket lines the page showed, read or not. */
+  cardsSeen,
   bill: billSchema.nullable(),
   eta: etaSchema.nullable(),
   place,
@@ -230,6 +235,7 @@ export type NoTotal =
 declare const proven: unique symbol; // only `totalOf` makes a FinalTotal
 export type FinalTotal = {
   includes: "everything";
+  service: WebFoodService;
   paise: Paise;
   at: IsoTime;
   bill: Bill;
@@ -262,7 +268,13 @@ export function totalOf(
   }
   if (ownMoneyPaise > 0) return "own-money-used";
   if (Math.abs(sum - totalPaise) > 100) return "does-not-add-up";
-  return { includes: "everything", paise: totalPaise, at, bill } as FinalTotal;
+  return {
+    includes: "everything",
+    service,
+    paise: totalPaise,
+    at,
+    bill,
+  } as FinalTotal;
 }
 
 export const dishKeySchema = z.strictObject({

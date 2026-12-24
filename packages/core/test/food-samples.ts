@@ -78,6 +78,7 @@ export const MADE_UP_BASKET_PAGE = {
   service: "swiggy" as const,
   restaurantId: "1001",
   lines: [MADE_UP_BASKET_LINE],
+  cardsSeen: 1,
   bill: MADE_UP_BILL,
   eta: MADE_UP_ETA,
   place: "Flat 0, Made Up Road",

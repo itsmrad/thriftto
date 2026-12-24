@@ -53,11 +53,25 @@ function holds(basket: BasketPage, meal: Meal): "all" | "part" | undefined {
     const quantity = wanted.get(line.dishId);
     // An option is a choice we didn't make, so the line isn't ours.
     if (quantity === undefined || line.quantity > quantity) return;
-    if (line.options.length > 0) return;
+    if (line.options === null || line.options.length > 0) return;
     if (line.quantity < quantity) short = true;
     wanted.delete(line.dishId); // a second line of one dish finds nothing
   }
   return short || wanted.size > 0 ? "part" : "all";
+}
+
+/** Whether every line of the basket was read. "no": the page showed another
+ *  number of them, or they don't add up to its items. */
+function readWhole(basket: BasketPage): "yes" | "no" | "unknown" {
+  const { cardsSeen, lines } = basket;
+  if (cardsSeen !== null && cardsSeen !== lines.length) return "no";
+  const items = basket.bill?.itemsPaise ?? null;
+  if (items === null || lines.some((line) => line.paise === null)) {
+    return "unknown";
+  }
+  const sum = lines.reduce((n, line) => n + (line.paise ?? 0), 0);
+  if (Math.abs(sum - items) > 100) return "no";
+  return cardsSeen === null ? "unknown" : "yes";
 }
 
 /** The page's own total for this meal at the confirmed address, or why not. */
@@ -72,14 +86,13 @@ export function mealTotal(
     return "other-place";
   }
   if (basket.stopText !== null) return "cannot-order";
-  const items = basket.bill?.itemsPaise ?? null;
-  if (items !== null && basket.lines.every((line) => line.paise !== null)) {
-    const sum = basket.lines.reduce((n, line) => n + (line.paise ?? 0), 0);
-    if (Math.abs(sum - items) > 100) return "does-not-add-up";
-  }
+  if (readWhole(basket) === "no") return "does-not-add-up";
   return totalOf(meal.service, basket.bill, at);
 }
 
+/** `same` is about the WHOLE meal (from the meal match or the user's yes, never
+ *  from a single dish), and every row's total comes from `mealTotal` for that
+ *  meal with the same quantities, at the confirmed address. */
 export type TotalRow = {
   service: WebFoodService;
   same: "rules" | "user" | null;
@@ -103,10 +116,16 @@ export function lowestTotal(
   | undefined {
   if (new Set(rows.map((row) => row.service)).size !== rows.length) return;
   const counted = rows.flatMap(({ service, same, total }) => {
-    if (same === null || total === null) return [];
+    if (same === null || total === null || total.service !== service) return [];
     if (FOOD_SERVICES[service].sells === "own-kitchen") return [];
+    // The other service's total has no tip or donation in it.
+    const tipped = total.bill.charges.some(
+      (c) => c.covers.includes("optional") && c.paise !== 0,
+    );
     const old = age(total.at, now);
-    return old >= 0 && old <= 10 * MINUTE ? [{ service, same, total }] : [];
+    return !tipped && old >= 0 && old <= 10 * MINUTE
+      ? [{ service, same, total }]
+      : [];
   });
   const account = counted[0]?.total.bill.account;
   // A guest's total and a signed-in one differ by the user's own offers.
@@ -133,7 +152,8 @@ export const ourBasketSchema = z.strictObject({
   restaurant: text(200),
   dishes: z.array(text(200)),
   state: z.enum(["added", "uncertain", "removing", "left"]),
-  /** When we last saw or pressed the basket. */
+  /** Our last press, or the read that confirmed it. A later read never moves
+   *  it. */
   at: isoTimeSchema,
 });
 export type OurBasket = z.infer<typeof ourBasketSchema>;
@@ -143,7 +163,9 @@ const mayStillLand = (ours: OurBasket, now: IsoTime) =>
   (ours.state === "uncertain" || ours.state === "removing") &&
   age(ours.at, now) < 2 * MINUTE;
 
-/** Only "fill" allows a press. */
+/** Only "fill" allows a press. An "empty" given here or to `mayRemove` must be
+ *  a read of the record's own service, signed in to the same account as when we
+ *  added. */
 export function mayFill(
   meal: Meal,
   basket: BasketPage | "empty",
@@ -159,31 +181,35 @@ export function mayFill(
   return have === "part" ? "ask-user" : "not-ours";
 }
 
-/** `basket` is the fresh read after the last press; null: we got none. */
+/** `basket` is the fresh read after the last press; null: we got none. Only for
+ *  the read straight after our own press: never for a stored record, never
+ *  after `already-there`. */
 export function afterAdd(
   meal: Meal,
   basket: BasketPage | "empty" | null,
 ): "added" | "uncertain" {
-  return basket !== null && basket !== "empty" && holds(basket, meal) === "all"
+  if (basket === null || basket === "empty") return "uncertain";
+  return holds(basket, meal) === "all" && readWhole(basket) !== "no"
     ? "added"
     : "uncertain";
 }
 
-/** Only "remove" allows a press. `userSaidYes`: a tap on a button that names
- *  this basket. */
+/** Only "remove" allows a press. `agreed`: the lines the button named when the
+ *  user tapped; null without a tap. */
 export function mayRemove(
   basket: BasketPage | "empty",
   ours: OurBasket,
   now: IsoTime,
-  userSaidYes: boolean,
+  agreed: Meal | null,
 ): "remove" | "gone" | "changed" | "ask-user" {
   if (basket === "empty") return mayStillLand(ours, now) ? "ask-user" : "gone";
   const have = holds(basket, ours.meal);
   if (!have) return "changed";
-  if (userSaidYes) return "remove";
+  // A yes covers what it named, or fewer: we may be half-way through.
+  if (agreed) return holds(basket, agreed) ? "remove" : "ask-user";
   const old = age(ours.at, now);
   const fresh = old >= 0 && old <= 10 * MINUTE;
-  return have === "all" && ours.state === "added" && fresh
-    ? "remove"
-    : "ask-user";
+  // Unasked, a line we missed could be the user's own.
+  const sure = have === "all" && readWhole(basket) === "yes";
+  return sure && ours.state === "added" && fresh ? "remove" : "ask-user";
 }
