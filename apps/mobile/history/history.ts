@@ -58,7 +58,8 @@ export type Item = {
     /** The target has had its notice. */
     told?: true;
   };
-  check?: { at: number; ok: boolean };
+  /** The last look. `ok` is null from its start until it has ended. */
+  check?: { at: number; ok: boolean | null };
 };
 
 const paise = (value: number | null): value is number =>

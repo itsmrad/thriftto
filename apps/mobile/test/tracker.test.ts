@@ -527,7 +527,7 @@ async function three() {
     Object.fromEntries(
       ((await h.tracker.watched()) ?? []).map((w) => [
         w.key.storeProductId,
-        w.check?.ok,
+        w.check?.state,
       ]),
     );
   const good = (id: string) =>
@@ -545,7 +545,7 @@ test("a check, sign-in, refusal, changed page or timeout stops the shop", async 
     const h = await three();
     await h.round((id) => (id === "B" ? stop : h.good(id)));
     assert.deepEqual(h.asked, ["C", "B"], stop.state);
-    assert.deepEqual(await h.looks(), { C: true, B: false, A: undefined });
+    assert.deepEqual(await h.looks(), { C: "ok", B: "failed", A: undefined });
     // The failed look changed no price.
     assert.equal((await h.story(key("B"))).current?.pricePaise, 100_000);
     // The one left out goes first next time.
@@ -594,7 +594,7 @@ test("a price is kept only for the listing and variant asked for", async () => {
   await h.round((id) =>
     found(offer(h.clock.now, { key: key(id, "other"), pricePaise: 1 })),
   );
-  assert.deepEqual(await h.looks(), { C: false, B: false, A: false });
+  assert.deepEqual(await h.looks(), { C: "failed", B: "failed", A: "failed" });
   assert.equal((await h.story(key("C"))).current?.pricePaise, 100_000);
   assert.equal((await h.story(key("C", "other"))).current, null);
   // An empty page is one product's trouble; sold out is a good look.
@@ -610,7 +610,7 @@ test("a price is kept only for the listing and variant asked for", async () => {
           }),
         ),
   );
-  assert.deepEqual(await h.looks(), { C: false, B: true, A: true });
+  assert.deepEqual(await h.looks(), { C: "failed", B: "ok", A: "ok" });
 });
 
 /** A watched kettle, due for a look, and a reader that counts its loads. */
@@ -665,6 +665,27 @@ test("a product unwatched during a round is not loaded", async () => {
     return h.good(k.storeProductId);
   });
   assert.deepEqual(h.asked, ["C", "A"]);
+});
+
+test("a look that has not ended is no failed one", async () => {
+  const h = await due();
+  const state = async (tracker = h.tracker) =>
+    (await tracker.watched())?.[0]?.check?.state;
+  const loading = Promise.withResolvers<void>();
+  const answer = Promise.withResolvers<ProductRead>();
+  const round = h.tracker.checkWatched(() => {
+    loading.resolve();
+    return answer.promise;
+  });
+  await loading.promise;
+  assert.equal(await state(), "checking");
+  // The app is closed here and opened again: nothing is being read any more.
+  const reopened = priceHistory(h.storage, () => h.clock.now);
+  assert.equal(await state(reopened), "cut-short");
+  answer.resolve({ state: "blocked" });
+  await round;
+  assert.equal(await state(), "failed");
+  assert.equal(await state(reopened), "failed");
 });
 
 test("an app closed during a read does not load it again", async () => {

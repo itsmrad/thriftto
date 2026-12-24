@@ -112,8 +112,12 @@ export type Watched = Watch & {
   soldOutAt: string | null;
   /** The price is from the signed-in line. */
   signedIn: boolean;
-  /** The last look on opening; ok false reads "Couldn't check". */
-  check: { at: string; ok: boolean } | null;
+  /** The last look on opening. "failed" reads "Couldn't check"; "cut-short" is
+   *  one that never ended, because the app was closed. */
+  check: {
+    at: string;
+    state: "checking" | "cut-short" | "ok" | "failed";
+  } | null;
   fall: Fall | null;
 };
 
@@ -226,6 +230,9 @@ export function priceHistory(storage: Storage, now: () => number = Date.now) {
       return item;
     }, null);
 
+  /** The listing whose page is being read now. */
+  let reading: string | undefined;
+
   const view = (item: Item): Watched => {
     const { current, soldOutAt, signedIn } = story(item, now());
     const check = item.check;
@@ -239,7 +246,17 @@ export function priceHistory(storage: Storage, now: () => number = Date.now) {
       soldOutAt,
       signedIn,
       check: check
-        ? { at: new Date(check.at).toISOString(), ok: check.ok }
+        ? {
+            at: new Date(check.at).toISOString(),
+            state:
+              check.ok === null
+                ? reading === idOf(item.key)
+                  ? "checking"
+                  : "cut-short"
+                : check.ok
+                  ? "ok"
+                  : "failed",
+          }
         : null,
       fall: standing(latest(item, now())?.line, now()),
     };
@@ -271,7 +288,8 @@ export function priceHistory(storage: Storage, now: () => number = Date.now) {
         // Unwatched since the round began.
         if (!it.watched) return;
         old = it.check;
-        it.check = { at: now(), ok: false };
+        it.check = { at: now(), ok: null };
+        reading = idOf(key);
       });
       if (!before?.watched) continue;
       // A read that breaks may have loaded the page: only a reader that says
@@ -364,6 +382,7 @@ export function priceHistory(storage: Storage, now: () => number = Date.now) {
         .catch(() => [])
         .finally(() => {
           checking = undefined;
+          reading = undefined;
         });
       return checking;
     },
