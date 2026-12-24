@@ -4943,6 +4943,21 @@ test("on Android a load that was refused or stopped renames nothing and takes no
   act(() => ui.renderer.unmount());
 });
 
+test("on Android a refused load at checkout doesn't count the page as loaded", () => {
+  const ui = checkout(false, { props: { reconcile() {} } });
+  const checked = () =>
+    ui.renderer.root.findByProps({
+      accessibilityLabel: "I checked my cart on Blinkit",
+    }).props.disabled;
+  ui.starts(ui.uri);
+  // Android ends a load it never opened under that load's own address.
+  ui.loads("intent://pay");
+  assert.equal(checked(), true);
+  ui.loads(ui.uri);
+  assert.equal(checked(), false);
+  act(() => ui.renderer.unmount());
+});
+
 test("thriftto reads and presses nothing on a payment page, keeps no word of it, and blames no store for it", () => {
   const secret = "private-marker";
   const says = (["log", "info", "warn", "error"] as const).map((name) =>
@@ -6366,7 +6381,9 @@ test("the reader in a hidden page knows when its own job runs out", (t) => {
       minutes.find("web").props.onShouldStartLoadWithRequest({ url: address });
     });
     assert.equal(minutes.find("web").props.source.uri, address);
-    act(() => minutes.find("web").props.onLoad());
+    act(() =>
+      minutes.find("web").props.onLoad({ nativeEvent: { url: address } }),
+    );
     load(minutes.find("web"));
     assert.equal(ends(minutes.find("web")), Date.now() + 15_000);
     run.cancel();
