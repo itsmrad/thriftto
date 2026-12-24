@@ -2056,6 +2056,37 @@ test("a split name with a phase or stage the user's own area doesn't have is not
     assert.deepEqual(run(between), [[], "manual"], between);
 });
 
+test("a row with our area's whole name and a phase or stage it doesn't have is not ours either", () => {
+  const right = [
+    "C Block",
+    "C Block, Sushant Lok, Sector 43, Gurgaon, Haryana, India",
+  ];
+  const run = (rows: string[][]) =>
+    splitRun(
+      rows,
+      zeptoNamed(
+        "Sushant Lok C Block",
+        "Sushant Lok C Block, Gurugram, Haryana",
+      ),
+      { locality: "Sushant Lok C Block, Gurgaon" },
+    );
+  for (const address of [
+    "Sushant Lok C Block, Phase 2, Gurgaon, Haryana, India",
+    "Sushant Lok C Block, Stage 2, Gurgaon, Haryana, India",
+  ]) {
+    const other = ["Sushant Lok C Block", address];
+    assert.deepEqual(run([other]), [[], "manual"], address);
+    assert.deepEqual(run([right, other])[0], ["row0"], address);
+    assert.deepEqual(run([other, right])[0], ["row1"], address);
+  }
+  // Without one, the whole name is ours as before.
+  const whole = [
+    "Sushant Lok C Block",
+    "Sushant Lok C Block, Sector 43, Gurgaon, Haryana, India",
+  ];
+  assert.deepEqual(run([whole])[0], ["row0"]);
+});
+
 test("a split name is ours only with exactly our block, our phase and our city", () => {
   for (const [name, address] of [
     ["U Block", "U Block, DLF Phase 2, Sector 24, Gurgaon, Haryana, India"],

@@ -609,7 +609,7 @@ function namesOurs(address: HTMLElement, list: string) {
   if (unsureArea() || anotherUnit(place)) return false;
   // Zepto's header names no phase, so the user couldn't see that such a row was another one.
   if (
-    place !== drawn &&
+    list === zeptoPicker &&
     place.some(
       (part) =>
         part !== area &&
