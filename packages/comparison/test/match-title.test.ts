@@ -424,6 +424,192 @@ for (const [name, words, pair] of LISTS)
     assert.deepEqual(same, []);
   });
 
+/** What an offer says and no rule can use is a doubt, never nothing. */
+const tuf = (memory: string) => `ASUS TUF Gaming F15 Laptop (Black, ${memory})`;
+const shade = "Maybelline Superstay Matte Ink Lipstick 5 ml";
+const plain = "boAt Airdopes 141 Earbuds (Black)";
+const SOCKS = "Nike Everyday Crew Socks (White)";
+const doubt = (title: string, brand: string, a: Extra, b: Extra) =>
+  [amazon(title, { brand, ...a }), flipkart(title, { brand, ...b })] as const;
+const laptops = (a: string, b: string, more: [Extra, Extra] = [{}, {}]) =>
+  [
+    amazon(tuf(a), { brand: "ASUS", modelNumber: "FX506HC", ...more[0] }),
+    flipkart(tuf(b), { brand: "ASUS", modelNumber: "FX506HC", ...more[1] }),
+  ] as const;
+const soap = (a: string, b: string) =>
+  grocery("Dove Beauty Bathing Soap", "Dove Beauty Bathing Soap", a, b);
+const DOUBTS: [string, Offer, Offer][] = [
+  [
+    "RAM fields right, graphics memory in both titles",
+    ...laptops(
+      "8GB RAM, 512GB SSD, 4GB Graphics",
+      "16GB RAM, 512GB SSD, 4GB Graphics",
+      [{ ramGb: 8 }, { ramGb: 16 }],
+    ),
+  ],
+  [
+    "storage fields right, a second disk in both titles",
+    ...laptops("8GB RAM, 256GB SSD, 1TB HDD", "8GB RAM, 512GB SSD, 1TB HDD", [
+      { storageGb: 256 },
+      { storageGb: 512 },
+    ]),
+  ],
+  [
+    "size fields against both titles",
+    ...doubt(
+      "Titan Edge Analog Watch, Size M (Black)",
+      "Titan",
+      { modelNumber: "TT1802SM", size: "42 mm" },
+      { modelNumber: "TT1802SM", size: "46 mm" },
+    ),
+  ],
+  [
+    "two sizes in each listing",
+    ...doubt(
+      "Nike Court Vision, Size 8, Size 9 (White)",
+      "Nike",
+      { modelNumber: "DH2987-101" },
+      { modelNumber: "DH2987-101" },
+    ),
+  ],
+  [
+    "storage in the line against both titles",
+    amazon(PHONE, { variantText: "128GB" }),
+    phone(PHONE, "Black", { variantText: "128GB" }),
+  ],
+  [
+    "RAM in the line against both titles",
+    amazon(PHONE, { variantText: "12GB RAM" }),
+    phone(PHONE, "Black", { variantText: "12GB RAM" }),
+  ],
+  [
+    "8 + 8 GB RAM",
+    ...laptops("8GB + 8GB RAM, 512GB SSD", "8GB RAM, 512GB SSD"),
+  ],
+  [
+    "512 + 512 GB",
+    ...laptops("8GB RAM, 512GB + 512GB SSD", "8GB RAM, 512GB SSD"),
+  ],
+  ...(
+    [
+      ["117 Ground Breaker", "15 Lover"],
+      ["Red 12", "Red 14"],
+      ["117 Ground Breaker", null],
+    ] as const
+  ).map(([a, b]): [string, Offer, Offer] => [
+    `shade ${a} / ${b}`,
+    ...doubt(shade, "Maybelline", { colour: a }, { colour: b }),
+  ]),
+  [
+    "colour field against each one's own line",
+    ...doubt(
+      shade,
+      "Maybelline",
+      { colour: "Red", variantText: "Blue" },
+      { colour: "Pink", variantText: "Blue" },
+    ),
+  ],
+  ["2 pcs / not said", ...doubt(plain, "boAt", { packText: "2 pcs" }, {})],
+  [
+    "2 units / 1 unit",
+    ...doubt(plain, "boAt", { packText: "2 units" }, { packText: "1 unit" }),
+  ],
+  ...[null, { count: 1, amount: 1, unit: "piece" } as const].map(
+    (pack): [string, Offer, Offer] => [
+      `pack field of 2 pieces / ${pack?.amount}`,
+      ...doubt(
+        plain,
+        "boAt",
+        { pack: { count: 1, amount: 2, unit: "piece" } },
+        { pack },
+      ),
+    ],
+  ),
+  [
+    "3 pairs of socks / 1",
+    ...doubt(
+      SOCKS,
+      "Nike",
+      { modelNumber: "SX7664-100", size: "M", packText: "3 pcs" },
+      { modelNumber: "SX7664-100", size: "M", packText: "1 pcs" },
+    ),
+  ],
+  [
+    "2 pcs, pack of 2 / 2 pcs",
+    ...onOneSide(`${plain} 2 pcs`, "(Pack of 2)", "boAt"),
+  ],
+  [
+    "2 x 100 g x 3 in the title",
+    ...grocery(
+      "Dove Beauty Bathing Soap 2 x 100 g x 3",
+      "Dove Beauty Bathing Soap 2 x 100 g",
+    ),
+  ],
+  ...(
+    [
+      ["4 pcs x 100 g", "100 g"],
+      ["4 pcs, 100 g each", "100 g"],
+      ["2 x 100 g x 3", "2 x 100 g"],
+      ["2 x 100 g x 2", "2 x 100 g"],
+      ["100 g, 100 g", "100 g"],
+      ["500 ml, pack of ten", "500 ml"],
+      ["500 ml, buy one get one free", "500 ml"],
+      ["500 ml Combo", "500 ml"],
+      ["1 L Carton", "1 L Pouch"],
+      ["500 g (200 g free)", "200 g"],
+    ] as const
+  ).map(([a, b]): [string, Offer, Offer] => [
+    `pack line ${a} / ${b}`,
+    ...soap(a, b),
+  ]),
+  [
+    "a weight in the line, pieces in the field",
+    ...doubt(
+      plain,
+      "boAt",
+      { pack: { count: 1, amount: 2, unit: "piece" }, packText: "50 g" },
+      { pack: { count: 1, amount: 2, unit: "piece" }, packText: "80 g" },
+    ),
+  ],
+  ...(
+    [
+      ["141 ANC", "141"],
+      ["141 ANC", null],
+      ["141", "131"],
+      ["1000141001", "1000141002"],
+      ["AD-141-A1", null],
+    ] as const
+  ).map(([a, b]): [string, Offer, Offer] => [
+    `number field ${a} / ${b}`,
+    ...doubt(plain, "boAt", { modelNumber: a }, { modelNumber: b }),
+  ]),
+  [
+    "S24 FE in the number field",
+    amazon(PHONE, { modelNumber: "S24 FE" }),
+    phone(PHONE),
+  ],
+];
+for (const [name, a, b] of DOUBTS)
+  test(`a doubt: ${name}`, () => {
+    offerSchema.parse(a);
+    offerSchema.parse(b);
+    assert.doesNotMatch(both(a, b), /^same/);
+  });
+
+test("the same doubt on both sides is no difference", () => {
+  const pairs = [
+    laptops("8GB + 8GB RAM, 512GB SSD", "8GB + 8GB RAM, 512GB SSD"),
+    twice(shade, "Maybelline", { colour: "117 Ground Breaker" }),
+    twice(plain, "boAt", { modelNumber: "1000141001" }),
+    twice(plain, "boAt", { modelNumber: "141" }),
+    soap("1 L Pouch", "1 L Pouch"),
+    soap("4 pcs x 100 g", "4 pcs x 100 g"),
+    doubt(plain, "boAt", { modelNumber: "141" }, {}),
+    doubt(plain, "boAt", { packText: "1 pcs" }, {}),
+  ] as const;
+  for (const [a, b] of pairs) assert.match(both(a, b), /^same/);
+});
+
 test("a count on one side is another pack", () => {
   const words =
     "Pack of 2|Pack-2|Set of 2|Set 2|Lot of 2|Box of 2|2 Pack|2-Pack|2 pk|2 Sets|2 Pairs|(x2)|(2x)|Qty 2|Quantity: 2|Twin Pack|Double Pack|Duo Pack|Pack of two|Dozen|2 pcs|2 Pieces|2 Units|2 Nos|2N";

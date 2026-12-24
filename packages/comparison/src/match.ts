@@ -14,6 +14,7 @@ import {
   NOISE,
   readOnce,
   type Side,
+  spells,
   within,
   wordsOf,
 } from "./match-title.js";
@@ -44,15 +45,6 @@ type Verdict =
       missing?: AttributeName[];
     };
 
-/** How many words from `start` on spell the brand; 0 when they don't. */
-function spells(words: string[], brand: string, start = 0) {
-  let text = "";
-  for (let i = start; i < words.length && text.length < brand.length; i++) {
-    text += words[i];
-    if (text === brand) return i - start + 1;
-  }
-  return 0;
-}
 const brandAt = (words: string[], brand: string) =>
   words.findIndex((_, i) => spells(words, brand, i) > 0);
 
@@ -128,6 +120,7 @@ function compareModels(a: Side, b: Side, packed: boolean) {
 }
 
 const DETAILS = ["storageGb", "ramGb", "colour", "size"] as const;
+const UNREAD = ["colour", "modelNumber", "pack", "specs"] as const;
 const similar = (
   reason: SimilarReason,
   differs: AttributeName[] = [],
@@ -266,6 +259,9 @@ const detailsMissing: Rule = (a, b, kind) => {
   // Said by one side only counts for every kind of product.
   for (const name of DETAILS) if (!a[name] !== !b[name]) names.add(name);
   if (a.colour === "" || b.colour === "") names.add("colour");
+  for (const name of [...a.unsettled, ...b.unsettled]) names.add(name);
+  for (const name of UNREAD)
+    if (a.unread[name] !== b.unread[name]) names.add(name);
   const need = (name: (typeof DETAILS)[number]) => {
     if (!a[name] || !b[name]) names.add(name);
   };
@@ -362,8 +358,8 @@ export function matchOffers(
   );
 }
 
-/** Both prices, only for a pair the current rules call the same and only at
- *  prices everyone gets. The one way to compare prices across stores: an
+/** Both prices, only for a pair the current rules call the same as the offers
+ *  are now, and only at prices everyone gets for something in stock. The one way to compare prices across stores: an
  *  "unsure" or "similar" match does not fit the type, and gives null anyway. */
 export function pricesToCompare(
   match: SameMatch,
@@ -374,11 +370,14 @@ export function pricesToCompare(
     offer.key.store === key.store &&
     offer.key.storeProductId === key.storeProductId &&
     offer.key.variantKey === key.variantKey &&
-    offer.audience === "everyone";
+    offer.audience === "everyone" &&
+    offer.inStock !== false;
   return match.verdict === "same" &&
     match.rulesVersion === RULES_VERSION &&
     is(a, match.a) &&
     is(b, match.b) &&
+    (match.reason === "confirmed-by-review" ||
+      matchOffers(a, b)?.verdict === "same") &&
     a.pricePaise !== null &&
     b.pricePaise !== null
     ? { a: a.pricePaise, b: b.pricePaise }

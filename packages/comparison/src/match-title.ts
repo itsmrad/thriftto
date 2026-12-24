@@ -1,4 +1,4 @@
-import type { Offer } from "@thriftto/core/shop";
+import type { AttributeName, Offer } from "@thriftto/core/shop";
 
 /** Each unit and the ways it is written. */
 const UNITS = new Map(
@@ -112,7 +112,7 @@ const CONDITION =
 const COLOUR =
   /\b(?:black|white|blue|navy|red|green|gray|silver|gold|pink|purple|yellow|orange|brown|fury|smoke|lilac)\b/;
 const NOT_A_COLOUR =
-  /\d|\b(?:multi ?-?colou?r(?:ed)?|multi|assorted|others?|na|as shown|standard|default|wireless|wired|ear|mic|size|pack)\b/;
+  /\b(?:multi ?-?colou?r(?:ed)?|multi|assorted|others?|na|as shown|standard|default|wireless|wired|ear|mic|size|pack)\b/;
 /** Fills a colour field without naming a colour. */
 const VAGUE =
   /\b(?:bluetooth|wi ?-?fi|lte|cellular|neckband|earbuds?|(?:ear|head)phones?|type|regular|free|x*[sml]|men|women|kids|unisex|new|single|dual|tone|printed|solid|plain|mixed|any|random|image|picture|specified|available|unknown|nil|null|none|no|not|only|with|without|pro|edition|version)\b/;
@@ -132,37 +132,72 @@ const AMOUNT =
 const COUNT =
   /\b(?:pack|set|box|lot|combo|bundle|case)(?: of|-)? ?(\d+)\b|(?<![\w.])(\d+)[ -]?(?:packs?|pk|sets?|pairs?)\b|^(\d+) ?x |\((?:x ?(\d+)|(\d+) ?x)\)|\b(?:qty|quantity)[: ]*(\d+)\b/g;
 type Known = string | undefined;
-/** A field and the title must not contradict each other. */
-const agree = (field: Known, title: Known) =>
-  field && title && field !== title ? undefined : field || title;
+/** How many words from `start` on spell the text; 0 when they don't. */
+export function spells(words: string[], wanted: string, start = 0) {
+  let text = "";
+  for (let i = start; i < words.length && text.length < wanted.length; i++) {
+    text += words[i];
+    if (text === wanted) return i - start + 1;
+  }
+  return 0;
+}
+/** The words of a field that the title doesn't say, such as "S24 Ultra". */
+function unsaidIn(title: string[], field: string | null) {
+  const words = wordsOf(clean(field ?? ""));
+  const text = words.join("");
+  return title.some((_, i) => spells(title, text, i))
+    ? []
+    : words.filter((word) => !title.includes(word));
+}
 export const within = (short: string, long: string) => {
   const words = new Set(long.split(" "));
   return short.split(" ").every((word) => words.has(word));
 };
 
-function memory(text: string) {
-  const all = new Set<number>();
+function memory(title: string, line: string) {
+  const text = `${title} | ${line}`;
+  const found = [title, line].map((part) =>
+    Array.from(
+      part.matchAll(/(?<![\w.])(\d+)([gt]b)\b/g),
+      ([, n, unit]) => Number(n) * (unit === "tb" ? 1024 : 1),
+    ),
+  );
+  const all = new Set(found.flat());
   const ram = new Set<number>();
-  for (const [, n, unit] of text.matchAll(/(?<![\w.])(\d+)([gt]b)\b/g))
-    all.add(Number(n) * (unit === "tb" ? 1024 : 1));
   for (const [, before, after] of text.matchAll(
     /(?<![\w.])(\d+)gb(?: [a-z]+\d?x?)? ram\b|\bram[ :-]{0,3}(\d+)gb\b/g,
   ))
     ram.add(Number(before ?? after));
   const storage = Math.max(...[...all].filter((n) => !ram.has(n)));
+  const [one = 0, two = 0] = found.map((part) =>
+    Math.max(0, ...part.filter((n) => n >= 32 && !ram.has(n))),
+  );
   // Every other amount counts as RAM, so none is dropped without a word.
   const rest = [...all].filter((n) => n !== storage || n < 32);
   return {
     storageGb: storage >= 32 ? String(storage) : undefined,
     ramGb: rest.sort((x, y) => x - y).join("+") || undefined,
+    /** "8GB + 8GB" is not "8GB"; the line may repeat what the title says. */
+    twice: found
+      .map((part) => part.filter((n, i) => part.indexOf(n) !== i).sort())
+      .join("|"),
+    /** The title and the line name two sizes. */
+    unsettled: [
+      ...(ram.size > 1 ? (["ramGb"] as const) : []),
+      ...(one && two && one !== two ? (["storageGb"] as const) : []),
+    ],
   };
 }
 
-/** "": a colour field that names no colour. */
+/** "": the offer names no colour where one belongs, or two that differ. */
 function colourOf({ attributes, variantText }: Offer, title: string): Known {
   const known = (text: string) =>
-    text && !NOT_A_COLOUR.test(text) ? wordsOf(text).join(" ") : undefined;
-  const field = known(clean(attributes.colour ?? ""));
+    text && !/\d/.test(text) && !NOT_A_COLOUR.test(text)
+      ? wordsOf(text).join(" ")
+      : undefined;
+  const said = clean(attributes.colour ?? "");
+  if (NOT_A_COLOUR.test(said)) return "";
+  const field = known(said);
   const parts = clean(variantText ?? "").split(/[,;|()]/);
   const line = known(
     (parts.find((part) => COLOUR.test(part)) ?? parts[0] ?? "").trim(),
@@ -176,9 +211,10 @@ function colourOf({ attributes, variantText }: Offer, title: string): Known {
   let colour: Known;
   for (const next of [field, line, ...named]) {
     if (!next) continue;
-    if (VAGUE.test(next) && !COLOUR.test(next)) return "";
+    // Only the colour field may use a colour word that no list knows.
+    if (!COLOUR.test(next) && (VAGUE.test(next) || !field)) return "";
     if (!colour || within(colour, next)) colour = next;
-    else if (!within(next, colour)) return undefined;
+    else if (!within(next, colour)) return "";
   }
   return colour;
 }
@@ -191,7 +227,7 @@ function amounts(text: string) {
       raw,
       unit: unit === "l" ? "ml" : unit === "kg" ? "gm" : (unit ?? ""),
       size,
-      count: before ?? after,
+      counts: [before, after].flatMap((count) => (count ? Number(count) : [])),
     };
   });
 }
@@ -200,8 +236,10 @@ function amounts(text: string) {
 function packOf({ attributes: { pack }, packText }: Offer, title: string) {
   // On a pack line "5g" is a weight.
   const line = clean((packText ?? "").replace(/(\d)g\b/gi, "$1 g"));
-  const fromLine = amounts(line).at(-1);
-  const inTitle = amounts(title).at(-1);
+  const lineAmounts = amounts(line);
+  const titleAmounts = amounts(title);
+  const fromLine = lineAmounts.at(-1);
+  const inTitle = titleAmounts.at(-1);
   const field = pack && {
     unit: { ml: "ml", g: "gm", piece: "pc" }[pack.unit],
     size: pack.amount,
@@ -211,22 +249,46 @@ function packOf({ attributes: { pack }, packText }: Offer, title: string) {
     (other) =>
       first && other && other.unit === first.unit && other.size !== first.size,
   );
-  const counts = new Set<number>();
-  if (pack) counts.add(pack.count);
-  for (const { count } of [fromLine, inTitle].flatMap((x) => x ?? []))
-    if (count) counts.add(Number(count));
-  for (const text of [line, title])
-    for (const found of text.matchAll(COUNT))
-      counts.add(Number(found.slice(1).find(Boolean)));
+  const counted = (text: string) =>
+    Array.from(text.matchAll(COUNT), (found) =>
+      Number(found.slice(1).find(Boolean)),
+    );
+  /** "2 x 100 g x 2" may be two or four: 0 makes the pair unsure. */
+  const unclear = (numbers: number[]) =>
+    numbers.filter((n) => n > 1).length > 1 ? [0] : [];
+  const [inLine = [], inName = []] = [
+    [line, lineAmounts] as const,
+    [title, titleAmounts] as const,
+  ].map(([text, all]) => [
+    ...all.flatMap(({ counts }) => counts),
+    ...counted(text.replace(AMOUNT, " ")),
+  ]);
+  const counts = new Set([
+    ...(pack ? [pack.count] : []),
+    ...[...inLine, ...unclear(inLine), ...counted(line)],
+    ...[...inName, ...unclear(inName), ...counted(title)],
+  ]);
+  const rest = line.replace(AMOUNT, " ").replace(COUNT, " ");
   // "2 (500 ml)", "500 ml + 500 ml": a pack line only half understood.
-  if (/\d|\bplus\b/.test(line.replace(AMOUNT, " ").replace(COUNT, " ")))
-    counts.add(0);
-  const pieces = amounts(title).filter(({ unit }) => unit === "pc");
+  if (/\d|\bplus\b/.test(rest)) counts.add(0);
+  const pieces = titleAmounts.flatMap(({ unit, size }) =>
+    unit === "pc" ? size : [],
+  );
+  const named = (all: { size: number; unit: string }[]) =>
+    all.map(({ size, unit }) => `${size}${unit}`);
+  const told = named(lineAmounts);
+  const more = [
+    ...told,
+    ...named(field ? [field] : []).filter((one) => !told.includes(one)),
+  ].filter((one) => one !== "1pc");
+  const weighed = !!first && first.unit !== "pc";
   return {
     amount: first && !clash ? `${first.size}${first.unit}` : undefined,
-    weighed: !!first && first.unit !== "pc",
+    weighed,
     /** "2 pcs" of an earphone is two of them. */
-    pieces: new Set([...counts, ...pieces.map(({ size }) => size)]),
+    pieces: new Set([...counts, ...pieces, ...unclear([...inName, ...pieces])]),
+    /** What the pack says besides one weight or volume and a count. */
+    unread: [...(weighed && more.length === 1 ? [] : more), ...wordsOf(rest)],
     counts,
     nameText: (inTitle && inTitle.unit === first?.unit
       ? title.replace(inTitle.raw, " ")
@@ -266,7 +328,14 @@ function read(offer: Offer) {
     key.store === "meesho" ? "" : join(wordsOf(clean(attributes.brand ?? "")));
   const pack = packOf(offer, title);
   const kinds = KINDS.flatMap(([name, re]) => (re.test(text) ? name : []));
-  const mem = memory(text);
+  const mem = memory(title, line);
+  /** Where a field and the title contradict each other: always a doubt. */
+  const unsettled: AttributeName[] = [...mem.unsettled];
+  const agree = (name: AttributeName, field: Known, title: Known) => {
+    if (!field || !title || field === title) return field || title;
+    unsettled.push(name);
+    return undefined;
+  };
   const kind =
     (offer.packText || attributes.pack) && pack.weighed
       ? "packed"
@@ -290,15 +359,16 @@ function read(offer: Offer) {
   for (const [, where] of text.matchAll(/\b(in|on|over)(?: the)?[ -]ear\b/g))
     note("ear", where === "in" ? "in" : "on");
   const size = clean(attributes.size ?? "").replace(/^size /, "");
-  const told =
-    /\bsize[: ]*((?:uk|us|eu|ind)? ?\d+(?:\.\d+)?|xs|s|m|x*l)\b/.exec(
-      text,
-    )?.[1];
-  /** A model field that says more than the title, such as "S24 Ultra". */
-  const model = wordsOf(clean(attributes.model ?? ""));
-  const unsaid = join(words).includes(join(model))
-    ? []
-    : model.filter((word) => !words.includes(word));
+  const [told, otherSize] = new Set(
+    Array.from(
+      text.matchAll(
+        /\bsize[: ]*((?:uk|us|eu|ind)? ?\d+(?:\.\d+)?|xs|s|m|x*l)\b/g,
+      ),
+      ([, one = ""]) => join(wordsOf(one)),
+    ),
+  );
+  if (otherSize) unsettled.push("size");
+  const shade = wordsOf(clean(attributes.colour ?? "")).join(" ");
   const conditions = CONDITION.exec(text);
   return {
     title,
@@ -308,10 +378,14 @@ function read(offer: Offer) {
     kind,
     pack,
     specs,
-    storageGb: agree(attributes.storageGb?.toString(), mem.storageGb),
-    ramGb: agree(attributes.ramGb?.toString(), mem.ramGb),
+    storageGb: agree(
+      "storageGb",
+      attributes.storageGb?.toString(),
+      mem.storageGb,
+    ),
+    ramGb: agree("ramGb", attributes.ramGb?.toString(), mem.ramGb),
     colour: colourOf(offer, kind === "packed" ? "" : title),
-    size: agree(join(wordsOf(size)), told && join(wordsOf(told))),
+    size: agree("size", join(wordsOf(size)), told),
     code: codeOf(attributes.modelNumber),
     /** "Wireless 2.0" is no number, even when both sides say it. */
     codeProves: clean(attributes.modelNumber ?? "")
@@ -335,7 +409,18 @@ function read(offer: Offer) {
         " ",
       ),
     ).map((word) => (word === "wireless" ? "bluetooth" : word)),
-    unsaid,
+    unsaid: unsaidIn(words, attributes.model),
+    unsettled,
+    /** Said, but of no use to any rule: equal on both sides, or a doubt. */
+    unread: {
+      // A shade such as "117 Ground Breaker".
+      colour: /\d/.test(shade) ? shade : "",
+      modelNumber: unsaidIn(words, attributes.modelNumber).length
+        ? wordsOf(clean(attributes.modelNumber ?? "")).join("")
+        : "",
+      pack: pack.unread.join(" "),
+      specs: mem.twice,
+    },
     // Core allows 300 characters, so a title that long was probably cut.
     cut: offer.title.length >= 300,
     pricePaise: offer.pricePaise,

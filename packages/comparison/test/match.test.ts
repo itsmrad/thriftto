@@ -479,6 +479,16 @@ test("only a same match gives prices to compare", () => {
   assert.equal(pricesToCompare(same, { ...a, audience: "member" }, b), null);
   assert.equal(pricesToCompare(same, { ...a, pricePaise: null }, b), null);
   assert.equal(pricesToCompare(same, b, a), null);
+  // Nor does an offer that changed after the match, or is sold out.
+  assert.equal(pricesToCompare(same, { ...a, pricePaise: 10000 }, b), null);
+  const renewed = { ...a, title: `${BUDS} (Renewed)` };
+  assert.equal(pricesToCompare(same, renewed, b), null);
+  assert.equal(pricesToCompare(same, a, { ...b, inStock: false }), null);
+  const confirmed = matchOffers(a, b, "confirmed-by-review") as typeof same;
+  assert.deepEqual(pricesToCompare(confirmed, renewed, b), {
+    a: 100000,
+    b: 90000,
+  });
   const old = { ...same, rulesVersion: RULES_VERSION + 1 };
   assert.equal(pricesToCompare(old, a, b), null);
 
