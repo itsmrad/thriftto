@@ -1161,13 +1161,22 @@ test("Android's Back covers an open page, then leaves it for the fares, and is n
 
 const MINUTE = 60_000;
 /** Away for a while: on another tab, or with the whole app in the background. */
-async function away(app: ReturnType<typeof phone>, way: string, ms: number) {
-  if (way === "the tab") await app.tab("Rides", idle);
-  else await app.background("background");
-  await app.wait(ms);
-  if (way === "the tab") await app.tab("Rides", shown);
-  else await app.background("active");
-  await app.wait();
+async function away(
+  t: TestContext,
+  app: ReturnType<typeof phone>,
+  way: string,
+  ms: number,
+) {
+  if (way === "the tab") {
+    await app.tab("Rides", idle);
+    await app.wait(ms);
+    await app.tab("Rides", shown);
+  } else {
+    // A phone stops our timers there. No wait after it either: that would run the late ones.
+    await app.background("background");
+    t.mock.timers.setTime(Date.now() + ms);
+    await app.background("active");
+  }
 }
 
 test("fares read over half an hour ago are gone on coming back, and nothing loads for it", async (t) => {
@@ -1177,11 +1186,12 @@ test("fares read over half an hour ago are gone on coming back, and nothing load
     await app.say("alder", fares([ride("Bike", 62, 71)]));
     await app.say("birch", fares([ride("Bike", 90, 99)]));
     await app.say("cedar", { state: "empty" });
-    await away(app, way, 29 * MINUTE);
+    await away(t, app, way, 29 * MINUTE);
     assert.equal(rows(app).length, 2, way);
+    assert.equal(app.words().split("Seen 29 min ago").length - 1, 2, way);
     assert.match(app.words(), /Lowest shown/);
     // 31 minutes after the reading, two after the last visit.
-    await away(app, way, 2 * MINUTE);
+    await away(t, app, way, 2 * MINUTE);
     assert.deepEqual(rows(app), [], way);
     assert.doesNotMatch(app.words(), /₹|Lowest|No fares|pickup:/);
     assert.match(app.words(), /Lime Street[\s\S]*Fern Park/);
@@ -1193,6 +1203,44 @@ test("fares read over half an hour ago are gone on coming back, and nothing load
     assert.equal(app.all("WebView").length, 3);
     t.mock.timers.reset();
   }
+});
+
+test("the question drops a fare that grew old, and keeps the trip", async (t) => {
+  for (const way of ["the app", "the tab", "left open"]) {
+    const app = await fared(t);
+    await app.press(/^Alder, Bike/);
+    await app.covered();
+    await app.press(/^Book on/);
+    assert.match(app.words(), /^Bike · ₹62–71 · Read /m, way);
+    if (way === "left open") await app.wait(31 * MINUTE);
+    else {
+      await away(t, app, way, 31 * MINUTE);
+      if (way === "the tab") await app.covered();
+      assert.ok(await app.press(/^Book on/), way);
+    }
+    assert.match(app.words(), /This can call a real driver\./, way);
+    assert.doesNotMatch(app.words(), /₹|Read /, way);
+    assert.match(app.words(), /From Lime Street[\s\S]*To Fern Park/, way);
+    t.mock.timers.reset();
+  }
+});
+
+test("a line says that old fares were removed, until the next search or trip", async (t) => {
+  const removed = /^Fares older than 30 minutes were removed\.$/m;
+  const app = await fared(t);
+  assert.doesNotMatch(app.words(), removed);
+  await app.wait(31 * MINUTE);
+  assert.match(app.words(), removed);
+  await app.ask();
+  assert.doesNotMatch(app.words(), removed, "a new search");
+  for (const company of ALL)
+    await app.say(company, fares([ride("Bike", 62, 71)]));
+  assert.doesNotMatch(app.words(), removed, "its fares");
+  await app.wait(31 * MINUTE);
+  assert.match(app.words(), removed);
+  await app.press(/^Change drop/);
+  await app.choose("Drop", "Oak Gate");
+  assert.doesNotMatch(app.words(), removed, "a new trip");
 });
 
 /** How often the phone's own count says Rapido's page was loaded. */
@@ -1223,7 +1271,7 @@ test("a company's page stays as it is while the fares behind it go", async (t) =
     await app.press(/^Rapido, Bike/);
     await app.covered();
     assert.equal(counted(app), 2);
-    await away(app, way, 31 * MINUTE);
+    await away(t, app, way, 31 * MINUTE);
     // A new window over the same page, after another tab.
     if (way === "the tab") await app.covered();
     assert.ok(!!app.page("unup-home"), way);
@@ -1394,8 +1442,10 @@ test("half an hour on a company's page: its Back shows no old fares", async (t) 
     const app = await fared(t);
     await app.press(/^Alder, Bike/);
     await app.covered();
-    await app.wait(31 * MINUTE);
-    if (way === "our arrow") await app.press(/^Back to fares/);
+    // Between two ticks of our timer: Back itself looks at the age.
+    t.mock.timers.setTime(Date.now() + 31 * MINUTE);
+    if (way === "our arrow")
+      await act(async () => app.button(/^Back to fares/)?.props.onPress());
     else await app.back();
     assert.deepEqual(rows(app), [], way);
     assert.doesNotMatch(app.words(), /₹|Lowest|pickup:/, way);
@@ -1440,6 +1490,13 @@ test("back from a company's page the list stands where it was left; a new search
     await visit(way);
     assert.deepEqual(list()?.contentOffset, { x: 0, y }, way);
   }
+  await scroll(420);
+  await app.press(/^Alder/);
+  await app.covered();
+  await app.wait(31 * MINUTE);
+  await app.press(/^Back to fares/);
+  assert.deepEqual(rows(app), []);
+  assert.deepEqual(list()?.contentOffset, { x: 0, y: 0 }, "its fares are gone");
   app.scrolled.length = 0;
   await app.ask();
   assert.deepEqual(app.scrolled, [{ y: 0, animated: false }], "a new search");
@@ -1487,7 +1544,7 @@ test("one company's name and the note stand once; a screen reader hears both on 
   assert.equal(times(CHECK), 3);
 });
 
-test("each state names one next step", async (t) => {
+test("nothing chosen, the same place, and nothing read: the screen names the next step", async (t) => {
   const app = phone(t);
   await app.show("Rides", shown);
   assert.match(app.words(), /^Choose a pickup and a drop to see fares\.$/m);

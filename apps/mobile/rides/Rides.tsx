@@ -82,8 +82,8 @@ export function Rides({ active }: { active: boolean }) {
   const [search, setSearch] = useState<Search>();
   const [statuses, setStatuses] = useState<Statuses>({});
   const [page, setPage] = useState<Company>();
-  /** The fare whose tap opened the page. */
-  const [tapped, setTapped] = useState<Row>();
+  /** The key of the fare whose tap opened the page. */
+  const [tapped, setTapped] = useState<string>();
   /** How far the list is scrolled, and where it starts when it is made anew after a page. */
   const at = useRef(0);
   const [from, setFrom] = useState(0);
@@ -174,8 +174,8 @@ export function Rides({ active }: { active: boolean }) {
     });
     return () => back.remove();
   }, [active]);
-  // Fares on the screen: "Seen" moves on by itself, and old ones go. Nothing loads for it.
-  const standing = active && !page && rows.length > 0;
+  // Fares in the list or behind a page: "Seen" moves on by itself, and old ones go. Nothing loads.
+  const standing = active && rows.length > 0;
   useEffect(() => {
     if (!standing) return;
     const timer = setInterval(() => {
@@ -224,7 +224,8 @@ export function Rides({ active }: { active: boolean }) {
           name={page.name}
           url={page.url(search.trip)}
           trip={search.trip}
-          row={tapped}
+          // From the list itself, so a fare that grew old is gone from the question too.
+          row={rows.find(({ key }) => key === tapped)}
           active={active}
           leave={close}
         />
@@ -235,7 +236,8 @@ export function Rides({ active }: { active: boolean }) {
           </Text>
           <ScrollView
             ref={list}
-            contentOffset={{ x: 0, y: from }}
+            // Without its fares the list is too short for the old place.
+            contentOffset={{ x: 0, y: asked ? from : 0 }}
             onScroll={({ nativeEvent }) => {
               at.current = nativeEvent.contentOffset.y;
             }}
@@ -281,13 +283,21 @@ export function Rides({ active }: { active: boolean }) {
                 <Text style={s.linkText}>{again}</Text>
               </Button>
             ) : (
-              <Button
-                accessibilityLabel={button}
-                onPress={ask}
-                style={s.primary}
-              >
-                <Text style={s.primaryText}>{button}</Text>
-              </Button>
+              <>
+                {/* A search with nothing left of it: unlessOld took it away. */}
+                {search && (
+                  <Text style={s.note}>
+                    Fares older than 30 minutes were removed.
+                  </Text>
+                )}
+                <Button
+                  accessibilityLabel={button}
+                  onPress={ask}
+                  style={s.primary}
+                >
+                  <Text style={s.primaryText}>{button}</Text>
+                </Button>
+              </>
             )}
             {asked && (
               <View>
@@ -310,7 +320,7 @@ export function Rides({ active }: { active: boolean }) {
                           alone={alone}
                           now={now}
                           open={() => {
-                            setTapped(row);
+                            setTapped(row.key);
                             setPage(company);
                           }}
                         />
