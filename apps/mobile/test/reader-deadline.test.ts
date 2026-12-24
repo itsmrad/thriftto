@@ -1,13 +1,19 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import test, { type TestContext } from "node:test";
 import { runInNewContext } from "node:vm";
-import { bridge } from "../bridge.ts";
+import { bridge, NOW_SEARCH, STILL_LOADING } from "../bridge.ts";
 import { captureScript } from "../capture.bundle.ts";
-import type { Provider } from "../capture.ts";
+import { PROVIDERS, type Provider } from "../capture.ts";
 import {
+  closeLatePage,
+  connectionState,
   type Job,
   jobEnds,
+  LATE_PAGE_MS,
+  missingStores,
+  replied,
   type StoreResult,
   settleMs,
   startSearch,
@@ -15,7 +21,7 @@ import {
 } from "../search.ts";
 
 const require = createRequire(import.meta.url);
-const { parseHTML } = require(
+const { DOMParser, parseHTML } = require(
   require.resolve("linkedom", {
     paths: [new URL("../../../packages/capture", import.meta.url).pathname],
   }),
@@ -28,6 +34,10 @@ const cards: Partial<Record<Provider, (n: number) => string>> = {
     `<div role="button" data-pf="" data-product-id="23${n}"><div>Sample Milk ${n}</div><div>500 ml</div><span>₹2${n}</span><div role="button" data-pf="">ADD</div></div>`,
   instamart: (n) =>
     `<div><div data-testid="item-collection-card-full"><img alt="Sample Milk ${n}"><button data-testid="buttonpair-add" aria-label="Add item to cart"></button></div><div><div>500 ml</div><div><div>₹2${n}</div></div></div></div>`,
+  bigbasket: (n) =>
+    `<li><div><a href="/pd/40012${n}/sample-milk-${n}/"><img alt="Sample Milk ${n} 1 L" src="https://www.bbassets.com/media/uploads/p/s/40012${n}_8-sample-milk.jpg"></a></div><div><h3><a href="/pd/40012${n}/sample-milk-${n}/"><div><div>Sample</div><div>10 mins</div></div><div>Sample Milk ${n}</div></a><div><p>1 L </p></div></h3></div><div><span>₹2${n}</span></div><div role="group"><button><p>Add</p></button></div></li>`,
+  "flipkart-minutes": (n) =>
+    `<article data-id="SAMPLE123456789${n}"><a href="/sample/p/itm0123456789ab${n}?marketplace=HYPERLOCAL&pid=SAMPLE123456789${n}" aria-label="Sample Milk ${n}">Milk</a><span>500 ml</span><span>₹2${n}</span><button>Add</button></article>`,
 };
 const listing = (provider: Provider, count: number) =>
   Array.from({ length: count }, (_, i) => cards[provider]?.(i + 1)).join("");
@@ -42,6 +52,21 @@ type Play = {
   /** As the reader ran before it knew the limit. */
   blind?: boolean;
   breaks?: boolean;
+  /** A slow page may stay open, as in the app's main search. */
+  late?: boolean;
+  /** When the page itself has begun, before its document end. */
+  begins?: number;
+  each?: (ms: number) => void;
+  /** Only the store's reader asks for the page's scripts, so only it throws. */
+  readerBreaks?: boolean;
+  /** Where the page stands when it isn't the job's own address. */
+  at?: string;
+  /** On an 800 px high screen: what lies on top at this height. An <i> dims the page if it is that. */
+  on?: (y: number) => string | undefined;
+  /** The user's place, as the app tells it to the page. */
+  area?: { pin: string; locality: string };
+  /** Something on the page was pressed. */
+  pressed?: (control: Element) => void;
 };
 
 /** One search on a fake clock: the app's own job limit, and the reader inside each load of the page. */
@@ -52,29 +77,39 @@ function play(t: TestContext, options: Play) {
   const { provider } = options;
   const updates: { ms: number; result: StoreResult }[] = [];
   let posted = 0;
+  const reads: number[] = [];
+  let live: { document: Document; html: string } | undefined;
   let job: Job | undefined;
   const run = startSearch({
     query: "milk",
     connected: [provider],
     ...(options.timeoutMs && { timeoutMs: options.timeoutMs }),
-    mount: ([first]) => {
-      job ??= first;
+    ...(options.late && { late: true }),
+    mount: (active) => {
+      job ??= active[0];
+      if (options.late && !active.length) live = undefined;
     },
     update: (_, result) => updates.push({ ms: Date.now() - start, result }),
     done: () => {},
   });
   assert.ok(job);
   const { url, id } = job;
-  const channel = bridge("job", url);
-  assert.ok(channel.commit(url));
+  const at = options.at ?? url;
+  const typed = "storefrontQuery" in job ? job.storefrontQuery : undefined;
+  const channel = bridge("job", url, undefined, typed);
+  assert.ok(channel.commit(at));
   const script = channel.script(
-    `window.__thrifttoSettle=${settleMs(provider)};${options.blind ? "" : `window.__thrifttoEnds=${jobEnds(job)};`}${captureScript}`,
+    `${typed ? `window.__thrifttoQuery=${JSON.stringify(typed)};` : ""}window.__thrifttoSettle=${settleMs(provider)};${options.blind ? "" : `window.__thrifttoEnds=${jobEnds(job)};`}${captureScript}`,
   );
-  let live: { document: Document; html: string } | undefined;
   const loads = [...options.ends];
-  const limit = options.timeoutMs ?? storeTimeout(provider);
+  const limit = options.late
+    ? LATE_PAGE_MS
+    : (options.timeoutMs ?? storeTimeout(provider));
   for (let ms = 0; ms <= limit + 3_000; ms += 25) {
     const html = options.page(ms);
+    options.each?.(ms);
+    if (options.begins === ms)
+      run.event(id, { type: "loading", url, alive: true });
     if (live && live.html !== html) {
       live.document.body.innerHTML = html;
       live.html = html;
@@ -82,21 +117,66 @@ function play(t: TestContext, options: Play) {
     // The app closes the page of a job that has its answer.
     if (loads[0] === ms && !updates.length) {
       loads.shift();
-      run.event(id, { type: "loading", url });
-      const { document } = parseHTML(`<html><body>${html}</body></html>`);
+      run.event(id, { type: "loading", url: at });
+      const { document, DOMParser } = parseHTML(
+        `<html><body>${html}</body></html>`,
+      );
       if (options.breaks)
         document.querySelector = () => {
           throw new Error("REDACTED");
         };
+      const all = document.querySelectorAll.bind(document);
+      if (options.readerBreaks)
+        document.querySelectorAll = ((selector: string) => {
+          if (selector === "script") throw new Error("REDACTED");
+          return all(selector);
+        }) as typeof document.querySelectorAll;
       // Rendered text leaves out what is hidden.
       Object.defineProperty(document.body, "innerText", {
         get() {
+          reads.push(Date.now() - start);
           const copy = document.body.cloneNode(true) as Element;
           for (const hidden of copy.querySelectorAll("[hidden]"))
             hidden.remove();
           return copy.textContent;
         },
       });
+      if (options.pressed) {
+        document.addEventListener("click", (event) =>
+          options.pressed?.(event.target as Element),
+        );
+        // Each element has a line of its own on the screen, so that nothing lies on another.
+        const all = () => [...document.querySelectorAll("*")];
+        for (const el of all())
+          Object.getPrototypeOf(el).getBoundingClientRect = function () {
+            return { left: 0, top: all().indexOf(this), width: 40, height: 1 };
+          };
+        Object.assign(document, {
+          elementFromPoint: (_: number, y: number) => all()[Math.floor(y)],
+        });
+      }
+      const { on } = options;
+      for (const [selector, top] of [
+        ["i", 0],
+        ["[role=dialog]", 710],
+      ] as const) {
+        const el = on && document.querySelector(selector);
+        if (el)
+          el.getBoundingClientRect = () =>
+            ({
+              left: 0,
+              top,
+              right: 400,
+              bottom: 800,
+              width: 400,
+              height: 800 - top,
+            }) as DOMRect;
+      }
+      if (on)
+        Object.assign(document, {
+          elementFromPoint: (_: number, y: number) =>
+            document.querySelector(on(y) ?? "body"),
+        });
       const page = { document, html };
       live = page;
       const window = {
@@ -104,20 +184,37 @@ function play(t: TestContext, options: Play) {
           postMessage: (text: string) => {
             // A page that was loaded again is gone, with its timers.
             if (live !== page) return;
-            posted++;
+            if (!text.includes(STILL_LOADING)) posted++;
             assert.doesNotMatch(text, /REDACTED/);
-            const data = channel.accept(url, text);
-            if (data) run.event(id, { type: "message", data, url });
+            const data = channel.accept(at, text);
+            if (data) run.event(id, { type: "message", data, url: at });
+            // The app closes the page of a job that has its answer.
+            if (updates.length) live = undefined;
           },
         },
       };
       runInNewContext(script, {
         document,
-        location: new URL(url),
+        location: new URL(at),
         window,
         top: window,
+        ...(options.area && { target: { provider, ...options.area } }),
         URL,
         URLSearchParams,
+        DOMParser,
+        ...(on && {
+          innerWidth: 400,
+          innerHeight: 800,
+          getComputedStyle: (el: Element) => ({
+            visibility: "visible",
+            position: el.matches("i,[role=dialog]") ? "fixed" : "static",
+            zIndex: el.matches("[role=dialog]") ? "1" : "auto",
+            backgroundColor: `rgba(0, 0, 0, ${el.matches("i") && on(400) === "i" ? 0.5 : 0})`,
+            opacity: "1",
+            transform: "none",
+            textDecorationLine: "none",
+          }),
+        }),
         Date,
         setTimeout: (fn: () => void, delay: number) =>
           setTimeout(() => live === page && fn(), delay),
@@ -134,6 +231,7 @@ function play(t: TestContext, options: Play) {
     ms,
     result,
     posted,
+    reads,
     count: result.status === "found" ? result.items.length : 0,
     outcome: result.status === "attention" ? result.reason : result.status,
   };
@@ -157,11 +255,7 @@ test("a store's reader answers before the limit, however late its page is ready"
         }
         assert.ok(ms < limit - 1_000, `${name} at ${ms}`);
         // A wait cut short proves nothing about the store's range, so it is never "no matches".
-        assert.equal(
-          outcome,
-          count ? "found" : end === 1_000 ? "no_results" : "error",
-          name,
-        );
+        assert.equal(outcome, count ? "found" : "unreadable", name);
         if (!count && end !== 1_000)
           assert.match(
             result.diagnostic ?? "",
@@ -173,7 +267,7 @@ test("a store's reader answers before the limit, however late its page is ready"
 test("loading the page again doesn't start the wait anew", (t) => {
   for (const provider of ["instamart", "zepto"] as const)
     for (const [count, outcome] of [
-      [0, "error"],
+      [0, "unreadable"],
       [2, "found"],
     ] as const) {
       const run = play(t, {
@@ -193,9 +287,48 @@ test("an error inside the reader is an answer, not silence", (t) => {
     page: () => "",
     breaks: true,
   });
-  assert.equal(outcome, "error");
+  assert.equal(outcome, "unreadable");
   assert.ok(ms < 2_000);
   assert.match(result.diagnostic ?? "", / · 0 cards · parserError$/);
+  // Nor does "0 Items" speak for a page that the store's reader couldn't read.
+  const counter = play(t, {
+    provider: "bigbasket",
+    ends: [1_000],
+    page: () => "<div>\n0 Items\n</div>",
+    readerBreaks: true,
+  });
+  assert.equal(counter.outcome, "unreadable");
+  assert.match(counter.result.diagnostic ?? "", / · 0 cards · parserError$/);
+  assert.ok(
+    counter.ms >= settleMs("bigbasket"),
+    "not the reader's last resort",
+  );
+});
+
+test("BigBasket's slow page gets the time it needs, and goods that only come later are told as soon as before", (t) => {
+  const provider = "bigbasket";
+  const late = play(t, {
+    provider,
+    begins: 17_000,
+    ends: [20_000],
+    page: () => listing(provider, 2),
+  });
+  assert.equal(late.outcome, "found", "a page that begins after 15 s");
+  const empty = play(t, {
+    provider,
+    ends: [14_000],
+    page: (ms) =>
+      ms < 25_000
+        ? "<p>Select location to view product availability in your area</p>"
+        : listing(provider, 2),
+  });
+  assert.equal(empty.outcome, "found", "products 11 s after the page");
+  const slots = play(t, {
+    provider,
+    ends: [1_000],
+    page: () => listing(provider, 2).replaceAll("10 mins", ""),
+  });
+  assert.ok(slots.ms < 11_000, `${slots.ms}`);
 });
 
 test("cards that keep changing are read just before the limit", (t) => {
@@ -229,9 +362,9 @@ test("knowing the limit never costs a card, nor an earlier answer outside the la
 
 test("a reader that answers after the limit adds no second answer", (t) => {
   const run = play(t, {
-    provider: "instamart",
+    provider: "zepto",
     ends: [8_000],
-    page: () => listing("instamart", 0),
+    page: () => listing("zepto", 0),
     blind: true,
   });
   assert.equal(run.outcome, "timed_out");
@@ -256,7 +389,7 @@ test("prompts that may pass are not blamed when the wait was cut short", (t) => 
     ["blinkit", 13_000, "<p>Select your delivery location</p>"],
   ] as const) {
     const run = play(t, { provider, ends: [ends], page: () => html });
-    assert.equal(run.outcome, "error", provider);
+    assert.equal(run.outcome, "unreadable", provider);
     assert.match(run.result.diagnostic ?? "", /searchIncomplete$/);
   }
 });
@@ -266,12 +399,179 @@ test("a store's check page is reported as one", (t) => {
     ['<iframe src="https://example.com/challenge"></iframe>', "captcha"],
     ["<p>Unusual traffic</p>", "captcha"],
     ["<p>Access denied</p>", "blocked"],
+    // They can come with status 200, too.
+    ["<title>Just a moment...</title><p>www.example.com</p>", "captcha"],
+    ["<h1>Press &amp; Hold</h1>", "captcha"],
+    ["<p>Access to this page has been denied.</p>", "blocked"],
+    [
+      "<p>Access to this page has been denied</p><p>Press &amp; Hold to confirm you are a human</p>",
+      "captcha",
+    ],
+    ["<h1>429 Too Many Requests</h1>", "blocked"],
+    ["<p>Request blocked.</p>", "blocked"],
+  ] as const)
+    for (const provider of everyStore)
+      assert.equal(
+        play(t, { provider, ends: [1_000], page: () => html }).outcome,
+        outcome,
+        `${provider}: ${html}`,
+      );
+  // A store's own loading words are none, nor a toy to press and hold beside its price.
+  for (const words of ["Just a moment", "Press and hold toy"])
+    assert.equal(
+      play(t, {
+        provider: "zepto",
+        ends: [1_000],
+        page: (ms) =>
+          `<p>${words}</p>${ms < 2_000 && words === "Just a moment" ? "" : listing("zepto", 2)}`,
+      }).outcome,
+      "found",
+      words,
+    );
+});
+
+// Constructed pages: no real sign-in wall of a store has been saved yet.
+const everyStore: Provider[] = [
+  "blinkit",
+  "zepto",
+  "instamart",
+  "bigbasket",
+  "jiomart",
+  "flipkart-minutes",
+];
+
+test("two offers to sign in and no products are no proof of a sign-in, and never no matches", (t) => {
+  const offers = "<header><button>Log in</button></header> <p>Log in</p>";
+  for (const provider of everyStore)
+    for (const [html, reason] of [
+      [offers, " · searchIncomplete"],
+      [offers.replaceAll("Log in", "Login"), " · searchIncomplete"],
+      // One button in the header is on every page of a guest. It proves nothing, nor does a wall in words we don't know.
+      ["<header><button>Log in</button></header>", " · notProduct"],
+      [
+        "<h1>Members only</h1><p>Continue with your number</p>",
+        " · notProduct",
+      ],
+    ] as const) {
+      const run = play(t, { provider, ends: [1_000], page: () => html });
+      assert.equal(run.outcome, "unreadable", `${provider}: ${html}`);
+      // These two may still show placeholders then, so nothing on them is an answer yet.
+      const slow = ["instamart", "flipkart-minutes"].includes(provider);
+      assert.ok(
+        run.result.diagnostic?.endsWith(slow ? " · searchIncomplete" : reason),
+        run.result.diagnostic,
+      );
+    }
+  for (const prompt of [
+    "Re-check your address to see if we deliver to your location",
+    "Select your delivery location",
+  ])
+    assert.equal(
+      play(t, {
+        provider: "instamart",
+        ends: [1_000],
+        page: () => `${offers} <p>${prompt}</p>`,
+      }).outcome,
+      "location",
+    );
+});
+
+test("an offer to sign in for the cart, a checkout or items added before is no wall on an empty page", (t) => {
+  const header = "<header><button>Log in</button></header>";
+  for (const provider of everyStore) {
+    const read = (html: string) =>
+      play(t, { provider, ends: [1_000], page: () => html }).outcome;
+    for (const words of [
+      "Login to see the items you added previously",
+      "Log in to view items in your cart",
+      "Login to see products in your cart",
+      "Login to proceed to checkout",
+      "Sign in to continue shopping",
+      "Log in to continue with your order",
+    ]) {
+      // There it is the wall itself.
+      if (provider === "instamart" && /shopping$/.test(words)) continue;
+      assert.equal(read(`<p>${words}</p>`), "unreadable", provider + words);
+      // Two offers stay unproven, as on any empty page.
+      assert.equal(read(`${header} <p>${words}</p>`), "unreadable", words);
+    }
+    for (const words of [
+      "Log in to see prices",
+      "Log in to continue",
+      "Sign in to view our products",
+      "Login to see all results",
+      "Sign in to continue to the store",
+    ])
+      assert.equal(read(`<p>${words}</p>`), "login", provider + words);
+  }
+});
+
+test("Instamart's own wall for a guest is a sign-in: its words, and no product by the last look", (t) => {
+  const words = "Log in to continue shopping";
+  const header = "<header><button>Log in</button></header>";
+  const wall = `${header}<main><p>${words}</p></main>`;
+  const run = (page: (ms: number) => string, more: Partial<Play> = {}) =>
+    play(t, { provider: "instamart", ends: [1_000], page, ...more });
+  for (const html of [
+    wall,
+    `<div><p>${words}</p></div>`,
+    "<main><button>Log in</button> <span>to continue shopping</span></main>",
+    `<main><p>Re-check your address to see if we deliver</p><p>${words}</p></main>`,
+  ])
+    assert.equal(run(() => html).outcome, "login", html);
+  // It comes late: any time before the last look, and also where the app's limit cuts the wait short.
+  for (const [at, ends] of [
+    [13_000, 1_000],
+    [18_000, 12_000],
   ] as const)
     assert.equal(
-      play(t, { provider: "instamart", ends: [9_000], page: () => html })
-        .outcome,
-      outcome,
+      run((ms) => (ms < at ? header : wall), { ends: [ends] }).outcome,
+      "login",
+      `${at}`,
     );
+  // Products win, beside it or after it.
+  for (const page of [
+    () => wall + listing("instamart", 2),
+    (ms: number) => (ms < 9_000 ? wall : listing("instamart", 2)),
+    // Still changing at the last look.
+    (ms: number) => wall + listing("instamart", 1 + (Math.floor(ms / 500) % 2)),
+  ])
+    assert.equal(run(page).outcome, "found");
+  for (const html of [
+    `<p>Milk</p><p hidden>${words}</p>`,
+    `<header>${words}</header>`,
+    `<div><footer>${words}</footer></div>`,
+    `<aside>Your cart is empty. ${words}</aside>`,
+    `<div data-testid="cart-panel">${words}</div>`,
+    `<main><p>No results for milk</p><p>${words}</p></main>`,
+  ])
+    assert.notEqual(run(() => html).outcome, "login", html);
+  for (const provider of everyStore)
+    if (provider !== "instamart")
+      assert.notEqual(
+        play(t, { provider, ends: [1_000], page: () => wall }).outcome,
+        "login",
+        provider,
+      );
+});
+
+test("a sign-in wall is reported as one at every store: by its field, its sheet or its words", (t) => {
+  for (const provider of everyStore)
+    for (const html of [
+      '<input type="password">',
+      '<input autocomplete="one-time-code">',
+      '<div role="dialog"><p>Log in with your phone</p><input type="tel"></div>',
+      '<div role="dialog"><p>We deliver to your address</p><p>Sign up</p><input placeholder="Mobile number"></div>',
+      '<div role="dialog"><p>Log in or sign up</p></div>',
+      '<div role="dialog"><p>Sign in</p><input aria-label="Email address"></div>',
+      "<p>Log in to continue</p>",
+      "<p>Please login or sign up to see prices</p> <p>Re-check your address to see if we deliver</p>",
+    ])
+      assert.equal(
+        play(t, { provider, ends: [1_000], page: () => html }).outcome,
+        "login",
+        `${provider}: ${html}`,
+      );
 });
 
 test("a check or a refusal is read before a sign-in or a place prompt", (t) => {
@@ -286,12 +586,440 @@ test("a check or a refusal is read before a sign-in or a place prompt", (t) => {
       [robot + sheet, "captcha"],
       [denied, "blocked"],
       [robot, "captcha"],
+      // Also inside a sheet that wants something typed: never "couldn't check", which would be tried again.
+      [`<div role="dialog">${robot}<input></div>`, "captcha"],
+      [`<div role="dialog">${robot}<iframe></iframe></div>`, "captcha"],
+      [`<div role="dialog">${denied}<input type="tel"></div>`, "blocked"],
     ] as const)
       assert.equal(
         play(t, { provider, ends: [9_000], page: () => html }).outcome,
         outcome,
         `${provider}: ${html}`,
       );
+});
+
+test("an address sheet that also offers a sign-in asks for the address, with or without prices", (t) => {
+  for (const provider of everyStore)
+    for (const sheet of [
+      "<p>Choose your delivery address</p><button>Login to see your saved addresses</button>",
+      '<input type="tel" placeholder="Enter PIN code"><button>Sign in</button>',
+      '<input type="tel" placeholder="Phone"><input placeholder="Search for your area"><button>Log in</button>',
+      "<p>Login to see your saved addresses</p>",
+    ])
+      for (const count of cards[provider] ? [0, 2] : [0])
+        assert.equal(
+          play(t, {
+            provider,
+            ends: [1_000],
+            page: () =>
+              `<div role="dialog">${sheet}</div>${listing(provider, count)}`,
+          }).outcome,
+          "location",
+          `${provider}, ${count} cards: ${sheet}`,
+        );
+});
+
+test("a phone keypad's field for the PIN, named only by the words beside it, asks for a place", (t) => {
+  const offer = "<button>Login to see saved addresses</button>";
+  const field = '<input type="tel" maxlength="6">';
+  const read = (provider: Provider, sheet: string, count: number) =>
+    play(t, {
+      provider,
+      ends: [1_000],
+      page: () =>
+        `<div role="dialog">${sheet}</div>${listing(provider, count)}`,
+    }).outcome;
+  for (const provider of everyStore)
+    for (const count of cards[provider] ? [0, 2] : [0]) {
+      for (const sheet of [
+        `<p>Enter your PIN code</p>${field}${offer}`,
+        `<div><p>Enter your PIN code</p><div>${field}</div></div>${offer}`,
+        `<div><span>Pincode</span>${field}</div><p>Log in with your phone for offers</p>`,
+        `<p>Enter your PIN code</p>${field.replace("tel", "number")}${offer}`,
+      ])
+        assert.equal(
+          read(provider, sheet, count),
+          "location",
+          provider + sheet,
+        );
+      for (const sheet of [
+        `<p>Enter phone number</p>${field}<button>Log in</button>`,
+        `<div><p>Log in</p>${field}</div><p>We deliver to your PIN code</p>`,
+        `<p>Log in with your phone. We deliver to your PIN code</p>${field}`,
+        // The words belong to the field beside the phone's.
+        `<div><p>PIN code</p><input>${field}</div><p>Log in</p>`,
+      ])
+        assert.equal(read(provider, sheet, count), "login", provider + sheet);
+    }
+});
+
+test("a sheet beside prices that asks for nothing doesn't hide them", (t) => {
+  for (const html of [
+    '<div role="dialog"><p>Get the app on your phone</p></div>',
+    '<div role="dialog" hidden><input type="tel"></div>',
+    "<p>Log in to continue</p>",
+  ])
+    assert.equal(
+      play(t, {
+        provider: "zepto",
+        ends: [1_000],
+        page: () => html + listing("zepto", 2),
+      }).count,
+      2,
+      html,
+    );
+});
+
+const nowResults = `${NOW_SEARCH}&searchKeyword=milk`;
+/** Constructed pages without a readable product. No store's own empty words are known. */
+const nothing = {
+  blank: "",
+  "half loaded": "<header>Search</header><h1>Results for milk</h1>",
+  "an error page": "<p>Something went wrong</p>",
+  "a 503 text": "<h1>503 Service Temporarily Unavailable</h1>",
+  "a banner with a price": "<p>Free delivery above ₹199</p>",
+  "words we haven't seen at that store": "<p>No results found for milk</p>",
+};
+
+test("a page without a readable product is never no matches, at any store", (t) => {
+  for (const provider of PROVIDERS)
+    for (const [name, html] of Object.entries(nothing)) {
+      const run = play(t, {
+        provider,
+        ends: [1_000],
+        ...(provider === "amazon-now" && { at: nowResults }),
+        page: () => `${html}<p hidden>0 Items</p>`,
+      });
+      const { result } = run;
+      assert.equal(run.outcome, "unreadable", `${provider}, ${name}`);
+      assert.deepEqual(missingStores({ [provider]: result }, [provider]), [
+        ...PROVIDERS,
+      ]);
+      assert.equal(connectionState(result), "retry");
+    }
+  // As it was seen at Zepto on 23 December.
+  const seen = play(t, { provider: "zepto", ends: [1_000], page: () => "" });
+  assert.match(
+    seen.result.diagnostic ?? "",
+    / · ok · \d+ ms · 0 cards · notProduct$/,
+  );
+  assert.equal(seen.outcome, "unreadable");
+});
+
+test("a page of placeholders is never no matches and never counted, at any store", (t) => {
+  // Constructed: grey boxes without a word, from the time the page is ready until the end.
+  const boxes = '<div class="shimmer"><div></div><div></div></div>'.repeat(8);
+  for (const provider of PROVIDERS)
+    for (const end of [1_000, 6_900, 7_000, 9_000]) {
+      const run = play(t, {
+        provider,
+        ends: [end],
+        ...(provider === "amazon-now" && { at: nowResults }),
+        page: () => boxes,
+      });
+      const name = `${provider}, ready at ${end}`;
+      // At 7 s the whole wait ends with the app's limit, and the limit wins: "Didn't load".
+      assert.equal(
+        run.outcome,
+        end === 7_000 ? "timed_out" : "unreadable",
+        name,
+      );
+      assert.equal(replied(run.result), false, name);
+      assert.deepEqual(
+        missingStores({ [provider]: run.result }, [provider]),
+        [...PROVIDERS],
+        name,
+      );
+    }
+});
+
+test('BigBasket\'s "0 Items" is never no matches, and cards beside it still count', (t) => {
+  const at = (provider: Provider, html: string) =>
+    play(t, { provider, ends: [1_000], page: () => html });
+  // A basket's counter reads the same, so cards that follow it still count.
+  const counter = "<div>\n0 Items\n</div>";
+  const card =
+    '<li><h3><a href="/pd/12345/amul-gold/"><div><div>Amul</div><div>10 mins</div></div><div>Amul Gold Milk</div></a><div><p>1 L</p></div></h3><div><span>₹83</span></div><button>Add</button></li>';
+  const late = play(t, {
+    provider: "bigbasket",
+    ends: [1_000],
+    page: (ms) => counter + (ms < 4_000 ? "" : card),
+  });
+  assert.equal(late.outcome, "found");
+  assert.equal(late.count, 1);
+  // Constructed pages that are broken or slow, each with the line on it.
+  const beside = (html: string) => () => counter + html;
+  for (const [name, page] of Object.entries({
+    alone: beside(""),
+    offline: beside("<p>You are offline. Check your network.</p>"),
+    "no connection": beside("<p>No internet connection</p>"),
+    "no products": beside("<p>Unable to load products. Try again.</p>"),
+    oops: beside("<p>Oops! Something isn't right</p>"),
+    "500": beside("<h1>500 Internal Server Error</h1>"),
+    skeleton: beside('<ul><li class="skeleton"></li></ul>'),
+    loading: beside("<p>Loading...</p>"),
+    "a title only": beside("<h1>Results for milk</h1>"),
+    "blank until 6 s": (ms: number) => (ms < 6_000 ? "" : counter),
+    "cards at 24.5 s": (ms: number) => counter + (ms < 24_500 ? "" : card),
+  })) {
+    const run = play(t, { provider: "bigbasket", ends: [1_000], page });
+    assert.equal(run.outcome, "unreadable", name);
+    // Not in "Lowest", and the list and cart don't say it lacks the item.
+    assert.equal(replied(run.result), false, name);
+    assert.deepEqual(
+      missingStores({ bigbasket: run.result }, ["bigbasket"]),
+      [...PROVIDERS],
+      name,
+    );
+  }
+  for (const against of [
+    "<p>Free delivery above ₹199</p>",
+    "<p>Something went wrong</p>",
+    "<p>Login to shop </p><p>Sign in for offers</p>",
+  ])
+    assert.equal(at("bigbasket", counter + against).outcome, "unreadable");
+  // A page that came so late that the wait was cut short hasn't had its say.
+  const cut = play(t, {
+    provider: "bigbasket",
+    ends: [storeTimeout("bigbasket") - 2_000],
+    page: () => counter,
+  });
+  assert.equal(cut.outcome, "unreadable");
+  assert.equal(at("zepto", "<div>\n0 Items\n</div>").outcome, "unreadable");
+  assert.equal(
+    at("bigbasket", "<div>\n10 Items\n</div>").outcome,
+    "unreadable",
+  );
+});
+
+test("a sign-up for offers by email that can be closed leaves a guest the prices", (t) => {
+  const read = (words: string, button: string, more = "") =>
+    play(t, {
+      provider: "zepto",
+      ends: [1_000],
+      page: () =>
+        `<div role="dialog"><p>${words}</p><input type="email" placeholder="Email address">${more}${button}</div>${listing("zepto", 2)}`,
+    }).outcome;
+  const close = '<button aria-label="Close">✕</button>';
+  assert.equal(read("Sign up for offers", close), "found");
+  assert.equal(
+    read("Sign up for offers", "<button>No thanks</button>"),
+    "found",
+  );
+  for (const [words, button, more] of [
+    ["Sign up for offers", "<button>Sign up</button>"],
+    ["Sign up for offers", '<button hidden aria-label="Close"></button>'],
+    ["Sign in to continue", close],
+    ["Sign in to see offers", close],
+    ["Welcome", close],
+    ["Sign up for offers", close, '<input type="tel">'],
+    ["Sign up for offers", close, '<input type="password">'],
+    ["Sign up for offers", close, '<input placeholder="Enter OTP">'],
+    ["Sign up for offers", close, "<button>Continue with Google</button>"],
+  ] as const)
+    assert.equal(read(words, button, more), "login", words + button + more);
+});
+
+const phoneSheet =
+  '<div role="dialog">Enter phone<input inputmode="numeric" maxlength="10"></div>';
+
+test("no price counts behind a sheet that wants something typed, and it's never no matches", (t) => {
+  for (const provider of everyStore)
+    for (const [sheet, outcome] of [
+      [phoneSheet, "unverified"],
+      [
+        '<div data-testid="phone-bottom-sheet"><p>Welcome</p><input maxlength="10"></div>',
+        "unverified",
+      ],
+      [
+        '<div aria-modal="true"><p>Enter PIN</p><input inputmode="numeric" maxlength="6"></div>',
+        "unverified",
+      ],
+      [
+        '<div role="dialog"><p>Enter the 4 digit code</p><div role="textbox"></div></div>',
+        "unverified",
+      ],
+      [
+        '<div role="dialog"><p>Verify your phone</p><button>1</button></div>',
+        "unverified",
+      ],
+      [
+        '<div role="dialog"><p>Welcome</p><iframe></iframe></div>',
+        "unverified",
+      ],
+      // Words we can't judge, or none.
+      ['<div role="dialog"><button>Continue</button></div>', "unverified"],
+      ['<div role="dialog"><img alt=""></div>', "unverified"],
+      [
+        '<div role="dialog">App जारी रखें <button>जारी रखें</button></div>',
+        "unverified",
+      ],
+      [
+        '<div role="dialog">Offers for members <button>OK</button></div>',
+        "unverified",
+      ],
+      // A field for a number or an email, or another way to sign in, is the proof.
+      // Beside each other the words of two buttons run together.
+      [
+        '<div role="dialog">Get our app<button>Not now</button><button>Log in</button></div>',
+        "login",
+      ],
+      [
+        '<div role="dialog">Get our app<button>Not now</button><a href="#">Log in</a></div>',
+        "login",
+      ],
+      [
+        '<div role="dialog"><p>Your address book</p><input type="tel"></div>',
+        "login",
+      ],
+      [
+        '<div role="dialog"><p>Download our app. Send me the link</p><input type="tel"></div>',
+        "login",
+      ],
+      [
+        '<div role="dialog"><p>Subscribe to alerts</p><input type="tel"></div>',
+        "login",
+      ],
+      [
+        '<div role="dialog"><p>Enter your mobile number to continue</p><input type="tel"></div>',
+        "login",
+      ],
+      ['<div role="dialog"><p>Welcome</p><input type="email"></div>', "login"],
+      [
+        '<div role="dialog"><button>Continue with Google</button></div>',
+        "login",
+      ],
+      [
+        '<div role="dialog"><p>We need your mobile number to show prices.</p><button>Use mobile number</button></div>',
+        "login",
+      ],
+      [
+        '<div role="dialog"><p>Get the app</p><button>Log in</button></div>',
+        "login",
+      ],
+    ] as const)
+      for (const count of cards[provider] ? [0, 2] : [0]) {
+        const run = play(t, {
+          provider,
+          ends: [1_000],
+          page: () => sheet + listing(provider, count),
+        });
+        const at = `${provider}, ${count} cards: ${sheet}`;
+        assert.equal(run.outcome, outcome, at);
+        assert.match(
+          run.result.diagnostic ?? "",
+          outcome === "login" ? / · not captured$/ : / · searchIncomplete$/,
+          at,
+        );
+      }
+});
+
+test("a sheet over the page counts for as long as it's open", (t) => {
+  const zepto = (page: (ms: number) => string) =>
+    play(t, { provider: "zepto", ends: [1_000], page });
+  const cards = listing("zepto", 2);
+  assert.equal(zepto((ms) => (ms < 4_000 ? phoneSheet : "") + cards).count, 2);
+  // It opens over cards that were seen, but not yet held steady.
+  assert.equal(
+    zepto((ms) => (ms > 1_500 ? phoneSheet : "") + cards).outcome,
+    "unverified",
+  );
+  assert.equal(
+    zepto(
+      () =>
+        '<div role="dialog"><p>Select your area</p><input placeholder="Search city or society"></div>' +
+        cards,
+    ).outcome,
+    "location",
+  );
+});
+
+test("a sheet that covers nothing leaves the prices, one over the middle or with a dimmed page doesn't", (t) => {
+  const bar =
+    '<div role="dialog"><p>Download our app</p><input type="tel"></div>';
+  const read = (on: (y: number) => string | undefined, html = bar) =>
+    play(t, {
+      provider: "zepto",
+      ends: [1_000],
+      page: () => `${html}<i></i>${listing("zepto", 2)}`,
+      on,
+    });
+  assert.equal(read(() => "a").count, 2);
+  for (const html of [bar, bar.replace("role", 'aria-modal="true" role')])
+    assert.equal(
+      read((y) => (y > 700 ? "[role=dialog]" : "a"), html).count,
+      2,
+      html,
+    );
+  for (const [name, on] of [
+    ["over the middle", (y: number) => (y > 300 ? "[role=dialog] p" : "a")],
+    ["the page is dimmed", () => "i"],
+  ] as const) {
+    assert.equal(read(on).outcome, "login", name);
+    const other = read(on, '<div role="dialog"><p>Welcome</p></div>');
+    assert.equal(other.outcome, "unverified", name);
+    // Nothing but an offer: a guest keeps the prices.
+    const offer = read(on, '<div role="dialog"><p>Get our app</p></div>');
+    assert.equal(offer.count, 2, name);
+  }
+});
+
+test("a sign-in offer that covers nothing leaves a guest the prices, at every store", (t) => {
+  const jiomart = parseHTML(
+    readFileSync(
+      new URL(
+        "../../../packages/capture/test/fixtures/live-jiomart-search.html",
+        import.meta.url,
+      ),
+      "utf8",
+    ),
+  ).document.body.innerHTML;
+  const offers = [
+    "<p>Login for offers</p>",
+    "<p>Sign in for free delivery</p><button>Not now</button>",
+    '<p>Login for offers</p><input type="tel" placeholder="Phone number">',
+  ];
+  for (const provider of everyStore) {
+    const products = provider === "jiomart" ? jiomart : listing(provider, 2);
+    const read = (sheet: string, on: Play["on"], page = products) =>
+      play(t, {
+        provider,
+        ends: [1_000],
+        page: () => `${sheet}<i></i>${page}`,
+        ...(on && { on }),
+      });
+    const free = read("", () => "body").count;
+    assert.ok(free > 0, provider);
+    for (const offer of offers) {
+      const sheet = `<div role="dialog">${offer}</div>`;
+      const at = `${provider}: ${offer}`;
+      // A bar at the bottom edge, below the lowest of the nine points.
+      const bar = (y: number) => (y > 700 ? "[role=dialog]" : "body");
+      assert.equal(read(sheet, bar).count, free, at);
+      assert.equal(read(sheet, bar, "").outcome, "unreadable", at);
+      const modal = sheet.replace("role", 'aria-modal="true" role');
+      assert.equal(read(modal, bar).count, free, at);
+      // Over the middle, dimming the page or not measurable, it is a wall.
+      for (const [html, on] of [
+        [sheet, (y: number) => (y > 300 ? "[role=dialog] p" : "body")],
+        [sheet, () => "i"],
+        [sheet, undefined],
+      ] as const)
+        assert.equal(read(html, on).outcome, "login", at);
+    }
+    for (const secret of [
+      '<input type="password">',
+      '<input autocomplete="one-time-code">',
+      '<input placeholder="Enter OTP">',
+    ])
+      assert.equal(
+        read(`<div role="dialog">Login${secret}</div>`, () => "body").outcome,
+        "login",
+        provider + secret,
+      );
+    // The phone sheet over the page still stops every price.
+    assert.equal(read(phoneSheet, () => "[role=dialog]").outcome, "unverified");
+  }
 });
 
 test("a sign-in address that shows a check is a check", () => {
@@ -355,6 +1083,25 @@ test("a check beside products wins over them at every store", (t) => {
     );
 });
 
+test("a check seen once is the answer at once, though the products beside it stay", (t) => {
+  for (const provider of [
+    "blinkit",
+    "zepto",
+    "instamart",
+    "flipkart-minutes",
+  ] as const) {
+    const run = play(t, {
+      provider,
+      ends: [1_000],
+      page: (ms) =>
+        (ms < 1_500 ? "<p>Verify you are human</p>" : "") +
+        listing(provider, 2),
+    });
+    assert.equal(run.outcome, "captcha", provider);
+    assert.ok(run.ms < 1_500, `${provider} at ${run.ms}`);
+  }
+});
+
 test("a listing that only mentions a refusal keeps its prices", (t) => {
   for (const provider of ["blinkit", "zepto"] as const) {
     const run = play(t, {
@@ -400,7 +1147,7 @@ test("Instamart's address check is named once no cards came", (t) => {
   ] as const)
     assert.equal(
       play(t, { provider, ends: [1_000], page: () => html }).outcome,
-      "no_results",
+      "unreadable",
     );
 });
 
@@ -408,9 +1155,183 @@ test("prices on the page that nobody could read show in the technical line", (t)
   const read = (html: string) =>
     play(t, { provider: "instamart", ends: [1_000], page: () => html }).result;
   const unread = read("<div>Milk ₹30</div>");
-  assert.equal(unread.status, "no_results");
+  assert.equal(unread.status, "attention");
   assert.match(unread.diagnostic ?? "", / · 0 cards · \w+ · prices unread$/);
   assert.doesNotMatch(read("<p>Nothing here</p>").diagnostic ?? "", /unread/);
+});
+
+const placeholders = "<div><div></div><div></div></div>";
+
+test("Instamart's prices are read when they come after a minute and more", (t) => {
+  for (const cards of [21_000, 60_000, 100_000])
+    for (const end of [1_000, 9_000, 30_000]) {
+      const run = play(t, {
+        provider: "instamart",
+        late: true,
+        begins: 3_000,
+        ends: [end],
+        page: (ms) =>
+          ms < cards
+            ? placeholders
+            : listing("instamart", ms < cards + 500 ? 1 : 3),
+      });
+      const name = `ready ${end}, cards ${cards}: ${run.outcome} at ${run.ms}`;
+      assert.equal(run.count, 3, name);
+      assert.ok(run.ms >= cards && run.ms < Math.max(cards, end) + 6_000, name);
+      assert.equal(run.posted, 1);
+    }
+});
+
+test("Minutes' prices are read after either of its waits, 8 s for the page and 15 s in all", (t) => {
+  for (const end of [1_000, 9_000]) {
+    const run = play(t, {
+      provider: "flipkart-minutes",
+      late: true,
+      ends: [end],
+      page: (ms) =>
+        ms < 40_000 ? placeholders : listing("flipkart-minutes", 2),
+    });
+    assert.equal(
+      run.outcome,
+      "found",
+      `ready ${end}: ${run.result.diagnostic}`,
+    );
+    assert.equal(run.count, 2);
+    assert.ok(run.ms >= 40_000 && run.ms < 46_000, `${run.ms}`);
+  }
+});
+
+test("a layer over a slow page is no answer: its prices are read once it is gone", (t) => {
+  for (const provider of ["instamart", "flipkart-minutes"] as const)
+    for (const end of [1_000, 9_000]) {
+      const run = play(t, {
+        provider,
+        late: true,
+        ends: [end],
+        page: (ms) =>
+          ms < 40_000
+            ? `<p>Milk</p><i></i>${placeholders}`
+            : listing(provider, 2),
+        on: () => "i",
+      });
+      const name = `${provider}, ready ${end}: ${run.outcome} at ${run.ms}`;
+      assert.equal(run.count, 2, name);
+      assert.ok(run.ms >= 40_000 && run.ms < 47_000, name);
+    }
+});
+
+test("placeholders are never an answer, and a late page is read until its last moment only", (t) => {
+  const run = play(t, {
+    provider: "instamart",
+    late: true,
+    ends: [1_000],
+    page: () => placeholders,
+  });
+  assert.equal(run.outcome, "timed_out");
+  assert.equal(run.ms, LATE_PAGE_MS);
+  assert.equal(run.posted, 0);
+  assert.ok((run.reads.at(-1) ?? 0) <= LATE_PAGE_MS);
+  const between = (from: number, to: number) =>
+    new Set(run.reads.filter((ms) => ms >= from && ms < to)).size;
+  // Twice a second for the first 13 s, then once in 3 s.
+  assert.ok(between(2_000, 12_000) >= 19, `${between(2_000, 12_000)}`);
+  assert.ok(between(20_000, 50_000) <= 11, `${between(20_000, 50_000)}`);
+  assert.ok(between(20_000, 50_000) >= 9);
+});
+
+test("a closed late page is not read again", (t) => {
+  const run = play(t, {
+    provider: "instamart",
+    late: true,
+    ends: [1_000],
+    page: () => placeholders,
+    each: (ms) => {
+      if (ms === 40_000) closeLatePage();
+    },
+  });
+  assert.equal(run.ms, 40_000);
+  assert.equal(run.outcome, "timed_out");
+  assert.ok((run.reads.at(-1) ?? 0) <= 40_000);
+});
+
+test("a page without a sign of life still ends at its limit", (t) => {
+  const run = play(t, {
+    provider: "instamart",
+    late: true,
+    ends: [30_000],
+    page: () => listing("instamart", 2),
+  });
+  assert.equal(run.outcome, "timed_out");
+  assert.equal(run.ms, 20_000);
+});
+
+test("a check, a refusal or a sign-in ends a late page at once", (t) => {
+  for (const [html, outcome] of [
+    ["<p>Verify you are human</p>", "captcha"],
+    ["<p>Access denied</p>", "blocked"],
+    ['<div role="dialog">Log in to continue</div>', "login"],
+  ] as const) {
+    const run = play(t, {
+      provider: "instamart",
+      late: true,
+      ends: [1_000],
+      page: (ms) => (ms < 50_000 ? placeholders : html),
+    });
+    assert.equal(run.outcome, outcome);
+    assert.ok(run.ms < 53_500, `${run.ms}`);
+  }
+});
+
+test("another store's late page without products is settled after its whole wait", (t) => {
+  const run = play(t, {
+    provider: "zepto",
+    late: true,
+    ends: [15_000],
+    page: () => "<p>Nothing here</p>",
+  });
+  assert.equal(run.outcome, "unreadable");
+  assert.ok(run.ms > 20_000 && run.ms <= 15_000 + settleMs("zepto") + 1_000);
+});
+
+test("the development log names the sign-in rule and what stood on the page, without a word of it", (t) => {
+  const lines: string[] = [];
+  t.mock.method(console, "log", (line: string) => lines.push(line));
+  const facts = (html: string) => {
+    lines.length = 0;
+    play(t, {
+      provider: "instamart",
+      ends: [1_000],
+      page: () => `${html} <p>Hello Private Person</p>`,
+    });
+    return lines.map((line) => / · sign-in: (.*?) · loads/.exec(line)?.[1]);
+  };
+  const wall = "<p>Log in to continue</p>";
+  assert.deepEqual(facts(wall), [], "nothing outside development");
+  Object.assign(globalThis, { __DEV__: true });
+  t.after(() => Reflect.deleteProperty(globalThis, "__DEV__"));
+  for (const [html, expected] of [
+    [wall, "words"],
+    ['<input type="password">', "field field unread"],
+    [
+      '<div role="dialog">Log in<input type="tel"></div>',
+      "sheet sheet field unread",
+    ],
+    ['<div role="dialog"><input type="tel"></div>', "sheet sheet field unread"],
+    ['<div role="dialog">Sign in</div>', "sheet sheet unread"],
+    ["<p>Log in</p> <p>Log in</p> <p>₹30</p>", "offers rupee"],
+    [
+      '<div role="dialog">Your address. Log in</div>',
+      "none sheet unread address",
+    ],
+    [phoneSheet, "covered sheet unread"],
+    ["<p>Nothing here</p>", "none"],
+    ["<h1>Something went wrong</h1>", "none broken"],
+  ] as const) {
+    assert.deepEqual(facts(html), [expected], html);
+    assert.doesNotMatch(lines.join(), /private|your address|nothing here/i);
+  }
+  // Products need no such line.
+  assert.deepEqual(facts(listing("instamart", 2)), [undefined]);
 });
 
 test("the development log says how often a page loaded and its last error status", (t) => {
@@ -442,4 +1363,273 @@ test("the development log says how often a page loaded and its last error status
     "[thriftto-search] instamart: www.swiggy.com/instamart/search · timeout · 20000 ms · 0 cards · no response · loads 2",
     "[thriftto-search] instamart: www.swiggy.com/instamart/search · error · 0 ms · 0 cards · not parsed · loads 1 · status 503",
   ]);
+});
+
+test("JioMart's own question for a place counts with products behind it", () => {
+  const { buildSync } = require("esbuild") as typeof import("esbuild");
+  const [script] = buildSync({
+    entryPoints: [require.resolve("../page-state.ts")],
+    bundle: true,
+    write: false,
+    format: "iife",
+    globalName: "reader",
+  }).outputFiles;
+  const read = (
+    html: string,
+    found: number,
+    url = "https://www.jiomart.com/products?q=milk",
+  ) => {
+    const { document } = parseHTML(`<html><body>${html}</body></html>`);
+    Object.defineProperty(document.body, "innerText", {
+      get: () => document.body.textContent,
+    });
+    return runInNewContext(`${script?.text}reader.pageState(${found})`, {
+      document,
+      location: new URL(url),
+      URL,
+      innerWidth: 390,
+      innerHeight: 844,
+    });
+  };
+  const products = "<main><article>Sample Milk 500 ml ₹29</article></main>";
+  const ask = (button = "<button><svg></svg> Select manually</button>") =>
+    `<div><h2>Select your location</h2><p>Please enable location permission</p>${button}<button>Use my location</button></div>`;
+  assert.equal(read(products + ask(), 14), "location");
+  assert.equal(read(products + ask(), 0), "location");
+  assert.equal(read(products, 14), "ok");
+  // Only one half of it, a closed one, or another store's page.
+  assert.equal(read(`<p>Select your location</p>${products}`, 14), "ok");
+  assert.equal(read(`<button>Select manually</button>${products}`, 14), "ok");
+  assert.equal(
+    read(products + ask("<button hidden>Select manually</button>"), 14),
+    "ok",
+  );
+  assert.equal(
+    read(products + ask(), 14, "https://www.zepto.com/search?query=milk"),
+    "ok",
+  );
+});
+
+test("a window over JioMart's results that speaks of a place gets five seconds to go, its own question none", (t) => {
+  const lines: string[] = [];
+  t.mock.method(console, "log", (line: string) => lines.push(line));
+  Object.assign(globalThis, { __DEV__: true });
+  t.after(() => Reflect.deleteProperty(globalThis, "__DEV__"));
+  const cards = parseHTML(
+    readFileSync(
+      new URL(
+        "../../../packages/capture/test/fixtures/live-jiomart-search.html",
+        import.meta.url,
+      ),
+      "utf8",
+    ),
+  ).document.body.innerHTML;
+  const read = (
+    page: (ms: number) => string,
+    provider: Provider = "jiomart",
+  ) => {
+    lines.length = 0;
+    const { ms, outcome, count } = play(t, { provider, ends: [1_000], page });
+    const facts = lines.map((line) => / · sign-in: (.*?) · /.exec(line)?.[1]);
+    return { ms, outcome, count, facts: facts[0] };
+  };
+  const usual = read(() => cards);
+  assert.ok(usual.count > 0);
+  assert.equal(usual.facts, undefined);
+  const windows = {
+    place: '<div role="dialog">Select delivery location</div>',
+    advert:
+      '<div role="dialog">Get the JioMart app for offers at your location</div>',
+    other: '<div role="dialog">Updating your location</div>',
+  };
+  for (const [what, sheet] of Object.entries(windows)) {
+    // The products may come with the window, or only once it is gone.
+    for (const behind of ["", cards]) {
+      const { outcome, count, facts } = read((ms) =>
+        ms < 4_000 ? sheet + behind : ms < 4_500 && !behind ? "" : cards,
+      );
+      assert.deepEqual([outcome, count], [usual.outcome, usual.count], what);
+      assert.match(facts ?? "", new RegExp(`window-${what}$`));
+    }
+    // It stays: no price from behind it, and the end is today's.
+    const stays = read(() => sheet + cards);
+    assert.deepEqual([stays.outcome, stays.count], ["location", 0], what);
+    assert.ok(stays.ms >= 6_000 && stays.ms < 7_000, `${stays.ms}`);
+    assert.equal(stays.facts, `none sheet unread address window-${what}`);
+  }
+  const question =
+    '<div role="dialog"><h2>Select your location</h2><button>Select manually</button></div>';
+  const asked = read(() => question + cards);
+  assert.deepEqual([asked.outcome, asked.count], ["location", 0]);
+  assert.ok(asked.ms < 2_000, `${asked.ms}`);
+  assert.equal(asked.facts, "none sheet unread address window-question");
+  // It may also follow another window.
+  const later = read((ms) => (ms < 3_000 ? windows.other : question) + cards);
+  assert.equal(later.outcome, "location");
+  assert.ok(later.ms < 4_000, `${later.ms}`);
+  // A check on such a window is a check, at once.
+  const check = read(
+    () => '<div role="dialog">Your location. Are you a robot?</div>',
+  );
+  assert.equal(check.outcome, "captcha");
+  assert.ok(check.ms < 2_000);
+  for (const provider of everyStore) {
+    if (provider === "jiomart") continue;
+    const { ms, outcome, facts } = read(() => windows.other, provider);
+    assert.equal(outcome, "location", provider);
+    assert.ok(ms < 3_000, `${provider} ${ms}`);
+    assert.equal(facts, "none sheet unread address", provider);
+  }
+});
+
+test("JioMart's advert for its app over the results is closed by its own cross, once, and proves nothing", (t) => {
+  const lines: string[] = [];
+  t.mock.method(console, "log", (line: string) => lines.push(line));
+  Object.assign(globalThis, { __DEV__: true });
+  t.after(() => Reflect.deleteProperty(globalThis, "__DEV__"));
+  const cards = parseHTML(
+    readFileSync(
+      new URL(
+        "../../../packages/capture/test/fixtures/live-jiomart-search.html",
+        import.meta.url,
+      ),
+      "utf8",
+    ),
+  ).document.body.innerHTML;
+  const area = { pin: "560001", locality: "Sample Nagar, Bengaluru" };
+  // The words are ours; it has an offer, a line about signing in and one about addresses, as the real one.
+  const advert = (more = "", title = "Get the JioMart app") =>
+    `<div role="dialog"><button class="AppDownloadSheet__closeBtn" aria-label="Close"></button><h2>${title}</h2><p>5% back on each order</p><button>Download the app now</button><a>Continue on web</a><p>Sign in to use your saved addresses</p>${more}</div>`;
+  // The page's own strip for the app has a cross as well.
+  const strip =
+    '<div><b>Get the App</b><button aria-label="Close" id="strip"></button><button>Use app</button></div>';
+  const read = (
+    /** Since the cross was pressed, or undefined. */
+    page: (since: number | undefined, ms: number) => string,
+    provider: Provider = "jiomart",
+  ) => {
+    lines.length = 0;
+    const presses: string[] = [];
+    let now = 0;
+    let at: number | undefined;
+    const { ms, outcome, count, result } = play(t, {
+      provider,
+      ends: [1_000],
+      area,
+      page: (ms) => {
+        now = ms;
+        return strip + page(at === undefined ? undefined : ms - at, ms);
+      },
+      pressed: (control) => {
+        presses.push(control.className || control.id || control.localName);
+        at ??= now;
+      },
+    });
+    const facts = lines.map((line) => / · sign-in: (.*?) · /.exec(line)?.[1]);
+    assert.doesNotMatch(lines.join(), /saved addresses|5% back|Sample Nagar/);
+    return { ms, outcome, count, presses, facts: facts[0], result };
+  };
+  const cross = ["AppDownloadSheet__closeBtn"];
+  const usual = read(() => cards);
+  assert.ok(usual.count > 0);
+  assert.deepEqual(usual.presses, []);
+  // The products stand behind it, or come only once it is gone. It may need a moment to go.
+  for (const page of [
+    (since?: number) => (since === undefined ? advert() + cards : cards),
+    (since?: number) =>
+      since === undefined ? advert() : since < 1_500 ? "" : cards,
+    (since?: number) => ((since ?? 0) < 900 ? advert() + cards : cards),
+  ]) {
+    const { outcome, count, presses, facts } = read(page);
+    assert.deepEqual([outcome, count], [usual.outcome, usual.count]);
+    assert.deepEqual(presses, cross);
+    assert.match(facts ?? "", /advert-closed page-same$/);
+  }
+  // Its last line may be text or a link: it is never pressed, and nothing else gets by with it.
+  const line = "Sign in for saved addresses and faster checkout";
+  for (const [html, kind] of [
+    [`<p>${line}</p>`, "text"],
+    [`<a href="/login">${line}</a>`, "link"],
+  ] as const) {
+    const { outcome, count, presses, facts } = read((since) =>
+      since === undefined ? advert(html) + cards : cards,
+    );
+    assert.deepEqual([outcome, count], [usual.outcome, usual.count], kind);
+    assert.deepEqual(presses, cross, kind);
+    assert.match(
+      facts ?? "",
+      new RegExp(`advert-closed line-${kind} page-same$`),
+    );
+  }
+  const ends = (page: Parameters<typeof read>[0]) => {
+    const { outcome, count, presses, facts } = read(page);
+    assert.deepEqual([outcome, count], ["location", 0]);
+    return { presses, facts: facts ?? "" };
+  };
+  // It doesn't go, or it comes back: no second press, and no price.
+  for (const page of [
+    () => advert() + cards,
+    (since?: number) =>
+      since === undefined || since > 700 ? advert() + cards : cards,
+  ]) {
+    const { presses, facts } = ends(page);
+    assert.deepEqual(presses, cross);
+    assert.match(facts, /window-advert advert-left$/);
+  }
+  // Anything else on it is the user's to answer. The log names its kind and number.
+  for (const [more, named] of [
+    ['<input type="text" placeholder="Pincode">', "field1"],
+    ['<input type="checkbox">', "box1"],
+    ["<button>Select manually</button>", "button1"],
+    ["<div>Use my location</div>", "button1"],
+    ["<button>Sign in</button>", "button1"],
+    ['<button>Later</button><a href="/x">More</a>', "button1 link1"],
+    ["<button></button>", "button1"],
+    [`<a href="/login">${line}</a><a href="/x">More</a>`, "link1"],
+  ] as const) {
+    const { presses, facts } = ends(() => advert(more) + cards);
+    assert.deepEqual(presses, [], more);
+    assert.match(facts, new RegExp(`advert-left ${named}$`), more);
+  }
+  // A cross that can't be told from a control around it, or that holds more itself.
+  for (const [from, to] of [
+    ['aria-label="Close"></button>', `>${line}</button>`],
+    [/(<button class.*?<\/button>)/, '<a href="/login">$1</a>'],
+  ] as const) {
+    const joined = advert().replace(from, to);
+    assert.notEqual(joined, advert());
+    assert.deepEqual(ends(() => joined + cards).presses, []);
+  }
+  const other = ends(() => advert("", "Set your address") + cards);
+  assert.deepEqual(other.presses, []);
+  assert.doesNotMatch(other.facts, /advert-/);
+  // Behind it the same rules count: another place in the header, a question for a place, no quick delivery, a check.
+  const behind = (page: string) =>
+    read((since) => (since === undefined ? advert() : "") + page);
+  const header =
+    '<header><div class="DeliverySection__addressCntAndDropdown">Example Park 500001</div></header>';
+  for (const page of [
+    header + cards,
+    `<h2>Select your location</h2><button>Select manually</button>${cards}`,
+    cards
+      .replaceAll("cardWrapper quickDelivery", "cardWrapper")
+      .replaceAll("Delivery Before 8:00 AM", "Delivery in 2 days"),
+  ]) {
+    const { result, count, presses } = behind(page);
+    const plain = read(() => page);
+    assert.equal(count, 0);
+    assert.deepEqual(presses, cross);
+    assert.deepEqual(
+      { ...result, diagnostic: "" },
+      { ...plain.result, diagnostic: "" },
+    );
+  }
+  const check = read(() => `${advert()}<p>Are you a robot?</p>`);
+  assert.equal(check.outcome, "captcha");
+  assert.deepEqual(check.presses, []);
+  // Without a word that hides the prices it stays, and no other store's page is touched.
+  const harmless =
+    '<div role="dialog"><button class="AppDownloadSheet__closeBtn"></button>Get the JioMart app</div>';
+  assert.deepEqual(read(() => harmless + cards).presses, []);
+  assert.deepEqual(read(() => advert(), "zepto").presses, []);
 });

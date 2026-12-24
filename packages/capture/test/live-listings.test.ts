@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { parseHTML } from "linkedom";
 import {
-  instamartSearchCard,
+  instamartSearchCards,
   parseInstamart,
   parseJiomart,
 } from "../dist/index.js";
@@ -105,9 +105,15 @@ test("Instamart reads bare rupees only in price slots and excludes ads and bread
   assert.equal(ad.offer.mrpInr, "64");
   assert.equal(ad.offer.available, true);
   assert.equal(
-    instamartSearchCard(doc, rows[0]?.productId ?? "")?.priceInr,
+    instamartSearchCards(doc, rows[0]?.productId ?? "")[0]?.priceInr,
     "80",
   );
-  assert.equal(instamartSearchCard(doc, rows[1]?.productId ?? ""), undefined);
-  assert.equal(instamartSearchCard(doc, ad.offer.productId), undefined);
+  // One name and size at two prices: both are told, the cart takes the one at the agreed price.
+  assert.deepEqual(
+    instamartSearchCards(doc, rows[1]?.productId ?? "").map(
+      (card) => card.priceInr,
+    ),
+    ["37", "41"],
+  );
+  assert.deepEqual(instamartSearchCards(doc, ad.offer.productId), []);
 });

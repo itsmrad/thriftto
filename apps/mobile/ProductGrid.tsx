@@ -14,6 +14,7 @@ import {
   cartLines,
   lowest,
   lowestClaim,
+  productLines,
   SORTS,
   type Sort,
   type Suggestion,
@@ -22,8 +23,10 @@ import {
 import { ProductImage } from "./ProductImage";
 import { price } from "./products";
 import { quoteAge } from "./quotes";
+import type { StoreResult } from "./search";
 import {
   availableQuantity,
+  NO_PRICE,
   noneConfirmed,
   notCompared,
   type ProductPacks,
@@ -232,16 +235,6 @@ export function GridSkeleton({
   );
 }
 
-/** Lines for this product in cart order: + and − repeat the most recent choice. */
-function productLines(cart: readonly CartItem[], product: ProductPacks) {
-  const lines = new Set(
-    product.packs.flatMap((pack) =>
-      pack.items[0] ? cartLines(cart, pack.items[0], pack.pack) : [],
-    ),
-  );
-  return cart.filter((entry) => lines.has(entry));
-}
-
 export function ProductTile({
   product,
   cart,
@@ -277,9 +270,19 @@ export function ProductTile({
   const unsure = !!low && !best;
   const claim = lowestClaim(pack, now, connected, missing, unconfirmed);
   const shown = low?.item ?? first;
-  const lines = productLines(cart, product);
+  // Only the shown pack's, so + and − never change another pack. They repeat the most recent choice.
+  const lines = cartLines(cart, first, pack.pack);
   const last = lines.at(-1);
   const count = lines.reduce((sum, line) => sum + line.quantity, 0);
+  // With ADD, the card says so if another pack of it is in the cart.
+  const otherLines = count ? [] : productLines(cart, product);
+  const otherPacks = [...new Set(otherLines.map((l) => l.pack.toLowerCase()))];
+  const inCart =
+    otherPacks.length > 1
+      ? `${otherLines.reduce((sum, line) => sum + line.quantity, 0)} in cart`
+      : otherPacks[0]
+        ? `${otherPacks[0]} in cart`
+        : "";
   const store = low && STORES[low.item.provider].name;
   const stale = !low && pack.items.some((item) => item.available);
   const unit = low?.unit?.label ?? "";
@@ -300,7 +303,7 @@ export function ProductTile({
     <View style={{ width }}>
       <View style={s.card}>
         <Button
-          accessibilityLabel={`${shown.label}, ${pack.pack}, ${summary}${count ? `, ${count} in cart` : ""}`}
+          accessibilityLabel={`${shown.label}, ${pack.pack}, ${summary}${count ? `, ${count} in cart` : inCart && `, ${inCart}`}`}
           accessibilityHint="Shows prices at every store"
           onPress={details}
           style={s.tilePress}
@@ -357,7 +360,7 @@ export function ProductTile({
             accessibilityLabel={
               stale
                 ? `Check prices for ${shown.label}`
-                : `Add ${shown.label}, ${pack.pack}${options ? `, ${options}` : ""}`
+                : `Add ${shown.label}, ${pack.pack}${options ? `, ${options}` : ""}${inCart && `, ${inCart}`}`
             }
             disabled={!low && !stale}
             onPress={stale ? refresh : open}
@@ -417,7 +420,8 @@ export function ProductTile({
         maxFontSizeMultiplier={GRID_TEXT_SCALE}
         style={[s.meta, fixed(t.caption.lineHeight)]}
       >
-        {unit}
+        {/* In place of the unit price: ADD has no room for a pack like "500 ml", and a line more would move the grid. */}
+        {inCart || unit}
       </Text>
       <View style={[s.metaRow, fixed(t.label.lineHeight)]}>
         {low && <StoreDot provider={low.item.provider} />}
@@ -463,8 +467,11 @@ export function AddSheet({
   product,
   cart,
   connected,
+  elsewhere = [],
   unconfirmed,
   missing,
+  results,
+  counts,
   now,
   reduced,
   close,
@@ -473,8 +480,13 @@ export function AddSheet({
   product: ProductPacks;
   cart: readonly CartItem[];
   connected: readonly Provider[];
+  elsewhere?: readonly Provider[];
   unconfirmed: readonly Provider[];
   missing: readonly Provider[];
+  /** What each store answered in this search. */
+  results: Partial<Record<Provider, StoreResult | "loading">>;
+  /** False for an offer from before, which the sheet may still show. */
+  counts: (item: ReviewItem) => boolean;
   now: Date;
   reduced: boolean;
   close: () => void;
@@ -483,10 +495,11 @@ export function AddSheet({
   const [size, setSize] = useState(product.packs[0]?.pack);
   const [chosen, setChoice] = useState<Choice>("auto");
   const [quantity, setQuantity] = useState(1);
-  // By name: a store that answers late can change the order.
-  const pack =
-    product.packs.find((entry) => entry.pack === size) ?? product.packs[0];
-  if (!pack) return null;
+  if (!size) return null;
+  // By name: a store that answers late can change the order. Only the user's tap changes the pack or a chosen store.
+  const listed = product.packs.find((entry) => entry.pack === size);
+  const pack = listed ?? { pack: size, items: [] };
+  const packs = listed ? product.packs : [...product.packs, pack];
   const best = lowest(pack, now, unconfirmed);
   const low = best ?? lowest(pack, now, []);
   const unsure = !!low && !best;
@@ -495,18 +508,29 @@ export function AddSheet({
   const options = storeOptions(pack, connected, unconfirmed, cart, now);
   const selectable = options.filter((o) => !o.reason);
   const only = selectable.length === 1 ? selectable[0]?.provider : undefined;
-  const choice: Choice = only ?? chosen;
+  const choice: Choice = chosen === "auto" ? (only ?? chosen) : chosen;
   const photo = pack.imageUrl
     ? pack
     : product.packs.find((entry) => entry.imageUrl);
+  const option = options.find((o) => o.provider === choice);
+  const offer = choice === "auto" ? (low?.item ?? pack.items[0]) : option?.item;
+  const checking =
+    chosen === "auto"
+      ? Object.values(results).includes("loading")
+      : results[chosen] === "loading";
+  const wait =
+    offer && counts(offer)
+      ? undefined
+      : checking
+        ? "Checking price"
+        : "No price now";
   const picked =
-    choice === "auto"
-      ? low?.item
-      : options.find((o) => o.provider === choice && !o.reason)?.item;
+    wait || option?.reason ? undefined : choice === "auto" ? low?.item : offer;
   const limit = picked ? availableQuantity(cart, picked) : 0;
-  const count = Math.max(0, Math.min(quantity, limit));
-  const name = (low?.item ?? pack.items[0])?.label ?? "";
-  const total = picked ? price(paise(picked.priceInr) * count) : "—";
+  const count = wait ? quantity : Math.max(0, Math.min(quantity, limit));
+  const name =
+    (low?.item ?? pack.items[0] ?? product.packs[0]?.items[0])?.label ?? "";
+  const total = wait ?? (picked ? price(paise(picked.priceInr) * count) : "—");
   const where = choice === "auto" ? "auto-adjust" : STORES[choice].name;
   return (
     <Sheet
@@ -549,12 +573,12 @@ export function AddSheet({
               void Haptics.notificationAsync(
                 Haptics.NotificationFeedbackType.Success,
               ).catch(() => undefined);
-              add(picked, count, !only && choice !== "auto");
+              add(picked, count, chosen !== "auto");
               close();
             }}
             style={s.primary}
           >
-            <Text style={s.primaryText}>Add · {total}</Text>
+            <Text style={s.primaryText}>{wait ?? `Add · ${total}`}</Text>
           </Button>
         </View>
       }
@@ -583,7 +607,7 @@ export function AddSheet({
           )}
         </View>
       </View>
-      {product.packs.length > 1 && (
+      {packs.length > 1 && (
         <ScrollView
           horizontal
           showsHorizontalScrollIndicator={false}
@@ -591,7 +615,7 @@ export function AddSheet({
           accessibilityLabel="Pack size"
           contentContainerStyle={s.chips}
         >
-          {product.packs.map((entry) => (
+          {packs.map((entry) => (
             <Button
               key={entry.pack}
               accessibilityRole="radio"
@@ -643,8 +667,11 @@ export function AddSheet({
         )}
         {options.map(({ provider, item, deltaPaise, reason: why }) => {
           const store = STORES[provider].name;
-          const reason =
-            !item && missing.includes(provider) ? "Not compared" : why;
+          const reason = elsewhere.includes(provider)
+            ? NO_PRICE
+            : !item && missing.includes(provider)
+              ? "Not compared"
+              : why;
           const on = choice === provider;
           const age = item && quoteAge(item.observedAt, now);
           const unchecked = unconfirmed.includes(provider);
