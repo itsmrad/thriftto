@@ -74,4 +74,9 @@ export {
   readAmazonProduct,
   readAmazonSearch,
 } from "./parsers/shop-amazon.js";
+export {
+  type MyntraRead,
+  readMyntraProduct,
+  readMyntraSearch,
+} from "./parsers/shop-myntra.js";
 export { parseZepto, readZepto } from "./parsers/zepto.js";
