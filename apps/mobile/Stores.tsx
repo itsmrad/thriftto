@@ -2241,6 +2241,9 @@ export function StorePage({
                 settled.current = false;
                 if (!sync) return finish(!!pin);
                 const url = shown.current;
+                // Before "Confirm" there is nothing to read, and the pin has to stay.
+                if (page.provider === "flipkart-minutes" && minutesMapPage(url))
+                  return setNotice(onMap);
                 // Minutes' window has no header. Its own page is only read, as after our own "Confirm".
                 if (minutesLocationGate(url)) {
                   confirmed.current = wentHome.current = true;

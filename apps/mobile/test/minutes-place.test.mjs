@@ -1556,6 +1556,36 @@ for (const os of ["ios", "android"])
         assert.deepEqual(it.seen.pressed, ["bar", "row0", "confirm"]);
       });
 
+for (const os of ["ios", "android"])
+  for (const loads of [true, false])
+    test(`Minutes: "Done" on the map page before "Confirm" loads nothing and says what is missing, on ${os}, ${loads ? "each page a load" : "without loads"}`, async (t) => {
+      const list = row(0, "Sample Road", "Indiranagar, Bengaluru, India");
+      const it = await site(t, {
+        os,
+        loads,
+        stores: [],
+        list,
+        after: TITLED,
+        at: { ...area, ...STAGE },
+        map: cardMap(),
+      });
+      await it.ui.press("Flipkart Minutes, Set location");
+      await it.run();
+      it.tap("row0");
+      await it.run(2_000);
+      const before = [...it.seen.loads];
+      for (let i = 0; i < 2; i++) {
+        await it.ui.press("Done with Flipkart Minutes");
+        await it.run(3_000);
+        assert.match(it.ui.text(), /then tap Confirm on Flipkart Minutes\./);
+        assert.deepEqual(it.seen.loads, before);
+      }
+      // The user goes on from where the page stands.
+      it.tap("confirm");
+      await it.run();
+      assert.ok(it.seen.prices);
+    });
+
 /** The words of the card that TITLED belongs to, as the app gets them. */
 const CARD =
   "binnamangala 1st main road stage 1 indiranagar bengaluru karnataka";
