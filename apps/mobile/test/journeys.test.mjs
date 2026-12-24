@@ -3105,6 +3105,44 @@ test("a short header that Zepto's map window proved doesn't count any more once 
   assert.equal(JSON.parse(ui.saved.get(access)).byYou, undefined);
 });
 
+/** Minutes' whole header, as the card of its map said it. */
+const minutesLine =
+  "Sample Hill, 1st Main Road, Stage 1, Sample Nagar, Test City, Karnataka";
+const minutesByMap =
+  /^Flipkart Minutes, Connected.*Flipkart Minutes’s map confirmed this area$/;
+const minutesCounts = (ui) =>
+  ui.labels().some((label) => minutesByMap.test(label));
+for (const [header, stands] of [
+  [["In 12 mins", minutesLine], true],
+  [["In 8 mins", minutesLine.replace("1st Main", "2nd Main")], false],
+  [["In 8 mins"], false],
+])
+  for (const later of ["a restart", "the user opened its page"])
+    test(`a place that Minutes' map proved ${stands ? "counts" : "doesn't count"} after ${later} when the header shows ${header}`, async (t) => {
+      let ui = await launch(t, false, ["flipkart-minutes"]);
+      await openStores(ui);
+      await ui.press(/^Flipkart Minutes, Connected/);
+      await shows(ui, "flipkart", ["In 8 mins", minutesLine], "mapped");
+      await ui.capture("flipkart.com/search", [minutesMilk]);
+      await ui.tick(0);
+      assert.ok(minutesCounts(ui));
+      // The line is part of an address, so it isn't saved.
+      assert.doesNotMatch(JSON.stringify([...ui.saved]), /Sample Hill/i);
+      if (later === "a restart") {
+        ui = await restart(t, ui);
+        await ui.search();
+        await ui.capture("flipkart.com/search", [minutesMilk]);
+      } else {
+        await ui.press("Check sign-in on Flipkart Minutes");
+        await ui.press("Close Flipkart Minutes");
+        assert.ok(!minutesCounts(ui));
+      }
+      await shows(ui, "flipkart", header);
+      await ui.tick(0);
+      if (later === "a restart") await openStores(ui);
+      assert.equal(minutesCounts(ui), stands);
+    });
+
 for (const [name, done] of [
   ["counts once the open page has closed as done", true],
   ["doesn't count when the user closes the open page before that", false],

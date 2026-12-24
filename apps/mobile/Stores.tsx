@@ -247,7 +247,7 @@ type Yes = {
   salt: string;
   pin: string;
   held: boolean;
-  /** The store's map proved it, not the user. Such a header is too short to show that the user chose another place. */
+  /** The store's map proved it, not the user. Zepto's header is then too short to show that the user chose another place. */
   mapped?: boolean;
 };
 const digestOf = (provider: Provider, header: Header, salt: string) =>
@@ -597,7 +597,9 @@ export function useConnected(ready: boolean, area: Area | undefined) {
     takeBack: dropYes,
     /** The user opened the store's own page. */
     visited: (provider: Provider) => {
-      if (yes[provider]?.mapped) dropYes(provider);
+      // Minutes' header is the card's whole line, so a place chosen there since shows in it.
+      if (yes[provider]?.mapped && provider !== "flipkart-minutes")
+        dropYes(provider);
     },
     /** A page with the store's prices or basket surely shows another place. */
     away: (provider: Provider) => {
@@ -822,8 +824,17 @@ export function StorePage({
   const storefront = useRef<WebView>(null);
   /** From the last look at this page. It can hold a home address: it is only shown. */
   const header = useRef<Header | null>(null);
-  /** Zepto: that header was proven by its map window. */
+  /** Zepto and Minutes: that header was proven by the store's map. */
   const byMap = useRef(false);
+  /** What Minutes' card said at the last "Confirm" on its map page. Like the header it is never logged or saved. */
+  const card = useRef("");
+  // biome-ignore lint/correctness/useExhaustiveDependencies: it proved the place it was read for, and no other.
+  useEffect(
+    () => () => {
+      card.current = "";
+    },
+    [pin, locality],
+  );
   const opened = useRef(false);
   const [loaded, setLoaded] = useState(false);
   const [jobs, setJobs] = useState<readonly Job[]>([]);
@@ -1164,6 +1175,7 @@ export function StorePage({
       ],
       token: watching.current,
       watch: true,
+      ...(card.current && { card: card.current }),
       ...(point && { hasPoint: true }),
     };
     storefront.current?.injectJavaScript(
@@ -1228,6 +1240,7 @@ export function StorePage({
             leg.current !== "over" &&
             !confirmed.current && { picked: true }),
           ...(leg.current !== "start" && { byHand: true }),
+          ...(card.current && { card: card.current }),
           ...(done && { done: true }),
         };
     if (!accountOnly) {
@@ -1592,8 +1605,10 @@ export function StorePage({
                   if (background || halted.current || verification.current)
                     return;
                   // The user's own way. Android tells of it only here.
-                  if (minutesMapPage(url)) setNotice(onMap);
-                  else
+                  if (minutesMapPage(url)) {
+                    setNotice(onMap);
+                    watchPick();
+                  } else
                     setNotice((now) =>
                       now.text === onMap.text
                         ? {
@@ -1627,13 +1642,23 @@ export function StorePage({
                 )
                   return;
                 const said = nativeEvent.data.slice(look.length);
+                if (said.startsWith("card:")) {
+                  card.current = said.slice(5);
+                  return;
+                }
+                if (said.startsWith("place:")) {
+                  header.current = parseHeader(said.slice(6));
+                  return;
+                }
                 watching.current = channel.current = "";
                 setSyncing(false);
                 if (said === "captcha" || said === "blocked") return stop(said);
-                if (said !== "synced") return;
+                const mapped = said === "mapped";
+                if (said !== "synced" && !mapped) return;
+                byMap.current = mapped;
                 settled.current = false;
                 dropRefusal?.();
-                return finish(false);
+                return finish(mapped);
               }
               // Android names only the sender's origin; the one-time code below ties the reply to this page.
               if (
@@ -1705,6 +1730,10 @@ export function StorePage({
                 if (page.provider === "jiomart") setMoves((count) => count + 1);
                 return;
               }
+              if (state.startsWith("card:")) {
+                card.current = state.slice(5);
+                return;
+              }
               if (state === "confirming") {
                 confirmed.current = true;
                 return;
@@ -1742,7 +1771,7 @@ export function StorePage({
                 });
                 return;
               }
-              // Zepto's map window named our place, and the header is a part of what it said.
+              // The store's map named our place, and the header is what it said, or at Zepto a part of it.
               const mapped = state === "mapped";
               byMap.current = mapped;
               // On an open page the user can still change the place: there it is read when the page closes as done.
