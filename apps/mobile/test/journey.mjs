@@ -276,7 +276,7 @@ export async function launch(
       "thriftto.storeAccess",
       JSON.stringify({
         scope,
-        placeRule: 2,
+        placeRule: 3,
         unshown: [],
         ...Object.fromEntries(stores.map((store) => [store, "connected"])),
       }),

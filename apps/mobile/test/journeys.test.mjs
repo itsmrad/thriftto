@@ -2845,7 +2845,7 @@ test("a user's yes stands after a restart, without the place it was given for", 
 const spoiled = {
   "no place rule": ({ placeRule, ...list }) => list,
   "the older place rule": (list) => ({ ...list, placeRule: 1 }),
-  "another place rule": (list) => ({ ...list, placeRule: 3 }),
+  "another place rule": (list) => ({ ...list, placeRule: 4 }),
   "no list of unconfirmed stores": ({ unshown, ...list }) => list,
   "a broken list of unconfirmed stores": (list) => ({ ...list, unshown: 1 }),
   "a store that isn't in that list": (list) => ({
@@ -2947,7 +2947,11 @@ for (const [name, parts, state, now] of [
       now ?? "Zepto shows a different place now. Please check again.";
     assert.ok(ui.text().includes(says), says);
     assert.ok(!ui.text().includes(lowestOf2));
-    assert.equal(JSON.parse(ui.saved.get(access)).byYou, undefined);
+    // A page that shows no place has shown no other one: there the yes only waits.
+    assert.equal(
+      JSON.parse(ui.saved.get(access)).byYou?.zepto.held,
+      parts ? undefined : true,
+    );
   });
 
 test("a yes stands after a visit when only the delivery time changed", async (t) => {
@@ -3398,7 +3402,7 @@ for (const [reason, says] of [
     assert.ok(!ui.labels().some((label) => label.startsWith("Yes, ")));
     assert.deepEqual(syncing(ui), []);
   });
-  test(`a yes ends with a refused search (${reason}): the refusal is shown, not the question`, async (t) => {
+  test(`a yes waits after a refused search (${reason}): the refusal is shown, not the question`, async (t) => {
     const ui = await unsureZepto(t);
     await sayYes(ui);
     await ui.press("Close store list");
@@ -3408,7 +3412,7 @@ for (const [reason, says] of [
     ui.label(new RegExp(`^Zepto, ${says}`));
     assert.ok(!has(ui, "Check Zepto’s place"));
     assert.ok(!ui.labels().some((label) => byYou.test(label)));
-    assert.equal(JSON.parse(ui.saved.get(access)).byYou, undefined);
+    assert.equal(JSON.parse(ui.saved.get(access)).byYou.zepto.held, true);
     assert.deepEqual(syncing(ui), []);
   });
 }
@@ -5408,7 +5412,7 @@ async function inGurugram(t, stores = ["blinkit", "zepto"], area = dlf) {
       access,
       JSON.stringify({
         scope,
-        placeRule: 2,
+        placeRule: 3,
         unshown: [],
         ...Object.fromEntries(stores.map((store) => [store, "connected"])),
       }),
@@ -5638,7 +5642,7 @@ test("a doubtful reading alone never marks a store as elsewhere", async (t) => {
   assert.match(ui.text(), /Location not confirmed on Blinkit/);
 });
 
-test("a list saved under the older place rule doubts Blinkit and BigBasket once, until their place is read again", async (t) => {
+test("a list saved under the older place rule doubts Blinkit, Zepto and BigBasket once, until their place is read again", async (t) => {
   const stores = ["blinkit", "bigbasket", "zepto"];
   const older = (list) => ({ ...list, placeRule: 1 });
   let ui = await restart(t, await inGurugram(t, stores), older, dlf);
@@ -5661,10 +5665,14 @@ test("a list saved under the older place rule doubts Blinkit and BigBasket once,
   for (const again of [false, true]) {
     if (again) ui = await restart(t, ui, undefined, dlf);
     await openStores(ui);
-    // The user sets Blinkit's place, so its open question shows at once.
+    // The user sets the place of these two, so an open question shows at once. Zepto's was read since.
     ui.label(/^Blinkit, Check your area.*Location not confirmed$/);
-    for (const name of ["BigBasket", "Zepto"])
-      ui.label(new RegExp(`^${name}, Connected$`));
+    ui.label(
+      again
+        ? /^Zepto, Connected$/
+        : /^Zepto, Check your area.*Location not confirmed$/,
+    );
+    ui.label(/^BigBasket, Connected$/);
     assert.doesNotMatch(ui.text(), /You confirmed this area/);
     await ui.press("Close store list");
     await search("unclear");
@@ -6004,13 +6012,6 @@ test("Minutes that shows another place after it moved by itself is marked", asyn
 test("with only a PIN as the area, a store's price counts in the total with the warning, and in no claim", async (t) => {
   // Old saved data: its stores are connected, so no place is asked for.
   const ui = await restart(t, await mixedCart(t), undefined, bare);
-  // Checked as the app does it: the user says Done, and a price is found.
-  await openStores(ui);
-  await ui.press(/^Blinkit, Check your area/);
-  await ui.load(pageOf(ui, "blinkit"));
-  await ui.press("Done with Blinkit");
-  await ui.capture("blinkit", [milk("blinkit", 0, 20)]);
-  await ui.tick(0);
   await openStores(ui);
   ui.label(/^Blinkit, Check your area.*Location not confirmed$/);
   await ui.press("Close store list");
@@ -6362,7 +6363,7 @@ test("the saved list of stores names those in doubt and those elsewhere, and not
   assert.deepEqual(list, {
     blinkit: "connected",
     zepto: "connected",
-    placeRule: 2,
+    placeRule: 3,
     unshown: ["blinkit"],
     elsewhere: ["blinkit"],
   });
@@ -7346,9 +7347,11 @@ test("Order completed finishes the store's order and goes on to the next store",
 test("without a place name the connected stores still work, and buying or checkout asks for nothing", async (t) => {
   const ui = await restart(t, await mixedCart(t), undefined, bare);
   await openStores(ui);
+  // Blinkit's page can't be asked about without the user's own place, so that comes first.
   await ui.press(/^Blinkit, Check your area/);
-  assert.ok(!asksForPlace(ui));
-  await ui.press("Close Blinkit");
+  assert.ok(asksForPlace(ui));
+  assert.ok(!has(ui, "Close Blinkit"));
+  await ui.press("Close delivery map");
   await ui.press("Close store list");
   await ui.search();
   await ui.capture("blinkit", [milk("blinkit", 0, 20)]);
@@ -7387,7 +7390,7 @@ test("an area with a place name is never asked for one", async (t) => {
   const ui = await restart(
     t,
     await mixedCart(t),
-    ({ scope }) => ({ scope, placeRule: 2, unshown: [] }),
+    ({ scope }) => ({ scope, placeRule: 3, unshown: [] }),
     dlf,
   );
   for (const [way, connect] of Object.entries(connects)) {

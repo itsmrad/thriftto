@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
+import { ELSEWHERE, unpriced } from "../bridge.ts";
 import { locationScript } from "../capture.bundle.ts";
 import { STORES } from "../capture.ts";
 import { asksUser, BY_HAND } from "../confirm-area.ts";
@@ -45,6 +46,8 @@ const bar =
   '<div id="promo" box="0 740 400 60" style="position:fixed;z-index:9;background-color:rgb(255, 255, 255)">Free delivery on your first order</div>';
 const dimmed =
   '<div id="promo" box="0 0 400 800" style="position:fixed;z-index:9;background-color:rgba(0, 0, 0, 0.5)"><div box="0 400 400 400" style="background-color:rgb(255, 255, 255)">Offer of the day</div></div>';
+const robot =
+  '<div id="captcha-box" box="0 100 400 300">Verify you are human</div>';
 const signIn =
   '<div role="dialog" id="promo" box="0 200 400 600" style="position:fixed;z-index:9;background-color:rgb(255, 255, 255)">Log in or sign up<input type="tel" placeholder="Enter mobile number" box="10 300 380 40"></div>';
 
@@ -537,3 +540,323 @@ for (const provider of ["zepto", "blinkit"]) {
     assert.equal(saved(ui).byYou, undefined);
   });
 }
+
+const amazonPrice = {
+  ...price("blinkit"),
+  productUrl: "https://www.amazon.in/dp/SAMPLE1234",
+  productId: "SAMPLE1234",
+};
+/** The first search after a restart. As the real script does, its page raises the alarm at another PIN it wasn't told of. */
+async function searchPage(ui, provider, place) {
+  const web = webOf(ui, provider);
+  const loaded = await ui.load(web);
+  const script = /const context=/.test(web.injectedJavaScript)
+    ? web.injectedJavaScript
+    : loaded;
+  const context = JSON.parse(/const context=(.*?);/.exec(script)[1]);
+  const data = JSON.stringify({
+    type: "thriftto-capture",
+    page: "ok",
+    candidates: [provider === "amazon-now" ? amazonPrice : price(provider)],
+  });
+  const away = place !== HERE && !/"yes":"\d{6}"/.test(script);
+  await ui.send(
+    web,
+    JSON.stringify({
+      ...context,
+      data: away ? ELSEWHERE + unpriced(data) : data,
+    }),
+  );
+  await ui.tick(1000);
+}
+for (const provider of HANDS) {
+  for (const place of [HERE, OTHER_PIN, OTHER_AREA])
+    test(`${provider}: the first search after a restart takes no yes to "${place}" away`, async (t) => {
+      const { ui, made } = await set(t, provider, place);
+      const again = await restart(t, ui);
+      await again.search();
+      await searchPage(again, provider, place);
+      await answer(again, provider, made);
+      await again.tick(1000);
+      assert.equal(saved(again).byYou?.[provider]?.held, false);
+      assert.ok(!(saved(again).elsewhere ?? []).includes(provider));
+    });
+  for (const how of ["no header", "no answer", "a robot check", "a refusal"])
+    test(`${provider}: after ${how} the yes waits, and counts again at the next start`, async (t) => {
+      const { ui, made } = await set(t, provider, HERE);
+      const again = await restart(t, ui);
+      await again.search();
+      await searchPage(again, provider, HERE);
+      if (how === "no answer")
+        for (let i = 0; i < 12; i++) await again.tick(20_000);
+      else if (how === "a refusal") {
+        const { onHttpError, source } = webOf(again, provider);
+        await again.tick(0);
+        onHttpError({ nativeEvent: { url: source.uri, statusCode: 403 } });
+      } else
+        await answer(
+          again,
+          provider,
+          page(provider, how === "no header" ? null : HERE, {
+            over: how === "no header" ? "" : robot,
+          }),
+        );
+      await again.tick(1000);
+      // Nothing counts meanwhile.
+      assert.equal(saved(again).byYou?.[provider]?.held, true);
+      const third = await restart(t, again);
+      await third.search();
+      await searchPage(third, provider, HERE);
+      await answer(third, provider, made);
+      await third.tick(1000);
+      assert.equal(saved(third).byYou?.[provider]?.held, false);
+    });
+}
+
+for (const provider of HANDS)
+  test(`${provider}: a yes the look couldn't check counts for no other area with our PIN, and Done on its page settles it`, async (t) => {
+    for (const [now, same] of [
+      [HERE, true],
+      // Now's header has the city and the PIN and no more, so there the two look the same.
+      ...(provider === "amazon-now"
+        ? []
+        : [["Sample Heights, Sector 45, Gurugram, Haryana 122002", false]]),
+    ]) {
+      const { ui, made } = await set(t, provider, HERE);
+      const again = await restart(t, ui);
+      await again.search();
+      // Our PIN stands in both, so its search page raises no alarm.
+      await searchPage(again, provider, HERE);
+      await answer(again, provider, page(provider, null));
+      await again.tick(1000);
+      await openStores(again);
+      assert.ok(again.list().unshown.includes(provider), "nothing counts");
+      made.show(now);
+      await again.press(`Open ${nameOf(provider)} to check its place`);
+      await answer(again, provider, made);
+      await done(again, provider, made);
+      await again.tick(0);
+      assert.equal(again.list().unshown.includes(provider), !same);
+      assert.equal(!!yesOf(again), !same);
+      await again.quit();
+      t.mock.timers.reset();
+    }
+  });
+
+for (const provider of HANDS)
+  test(`${provider}: after a robot check the user solves, the yes comes back with the next readable look, without a question`, async (t) => {
+    const { ui, made } = await set(t, provider, HERE);
+    const again = await restart(t, ui);
+    await again.search();
+    await searchPage(again, provider, HERE);
+    await answer(again, provider, page(provider, HERE, { over: robot }));
+    await again.tick(1000);
+    assert.equal(saved(again).byYou[provider].held, true);
+    await openStores(again);
+    await again.press(new RegExp(`^${nameOf(provider)}, `));
+    await answer(again, provider, page(provider, HERE, { over: robot }));
+    // Solved there.
+    await again.press(`Retry ${nameOf(provider)} sign-in check`);
+    await answer(again, provider, made);
+    await done(again, provider, made);
+    assert.ok(!yesOf(again), again.text());
+    assert.equal(saved(again).byYou[provider].held, false);
+  });
+
+const ROADS = [
+  "Old Delhi Road, Gurugram, Haryana",
+  "Gurgaon - Faridabad Road, Gurugram, Haryana",
+  "Karol Bagh, New Delhi",
+];
+for (const provider of ["zepto", "blinkit"])
+  for (const place of ROADS)
+    for (const own of [area, { ...area, locality: "DLF Phase 1, Gurugram" }])
+      test(`${provider}: after Done "${place}" is asked about, set to ${own.locality}, and the yes connects`, async (t) => {
+        const { ui } = await set(t, provider, place, own);
+        ui.label(connected(provider));
+        assert.equal(saved(ui).byYou[provider].held, false);
+      });
+
+test("a yes to a road called after a city is no yes to that city on a price page", async (t) => {
+  const { ui } = await set(t, "zepto", ROADS[0]);
+  assert.equal(saved(ui).byYou.zepto.shown, undefined);
+});
+
+for (const provider of HANDS)
+  test(`${provider}: a header too long to be handed over proves nothing by its PIN`, () => {
+    const long = `${"Sample Greens ".repeat(30)}Gurugram, Haryana 122002`;
+    const made = page(
+      provider,
+      "x",
+      provider === "amazon-now"
+        ? {
+            head: () =>
+              `${account("Hello, Zorblax")}<div id="glow-ingress-block" box="0 24 400 32">Deliver to ${long}</div>`,
+          }
+        : { head: () => heads[provider](long) },
+    );
+    for (const target of [{}, { done: false, asks: false, waits: true }]) {
+      const { state, place } = look(provider, made, target);
+      assert.notEqual(state, "synced");
+      assert.equal(place, undefined);
+    }
+  });
+
+for (const provider of HANDS)
+  test(`${provider}: a store that the last version took as proven by its PIN is asked about once after the update`, async (t) => {
+    const { ui, made } = await set(t, provider, HERE);
+    const { byYou: _, ...list } = saved(ui);
+    ui.saved.set(
+      ACCESS,
+      JSON.stringify({ ...list, unshown: [], placeRule: 2 }),
+    );
+    const { scope } = list;
+    await ui.quit();
+    ui.saved.set(PLACE, JSON.stringify({ scope, ...area }));
+    const again = await launch(t, false, undefined, undefined, {
+      kept: ui.saved,
+    });
+    await again.search();
+    await searchPage(again, provider, HERE);
+    // Amazon Now is read once more by itself, after the others.
+    for (let i = 0; i < 8; i++) {
+      if (webOf(again, provider)) await answer(again, provider, made);
+      await again.tick(30_000);
+    }
+    await openStores(again);
+    assert.ok(again.list().unshown.includes(provider));
+    // Now's header names the city, so both places stand there at once.
+    if (!yesOf(again)) await again.press(`Check ${nameOf(provider)}’s place`);
+    await again.press(yesOf(again));
+    await again.tick(0);
+    assert.equal(saved(again).byYou[provider].held, false);
+    // Only once.
+    const third = await restart(t, again);
+    await third.search();
+    await searchPage(third, provider, HERE);
+    await answer(third, provider, made);
+    await third.tick(1000);
+    assert.equal(saved(third).byYou[provider].held, false);
+  });
+
+for (const provider of HANDS)
+  for (const how of ["a robot check", "a refusal", "no answer"])
+    test(`${provider}: the yes isn't lost by ${how}: the next start asks nothing and its price counts`, async (t) => {
+      const { ui, made } = await set(t, provider, HERE);
+      const again = await restart(t, ui);
+      await again.search();
+      await searchPage(again, provider, HERE);
+      if (how === "a robot check")
+        await answer(again, provider, page(provider, HERE, { over: robot }));
+      else if (how === "a refusal") {
+        const { onHttpError, source } = webOf(again, provider);
+        onHttpError({ nativeEvent: { url: source.uri, statusCode: 403 } });
+      } else for (let i = 0; i < 12; i++) await again.tick(20_000);
+      await again.tick(1000);
+      const third = await restart(t, again);
+      await third.search();
+      await searchPage(third, provider, HERE);
+      await answer(third, provider, made);
+      await third.tick(1000);
+      assert.equal(saved(third).byYou?.[provider]?.held, false);
+    });
+
+for (const provider of ["zepto", "blinkit"])
+  test(`${provider}: until the yes the search says "Check your area" like the store list, never "Connected"`, async (t) => {
+    const made = page(provider, null);
+    // Set up while an answer is on the screen, so this store has none there.
+    const other = provider === "zepto" ? "blinkit" : "zepto";
+    const ui = await launch(t, false, [other], undefined, { area });
+    await ui.search();
+    await ui.capture(other, [price(other)]);
+    await openStores(ui);
+    await ui.press(new RegExp(`^${nameOf(provider)}, Set location`));
+    await answer(ui, provider, made);
+    made.show(HERE);
+    await done(ui, provider, made);
+    const said = () =>
+      ui.labels().filter((l) => l.startsWith(nameOf(provider)));
+    ui.label(new RegExp(`^${nameOf(provider)}, Check your area`));
+    await ui.press("Close store list");
+    assert.ok(
+      said().some((l) => l.startsWith(`${nameOf(provider)}: Check your area.`)),
+      `${ui.labels()}`,
+    );
+    assert.ok(!said().some((l) => /: Connected/.test(l)));
+  });
+
+for (const provider of ["zepto", "blinkit"])
+  for (const how of ["no header", "a robot check", "no answer"])
+    test(`${provider}: a yes to a header without a PIN doesn't count after ${how}, as the area may have changed since`, async (t) => {
+      const { ui, made } = await set(t, provider, NO_PIN);
+      made.show("Sample Heights, Sector 45, Gurugram, Haryana, India");
+      const again = await restart(t, ui);
+      await again.search();
+      // A header without a PIN raises no alarm on the search page.
+      await searchPage(again, provider, HERE);
+      if (how === "no answer")
+        for (let i = 0; i < 12; i++) await again.tick(20_000);
+      else
+        await answer(
+          again,
+          provider,
+          page(provider, how === "no header" ? null : NO_PIN, {
+            over: how === "no header" ? "" : robot,
+          }),
+        );
+      await again.tick(1000);
+      await openStores(again);
+      assert.ok(again.list().unshown.includes(provider), "nothing counts");
+      assert.ok(
+        !again.labels().some((label) => /You confirmed this area/.test(label)),
+      );
+    });
+
+/** The search page has no prices, but one of these. */
+for (const provider of HANDS)
+  for (const how of ["captcha", "blocked"])
+    test(`${provider}: a search that ends in "${how}" doesn't lose the yes: Done on its page asks nothing`, async (t) => {
+      const { ui, made } = await set(t, provider, HERE);
+      const again = await restart(t, ui);
+      await again.search();
+      const web = webOf(again, provider);
+      const loaded = await again.load(web);
+      const script = /const context=/.test(web.injectedJavaScript)
+        ? web.injectedJavaScript
+        : loaded;
+      await again.send(
+        web,
+        JSON.stringify({
+          ...JSON.parse(/const context=(.*?);/.exec(script)[1]),
+          data: JSON.stringify({
+            type: "thriftto-capture",
+            page: how,
+            candidates: [],
+          }),
+        }),
+      );
+      for (let i = 0; i < 12; i++) await again.tick(20_000);
+      await openStores(again);
+      await again.press(new RegExp(`^${nameOf(provider)}, `));
+      await answer(again, provider, made);
+      await done(again, provider, made);
+      // First for the check, then its page opens anew for the place.
+      if (webOf(again, provider)) {
+        await answer(again, provider, made);
+        await done(again, provider, made);
+      }
+      assert.ok(!yesOf(again), "asked again");
+      assert.equal(saved(again).byYou?.[provider]?.held, false);
+    });
+
+for (const provider of HANDS)
+  test(`${provider}: a robot check on the page the user opened doesn't lose the yes: no second question`, async (t) => {
+    const { ui, made } = await set(t, provider, HERE);
+    await ui.press(connected(provider));
+    await answer(ui, provider, page(provider, HERE, { over: robot }));
+    await ui.press(`Retry ${nameOf(provider)} sign-in check`);
+    await answer(ui, provider, made);
+    await done(ui, provider, made);
+    assert.ok(!yesOf(ui), "asked again");
+    assert.equal(saved(ui).byYou?.[provider]?.held, false);
+  });

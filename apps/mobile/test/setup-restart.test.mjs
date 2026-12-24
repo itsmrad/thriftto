@@ -360,9 +360,11 @@ test("closed: a set-up the user starts before the old one is read is not mixed w
 
 for (const [rule, unshown] of [
   [1, ["blinkit"]],
-  [2, []],
+  // There the PIN alone could prove Blinkit, which now takes the user's yes.
+  [2, ["blinkit"]],
+  [3, []],
 ])
-  test(`closed: under place rule ${rule} a saved place ${rule === 2 ? "still" : "no longer"} counts, and a disconnected store stays off`, async (t) => {
+  test(`closed: under place rule ${rule} a saved place ${rule === 3 ? "still" : "no longer"} counts, and a disconnected store stays off`, async (t) => {
     const first = await launch(t, false, ["blinkit", "zepto"]);
     await openStores(first);
     await first.press("Disconnect Zepto");
@@ -373,13 +375,13 @@ for (const [rule, unshown] of [
         .onPress(),
     );
     const record = JSON.parse(first.saved.get(ACCESS));
-    assert.equal(record.placeRule, 2);
+    assert.equal(record.placeRule, 3);
     assert.deepEqual(record.off, ["zepto"]);
     first.saved.set(ACCESS, JSON.stringify({ ...record, placeRule: rule }));
     const ui = await reopen(t, first);
     await openStores(ui);
     ui.label(
-      rule === 1
+      rule < 3
         ? /^Blinkit, Check your area.*Location not confirmed$/
         : /^Blinkit, Connected$/,
     );

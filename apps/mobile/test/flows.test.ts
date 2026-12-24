@@ -583,7 +583,7 @@ const storeList = JSON.stringify({
   zepto: "connected",
   scope: homeScope,
   unshown: ["zepto"],
-  placeRule: 2,
+  placeRule: 3,
 });
 const lockedLines = lines.map((line, i) =>
   i ? line : { ...line, uncertain: true as const },
@@ -802,7 +802,7 @@ test("saved data: a list from before the place rule that can't be read is neithe
   const doubted = ["blinkit", "zepto", "flipkart-minutes"];
   assert.deepEqual(doubtful(app.access()), doubted);
   assert.deepEqual([...app.access().connected], doubted);
-  assert.equal(app.list().placeRule, 2);
+  assert.equal(app.list().placeRule, 3);
   act(() => app.access().connect("zepto"));
   const later = JSON.stringify(app.list());
   app.end();
@@ -819,7 +819,7 @@ const allThree = {
   "flipkart-minutes": "connected",
   scope: homeScope,
   unshown: [],
-  placeRule: 2,
+  placeRule: 3,
 };
 
 test("saved data: a list that was read but is cut off stays on the phone until a store or area is set, and works after that", async () => {
@@ -855,7 +855,7 @@ test("saved data: a list that was read but is cut off stays on the phone until a
   // A new area is the other way out.
   const app = await startApp({}, { area, list: "{" });
   await app.choose(elsewhere);
-  assert.equal(app.list().placeRule, 2);
+  assert.equal(app.list().placeRule, 3);
   const next = await restart(app);
   assert.equal(next.unread(), false);
   await act(async () => next.access().connect("zepto"));
@@ -867,17 +867,20 @@ test("saved data: a list that was read but is cut off stays on the phone until a
 const five = { ...allThree, bigbasket: "connected", jiomart: "connected" };
 
 test("saved data: only the place rule with a list of unconfirmed stores confirms a store that its area's name was once enough for", async () => {
-  const newer = ["blinkit", "bigbasket"];
+  const newer = ["blinkit", "zepto", "bigbasket"];
   const four = ["blinkit", "zepto", "bigbasket", "flipkart-minutes"];
   // With the list broken or gone, no store's warning is known: all of them are unconfirmed.
   const all = ["blinkit", "zepto", "bigbasket", "flipkart-minutes", "jiomart"];
   for (const [damage, doubted] of [
     [{}, []],
-    // Rule 1 had already confirmed Zepto and Minutes by their city.
+    // An older version took the PIN for proof where the user is asked now.
+    [{ placeRule: 2 }, ["blinkit", "zepto"]],
+    [{ placeRule: 2, unshown: ["jiomart"] }, ["blinkit", "zepto", "jiomart"]],
+    // Rule 1 had already confirmed Minutes by its city.
     [{ placeRule: 1 }, newer],
     [{ placeRule: 1, unshown: ["jiomart"] }, [...newer, "jiomart"]],
     [{ placeRule: "invalid" }, four],
-    [{ placeRule: 3 }, four],
+    [{ placeRule: 4 }, four],
     // The old form, which never had to have a list.
     [{ placeRule: undefined }, four],
     [{ placeRule: undefined, unshown: undefined }, four],
@@ -892,7 +895,7 @@ test("saved data: only the place rule with a list of unconfirmed stores confirms
     assert.deepEqual(doubtful(app.access()), doubted, list);
     assert.deepEqual(app.list().unshown, doubted, list);
     assert.deepEqual([...app.access().connected], all, "no store is lost");
-    assert.equal(app.list().placeRule, 2);
+    assert.equal(app.list().placeRule, 3);
     app.end();
   }
 });
@@ -903,7 +906,8 @@ test("saved data: a store is doubted for the place rule once, until its own plac
   for (const [saved, doubted] of [
     [blinkit, ["blinkit"]],
     [{ ...blinkit, unshown: [], placeRule: 1 }, ["blinkit"]],
-    [{ ...five, placeRule: 1 }, ["blinkit", "bigbasket"]],
+    [{ ...five, placeRule: 1 }, ["blinkit", "zepto", "bigbasket"]],
+    [{ ...five, placeRule: 2 }, ["blinkit", "zepto"]],
   ] as const) {
     const left: string[] = [...doubted];
     let list = JSON.stringify(saved);
@@ -1187,7 +1191,7 @@ test("saved data: a first start with nothing saved works as before", async () =>
   const app = await startApp({}, {});
   assert.equal(app.unread(), false);
   assert.equal(app.access().firstRun, true);
-  assert.deepEqual(app.list(), { unshown: [], placeRule: 2 });
+  assert.deepEqual(app.list(), { unshown: [], placeRule: 3 });
   await app.choose(elsewhere);
   assert.equal(
     JSON.parse(app.keychain.get(cart.PIN_KEY) ?? "").pin,
@@ -9270,7 +9274,9 @@ test("with no confirmed store the results say so once, and each store offers a c
     ).length,
     1,
   );
-  press("Blinkit: Connected. Location not confirmed. Check Blinkit’s place");
+  press(
+    "Blinkit: Check your area. Location not confirmed. Check Blinkit’s place",
+  );
   assert.deepEqual([...(ask.mock.calls[0]?.arguments ?? [])], ["blinkit"]);
   assert.equal(fix.mock.callCount(), 0);
   act(() => renderer.unmount());
@@ -9339,6 +9345,8 @@ test("the store list opened for one store reads its place only where its own Che
   }
 });
 
+/** One object, as the app keeps it: a new one with each render would never end. */
+const named = { pin: lines[0]?.pin, locality: "Sample Area" };
 test("prices read before a store's area was confirmed are dropped once it is checked", () => {
   let search!: Parameters<typeof startSearch>[0];
   const connect = test.mock.fn();
@@ -9346,6 +9354,16 @@ test("prices read before a store's area was confirmed are dropped once it is che
     "App",
     {},
     {
+      // Blinkit's place is only asked about once the user has named their own.
+      "./Cart.tsx": {
+        useCart: () => ({
+          cart: lines,
+          ready: true,
+          savedArea: named,
+          update() {},
+        }),
+        CartSheet: "Cart",
+      },
       "./Stores": {
         useConnected: () => ({
           connected: stores,
@@ -9391,6 +9409,16 @@ function storeApp(online: readonly string[], unconfirmed: string[]) {
     "App",
     {},
     {
+      // Blinkit's place is only asked about once the user has named their own.
+      "./Cart.tsx": {
+        useCart: () => ({
+          cart: lines,
+          ready: true,
+          savedArea: named,
+          update() {},
+        }),
+        CartSheet: "Cart",
+      },
       "./Stores": {
         useConnected: () => {
           const [unshown, setUnshown] = useState(unconfirmed);
