@@ -385,7 +385,7 @@ const s = StyleSheet.create({
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderColor: c.border,
   },
-  name: { ...type.bodyStrong, color: c.ivory },
+  name: { ...type.bodyStrong, color: c.ivory, flexShrink: 1 },
   header: {
     flexDirection: "row",
     alignItems: "center",
@@ -403,7 +403,7 @@ const s = StyleSheet.create({
     backgroundColor: c.surface,
   },
   address: { ...type.label, color: c.ivory },
-  detail: { ...type.meta, color: c.muted },
+  detail: { ...type.meta, color: c.muted, flexShrink: 1 },
   body: { ...type.body, color: c.ivory },
   warn: { ...type.bodyStrong, color: c.warning },
   words: { gap: space.m, padding: space.l },
@@ -414,12 +414,18 @@ const s = StyleSheet.create({
     borderRadius: radius.m,
     backgroundColor: c.green,
   },
-  primaryText: { ...type.bodyStrong, color: c.onGreen },
+  primaryText: {
+    ...type.bodyStrong,
+    color: c.onGreen,
+    flexShrink: 1,
+    textAlign: "center",
+    paddingVertical: space.s,
+  },
   secondary: {
     minHeight: 52,
     paddingHorizontal: space.l,
     borderRadius: radius.m,
     backgroundColor: c.raised,
   },
-  secondaryText: { ...type.bodyStrong, color: c.ivory },
+  secondaryText: { ...type.bodyStrong, color: c.ivory, flexShrink: 1 },
 });
