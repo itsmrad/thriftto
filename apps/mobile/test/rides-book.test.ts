@@ -198,7 +198,7 @@ async function phone(
       site.alive = false;
     };
   };
-  const names = ["Modal", "Text", "TextInput", "View"];
+  const names = ["Modal", "ScrollView", "Text", "TextInput", "View"];
   const modules: Props = {
     "react-native": {
       ...Object.fromEntries(names.map((name) => [name, name])),
@@ -592,6 +592,53 @@ test("Back on the question closes only the question, and a second Back closes th
       assert.equal(app.left(), 1, `${way}, ${moment}, again`);
       t.mock.timers.reset();
     }
+});
+
+test("the company's own price and rules stand under the driver's warning, for booking and signing in", async (t) => {
+  for (const why of ["book", "sign in"]) {
+    const app = await phone(t, { why });
+    await app.ask();
+    assert.match(
+      app.words(),
+      /^This can call a real driver\.\nAlder's own price, fees and rules apply\. To cancel, use its page\.$/m,
+      why,
+    );
+    t.mock.timers.reset();
+  }
+});
+
+test("with the largest text the words scroll and every button stays on the screen", async (t) => {
+  const app = await phone(t);
+  const check = (step: string) => {
+    const [window] = app.all("Modal");
+    const of = (type: string) =>
+      window?.findAll((node) => (node.type as unknown) === type) ?? [];
+    const [words, more] = of("ScrollView");
+    assert.ok(words && !more, step);
+    assert.equal(words.props.style.flexShrink, 1, step);
+    assert.equal(words.parent?.props.style.flexShrink, 1, step);
+    const inside = (type: string) =>
+      words.findAll((node) => (node.type as unknown) === type);
+    assert.equal(inside("Button").length, 0, step);
+    assert.ok(of("Button").length > 1, step);
+    const scrolls = new Set(inside("Text"));
+    for (const { props } of of("Text").filter((text) => !scrolls.has(text)))
+      assert.equal(
+        props.maxFontSizeMultiplier,
+        2,
+        `${step}: ${props.children}`,
+      );
+  };
+  check("covered");
+  await app.ask();
+  check("the question");
+  await app.press(/^Keep the page covered/);
+  await app.lift();
+  await app.back();
+  await app.covered();
+  check("did you book");
+  await app.told("onError");
+  check("no connection");
 });
 
 const BACKS: [way: string, back: (app: Phone) => Promise<unknown>][] = [

@@ -18,6 +18,7 @@ import {
   AppState,
   BackHandler,
   Modal,
+  ScrollView,
   StyleSheet,
   Text,
   TextInput,
@@ -50,6 +51,9 @@ import { useWindow } from "./window.ts";
  */
 const opened = new Set<string>();
 
+/** Words that don't scroll grow to twice their size at most, so the buttons stay on a small screen. */
+const GROWS = 2;
+
 function Header({
   name,
   label,
@@ -65,10 +69,16 @@ function Header({
         <Icon name="back" />
       </Button>
       <View style={s.grow}>
-        <Text accessibilityRole="header" style={s.title}>
+        <Text
+          maxFontSizeMultiplier={GROWS}
+          accessibilityRole="header"
+          style={s.title}
+        >
           {name}
         </Text>
-        <Text style={s.detail}>Its own page, with your trip</Text>
+        <Text maxFontSizeMultiplier={GROWS} style={s.detail}>
+          Its own page, with your trip
+        </Text>
       </View>
     </View>
   );
@@ -299,32 +309,39 @@ export function CompanyPage({
             <View style={s.card}>
               {state.step === "asking" ? (
                 <>
-                  <Text accessibilityRole="header" style={s.title}>
-                    {again ? `Open ${name}'s page again` : purpose}?
-                  </Text>
-                  <Text style={s.body}>From {placeLine(trip.pickup)}</Text>
-                  <Text style={s.body}>To {placeLine(trip.drop)}</Text>
-                  {row && (
+                  <ScrollView style={s.words} contentContainerStyle={s.lines}>
+                    <Text accessibilityRole="header" style={s.title}>
+                      {again ? `Open ${name}'s page again` : purpose}?
+                    </Text>
+                    {/* First, as large text pushes the rest out of sight until it is scrolled. */}
+                    <Text style={s.warn}>This can call a real driver.</Text>
                     <Text style={s.body}>
-                      {[
-                        row.fare.vehicle,
-                        row.fare.fare
-                          ? fareText(row.fare.fare)
-                          : "Fare not read",
-                        readAt(row.at),
-                        row.check && CHECK,
-                      ]
-                        .filter(Boolean)
-                        .join(" · ")}
+                      {name}'s own price, fees and rules apply. To cancel, use
+                      its page.
                     </Text>
-                  )}
-                  <Text style={s.warn}>This can call a real driver.</Text>
-                  {moved && (
-                    <Text style={s.warn}>
-                      One tap on Book now requests a real ride.
-                    </Text>
-                  )}
-                  {again && <Text style={s.warn}>{running}</Text>}
+                    {moved && (
+                      <Text style={s.warn}>
+                        One tap on Book now requests a real ride.
+                      </Text>
+                    )}
+                    {again && <Text style={s.warn}>{running}</Text>}
+                    <Text style={s.body}>From {placeLine(trip.pickup)}</Text>
+                    <Text style={s.body}>To {placeLine(trip.drop)}</Text>
+                    {row && (
+                      <Text style={s.body}>
+                        {[
+                          row.fare.vehicle,
+                          row.fare.fare
+                            ? fareText(row.fare.fare)
+                            : "Fare not read",
+                          readAt(row.at),
+                          row.check && CHECK,
+                        ]
+                          .filter(Boolean)
+                          .join(" · ")}
+                      </Text>
+                    )}
+                  </ScrollView>
                   <Button
                     accessibilityLabel={`Yes, let my taps reach ${name}'s page`}
                     disabled={!armed}
@@ -333,7 +350,9 @@ export function CompanyPage({
                     }
                     style={s.primary}
                   >
-                    <Text style={s.primaryText}>Yes, open it for my taps</Text>
+                    <Text maxFontSizeMultiplier={GROWS} style={s.primaryText}>
+                      Yes, open it for my taps
+                    </Text>
                   </Button>
                   <Button
                     accessibilityLabel="Keep the page covered"
@@ -341,27 +360,65 @@ export function CompanyPage({
                     onPress={keep}
                     style={s.secondary}
                   >
-                    <Text style={s.quietText}>Keep it covered</Text>
+                    <Text maxFontSizeMultiplier={GROWS} style={s.quietText}>
+                      Keep it covered
+                    </Text>
                   </Button>
                 </>
               ) : state.step === "lifting" ? (
                 <Text style={s.body}>Opening {name}'s page…</Text>
               ) : (
                 <>
+                  <ScrollView style={s.words} contentContainerStyle={s.lines}>
+                    {asks && (
+                      <>
+                        <Text accessibilityRole="header" style={s.title}>
+                          Did you book on {name}?
+                        </Text>
+                        <Text style={s.body}>
+                          Its page was open for your taps.
+                        </Text>
+                      </>
+                    )}
+                    {ride === "said" && load === "yes" && (
+                      <Text style={s.body}>
+                        thriftto can't see your ride. Follow it, or cancel it,
+                        on {name}'s page.
+                      </Text>
+                    )}
+                    {again && load === "yes" && known && !asks && moved && (
+                      <Text style={s.body}>{name}'s page has moved on.</Text>
+                    )}
+                    <Text style={s.body}>{words[load]}</Text>
+                    {again && load !== "yes" && load !== "asking" && (
+                      <Text style={s.warn}>{running}</Text>
+                    )}
+                    {!allowed && (
+                      <Text style={s.detail}>
+                        Booking here is switched off in this version of
+                        thriftto.
+                      </Text>
+                    )}
+                    {allowed && load === "yes" && !known && (
+                      <Text style={s.warn}>
+                        thriftto can't tell which page this is, so it stays
+                        covered.
+                      </Text>
+                    )}
+                  </ScrollView>
                   {asks && (
                     <>
-                      <Text accessibilityRole="header" style={s.title}>
-                        Did you book on {name}?
-                      </Text>
-                      <Text style={s.body}>
-                        Its page was open for your taps.
-                      </Text>
                       <Button
                         accessibilityLabel="Yes, I booked"
                         onPress={() => setRide("said")}
                         style={s.primary}
                       >
-                        <Text style={s.primaryText}>Yes, I booked</Text>
+                        <Text
+                          maxFontSizeMultiplier={GROWS}
+                          style={s.primaryText}
+                        >
+                          Yes, I booked
+                        </Text>
                       </Button>
                       <Button
                         accessibilityLabel="No, I didn't"
@@ -371,22 +428,11 @@ export function CompanyPage({
                         }}
                         style={s.secondary}
                       >
-                        <Text style={s.quietText}>No, I didn't</Text>
+                        <Text maxFontSizeMultiplier={GROWS} style={s.quietText}>
+                          No, I didn't
+                        </Text>
                       </Button>
                     </>
-                  )}
-                  {ride === "said" && load === "yes" && (
-                    <Text style={s.body}>
-                      thriftto can't see your ride. Follow it, or cancel it, on{" "}
-                      {name}'s page.
-                    </Text>
-                  )}
-                  {again && load === "yes" && known && !asks && moved && (
-                    <Text style={s.body}>{name}'s page has moved on.</Text>
-                  )}
-                  <Text style={s.body}>{words[load]}</Text>
-                  {again && load !== "yes" && load !== "asking" && (
-                    <Text style={s.warn}>{running}</Text>
                   )}
                   {/* One tap, one load, counted like any other. */}
                   {load in failed && (
@@ -395,14 +441,12 @@ export function CompanyPage({
                       onPress={() => setLoad("asking")}
                       style={s.secondary}
                     >
-                      <Text style={s.quietText}>Try again</Text>
+                      <Text maxFontSizeMultiplier={GROWS} style={s.quietText}>
+                        Try again
+                      </Text>
                     </Button>
                   )}
-                  {!allowed ? (
-                    <Text style={s.detail}>
-                      Booking here is switched off in this version of thriftto.
-                    </Text>
-                  ) : load !== "yes" ? null : known ? (
+                  {allowed && load === "yes" && known && (
                     <Button
                       accessibilityLabel={
                         again ? `${purpose}, open it again` : purpose
@@ -412,15 +456,13 @@ export function CompanyPage({
                       }
                       style={asks ? s.secondary : s.primary}
                     >
-                      <Text style={asks ? s.quietText : s.primaryText}>
+                      <Text
+                        maxFontSizeMultiplier={GROWS}
+                        style={asks ? s.quietText : s.primaryText}
+                      >
                         {again ? "Open it again" : purpose}
                       </Text>
                     </Button>
-                  ) : (
-                    <Text style={s.warn}>
-                      thriftto can't tell which page this is, so it stays
-                      covered.
-                    </Text>
                   )}
                 </>
               )}
@@ -452,7 +494,11 @@ const s = StyleSheet.create({
   body: { ...type.body, color: c.ivory },
   warn: { ...type.bodyStrong, color: c.warning },
   shade: { flex: 1, backgroundColor: "#00000040" },
+  // The words give way, not the buttons.
+  words: { flexGrow: 0, flexShrink: 1 },
+  lines: { gap: space.s },
   card: {
+    flexShrink: 1,
     gap: space.s,
     padding: space.l,
     borderTopLeftRadius: radius.l,
