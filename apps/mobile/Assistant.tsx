@@ -27,7 +27,9 @@ import {
   onFirstPage,
   PRODUCTION_PARALLEL,
   replied,
+  type Stops,
   startSearch,
+  stoppedSince,
 } from "./search";
 import {
   anotherPlace,
@@ -63,6 +65,8 @@ type Props = {
   waking?: readonly Provider[];
   /** Those of `waking` whose place is being read or set now. A search waits for them. */
   reading?: readonly Provider[];
+  /** What the stores said that stopped the app. */
+  stops?: Stops;
   /** Has the places of all of `waking` read. */
   wake?: () => void;
 };
@@ -82,6 +86,7 @@ export function Assistant({
   rechecking = [],
   waking = [],
   reading = [],
+  stops = {},
   wake,
   add,
   answered,
@@ -115,6 +120,7 @@ export function Assistant({
     index: number;
     line: Line;
     query: string;
+    before: Stops;
   }>();
   const run = useRef<ReturnType<typeof startSearch>>(undefined);
   const pending = useRef<AbortController>(undefined);
@@ -216,24 +222,33 @@ export function Assistant({
     setMessage("");
     setBusy("Checking your area…");
     wake?.();
-    setWaiting({ index, line, query });
+    setWaiting({ index, line, query, before: stops });
   }
   const placesRead = useEffectEvent(() => {
     if (!waiting) return;
     setWaiting(undefined);
     setBusy("");
-    search(waiting.index, waiting.line, waiting.query);
+    const { index, line, query, before } = waiting;
+    search(index, line, query, stoppedSince(before, stops, targetsOf(line)));
   });
   const waits =
     !!waiting && targetsOf(waiting.line).some((p) => reading.includes(p));
   useEffect(() => {
     if (waiting && !waits) placesRead();
   }, [waiting, waits]);
-  function search(index: number, line: Line, query: string) {
-    const stores = targetsOf(line).filter((p) => !waking.includes(p));
+  function search(
+    index: number,
+    line: Line,
+    query: string,
+    /** Stores that stopped the app while this search waited. They aren't loaded for its tap any more. */
+    { left, why }: Partial<ReturnType<typeof stoppedSince>> = {},
+  ) {
+    const stores = targetsOf(line).filter(
+      (p) => !waking.includes(p) && !left?.includes(p),
+    );
+    setMessage(why ?? "");
     if (!pin || !stores.length) return;
     setBusy(`Searching for ${query}…`);
-    setMessage("");
     const heard: Provider[] = [];
     const score = relevance(query);
     const starting = onFirstPage(stores, (started) => asked?.(started));

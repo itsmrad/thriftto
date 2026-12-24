@@ -29,7 +29,15 @@ const settings = (inject) => ({
     "process.env.EXPO_PUBLIC_PRICES_ENDPOINT": '"https://example.invalid"',
   },
 });
-const bundle = (inject) => buildSync(settings(inject)).outputFiles[0].text;
+/**
+ * Grocery alone, as with the Rides switch for "coming soon" off: these tests have no tab library.
+ * The shipped bar is in rides-soon.test.mjs.
+ */
+const bundle = (inject) =>
+  buildSync(settings(inject)).outputFiles[0].text.replace(
+    "var RIDES_SOON = true;",
+    "var RIDES_SOON = false;",
+  );
 const bundles = {};
 const app = (fees) =>
   (bundles[fees] ??= bundle(fees ? [require.resolve(`./${fees}.ts`)] : []));

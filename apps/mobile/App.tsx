@@ -30,13 +30,14 @@ import {
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { Assistant } from "./Assistant";
 import { useBack } from "./back";
-import { askOrdered, CartSheet, checkoutPage, useCart } from "./Cart.tsx";
+import { askLocked, CartSheet, checkoutPage, useCart } from "./Cart.tsx";
 import { PROVIDERS, type Provider, type ReviewItem, STORES } from "./capture";
 import {
   type CartItem,
   type Drops,
   dropped,
   maybeOrdered,
+  type Outcome,
   reconcileStore,
   setPinned,
   setQuantity,
@@ -555,6 +556,8 @@ function Compare({
   const [found, setFound] = useState<ReviewItem[]>([]);
   const [basketOffers, setBasketOffers] = useState<ReviewItem[]>([]);
   const [basketHeard, setBasketHeard] = useState<readonly string[]>([]);
+  // Here, because the cart closes when a store's page opens.
+  const [asks, setAsks] = useState<Record<string, Outcome>>({});
   const hear: Hear = (item, answered, asked = PROVIDERS) =>
     setBasketHeard((previous) => {
       const old = asked.map((provider) => heardKey(provider, item));
@@ -576,7 +579,8 @@ function Compare({
   };
 
   const [page, setPage] = useState<Visible>();
-  const [storesOpen, setStoresOpen] = useState(false);
+  /** A store: the list opens with the question about its place. */
+  const [storesOpen, setStoresOpen] = useState<boolean | Provider>(false);
   const [lastStore, setLastStore] = useState<Provider>();
   const [pendingStore, setPendingStore] = useState<Visible>();
   const [queue, setQueue] = useState<Provider[]>([]);
@@ -655,6 +659,23 @@ function Compare({
     readSaved,
     startNewCart,
   } = useCart();
+  // It holds only for the line it was learned for, so not after a new price, quantity or place, nor once that was deleted.
+  // Nor for one that may have been ordered: it would invite the user to buy it a second time.
+  useEffect(() => {
+    const kept = Object.entries(asks).filter(([key, { item }]) =>
+      cart.some(
+        (line) =>
+          line.key === key &&
+          !maybeOrdered(line) &&
+          line.pin === item.pin &&
+          line.storeId === item.storeId &&
+          line.priceInr === item.priceInr &&
+          line.quantity === item.quantity,
+      ),
+    );
+    if (kept.length < Object.keys(asks).length)
+      setAsks(Object.fromEntries(kept));
+  }, [asks, cart]);
   const {
     connected,
     states = {},
@@ -722,6 +743,8 @@ function Compare({
   const [cartOpen, setCartOpen] = useState(false);
   const [listSearching, setListSearching] = useState(false);
   const [cartWorking, setCartWorking] = useState(false);
+  /** A refresh in the open cart waits for the places of `waking`. */
+  const [cartWaits, setCartWaits] = useState(false);
   // Never a look on its own at a store that refused, wanted a check or asked for a sign-in.
   const rechecks = doubted.filter(
     (provider) =>
@@ -738,12 +761,18 @@ function Compare({
   /**
    * A sync waits for a search, the cart and a store's own page, so that no store has two pages at work.
    * The stores it was busy with start again after that.
-   * A place that is only read again, or lost and set again, also goes on behind the cart, where its prices count.
+   * A place that is only read again, or lost and set again, also goes on behind the cart, where its prices count,
+   * and so does one that the cart's refresh waits for.
    * After a trip to Shop it is also read beside a search, where that leaves a page free.
    */
   const wanted = [
     ...rechecks,
-    ...queue.filter((store) => !cartOpen || placing.includes(store)),
+    ...queue.filter(
+      (store) =>
+        !cartOpen ||
+        placing.includes(store) ||
+        (cartWaits && waking.includes(store)),
+    ),
   ].filter(
     // They wait for the late page, not for a place: JioMart's setup stays alone, also beside it.
     (store) =>
@@ -1790,7 +1819,7 @@ function Compare({
         adding.current ||
         !!orders ||
         picker ||
-        storesOpen ||
+        !!storesOpen ||
         !!switchTo ||
         (!!page && page.mode !== "checkout"),
       count: cartCount,
@@ -1811,7 +1840,7 @@ function Compare({
         setBasketOffers([]);
         setHandoff(undefined);
         setTestAdd(undefined);
-        return updateCart(() => []);
+        return updateCart(() => [], PROVIDERS);
       },
       query,
       offers: lastSearch.current.filter((item) => found.includes(item)),
@@ -2179,9 +2208,18 @@ function Compare({
                 states={states}
                 reduced={reduced}
                 connected={connected}
-                results={answers}
+                results={{
+                  // A store that stopped in its setup has no answer here, but a reason.
+                  ...stops,
+                  ...(refusal && { instamart: refusal }),
+                  ...answers,
+                }}
                 late={lateStore}
                 hasProducts={products.length > 0}
+                ask={(provider) => {
+                  Keyboard.dismiss();
+                  setStoresOpen(provider);
+                }}
                 fix={(provider, uri, mode) => {
                   visitStore(provider);
                   const next =
@@ -2294,6 +2332,7 @@ function Compare({
               rechecking={[...doubted, ...waking]}
               waking={waking}
               reading={reading}
+              stops={stops}
               wake={() => void wake()}
               reduced={reduced}
               searching={working}
@@ -2619,11 +2658,15 @@ function Compare({
           looking={doubted}
           places={places}
           look={look}
+          ask={typeof storesOpen === "string" ? storesOpen : undefined}
           confirmArea={(provider) => void confirmArea(provider)}
           takeBack={takeBack}
           synced={synced}
           area={area}
-          editLocation={() => setPicker(true)}
+          editLocation={() => {
+            setStoresOpen(true);
+            setPicker(true);
+          }}
           after={lastStore}
           states={states}
           connected={connected}
@@ -2635,6 +2678,7 @@ function Compare({
             ...(refusal && { instamart: refusal }),
           }}
           open={(next) => {
+            setStoresOpen(true);
             visitStore(next.provider);
             // A store's own page needs no location, and asking for one here would sync, so reconnect, the store.
             if (next.mode !== "session" && askPlace(next)) return;
@@ -2672,6 +2716,12 @@ function Compare({
           offers={basketOffers}
           heard={basketHeard}
           hear={hear}
+          asks={asks}
+          setAsks={(item, result) =>
+            setAsks(({ [item.key]: _, ...rest }) =>
+              result ? { ...rest, [item.key]: { item, result } } : rest,
+            )
+          }
           orders={orders}
           setOrders={setOrders}
           cart={cart}
@@ -2685,7 +2735,9 @@ function Compare({
           rechecking={[...doubted, ...waking]}
           waking={waking}
           reading={reading}
+          stops={stops}
           wake={() => void wake()}
+          waits={setCartWaits}
           working={setCartWorking}
           open={(next) => {
             setCartOpen(false);
@@ -2721,27 +2773,17 @@ function Compare({
                 entry.provider === page.provider && maybeOrdered(entry),
             )
               ? () => {
-                  const resolve = (decision: "empty" | "finished") => {
-                    updateCart((current) =>
-                      reconcileStore(current, page.provider, decision),
+                  askLocked(page.provider, (decision) => {
+                    updateCart(
+                      (current) =>
+                        reconcileStore(current, page.provider, decision),
+                      decision === "unsure" ? [] : [page.provider],
                     );
                     if (orders && decision === "finished")
                       setOrders(nextOrder(orders, cart));
                     setPage(undefined);
                     setCartOpen(true);
-                  };
-                  const { name } = STORES[page.provider];
-                  askOrdered(
-                    page.provider,
-                    `Your cart there is also empty after you pay. If you may have paid, first check your orders on ${name}, or your bank. If you're not sure, keep your items locked, so you don't pay twice.`,
-                    "Keep locked",
-                    () => resolve("finished"),
-                    // False for whoever paid: an empty cart alone would be true for them too.
-                    {
-                      text: "No order, not in cart",
-                      onPress: () => resolve("empty"),
-                    },
-                  );
+                  });
                 }
               : undefined
           }
@@ -2814,6 +2856,23 @@ function Compare({
         <SwitchPin
           pin={switchTo.pin}
           cart={cart}
+          unlock={(provider) =>
+            askLocked(provider, (decision) => {
+              let empty = false;
+              updateCart(
+                (current) => {
+                  const next = reconcileStore(current, provider, decision);
+                  empty = !next.length;
+                  return next;
+                },
+                decision === "unsure" ? [] : [provider],
+              );
+              // Nothing is left to ask about: as with an empty cart.
+              if (!empty) return;
+              setSwitchTo(undefined);
+              whenSaved(switchTo, () => applyArea(switchTo));
+            })
+          }
           close={() => {
             setPendingStore(undefined);
             setSwitchTo(undefined);

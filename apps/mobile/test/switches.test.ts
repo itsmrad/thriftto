@@ -22,14 +22,16 @@ function load(name: string, imports: Record<string, unknown>) {
 }
 
 // shell/modes.ts is what the tab bar reads. The screen itself is left out.
-test("the Shop and Rides tabs are switched off", () => {
+test("Shop and ride compare are off, and the Rides tab says that rides are coming", () => {
   const shop = load("shop/index.ts", { "./Shopping": {} });
   const rides = load("rides/switch.ts", {});
   const modes = load("shell/modes.ts", {
     "../rides/Rides": {},
+    "../rides/Soon": {},
     "../rides/switch": rides,
     "../shop/index": shop,
   });
   assert.equal(modes.shoppingOn, false);
   assert.equal(modes.ridesOn, false);
+  assert.equal(modes.ridesSoon, true);
 });

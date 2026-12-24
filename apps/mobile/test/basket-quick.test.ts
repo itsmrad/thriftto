@@ -509,3 +509,195 @@ test("an Add button that shows an order or a payment is never pressed", async ()
     assert.equal(result.status, "failed", words);
   }
 });
+
+/** JioMart's button for a product with several sizes, and the window its press opens. All sizes and prices are made up. */
+const withOptions = (html: string) =>
+  html
+    .replace(
+      "add-button__addButton hasFocus",
+      "add-button__addButton   add-button__addButtonWithOptions  hasFocus",
+    )
+    .replace(
+      '<span class="add-button__addLabel">Add</span>',
+      '<span class="add-button__addLabel add-button__addLabelTop">ADD</span><span>2 options</span>',
+    );
+const size = (name: string, price: string) =>
+  `<div class="ProductOptionsDialog__variantCard"><div class="ProductOptionsDialog__variantName"><div>${name}</div></div><div class="ProductOptionsDialog__effectivePrice"><div>${price}</div></div><button class="ProductOptionsDialog__addButton" aria-label="Add item to cart"><span>ADD</span></button></div>`;
+const sizes = `<div class="ProductOptionsDialog__mobileOverlay ProductOptionsDialog__visible"><div class="ProductOptionsDialog__mobileSheetWrap ProductOptionsDialog__visible"><button aria-label="Close dialog"></button><div class="ProductOptionsDialog__mobileHeaderTitle">Sample milk</div>${size("500 ml", "₹32")}${size("1 L", "₹60")}<div>Item Total:</div><div>₹0</div><button aria-label="Confirm selection">Confirm</button></div></div>`;
+
+test("JioMart: a button that says it has options is never pressed, and the line stays free", async () => {
+  const html = withOptions(jiomartPage);
+  assert.notEqual(html, jiomartPage);
+  const answer = {
+    type: "thriftto-cart",
+    status: "failed",
+    reason: "pick_size",
+    added: 0,
+  };
+  for (const options of [
+    { html },
+    // Either sign is enough.
+    { html: html.replace("<span>2 options</span>", "") },
+    { html: html.replace("add-button__addButtonWithOptions", "") },
+    // The button's own words name them.
+    { html: html.replace('aria-label="Add to cart"', "") },
+    {
+      html: html.replace(
+        'aria-label="Add to cart"',
+        'aria-label="ADD 12 options"',
+      ),
+    },
+    // It says so only just before the press.
+    {
+      found: (doc: Document) =>
+        doc
+          .querySelector("[data-product-slug] button")
+          ?.classList.add("add-button__addButtonWithOptions"),
+    },
+  ]) {
+    const { result, pressed, elapsed, coded } = await add("jiomart", options);
+    assert.deepEqual(pressed, []);
+    assert.deepEqual(result, answer);
+    assert.ok(coded);
+    assert.ok(elapsed < 3_000, `${elapsed}`);
+  }
+  const page = checkout("jiomart");
+  page.started();
+  page.says(answer);
+  assert.ok(untouched(page.outcome()));
+  // Another product's sizes say nothing about ours.
+  const [head, mine, ...rest] = jiomartCards as [string, string, ...string[]];
+  const other = await add("jiomart", {
+    html: head + mine + withOptions(rest.join("")),
+  });
+  assert.equal(other.result.status, "added");
+  assert.deepEqual(other.pressed, [first.jiomart]);
+  // Nor does a product's own name.
+  const named = jiomartPage.replace(
+    /(<h3 class="productCard__productTitle">)[^<]*/,
+    "$1Sample 2 options Milk 500 ml",
+  );
+  assert.notEqual(named, jiomartPage);
+  const mild = await add("jiomart", { html: named });
+  assert.equal(mild.result.status, "added");
+  assert.deepEqual(mild.pressed, [first.jiomart]);
+});
+
+test("JioMart: a piece that is on our card already is told at once, and nothing is pressed", async () => {
+  const counter = (html: string) =>
+    html.replace(
+      /<button[^>]*add-button__addButton[\s\S]*?<\/button>/,
+      "<div><button>-</button><span>1</span><button>+</button></div>",
+    );
+  const html = counter(jiomartPage);
+  assert.notEqual(html, jiomartPage);
+  const { result, pressed, elapsed, coded } = await add("jiomart", { html });
+  assert.deepEqual(pressed, []);
+  assert.deepEqual(result, {
+    type: "thriftto-cart",
+    status: "failed",
+    reason: "not_confirmed",
+    added: 0,
+    observed: 1,
+  });
+  // So the line is locked.
+  assert.ok(!coded);
+  assert.ok(elapsed < 3_000, `${elapsed}`);
+  // With several sizes the number may count another one, wherever the card says so: then only the size is asked for.
+  for (const sized of [
+    html.replace(
+      "<button>+</button>",
+      '<button class="add-button__addButtonWithOptions">+</button>',
+    ),
+    html.replace("<button>+</button>", "<button>+</button><p>2 options</p>"),
+    // Any other number, too, and an Add of its own beside the button with the sizes.
+    html
+      .replace("<span>1</span>", "<span>2</span>")
+      .replace(
+        "<button>+</button>",
+        '<button class="add-button__addButtonWithOptions">+</button>',
+      ),
+    html
+      .replace("<span>1</span>", "<span>2</span>")
+      .replace("<button>+</button>", "<button>+ 2 options</button>"),
+    jiomartPage.replace(
+      /<button[^>]*add-button__addButton[\s\S]*?<\/button>/,
+      "$&<button>2 options</button>",
+    ),
+  ]) {
+    assert.notEqual(sized, html);
+    const asked = await add("jiomart", { html: sized });
+    assert.deepEqual(asked.pressed, []);
+    assert.deepEqual(asked.result, {
+      type: "thriftto-cart",
+      status: "failed",
+      reason: "pick_size",
+      added: 0,
+    });
+    assert.ok(asked.coded);
+  }
+  // Another product's counter says nothing about ours.
+  const [head, mine, ...rest] = jiomartCards as [string, string, ...string[]];
+  const other = await add("jiomart", {
+    html: head + mine + counter(rest.join("")),
+  });
+  assert.equal(other.result.status, "added");
+  assert.deepEqual(other.pressed, [first.jiomart]);
+});
+
+test("JioMart: a size window that stood there before the press says nothing about it", async () => {
+  const { result, pressed } = await add("jiomart", {
+    tick: (_, doc) => {
+      if (doc.querySelector("#sizes")) return;
+      const sheet = doc.createElement("div");
+      sheet.id = "sizes";
+      sheet.innerHTML = sizes;
+      doc.body.append(sheet);
+    },
+  });
+  assert.equal(result.status, "added", JSON.stringify(result));
+  assert.deepEqual(pressed, [first.jiomart]);
+});
+
+test("JioMart: after a press that opens the size window the line is never free, and nothing in it is pressed", async () => {
+  // Whether the card counts as well or not, and whether the window comes with the press or later.
+  for (const counted of [false, true])
+    for (const wait of [0, 1_500]) {
+      const seen = `${counted} ${wait}`;
+      let presses = 0;
+      let at = 0;
+      const open = (doc: Document) => {
+        const sheet = doc.createElement("div");
+        sheet.id = "sizes";
+        sheet.innerHTML = sizes;
+        for (const button of sheet.querySelectorAll("button"))
+          button.onclick = () => {
+            presses++;
+          };
+        doc.body.append(sheet);
+      };
+      const { result, elapsed, coded } = await add("jiomart", {
+        found: (doc) => {
+          const button = doc.querySelector<HTMLElement>(
+            "[data-product-slug] button",
+          );
+          assert.ok(button);
+          const count = button.onclick;
+          button.onclick = (event) => {
+            presses++;
+            if (counted) count?.call(button, event);
+            if (!wait) open(doc);
+          };
+        },
+        tick: (now, doc) => {
+          if (!presses) at = now;
+          else if (now - at >= wait && !doc.querySelector("#sizes")) open(doc);
+        },
+      });
+      assert.equal(presses, 1, seen);
+      assert.equal(result.reason, "not_confirmed", seen);
+      assert.equal(result.added, 0, seen);
+      assert.ok(!coded, seen);
+      assert.ok(elapsed - at < 2_500, `${seen} ${elapsed - at}`);
+    }
+});
