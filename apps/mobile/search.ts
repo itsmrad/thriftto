@@ -21,6 +21,7 @@ import {
 } from "./capture.ts";
 import { closedMinutes } from "./minutes-hours.ts";
 import { sensitivePath } from "./paths.ts";
+import { packKey } from "./quotes.ts";
 
 export const ADDRESS_PAGES: Partial<Record<Provider, string>> = {
   "amazon-now": NOW_HOME,
@@ -698,6 +699,19 @@ export function lateText(
     return `Couldn’t confirm quick delivery at ${STORES[provider].name}`;
 }
 
+/** Beside a search that didn't ask the store. The set-up only asked for milk, so its hours aren't told. */
+export function setUpText(provider: Provider, result?: StoreResult) {
+  const { name } = STORES[provider];
+  const why =
+    result?.status === "no_results" &&
+    (result.says === "laterOnly" || isHoursOnly(result.says))
+      ? `${name} had only later delivery`
+      : result?.status === "attention" && result.reason === "quickService"
+        ? `Couldn’t confirm quick delivery at ${name}`
+        : undefined;
+  return why && `${why} when you set it up. Search again to check`;
+}
+
 /** After a refusal. Why and for how long isn't known; elsewhere on the phone the store may open as usual. */
 export const INSTAMART_BUSY =
   "Instamart doesn’t open inside thriftto right now";
@@ -855,6 +869,9 @@ export function settleSearch(
     result.diagnostic?.empty ? " · store says none" : "",
     typeof __DEV__ !== "undefined" && __DEV__ && result.diagnostic?.facts
       ? ` · sign-in: ${result.diagnostic.facts}`
+      : "",
+    typeof __DEV__ !== "undefined" && __DEV__ && result.diagnostic?.delivery
+      ? ` · delivery: ${result.diagnostic.delivery}`
       : "",
   );
   const counts = result.items.length
@@ -1040,14 +1057,16 @@ export function groupByPack(
 ): PackGroup[] {
   const groups = new Map<string, ReviewItem[]>();
   for (const item of items) {
-    const key = normalize(item.pack);
+    const key = packKey(item.pack);
     groups.set(key, [...(groups.get(key) ?? []), item]);
   }
   const paise = (item: ReviewItem) => Math.round(Number(item.priceInr) * 100);
   const rank = (item?: ReviewItem) =>
     !item?.available ? 2 : Number(unconfirmed.includes(item.provider));
   return [...groups.entries()]
-    .map(([pack, group]) => {
+    .map(([, group]) => {
+      // The heading is one store's own text; each row keeps its own.
+      const pack = normalize(group[0]?.pack ?? "");
       const sorted = [...group].sort(
         (a, b) => rank(a) - rank(b) || paise(a) - paise(b),
       );

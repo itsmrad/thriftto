@@ -22,21 +22,31 @@ export function packSize(pack: string) {
     /^(?:(\d+)\s*[x×]\s*)?(\d+(?:\.\d+)?)\s*(kg|g|gm|gms|grams?|ml|l|litres?|ltr|pcs?|pieces?|units?|eggs?|nos?)(?:\s*[x×]\s*(\d+))?$/.exec(
       text,
     );
-  const count = /^pack of (\d+)$/.exec(text);
-  if (!match && !count) return;
+  const packOf = /^pack of (\d+)$/.exec(text);
+  if (!match && !packOf) return;
   if (match?.[1] && match[4]) return;
   const unit = match?.[3] ?? "pcs";
   const volume = unit === "ml" || unit.startsWith("l");
   const weight = unit === "kg" || unit.startsWith("g");
   const basis = volume ? "100 ml" : weight ? "100 g" : "piece";
-  const size = Number(match?.[2] ?? count?.[1]);
+  const size = Number(match?.[2] ?? packOf?.[1]);
   if (basis === "piece" && !Number.isInteger(size)) return;
+  const count = Number(match?.[1] ?? match?.[4] ?? 1);
+  // Rounded: 2.2 kg is 2200 g, not 2200.0000000000005.
   const quantity =
-    Number(match?.[1] ?? match?.[4] ?? 1) *
-    size *
-    (unit === "kg" || unit.startsWith("l") ? 1000 : 1);
+    Math.round(
+      count * size * (unit === "kg" || unit.startsWith("l") ? 1e6 : 1e3),
+    ) / 1e3;
   if (!Number.isFinite(quantity) || quantity <= 0) return;
-  return { basis, quantity };
+  return { basis, quantity, count };
+}
+
+/** One key for one pack however its unit is written. "2 x 500 ml" is not "1 l"; an unread size keeps its text. */
+export function packKey(pack: string) {
+  const size = packSize(pack);
+  return size
+    ? `${size.count}:${size.quantity}:${size.basis}`
+    : pack.toLowerCase().replace(/\s+/g, "");
 }
 
 export function unitPrice(pack: string, amount: number) {

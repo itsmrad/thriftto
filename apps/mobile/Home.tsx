@@ -50,11 +50,13 @@ function Section({
 function StoreStrip({
   states,
   connected,
+  count,
   unconfirmed,
   manage,
 }: {
   states: Connections;
   connected: readonly Provider[];
+  count: number;
   unconfirmed: readonly Provider[];
   manage: () => void;
 }) {
@@ -66,8 +68,8 @@ function StoreStrip({
     <>
       <Section
         title="Your stores"
-        detail={`${connected.length} of ${openStoreCount(states)} connected`}
-        {...(connected.length < openStoreCount(states)
+        detail={`${count} of ${openStoreCount(states)} connected`}
+        {...(count < openStoreCount(states)
           ? {
               action: {
                 label: "Connect more",
@@ -160,6 +162,7 @@ export function Home({
   width,
   states,
   connected,
+  count,
   unconfirmed = [],
   recent,
   search,
@@ -169,6 +172,8 @@ export function Home({
   width: number;
   states: Connections;
   connected: readonly Provider[];
+  /** How many of them have their place confirmed. */
+  count: number;
   /** Only a place that is confirmed now has a tick. */
   unconfirmed?: readonly Provider[];
   recent: readonly RecentItem[];
@@ -183,6 +188,7 @@ export function Home({
         <StoreStrip
           states={states}
           connected={connected}
+          count={count}
           unconfirmed={unconfirmed}
           manage={manage}
         />

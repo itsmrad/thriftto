@@ -1,5 +1,6 @@
 import { interruption } from "./address-search";
 import { pressable } from "./cover";
+import { stopWords } from "./stop-words";
 
 function visible(element: HTMLElement) {
   if (
@@ -90,7 +91,8 @@ export function nowSearch(query: string) {
         !field.closest("form") &&
         !field.parentElement?.querySelector("button"))
     ) {
-      if (!pressAt || (home && Date.now() >= pressAt)) {
+      // Once a press brought nothing, words of a refusal are the store's answer and no product's name.
+      if (!pressAt || (home && Date.now() >= pressAt && !stopWords())) {
         pressAt = Date.now() + pause;
         // Longer each time: a press while the search page is on its way may start that anew.
         pause *= 2;

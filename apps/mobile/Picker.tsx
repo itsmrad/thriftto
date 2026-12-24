@@ -6,7 +6,13 @@ import { type CartItem, MAX_QUANTITY, needsReview, paise } from "./cart";
 import { cartLines, current, lowest, lowestClaim } from "./grid";
 import { ProductImage } from "./ProductImage";
 import { price } from "./products";
-import { alternative, quoteAge, rankedPacks, unitPrice } from "./quotes";
+import {
+  alternative,
+  packKey,
+  quoteAge,
+  rankedPacks,
+  unitPrice,
+} from "./quotes";
 import type { StoreResult } from "./search";
 import {
   availableQuantity,
@@ -38,7 +44,6 @@ type Props = {
 
 /** As in the cart: an offer's `id` changes each time its store is read. */
 const keyOf = (item: ReviewItem) => `${item.provider}:${item.productId}`;
-const size = (pack: string) => pack.toLowerCase().replace(/\s/g, "");
 
 /** Full-page product view: photo, packs, every store's price and a sticky add bar. */
 export function ProductSheet({
@@ -66,7 +71,9 @@ export function ProductSheet({
   const tapped = useRef<readonly CartItem[]>(undefined);
   if (!chosen) return null;
   const checking = results[chosen.provider] === "loading";
-  const listed = product.packs.find((p) => size(p.pack) === size(chosen.pack));
+  const listed = product.packs.find(
+    (p) => packKey(p.pack) === packKey(chosen.pack),
+  );
   const group = listed ?? { pack: chosen.pack, items: [] };
   const packs = listed ? product.packs : [...product.packs, group];
   const offer = checking
@@ -94,11 +101,13 @@ export function ProductSheet({
   const mrp = item.mrpInr ? paise(item.mrpInr) : 0;
   const discount = mrp > value ? Math.floor(((mrp - value) * 100) / mrp) : 0;
   const unit = unitPrice(item.pack, value);
-  const total = gone
-    ? wait
-    : price(line ? paise(line.priceInr) * line.quantity : value);
   const name = STORES[item.provider].name;
   const unsure = (entry: ReviewItem) => unconfirmed.includes(entry.provider);
+  /** A price whose place isn't confirmed stands in no total. */
+  const each = !!line && line.quantity > 1 && unsure(item);
+  const total = gone
+    ? wait
+    : `${price(line ? paise(line.priceInr) * (each ? 1 : line.quantity) : value)}${each ? " each" : ""}`;
   const best = lowest(group, now, unconfirmed)?.pricePaise;
   const claim = lowestClaim(group, now, connected, missing, unconfirmed);
   const savings =

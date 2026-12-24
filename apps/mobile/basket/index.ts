@@ -5,7 +5,7 @@ import {
   STORES,
 } from "../capture.ts";
 import { type CartItem, MAX_QUANTITY, needsReview, paise } from "../cart.ts";
-import { quoteAge } from "../quotes.ts";
+import { packKey, quoteAge } from "../quotes.ts";
 import {
   belowMinimum,
   FEE_CONFIG,
@@ -38,7 +38,6 @@ export type BasketPlan = {
 export type LeftOut = { provider: Provider; reason: string; sure: boolean };
 
 const normalize = (s: string) => s.toLowerCase().trim().replace(/\s+/g, " ");
-const pack = (s: string) => normalize(s).replace(/(\d) (kg|g|ml|l)\b/g, "$1$2");
 
 export const quoteKey = (offer: ReviewItem) =>
   JSON.stringify([offer.pin, offer.provider, offer.storeId, offer.productId]);
@@ -135,7 +134,7 @@ export function optimizeBasket({
     for (const offer of (counts && byLabel.get(normalize(item.label))) || []) {
       const { provider } = offer;
       if (
-        pack(offer.pack) !== pack(item.pack) ||
+        packKey(offer.pack) !== packKey(item.pack) ||
         normalize(offer.variant) !== variant
       )
         continue;

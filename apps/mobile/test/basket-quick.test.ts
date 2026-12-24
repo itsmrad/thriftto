@@ -701,3 +701,42 @@ test("JioMart: after a press that opens the size window the line is never free, 
       assert.ok(elapsed - at < 2_500, `${seen} ${elapsed - at}`);
     }
 });
+
+test("two or more of a product in JioMart's basket are told at once with their number, also when one is chosen", async () => {
+  const counter = (count: number) =>
+    jiomartPage.replace(
+      /<button[^>]*add-button__addButton[\s\S]*?<\/button>/,
+      `<div><button>-</button><span>${count}</span><button>+</button></div>`,
+    );
+  for (const count of [2, 12]) {
+    const { result, pressed, elapsed, coded } = await add("jiomart", {
+      html: counter(count),
+    });
+    assert.deepEqual(pressed, []);
+    assert.deepEqual(result, {
+      type: "thriftto-cart",
+      status: "failed",
+      reason: "not_confirmed",
+      added: 0,
+      observed: count,
+    });
+    assert.ok(!coded);
+    assert.ok(elapsed < 3_000, `${elapsed}`);
+  }
+  // A 0 is no product in the basket, and no Add either.
+  const none = await add("jiomart", { html: counter(0) });
+  assert.deepEqual([none.result.observed, none.pressed], [undefined, []]);
+  // After our own press only a 1 is ours, as before.
+  const jump = await add("jiomart", {
+    tick: (_, document) => {
+      for (const el of document.querySelectorAll("button"))
+        if (el.textContent === "1") el.textContent = "2";
+    },
+  });
+  assert.deepEqual(jump.pressed, [first.jiomart]);
+  assert.deepEqual(
+    [jump.result.reason, jump.result.added, jump.result.observed],
+    ["not_confirmed", 0, undefined],
+  );
+  assert.equal((await add("jiomart")).result.status, "added");
+});

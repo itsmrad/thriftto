@@ -16,8 +16,9 @@ import {
   searchDestinations,
   unpriced,
 } from "./bridge";
-import { type Provider, storeHost } from "./capture";
+import { type Provider, parseCandidate, storeHost } from "./capture";
 import { bodyMarked, lookPastBody, measurable } from "./cover";
+import { deliveryTrace } from "./delivery-trace";
 import { applyListing, type ListingMap, listingOnly } from "./listing";
 import { closeAdvert, lookAway, SURE_MS } from "./location-inject";
 import { minutesBanner } from "./minutes-hours";
@@ -28,6 +29,7 @@ import {
   type Page,
   pageState,
   placeComes,
+  setUp,
 } from "./page-state";
 import { capturePath } from "./paths";
 import { press } from "./press";
@@ -40,6 +42,7 @@ type CaptureWindow = Window & {
   __thrifttoSettle?: unknown;
   __thrifttoEnds?: unknown;
   __thrifttoQuery?: unknown;
+  __thrifttoEarly?: unknown;
 };
 
 /**
@@ -55,8 +58,22 @@ const errorWords =
 const view = window as CaptureWindow;
 const settle = view.__thrifttoSettle;
 const full = typeof settle === "number" && settle > 0 ? settle : 0;
+/**
+ * Android, from the moment the page is drawn to the end of its load: this reader only looks. It says prices or nothing,
+ * presses nothing and knows no limit. All else is for the usual reader, which starts anew once the page has loaded.
+ */
+const early = view.__thrifttoEarly === true;
+const replaced = () =>
+  early && !!(globalThis as { __thrifttoLoaded?: boolean }).__thrifttoLoaded;
 const started = Date.now();
+/** The early reader's stands still before anything runs out. */
+const elapsedNow = () =>
+  early ? Math.min(Date.now() - started, 7_000) : Date.now() - started;
 const STABLE_MS = 1_200;
+/** The early reader's cards rest longer, all that is read from them: a page may draw them in steps. */
+const REST_MS = early ? 3_000 : STABLE_MS;
+/** The early reader waits for a header that names a place: a default place's products may be drawn before it. */
+const unplaced = () => early && !setUp.knowsHeader();
 /** A window over JioMart's results that speaks of a place may go by itself: it gets this long. */
 const WINDOW_MS = 5_000;
 const left =
@@ -64,7 +81,7 @@ const left =
     ? view.__thrifttoEnds - started
     : Infinity;
 /** The whole wait would run past the app's limit. */
-const cut = full > left;
+const cut = !early && full > left;
 // Cards first seen later than this couldn't hold steady before the limit anyway.
 const wait = full && (cut ? Math.max(1, left - STABLE_MS) : full);
 const href = location.href;
@@ -84,6 +101,8 @@ let submit =
     ? nowSearch(view.__thrifttoQuery)
     : undefined;
 
+/** When this page first had products. */
+let cardsAt: number | undefined;
 let steady: { cards: string; since: number; message: string } | undefined;
 let observer: MutationObserver | undefined;
 let dirty = true;
@@ -107,13 +126,81 @@ const ready =
 /** The app knows that nothing came so far. It decides how long this page stays open. */
 let told = false;
 /** Cards that never hold steady are sent then. */
-let until = started + (left > 0 ? wait : full);
+let until = early ? Infinity : started + (left > 0 ? wait : full);
 
 function current() {
-  return destinations.includes(location.href) && document === initialDocument;
+  return (
+    destinations.includes(location.href) &&
+    document === initialDocument &&
+    !replaced()
+  );
+}
+
+/** Development only: ms from this script's start to BigBasket's first cards, and whether its cards were looked at. */
+let firstCards: number | undefined;
+let traced = false;
+
+/**
+ * Development only. The answer waits for two more looks at BigBasket's cards: 1.5 s later, as a time may come after
+ * its card, and once more after scrolling down. What was read before that stays the answer.
+ */
+function trace(message: string) {
+  traced = true;
+  const lines: string[] = [];
+  const look = (name: string) => {
+    lines.push(`${name}: ${deliveryTrace(document)}`);
+    return JSON.stringify({
+      ...report,
+      diagnostic: { ...report.diagnostic, delivery: lines.join(" ") },
+    });
+  };
+  const then = (ms: number, next: () => void) =>
+    setTimeout(() => {
+      try {
+        next();
+      } catch {
+        post(message);
+      }
+    }, ms);
+  const report = JSON.parse(message);
+  lines.push(`read-${Date.now() - started}`);
+  if (firstCards !== undefined) lines.push(`first-${firstCards}`);
+  const first = look("now");
+  // Near the app's limit the page asks for more time; without any, this first look is the answer.
+  if (Date.now() + 8_000 > started + left) tell(first);
+  then(1_500, () => {
+    look("waited");
+    if (typeof scrollTo === "function")
+      scrollTo(0, document.documentElement.scrollHeight);
+    else lines.push("scrolled-off");
+    then(2_500, () => post(look("scrolled")));
+  });
 }
 
 function post(message: string) {
+  if (early) {
+    if (!current()) return observer?.disconnect();
+    const provider = blinkit ? "blinkit" : storeHost(new URL(href).hostname);
+    const { candidates = [] } = JSON.parse(message);
+    // The app's own rule for a price that it shows.
+    const prices = candidates.some((row: unknown) => {
+      const parsed = provider && parseCandidate(row, provider);
+      return parsed && "item" in parsed && parsed.item.available;
+    });
+    if (lookAway() !== undefined || unplaced() || !prices) return later(500);
+  }
+  if (
+    __DEV__ &&
+    !early &&
+    !traced &&
+    wait &&
+    location.hostname === "www.bigbasket.com"
+  )
+    try {
+      return trace(message);
+    } catch {
+      // The answer goes out without its line.
+    }
   observer?.disconnect();
   const away = lookAway();
   // Without a price, and marked only if the same other place has stood there long enough to be sure.
@@ -137,7 +224,7 @@ function sheet(page: string) {
 }
 
 function tell(message: string) {
-  if (told) return;
+  if (told || early) return;
   told = true;
   view.ReactNativeWebView?.postMessage(STILL_LOADING + message);
 }
@@ -151,7 +238,7 @@ function hold(cards: typeof steady & object) {
   const now = Date.now();
   if (
     now >= until ||
-    (now - cards.since >= STABLE_MS && (lookAway() ?? SURE_MS) >= SURE_MS)
+    (now - cards.since >= REST_MS && (lookAway() ?? SURE_MS) >= SURE_MS)
   )
     return post(cards.message);
   if (!observer && typeof MutationObserver === "function") {
@@ -241,7 +328,7 @@ function facts(rule: string, gate: Page | undefined, more: string[]) {
 function poll() {
   if (!current()) return observer?.disconnect();
   // What was read under another place is read again.
-  const away = lookAway() !== undefined;
+  const away = lookAway() !== undefined || unplaced();
   everAway ||= away;
   if (away !== wasAway) {
     wasAway = away;
@@ -258,7 +345,7 @@ function poll() {
       enteredSearch = true;
       submit = nowSearch(view.__thrifttoQuery);
     }
-    const elapsed = Date.now() - started;
+    const elapsed = elapsedNow();
     const results = url.searchParams.has("searchKeyword");
     // A check is read before anything is typed or pressed, on or beside a sheet, too.
     const gate =
@@ -303,11 +390,11 @@ function poll() {
   const read = readerFor(url);
   if (!read) return;
   let report: PageRead | undefined;
-  const elapsed = Date.now() - started;
+  const elapsed = elapsedNow();
   const gate =
     interruption(elapsed >= full) ?? (blinkit ? markedWindow() : undefined);
   // An advert that hides nothing stays, and a check is read before anything is pressed.
-  if (gate && gate !== "captcha" && gate !== "blocked") {
+  if (!early && gate && gate !== "captcha" && gate !== "blocked") {
     const { became, again } = closeAdvert(press);
     advert = became ?? advert;
     if (again) {
@@ -340,6 +427,7 @@ function poll() {
   if (!current()) return;
   let rows = report?.candidates ?? [];
   const found = Math.max(rows.length, report?.cardsSeen ?? 0);
+  if (__DEV__ && found) firstCards ??= elapsed;
   const rendered = () =>
     // biome-ignore lint/performance/useDomNodeTextContent: the rendered page, not inline script payloads.
     initialDocument.body?.innerText ?? "";
@@ -391,6 +479,7 @@ function poll() {
       rows = report.candidates;
     }
   }
+  if (rows.length) cardsAt ??= Date.now();
   const covered = page === "covered";
   if (provider === "jiomart" && gate === "location")
     over = { since: over?.since ?? Date.now(), what: jiomartWindow() };
@@ -410,7 +499,8 @@ function poll() {
     placeless ||
     // Its long wait is for a page without products: goods that only come later are told as soon as before.
     (url.hostname === "www.bigbasket.com" &&
-      elapsed < 8_000 &&
+      // Their minutes can follow the products, however late those came.
+      (elapsed < 8_000 || Date.now() - (cardsAt ?? 0) < 3_000) &&
       !rows.some((row) => row.quickService === true));
   if (waitingForCards) steady = undefined;
   // Cut short by the limit: neither "no matches" nor a prompt that may pass is proven.
@@ -502,7 +592,9 @@ function poll() {
   // A check seen once is the answer: cards read after it don't take it back.
   if (page === "captcha" || !rows.length || !wait) return post(message);
   // What stood there without a place must hold still again under one.
-  const cards = `${page} ${rows.length}/${report?.cardsSeen ?? 0}`;
+  const cards = early
+    ? message
+    : `${page} ${rows.length}/${report?.cardsSeen ?? 0}`;
   if (steady?.cards === cards) steady.message = message;
   else {
     if (told && !steady) until = Date.now() + full;

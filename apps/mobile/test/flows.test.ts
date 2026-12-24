@@ -2943,7 +2943,7 @@ test("connected stores with unconfirmed location keep prices but do not inflate 
   const chooser = renderScreen("Stores", props, {}, "ConnectStores");
   assert.ok(
     chooser.renderer.root.findByProps({
-      children: "Location synced on 1 of 2 stores. Not synced: Zepto",
+      children: "Location set on 1 of 2 stores. Not set: Zepto",
     }),
   );
   const zepto = chooser.renderer.root.findByProps({
@@ -2987,7 +2987,7 @@ test("the synced count names a store that was set up without its place, not one 
     const [line] = renderer.root.findAll(
       (node) =>
         String(node.type) === "Text" &&
-        String(node.props.children).startsWith("Location synced on "),
+        String(node.props.children).startsWith("Location set on "),
     );
     const text = line?.props.children;
     act(() => renderer.unmount());
@@ -2996,23 +2996,47 @@ test("the synced count names a store that was set up without its place, not one 
   for (const state of ["address", "login", "retry"])
     assert.equal(
       says(six, { jiomart: state }),
-      "Location synced on 6 of 7 stores. Not synced: JioMart",
+      "Location set on 6 of 7 stores. Not set: JioMart",
     );
-  assert.equal(says(six, {}), "Location synced on 6 of 6 connected stores");
+  assert.equal(says(six, {}), "Location set on 6 of 6 connected stores");
   // A first set-up that was cut short: the others were never tried.
   assert.equal(
     says(["blinkit"], {}),
-    "Location synced on 1 of 1 connected stores",
+    "Location set on 1 of 1 connected stores",
   );
   assert.equal(
     says([...PROVIDERS], {}),
-    "Location synced on 7 of 7 connected stores",
+    "Location set on 7 of 7 connected stores",
   );
   const open = PROVIDERS.filter((provider) => provider !== "flipkart-minutes");
   assert.equal(
     says(open, { "flipkart-minutes": { opens: "6 AM" } }),
-    "Location synced on 6 of 6 connected stores",
+    "Location set on 6 of 6 connected stores",
   );
+});
+
+test("the user's yes sets a store's place, but only the store's own proof is called synced", () => {
+  const connected = ["blinkit", "zepto", "jiomart"];
+  const { renderer } = renderScreen(
+    "Stores",
+    {
+      states: Object.fromEntries(connected.map((p) => [p, "connected"])),
+      area: { locality: "Sample Area", pin: offer.pin },
+      results: {},
+      connected,
+      byYou: ["blinkit"],
+      unshown: ["zepto"],
+      reduced: true,
+    },
+    {},
+    "ConnectStores",
+  );
+  const texts = renderer.root
+    .findAll((node) => String(node.type) === "Text")
+    .map((node) => String(node.props.children));
+  assert.ok(texts.includes("Location set on 2 of 3 stores. Not set: Zepto"));
+  assert.equal(texts.filter((x) => x.startsWith("Location synced")).length, 1);
+  act(() => renderer.unmount());
 });
 
 test("a store's shown place can be read in large text, and a tap keeps the screen reader there", () => {
@@ -6644,68 +6668,92 @@ test("Instamart keeps the priced WebView for one matching cart job and requires 
   act(() => renderer.unmount());
 });
 
-test("Android adds from the kept Instamart page at the address the store moved it to", () => {
-  const url = "https://www.swiggy.com/instamart/search?query=milk";
-  const moved = `${url}&custom_back=true`;
-  const search = { kind: "search", id: "i", provider: "instamart", url };
-  const listingAdd: { current?: import("../Stores.tsx").ListingAdd } = {};
-  const searched = test.mock.fn();
-  const { find, renderer } = renderScreen(
-    "Stores",
-    { jobs: [search], report: searched, listingAdd },
-    { "./capture.bundle": require("../capture.bundle.ts") },
-    "HiddenPages",
-    false,
-    {
-      injectJavaScript: (code: string) =>
-        answerAsNewPage(code, "https://www.swiggy.com", () => props),
-    },
-  );
-  const { props } = find("web");
-  const reply = (body: object) =>
-    find("web").props.onMessage({
-      nativeEvent: {
-        url: "https://www.swiggy.com",
-        data: JSON.stringify({ operation: "job", href: moved, ...body }),
+for (const drawn of [false, true])
+  test(`Android adds from the kept Instamart page at the address the store moved it to${drawn ? ", also when it said that it was drawn" : ""}`, () => {
+    const scripts: string[] = [];
+    let question = "";
+    const url = "https://www.swiggy.com/instamart/search?query=milk";
+    const moved = `${url}&custom_back=true`;
+    const search = { kind: "search", id: "i", provider: "instamart", url };
+    const listingAdd: { current?: import("../Stores.tsx").ListingAdd } = {};
+    const searched = test.mock.fn();
+    const { find, renderer } = renderScreen(
+      "Stores",
+      { jobs: [search], report: searched, listingAdd },
+      { "./capture.bundle": require("../capture.bundle.ts") },
+      "HiddenPages",
+      false,
+      {
+        injectJavaScript: (code: string) => {
+          const asked = /thriftto-drawn:[^:"]*:/.exec(code)?.[0];
+          if (asked) question = asked;
+          else if (
+            !answerAsNewPage(code, "https://www.swiggy.com", () => props)
+          )
+            scripts.push(code);
+        },
       },
-    });
-  act(() => {
-    props.onLoadStart({ nativeEvent: { url } });
-    props.onLoadStart({ nativeEvent: { url: moved } });
-    props.onLoad({ nativeEvent: { url: moved } });
-    reply({ data: "prices" });
-    renderer.update(
-      createElement(
-        renderer.root.type as ComponentType<Record<string, unknown>>,
-        { jobs: [], listingAdd, retainListing: true },
-      ),
     );
+    const { props } = find("web");
+    const reply = (body: object) =>
+      find("web").props.onMessage({
+        nativeEvent: {
+          url: "https://www.swiggy.com",
+          data: JSON.stringify({ operation: "job", href: moved, ...body }),
+        },
+      });
+    act(() => {
+      props.onLoadStart({ nativeEvent: { url } });
+      props.onLoadStart({ nativeEvent: { url: moved } });
+      if (drawn) {
+        assert.ok(question);
+        props.onMessage({
+          nativeEvent: {
+            url: "https://www.swiggy.com",
+            data: question + JSON.stringify(["page", moved]),
+          },
+        });
+        // Prices before the end of the load would let an add begin before it, too.
+        assert.equal(scripts.length, 0);
+      }
+      props.onLoad({ nativeEvent: { url: moved } });
+      const { href } = JSON.parse(
+        /const context=(.*?);/.exec(scripts.at(-1) ?? "")?.[1] ?? "{}",
+      );
+      reply({ data: "prices", href });
+      renderer.update(
+        createElement(
+          renderer.root.type as ComponentType<Record<string, unknown>>,
+          { jobs: [], listingAdd, retainListing: true },
+        ),
+      );
+    });
+    assert.equal(searched.mock.calls.at(-1)?.arguments[1].listingUrl, moved);
+    const cartJob = {
+      kind: "cart",
+      id: "line",
+      provider: "instamart",
+      url: moved,
+      productId: "search-aaaaaaaa",
+      quantity: 1,
+      priceInr: "31",
+      searchOnly: true,
+    } as const;
+    const report = test.mock.fn();
+    act(() => {
+      assert.ok(listingAdd.current?.(cartJob, report));
+    });
+    reply({ product: "search-bbbbbbbb", data: "job" });
+    assert.match(scripts.at(-1) ?? "", /__thrifttoCart=/);
+    // Only the note that the script went in, no result.
+    assert.equal(report.mock.callCount(), 1);
+    const { type, url: noted } = report.mock.calls[0]?.arguments[1] ?? {};
+    assert.deepEqual([type, noted], ["loading", moved]);
+    reply({ product: cartJob.productId, data: "job" });
+    assert.equal(report.mock.callCount(), 2);
+    assert.equal(report.mock.calls[1]?.arguments[1].readback, true);
+    act(() => renderer.unmount());
   });
-  assert.equal(searched.mock.calls.at(-1)?.arguments[1].listingUrl, moved);
-  const cartJob = {
-    kind: "cart",
-    id: "line",
-    provider: "instamart",
-    url: moved,
-    productId: "search-aaaaaaaa",
-    quantity: 1,
-    priceInr: "31",
-    searchOnly: true,
-  } as const;
-  const report = test.mock.fn();
-  act(() => {
-    assert.ok(listingAdd.current?.(cartJob, report));
-  });
-  reply({ product: "search-bbbbbbbb", data: "job" });
-  // Only the note that the script went in, no result.
-  assert.equal(report.mock.callCount(), 1);
-  const { type, url: noted } = report.mock.calls[0]?.arguments[1] ?? {};
-  assert.deepEqual([type, noted], ["loading", moved]);
-  reply({ product: cartJob.productId, data: "job" });
-  assert.equal(report.mock.callCount(), 2);
-  assert.equal(report.mock.calls[1]?.arguments[1].readback, true);
-  act(() => renderer.unmount());
-});
 
 test("Instamart backs off after a main-frame refusal without loading the next listing", () => {
   for (const statusCode of [401, 403, 429]) {
@@ -8981,6 +9029,92 @@ test("a store that needs the user is named while prices show, and its action sta
   act(() => renderer.unmount());
 });
 
+test("beside prices, a line names each connected store that answered without one, and why", () => {
+  const line = (more: object) => {
+    const { renderer } = renderScreen(
+      "Stores",
+      {
+        ...connectedAll,
+        connected: ["blinkit", "zepto", "bigbasket", "jiomart"],
+        results: {
+          blinkit: { status: "found", items: [offer] },
+          zepto: { status: "no_results" },
+          bigbasket: { status: "no_results", says: "hoursOnly:3-5" },
+          jiomart: { status: "no_results", says: "laterOnly" },
+        },
+        hasProducts: true,
+        reduced: true,
+        ...more,
+      },
+      {},
+      "Results",
+    );
+    // The strip of chips runs off the screen, so what it says doesn't count here.
+    const strip = renderer.root.findAllByProps({ horizontal: true })[0];
+    const texts = renderer.root
+      .findAll(
+        (node) =>
+          String(node.type) === "Text" &&
+          !strip?.findAll((inner) => inner === node).length,
+      )
+      .map((node) => [node.props.children].flat().join(""));
+    act(() => renderer.unmount());
+    return texts.filter((text) => /Zepto|BigBasket|JioMart/.test(text));
+  };
+  assert.deepEqual(line({}), [
+    "Zepto: No matches. BigBasket delivers in 3 to 5 hours here. JioMart: Only later delivery for this search.",
+  ]);
+  // A store at another place says nothing of the user's.
+  assert.deepEqual(line({ elsewhere: ["zepto", "bigbasket", "jiomart"] }), []);
+  assert.deepEqual(line({ results: { zepto: "loading" } }), []);
+  const url = "https://www.bigbasket.com/ps/?q=milk";
+  const setUps = {
+    bigbasket: { status: "attention", reason: "quickService", url },
+  };
+  const blinkit = { status: "found", items: [offer] };
+  assert.deepEqual(line({ results: { blinkit }, setUps }), [
+    "Couldn’t confirm quick delivery at BigBasket when you set it up. Search again to check.",
+  ]);
+  // A set-up only asked for milk: what it heard is no answer to this search, and its hours are milk's.
+  const said = (says?: string) => ({ status: "no_results", says });
+  const heard = (more: object) => line({ results: { blinkit }, setUps: more });
+  assert.deepEqual(heard({ jiomart: said("laterOnly") }), [
+    "JioMart had only later delivery when you set it up. Search again to check.",
+  ]);
+  assert.deepEqual(heard({ bigbasket: said("hoursOnly:3-5") }), [
+    "BigBasket had only later delivery when you set it up. Search again to check.",
+  ]);
+  assert.deepEqual(
+    heard({ bigbasket: said("hoursOnly:3-5"), jiomart: said("laterOnly") }),
+    [
+      "BigBasket had only later delivery when you set it up. Search again to check. JioMart had only later delivery when you set it up. Search again to check.",
+    ],
+  );
+  for (const nothing of [
+    said(),
+    said("notHere"),
+    { status: "timed_out", url },
+    { status: "attention", reason: "unreadable", url },
+  ])
+    assert.deepEqual(heard({ zepto: nothing, jiomart: nothing }), []);
+  // Its own answer to this search beats what the set-up heard, and a store that left says nothing.
+  assert.deepEqual(
+    line({ results: { blinkit, bigbasket: "loading" }, setUps }),
+    [],
+  );
+  assert.deepEqual(
+    line({ results: { blinkit }, setUps, connected: ["blinkit"] }),
+    [],
+  );
+  // Nor does one whose place isn't confirmed.
+  assert.deepEqual(
+    line({ results: { blinkit }, setUps, unshown: ["bigbasket"] }).filter(
+      (text) => /delivery/.test(text),
+    ),
+    [],
+  );
+});
+
 test("two store names always share the attention line", () => {
   const pair = renderScreen(
     "Stores",
@@ -9869,7 +10003,7 @@ test("results hidden by typing don't come back without a store checked meanwhile
   app.search();
   app.answer();
   app.type("milky");
-  app.press("Connect your stores. 2 of 7 connected");
+  app.press("Connect your stores. 1 of 7 connected");
   act(() =>
     app.find("chooser").props.open({
       provider: "blinkit",
@@ -10428,7 +10562,7 @@ test("a line added while its store is being checked needs a refresh once the sto
     ["blinkit"],
     { "./list": require("../list.ts") },
   );
-  app.press("Connect your stores. 2 of 7 connected");
+  app.press("Connect your stores. 1 of 7 connected");
   act(() => app.find("chooser").props.syncAll());
   // The check holds on to what the app knew when it started.
   const { done } = app.renderer.root.find(
@@ -12988,4 +13122,81 @@ test("a long place ends in dots after the words that say what to do, on one line
   // Cut at the end, which is also what a phone does by itself.
   assert.equal(props.ellipsizeMode ?? "tail", "tail");
   act(() => zepto.renderer.unmount());
+});
+
+test("at checkout a refused or broken page can't be answered with I checked my cart, and the bar doesn't say to pay there", () => {
+  const wrong: string[] = [];
+  for (const [provider, { url: uri }] of Object.entries(cart.CHECKOUT_PAGES))
+    for (const answer of [403, 429, 500, 503, "check"] as const) {
+      const { renderer, find } = renderScreen(
+        "Stores",
+        { page: { provider, mode: "checkout", uri }, reconcile: () => {} },
+        { "./capture.bundle": require("../capture.bundle.ts") },
+        "StorePage",
+        false,
+        { injectJavaScript: () => {} },
+      );
+      const web = () => find("web").props;
+      const url = answer === "check" ? `${new URL(uri).origin}/challenge` : uri;
+      act(() => web().onLoadStart({ nativeEvent: { url } }));
+      if (answer !== "check")
+        act(() =>
+          web().onHttpError({ nativeEvent: { url, statusCode: answer } }),
+        );
+      // The store's error page is a page too, so its end is reported.
+      act(() => web().onLoad({ nativeEvent: { url } }));
+      const { disabled } = renderer.root.find((node) =>
+        /^I checked my cart on/.test(node.props.accessibilityLabel ?? ""),
+      ).props;
+      if (!disabled) wrong.push(`${provider} ${answer}: button`);
+      if (/choose payment and pay/.test(JSON.stringify(renderer.toJSON())))
+        wrong.push(`${provider} ${answer}: words`);
+      act(() => renderer.unmount());
+    }
+  assert.deepEqual(wrong, []);
+});
+
+test("at checkout only a good page's own load makes I checked my cart work again, and a good cart stays as it was", () => {
+  const checked = "I checked my cart on Blinkit";
+  for (const ios of [true, false]) {
+    const ui = checkout(ios, { props: { reconcile() {} } });
+    const off = () =>
+      ui.renderer.root.findByProps({ accessibilityLabel: checked }).props
+        .disabled;
+    const fails = (url: string, statusCode: number) => {
+      const error = { nativeEvent: { url, statusCode } };
+      // Android tells the error before it says that the page begins.
+      if (ios) ui.starts(url);
+      act(() => ui.web().onHttpError(error));
+      if (!ios) ui.starts(url);
+      ui.loads(url);
+    };
+    ui.at(ui.uri);
+    assert.equal(off(), false);
+    assert.doesNotMatch(ui.text(), /problem|check you first/);
+    for (const statusCode of [401, 403, 405, 429, 500, 503]) {
+      fails(ui.uri, statusCode);
+      assert.equal(off(), true, `${statusCode}`);
+      assert.match(ui.text(), /This page has a problem\./);
+      // The page that failed moves on itself: that brings no cart.
+      if (!ios) ui.starts(`${ui.uri}#a`);
+      ui.loads(`${ui.uri}#a`);
+      assert.equal(off(), true, `${statusCode}, moved`);
+      ui.at(ui.uri);
+      assert.equal(off(), false, `${statusCode}, then the cart`);
+      assert.doesNotMatch(ui.text(), /problem/);
+    }
+    ui.at("https://blinkit.com/challenge");
+    assert.equal(off(), true);
+    assert.match(ui.text(), /Blinkit wants to check you first\./);
+    ui.at(ui.uri);
+    assert.equal(off(), false);
+    assert.doesNotMatch(ui.text(), /check you first/);
+    // A bank's own check is the payment's, and no trouble.
+    ui.at("https://acs.bank.example/challenge");
+    assert.doesNotMatch(ui.text(), /check you first/);
+    ui.at(ui.uri);
+    assert.equal(off(), false);
+    act(() => ui.renderer.unmount());
+  }
 });

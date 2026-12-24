@@ -57,6 +57,7 @@ import {
 import { ConfirmArea } from "./ConfirmArea";
 import { acceptCapture, PROVIDERS, type Provider, STORES } from "./capture";
 import {
+  captureDebugScript,
   captureScript,
   cartDebugScript,
   cartScript,
@@ -108,6 +109,7 @@ import {
   STATUS_TEXT,
   type StoreResult,
   settleMs,
+  setUpText,
   setupPage,
   startSearch,
   stopped,
@@ -276,6 +278,34 @@ const noPage = (url: string) =>
   !design.ios &&
   /^[a-z][a-z\d+.-]*:/i.test(url) &&
   !/^(?:https?|about):/i.test(url);
+/**
+ * Android ends a load only once every picture and frame is there, and its web view tells nothing before that. So the
+ * page is asked, after each "load started", to say when it is drawn. Who answers is known by a one-time code and by
+ * the page's own mark from `pageDocument`. Without an answer all waits for the end of the load.
+ */
+function drawnPage() {
+  let code = "";
+  return {
+    /** Right after `identity.ask`, which marks the page. A page of another address has no mark, and says nothing. */
+    ask(web: { injectJavaScript: (code: string) => void } | null) {
+      code = randomUUID();
+      web?.injectJavaScript(`(()=>{if(window!==top||!("__thrifttoDocument" in window))return;
+        const say=()=>window.ReactNativeWebView.postMessage("thriftto-drawn:${code}:"+JSON.stringify([String(window.__thrifttoDocument),location.href]));
+        if(document.readyState==="complete"||window.performance?.timing?.domContentLoadedEventStart)say();
+        else window.addEventListener?.("DOMContentLoaded",say,{once:true});
+      })();true;`);
+    },
+    /** The document that says so, and its address. */
+    heard(data: string) {
+      const prefix = `thriftto-drawn:${code}:`;
+      if (!code || !data.startsWith(prefix)) return;
+      try {
+        const [page, url] = JSON.parse(data.slice(prefix.length));
+        return { page: String(page), url: String(url) };
+      } catch {}
+    },
+  };
+}
 /** What a page's HTTP status alone says: a refusal, or a check, which Instamart shows with a 405. */
 function stopStatus(status: number): "blocked" | "captcha" | undefined {
   if (status === 405) return "captcha";
@@ -1520,6 +1550,8 @@ export function StorePage({
   const [atCart, setAtCart] = useState(true);
   /** At checkout: the page asked for has ended its first load, and is not gone since. Unlike `loaded`, its own later moves, which Android never ends, change nothing. */
   const [there, setThere] = useState(false);
+  /** At checkout: the page there is an error, a refusal or a check, so it shows no cart. Only a good page's own load ends that. */
+  const noCart = useRef(false);
   /** Android ends the load of a page that answered with an error only after it has told the error. */
   const itsOwnLoad = useRef(false);
   const doubt = `If you were paying, check your ${name} orders or your bank before you pay again.`;
@@ -2332,7 +2364,11 @@ export function StorePage({
           },
           onHttpError: ({ nativeEvent }) => {
             clearTimeout(silence.current);
-            if (paying) warn("This page has a problem.", !design.ios);
+            if (paying) {
+              warn("This page has a problem.", !design.ios);
+              noCart.current = true;
+              setThere(false);
+            }
             // Only the main page reports here, wherever on the store it is.
             if (settled.current || paysAt(nativeEvent.url)) return;
             const reason = stopStatus(nativeEvent.statusCode);
@@ -2375,7 +2411,16 @@ export function StorePage({
               // The page is there only once all of it is: on iOS its own moves end a load too.
               if (!(design.ios && event.nativeEvent.loading)) {
                 touched.current ??= false;
-                setThere(true);
+                const { url } = event.nativeEvent;
+                // A step to another place on the page that failed loads nothing.
+                if (freshLoad.current && url !== inPage.current)
+                  noCart.current = false;
+                if (checkRedirect(url) && !paysAt(url)) {
+                  if (!noCart.current)
+                    warn(`${name} wants to check you first.`);
+                  noCart.current = true;
+                }
+                setThere(!noCart.current);
               }
               if (freshLoad.current)
                 setNotice((said) =>
@@ -2941,7 +2986,7 @@ const placed = (
 /** A search page says this when its document begins, long before it can be read. */
 const ALIVE = "thriftto-alive";
 const searchScript = (job: Job) =>
-  `window.__thrifttoSettle=${settleMs(job.provider)};window.__thrifttoEnds=${jobEnds(job)};${captureScript}`;
+  `window.__thrifttoSettle=${settleMs(job.provider)};window.__thrifttoEnds=${jobEnds(job)};${(typeof __DEV__ !== "undefined" && __DEV__ && captureDebugScript) || captureScript}`;
 function HiddenPage({
   job,
   report,
@@ -3102,6 +3147,9 @@ function JobPage({
   const started = useRef<string | undefined>(undefined);
   const injectedCart = useRef(false);
   const [identity] = useState(() => pageDocument(randomUUID));
+  const [drawn] = useState(drawnPage);
+  /** Android: the page that got the early reader when it was drawn. */
+  const early = useRef<{ page: string; url: string }>(undefined);
   const injected = useRef<typeof channel>(undefined);
   const reloaded = useRef(false);
   const canReload = (url: string) =>
@@ -3163,7 +3211,12 @@ function JobPage({
     if (atDocumentEnd || (injectedCart.current && url === job.url)) return;
     // Android: this document already has the script.
     if (!design.ios && injected.current === channel) return;
-    if (!started.current || !channel.commit(url)) return reject(url);
+    // Android: a page was left for this search's next one before its load had ended.
+    if (early.current && started.current !== url) return;
+    // The early reader's page is committed already. Closed: its prices were the answer.
+    if (early.current) {
+      if (!channel.script("")) return;
+    } else if (!started.current || !channel.commit(url)) return reject(url);
     const code =
       job.kind === "cart"
         ? `window.__thrifttoCart=${JSON.stringify(job)};window.__thrifttoConfirmed=()=>window.ReactNativeWebView.postMessage(${JSON.stringify(receipt)});window.__thrifttoUntapped=${JSON.stringify(beforeTap)};${diagnostic && cartDebugScript ? cartDebugScript : cartScript}`
@@ -3179,7 +3232,33 @@ function JobPage({
         alive: true,
       });
     web.current?.injectJavaScript(
-      channel.script(placed(job.provider, area, code, yes)),
+      // The early reader stops for the usual one.
+      (early.current ? "window.__thrifttoLoaded=true;" : "") +
+        channel.script(placed(job.provider, area, code, yes)),
+    );
+  }
+  /**
+   * Android: a reader that only looks, and answers with prices or not at all. It has no time limit and presses
+   * nothing. At the end of the load the usual script takes its place, with its whole time, as if this one never was.
+   */
+  function readEarly(ready: { page: string; url: string }) {
+    if (
+      job.kind !== "search" ||
+      injected.current === channel ||
+      early.current?.page === ready.page ||
+      started.current !== ready.url ||
+      // An add goes into Instamart's kept results page, and must find it loaded.
+      job.provider === "instamart" ||
+      // Amazon's home shows no prices: there the search is typed, and only into a page that has loaded.
+      (job.provider === "amazon-now" &&
+        !URL.parse(ready.url)?.searchParams.has("searchKeyword")) ||
+      // As on an iPhone, for every address of this search.
+      (!channel.script("") && !channel.commit(job.url))
+    )
+      return;
+    early.current = ready;
+    web.current?.injectJavaScript(
+      `if(String(window.__thrifttoDocument)===${JSON.stringify(ready.page)})${channel.script(placed(job.provider, area, `window.__thrifttoEarly=true;${searchScript(job)}`, yes))}`,
     );
   }
   const injectListing = useEffectEvent(() => inject(job.url));
@@ -3244,6 +3323,7 @@ function JobPage({
           : undefined;
         const code = channel.renew(randomUUID());
         identity.ask(web.current, job.url, code, decided);
+        if (job.kind === "search") drawn.ask(web.current);
         if (decided) return;
       }
       if (canReload(nativeEvent.url) && channel.allows(nativeEvent.url)) {
@@ -3294,6 +3374,8 @@ function JobPage({
     },
     onMessage: ({ nativeEvent }) => {
       if (identity.heard(nativeEvent.url, nativeEvent.data)) return;
+      const ready = drawn.heard(nativeEvent.data);
+      if (ready) return readEarly(ready);
       if (!started.current) return;
       if (nativeEvent.data === ALIVE) {
         const origin = URL.parse(job.url)?.origin;
@@ -3525,6 +3607,7 @@ export function ConnectStores({
   editLocation,
   after,
   connected,
+  count = connected.length,
   states,
   ends = {},
   results,
@@ -3559,6 +3642,8 @@ export function ConnectStores({
   editLocation: () => void;
   after?: Provider | undefined;
   connected: readonly Provider[];
+  /** How many of them have their place confirmed. */
+  count?: number;
   states: Connections;
   /** How a set-up ended without the store's place. */
   ends?: Partial<Record<Provider, StoreResult>>;
@@ -3576,22 +3661,24 @@ export function ConnectStores({
     (provider) =>
       !connected.includes(provider) && typeof states[provider] !== "object",
   );
-  /** Its place is confirmed. A failed price check, or a check at a later search, takes nothing from that. */
-  const isSynced = (provider: Provider) =>
+  /** By the store's proof or the user's yes. A failed price check, or a check at a later search, takes nothing from that. */
+  const isSet = (provider: Provider) =>
     connected.includes(provider)
-      ? !uncounted.includes(provider) &&
-        (!byYou.includes(provider) || byMap.includes(provider))
+      ? !uncounted.includes(provider)
       : synced.includes(provider) &&
         (states[provider] === "retry" || sessions[provider] === "price-gate");
-  const verified = PROVIDERS.filter(isSynced);
+  /** The store itself proved it. */
+  const isSynced = (provider: Provider) =>
+    isSet(provider) && (!byYou.includes(provider) || byMap.includes(provider));
+  const placed = PROVIDERS.filter(isSet);
   // Every set-up leaves a state. What a store's own page said is no set-up.
-  const unsynced = PROVIDERS.filter(
+  const unplaced = PROVIDERS.filter(
     (provider) =>
       states[provider] &&
       typeof states[provider] !== "object" &&
-      !verified.includes(provider),
+      !placed.includes(provider),
   );
-  const tried = verified.length + unsynced.length;
+  const tried = placed.length + unplaced.length;
   // Not read yet since the start: no claim about the place, and no warning either.
   const unshown = uncounted.filter((provider) => !waking.includes(provider));
   const [asking, setAsking] = useState<Provider>();
@@ -3687,8 +3774,8 @@ export function ConnectStores({
         {pending.length
           ? `Syncing locations · ${PROVIDERS.length - pending.length} of ${PROVIDERS.length}`
           : area?.locality && !waking.length
-            ? `Location synced on ${verified.length} of ${tried} ${unsynced.length || tried > connected.length ? "stores" : "connected stores"}${unsynced.length ? `. Not synced: ${unsynced.map((provider) => STORES[provider].name).join(", ")}` : ""}`
-            : `${connected.length} of ${openStoreCount(states)} connected`}
+            ? `Location set on ${placed.length} of ${tried} ${unplaced.length || tried > connected.length ? "stores" : "connected stores"}${unplaced.length ? `. Not set: ${unplaced.map((provider) => STORES[provider].name).join(", ")}` : ""}`
+            : `${count} of ${openStoreCount(states)} connected`}
       </Text>
       <Button
         style={s.row}
@@ -3917,6 +4004,7 @@ export function Results({
   elsewhere = [],
   states,
   results,
+  setUps = {},
   late,
   fix,
   ask,
@@ -3933,6 +4021,8 @@ export function Results({
   elsewhere?: readonly Provider[];
   states: Connections;
   results: Partial<Record<Provider, StoreResult | "loading">>;
+  /** What a set-up's price check said of a store that this search didn't ask. */
+  setUps?: Partial<Record<Provider, StoreResult>>;
   fix: (provider: Provider, url: string, mode: "address" | "fix") => void;
   /** Opens the store list with the question about this store's place. */
   ask: (provider: Provider) => void;
@@ -4041,6 +4131,19 @@ export function Results({
       : needsUser.length === 2 && secondNeed
         ? `${STORES[firstNeed].name} and ${STORES[secondNeed].name} need attention`
         : `${needsUser.length} stores need attention`;
+  /** Connected stores without a price, and why. The strip runs off the screen, so what it says is said here, too. */
+  const without = others.flatMap((provider) => {
+    const result = results[provider];
+    const { name } = STORES[provider];
+    const why = !result
+      ? unshown.includes(provider)
+        ? undefined
+        : setUpText(provider, setUps[provider])
+      : sideways && result !== "loading" && result.status === "no_results"
+        ? emptyText(result)
+        : undefined;
+    return why ? [why.includes(name) ? why : `${name}: ${why}`] : [];
+  });
   const heldSlot = useRef(false);
   if (!hasProducts) heldSlot.current = false;
   else if (searching) heldSlot.current = true;
@@ -4241,6 +4344,7 @@ export function Results({
         ) : (
           <View style={s.attention} />
         ))}
+      {without.length > 0 && <Text style={s.note}>{without.join(". ")}.</Text>}
       {details}
       {searching && !hasProducts ? (
         <View
