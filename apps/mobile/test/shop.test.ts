@@ -804,7 +804,10 @@ test("an ad and a price with offers stand beside the price, never as it", async 
     3,
   );
   const text = s.text();
-  assert.match(text, /Kurta 1\n₹721 Myntra\nAd\n₹555 with offers/);
+  assert.match(
+    text,
+    /Kurta 1\n₹721 Myntra\nAd\n₹555 with offers, conditions not known/,
+  );
   assert.match(text, /Kurta 2\n₹721 Myntra\n₹555 with offers/);
   assert.match(text, /Kurta 3\nNo price shown Myntra\n₹555 with offers/);
   const labels = s.renderer.root
@@ -812,11 +815,49 @@ test("an ad and a price with offers stand beside the price, never as it", async 
     .map((node) => String(node.props.accessibilityLabel));
   assert.ok(
     labels.some((label) =>
-      label.startsWith("Ad. Kurta 1. ₹721 at Myntra. ₹555 with offers"),
+      label.startsWith(
+        "Ad. Kurta 1. ₹721 at Myntra. ₹555 with offers, conditions not known",
+      ),
     ),
   );
   await s.press(/^Ad\. Kurta 1/);
   assert.match(s.text(), /₹721\nAd\nSeen just now at Myntra/);
+});
+
+test("the search's price with offers stays when the product page has none", async (t) => {
+  for (const [price, inStock, kept] of [
+    [72100, true, true],
+    [null, null, true],
+    // A page price this low leaves the old offer price saying nothing.
+    [55500, true, false],
+    [null, false, false],
+  ] as const) {
+    const s = await shopsBeside(t);
+    await s.search();
+    await s.results(
+      myntra,
+      (offer) => {
+        offer.withOffers = { paise: 55500, text: "Best price with a coupon" };
+      },
+      1,
+    );
+    await s.press(/^Kurta 1/);
+    await s.results(
+      myntra,
+      (offer) => {
+        offer.pricePaise = price;
+        offer.inStock = inStock;
+        offer.withOffers = null;
+      },
+      1,
+    );
+    const said =
+      /With offers\nNot in the price above\. Conditions not known[^\n]*\n₹555, Best price with a coupon\nSeen just now in the search/;
+    if (kept) assert.match(s.text(), said, `${price}`);
+    else assert.doesNotMatch(s.text(), /With offers\n/, `${price}`);
+    await act(async () => s.renderer.unmount());
+    t.mock.timers.reset();
+  }
 });
 
 test("other options: sold out is said, not known is not", async (t) => {

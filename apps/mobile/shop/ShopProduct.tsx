@@ -36,6 +36,17 @@ export function ShopProduct({
   const now = useQuoteTime();
   const page = read?.state === "ok" ? read.data.offers[0] : undefined;
   const offer = page ?? row;
+  // A product page may not say the price with offers: the search's stays, with its own age.
+  // Not when it is sold out, or the price is no higher than it.
+  const kept =
+    page &&
+    !page.withOffers &&
+    page.inStock !== false &&
+    row.withOffers &&
+    (page.pricePaise === null || page.pricePaise > row.withOffers.paise)
+      ? row.withOffers
+      : null;
+  const less = kept ?? offer.withOffers;
   const wrong = read && read.state !== "ok" ? problem(read, name) : undefined;
   const others = page?.variants
     ?.filter((v) => v.key?.storeProductId !== offer.key.storeProductId)
@@ -119,16 +130,22 @@ export function ShopProduct({
             <Text style={s.value}>{value}</Text>
           </View>
         ))}
-        {(!!offer.extras?.length || offer.withOffers) && (
+        {(!!offer.extras?.length || less) && (
           <View style={s.fact}>
             <Text style={s.label}>With offers</Text>
             <View style={s.offers}>
               <Text style={s.note}>
-                Not in the price above. They depend on your card or account.
+                Not in the price above. Conditions not known: they may depend on
+                your card or account.
               </Text>
-              {offer.withOffers && (
+              {less && (
                 <Text style={s.value}>
-                  {rupees(offer.withOffers.paise)}, {offer.withOffers.text}
+                  {rupees(less.paise)}, {less.text}
+                </Text>
+              )}
+              {kept && (
+                <Text style={s.note}>
+                  {quoteAge(row.seen.at, now).label} in the search
                 </Text>
               )}
               {offer.extras?.map((extra) => (

@@ -359,7 +359,8 @@ function Result({
       : undefined;
   // Apart from the price: it needs a coupon, a card or an account.
   const cheaper =
-    offer.withOffers && `${rupees(offer.withOffers.paise)} with offers`;
+    offer.withOffers &&
+    `${rupees(offer.withOffers.paise)} with offers, conditions not known`;
   const delivery = deliveryText(offer);
   const seen = quoteAge(offer.seen.at, now).label;
   return (
