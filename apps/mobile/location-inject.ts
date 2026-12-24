@@ -6,7 +6,7 @@ import {
   samePlacePage,
 } from "./amazon-press";
 import type { Provider } from "./capture";
-import { parseHeader, placeOf } from "./confirm-area";
+import { hasCity, parseHeader, placeOf } from "./confirm-area";
 import {
   covers,
   measurable,
@@ -107,13 +107,32 @@ const headers: Record<Provider, string> = {
   "flipkart-minutes": `${minutesMark},[aria-label^="Deliver to" i]`,
 };
 
+/**
+ * Blinkit's place window. While it is open the store marks the whole body as hidden for a screen reader, with the
+ * window in it (seen 24 Dec 2026). Only this window is read under such a mark, and only as the one dialog of the page.
+ */
+function blinkitWindow() {
+  if (target.provider !== "blinkit") return;
+  const open = document.querySelectorAll(
+    "[role=dialog],[aria-modal=true],dialog[open]",
+  );
+  return open.length === 1 &&
+    open[0]?.matches("[aria-modal=true]") &&
+    open[0].querySelector('input[class*="LocationSearchBox__InputSelect"]')
+    ? open[0]
+    : undefined;
+}
 function visible(selector: string, root: Element | Document = document) {
+  const sheet = blinkitWindow();
   return Array.from(root.querySelectorAll<HTMLElement>(selector)).filter(
     (el) => {
+      if (el.closest("[hidden],[disabled],[inert],[aria-disabled=true]"))
+        return false;
+      const hidden = el.closest("[aria-hidden=true]");
       if (
-        el.closest(
-          "[hidden],[disabled],[inert],[aria-hidden=true],[aria-disabled=true]",
-        )
+        hidden &&
+        // A mark on the window, or on something in it, hides as anywhere else.
+        !(sheet?.contains(el) && hidden !== sheet && hidden.contains(sheet))
       )
         return false;
       const box = el.getBoundingClientRect();
@@ -501,7 +520,8 @@ function matches(el: HTMLElement, saved = false, deliveryChip = false) {
   }
   if (deliveryChip && target.provider === "flipkart-minutes")
     return provesChosen(el, minutesParts(el));
-  if (deliveryChip && !saved) return provesChosen(el, shownPlace(el));
+  if (deliveryChip && !saved)
+    return provesChosen(el, zeptoNamed(el) ?? shownPlace(el));
   return (
     !saved &&
     !!words(target.locality) &&
@@ -619,6 +639,41 @@ function blinkitHeader(line: HTMLElement) {
   }
   const place = blinkitParts(parts);
   return !!place && provesChosen(line, place);
+}
+
+/**
+ * Zepto's header is a name, a dash and an address, each in its own element: "DLF Phase 1" - "EBRWA DLF-1, DLF Phase 1,
+ * Gurugram, Haryana". Where the name is exactly our area, a place may stand before our area in the address, but no
+ * other unit and no city. Gives the address from our area on, which still has to prove it.
+ */
+function zeptoNamed(el: HTMLElement) {
+  const { area, city } = chosenPlace();
+  // Not by `visible`: the screen may cut the address off before its middle.
+  const [name, address, more] = [...el.children] as HTMLElement[];
+  const dash = [...el.childNodes]
+    .map((node) => (node.nodeType === 3 ? node.textContent : ""))
+    .join("")
+    .trim();
+  if (
+    !el.matches('[data-testid="user-address"]') ||
+    !name ||
+    !address ||
+    more ||
+    dash !== "-" ||
+    drawnPlace(name).join() !== area ||
+    shownPlace(name).join() !== area
+  )
+    return;
+  const parts = shownPlace(address);
+  const at = parts.indexOf(area);
+  const inside = parts.slice(0, Math.max(at, 0));
+  if (
+    !onlyStreets(inside, city) ||
+    anotherUnit(inside) ||
+    inside.some((part) => hasCity(part, city))
+  )
+    return;
+  return blinkitParts(parts.slice(at));
 }
 
 /** The parts of a place without our own PIN. Another number stays, and then nothing fits. */
@@ -2493,7 +2548,17 @@ export function sync() {
   const maybeSignedIn = () =>
     target.provider === "blinkit" &&
     !!document.querySelector('[class*="ProfileButton__"]') &&
-    observeSession(document, "blinkit", false, true) !== "guest";
+    observeSession(
+      document,
+      "blinkit",
+      false,
+      true,
+      blinkitWindow()?.parentElement?.closest("[aria-hidden=true]"),
+    ) !== "guest";
+  /** Blinkit's own mark for the user's saved places. They are only looked at, never pressed. */
+  const ownPlaces = '[class*="AddressListItem__"]';
+  const listsOwn = () =>
+    target.provider === "blinkit" && visible(ownPlaces).some(namesPlace);
   /** Instamart: "Share location" was pressed on this page for a guest. */
   let guestShare = false;
   /** Instamart: something of the page stands there, so what it lacks is judged. */
@@ -3445,6 +3510,7 @@ export function sync() {
       !typed &&
       field &&
       !rows.some(namesPlace) &&
+      !listsOwn() &&
       ownWaits < 7 &&
       maybeSignedIn()
     ) {
@@ -3469,7 +3535,7 @@ export function sync() {
       // The header is no saved place: the old one may only be a neighbour with a longer name.
       if (target.provider === "blinkit")
         beforeTyping = pageLine([...document.querySelectorAll(header)]);
-      ownListed = rows.some(namesPlace);
+      ownListed = rows.some(namesPlace) || listsOwn();
       if (target.provider === "instamart" || target.provider === "zepto") {
         const box =
           placeWindow(field) ?? field.closest(zeptoPicker) ?? document.body;
@@ -3598,6 +3664,8 @@ export function sync() {
         choices.length &&
         maybeSignedIn() &&
         (!ownListed ||
+          // Also below the screen.
+          !!document.querySelector(ownPlaces) ||
           rows.some(
             (row) =>
               namesPlace(row) && stoodBefore(row, wholeRow(row, rows), stood),
