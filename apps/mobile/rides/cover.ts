@@ -20,6 +20,15 @@ export const ARM_MS = 700;
 /** The cover stays this long after the confirming tap, so its second half stays off the page. */
 export const LIFT_MS = 600;
 
+/** An address to compare with another, however it is written. Nothing when it can't be read. */
+export function address(url: string) {
+  try {
+    return decodeURIComponent(new URL(url).href);
+  } catch {
+    return undefined;
+  }
+}
+
 export const COVERED: Cover = { step: "covered" };
 
 export function cover(state: Cover, event: CoverEvent): Cover {

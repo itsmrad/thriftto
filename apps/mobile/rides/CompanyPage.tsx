@@ -26,7 +26,7 @@ import type { RideTrip } from "../../../packages/capture/src/rides/answer.ts";
 import { radius, space, type } from "../tokens";
 import { Button, palette as c, design, Icon } from "../ui";
 import { mayUncover } from "./build.ts";
-import { ARM_MS, COVERED, cover, LIFT_MS } from "./cover.ts";
+import { ARM_MS, address, COVERED, cover, LIFT_MS } from "./cover.ts";
 import {
   CHECK,
   fareText,
@@ -39,7 +39,7 @@ import {
 import { rests } from "./loads.ts";
 import { loads } from "./memory.ts";
 import { placeLine } from "./places.ts";
-import { address, Web, webProps } from "./web.ts";
+import { Web, webProps } from "./web.ts";
 import { useWindow } from "./window.ts";
 
 /**
