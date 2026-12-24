@@ -14,6 +14,7 @@ import {
 import {
   AccessibilityInfo,
   Alert,
+  type AlertButton,
   AppState,
   FlatList,
   Keyboard,
@@ -2729,20 +2730,24 @@ function Compare({
                     setPage(undefined);
                     setCartOpen(true);
                   };
+                  const { name } = STORES[page.provider];
+                  // A paid order leaves an empty cart too, so no answer may be true for both.
+                  const answers: AlertButton[] = [
+                    {
+                      text: "Order completed",
+                      onPress: () => resolve("finished"),
+                    },
+                    {
+                      text: "No order, not in cart",
+                      onPress: () => resolve("empty"),
+                    },
+                  ];
+                  // Android gives the last button the main place, iOS the first.
+                  if (Platform.OS === "android") answers.reverse();
                   Alert.alert(
-                    `Checked ${STORES[page.provider].name}?`,
-                    "Only clear the lock if what you added here is no longer in the store's cart, or if you finished the order. This does not change the store cart.",
-                    [
-                      { text: "Keep locked", style: "cancel" },
-                      {
-                        text: "My items aren't in it",
-                        onPress: () => resolve("empty"),
-                      },
-                      {
-                        text: "Order completed",
-                        onPress: () => resolve("finished"),
-                      },
-                    ],
+                    `Did you order on ${name}?`,
+                    `Your cart there is also empty after you pay. If you may have paid, first check your orders on ${name}, or your bank. If you're not sure, keep your items locked, so you don't pay twice.`,
+                    [{ text: "Keep locked", style: "cancel" }, ...answers],
                   );
                 }
               : undefined
