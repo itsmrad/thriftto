@@ -583,6 +583,48 @@ test("a check, sign-in, refusal, changed page or timeout stops the shop", async 
   }
 });
 
+test("a shop that refused rests for 6 hours, whoever starts the round", async () => {
+  for (const state of ["needs-user", "blocked", "changed"] as const)
+    for (const count of [2, 4]) {
+      const h = setup();
+      const myntra = { ...key("M"), store: "myntra" as const };
+      await h.tracker.watch(h.at(T0));
+      for (let i = 1; i < count; i++)
+        await h.tracker.watch(h.at(T0 + i, { key: key(`B${i}`) }));
+      h.clock.now = T0 + DAY;
+      const asked: string[] = [];
+      const round = () =>
+        h.tracker.checkWatched(async (k) => {
+          asked.push(k.store);
+          return k.store === "amazon"
+            ? { state }
+            : found(offer(h.clock.now, { key: k }));
+        });
+      await round();
+      assert.deepEqual(asked, ["amazon"]);
+      await round();
+      assert.deepEqual(asked, ["amazon"], `${state}, ${count} products`);
+      // No mark for those left out; another shop is still asked.
+      const marks = async () =>
+        (await h.tracker.watched())?.filter((w) => w.check).length;
+      assert.equal(await marks(), 1);
+      await h.tracker.watch(h.at(T0 + DAY + 1, { key: myntra }));
+      await round();
+      assert.deepEqual(asked, ["amazon", "myntra"]);
+      assert.equal(await marks(), 2);
+      h.clock.now = T0 + DAY + CHECK_EVERY_MS - 1;
+      await round();
+      assert.equal(asked.length, 2);
+      h.clock.now += 1;
+      await round();
+      assert.deepEqual(asked, ["amazon", "myntra", "amazon"]);
+      // A clock set back doesn't keep the shop closed.
+      h.clock.now = T0 - DAY;
+      await round();
+      assert.equal(asked.filter((s) => s === "amazon").length, 3);
+    }
+});
+
 test("offline ends the round and marks nothing", async () => {
   const h = await three();
   await h.round(() => ({ state: "unreached", why: "offline" }));
@@ -734,6 +776,19 @@ test("a screen hears each change, and why a look gave nothing", async () => {
     await h.tracker.unwatch(key());
     assert.equal(heard.length, 3);
   }
+});
+
+test("a listener that breaks costs no save and no other listener", async () => {
+  const h = setup();
+  let heard = 0;
+  h.tracker.subscribe(() => {
+    throw new Error("a screen broke");
+  });
+  h.tracker.subscribe(() => heard++);
+  assert.equal(await h.see(T0), 1);
+  assert.equal(await h.tracker.watch(h.at(T0 + 1)), "watched");
+  assert.equal(await h.tracker.unwatch(key()), true);
+  assert.equal(heard, 3);
 });
 
 test("a mark that could not be saved does not read as checking", async () => {

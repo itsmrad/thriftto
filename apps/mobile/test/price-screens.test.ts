@@ -119,6 +119,8 @@ const offer = (at: number, changes: Partial<Offer> = {}): Offer => ({
 });
 const soldOut = { pricePaise: null, inStock: false, audience: null };
 
+const watchKettle = "Watch this price: Steel kettle";
+
 function phone() {
   clock.now = T0;
   const map = new Map<string, string>();
@@ -241,7 +243,7 @@ test("no price, a first price, and a history that can't be read", async () => {
   p.state.broken = true;
   await p.slot();
   assert.match(p.words(), /can’t be read right now/);
-  assert.equal(p.button("Watch this price"), undefined);
+  assert.equal(p.button(watchKettle), undefined);
 });
 
 test("one product's prices never stand under another, not for a moment", async () => {
@@ -322,19 +324,19 @@ test("sold out comes from price and mark together, and is never the lowest", asy
 test("watching from the product page: on, off, and the limit of 10", async () => {
   const p = phone();
   await p.slot();
-  await p.press("Watch this price");
-  assert.ok(p.button("Stop watching"));
+  await p.press(watchKettle);
+  assert.ok(p.button("Stop watching Steel kettle"));
   assert.equal((await p.tracker.watched())?.length, 1);
-  await p.press("Stop watching");
-  assert.ok(p.button("Watch this price"));
+  await p.press("Stop watching Steel kettle");
+  assert.ok(p.button(watchKettle));
   for (let i = 0; i < 10; i++) await p.watch(T0 + i, { key: key(`B${i}`) });
-  await p.press("Watch this price");
+  await p.press(watchKettle);
   assert.match(p.words(), /already watch 10 products, and that is the limit/);
   assert.equal((await p.tracker.watched())?.length, 10);
   // Another product doesn't inherit the message.
   await p.slot("B3");
   assert.doesNotMatch(p.words(), /limit/);
-  assert.ok(p.button("Stop watching"));
+  assert.ok(p.button("Stop watching Steel kettle"));
 });
 
 test("the list says how each look went, and only when it has ended", async () => {
@@ -378,6 +380,59 @@ test("the list says how each look went, and only when it has ended", async () =>
   }
 });
 
+test("a shop that refused is left alone, and each row of it says why", async () => {
+  const p = phone();
+  const mug = { key: key("MUG"), title: "Mug" };
+  const myntra = {
+    key: { ...key("SHOE"), store: "myntra" as const },
+    title: "Shoe",
+  };
+  await p.watch(T0, mug);
+  await p.watch(T0 + 1);
+  clock.now = T0 + DAY;
+  await p.tracker.checkWatched(async () => ({ state: "blocked" }));
+  await p.list();
+  assert.match(p.words(), /Couldn’t check at 12:00\. Amazon refused\.\n/);
+  assert.match(
+    p.words(),
+    /Not checked yet\. No check for now: Amazon refused\./,
+  );
+  assert.ok(p.button(/^Mug\. Amazon\. .*No check for now: Amazon refused\.$/));
+  assert.ok(!p.button("Check now"));
+  // Another shop's product can be checked, and its row says nothing of Amazon.
+  await act(() => p.watch(T0 + DAY, myntra).then(() => {}));
+  await p.settle();
+  assert.ok(p.button("Check now"));
+  assert.ok(p.button(/^Shoe\. Myntra\. .*Not checked yet$/));
+  assert.ok(p.button("Stop watching Shoe, Myntra"));
+  clock.now += 6 * HOUR;
+  await p.list();
+  assert.doesNotMatch(p.words(), /No check for now/);
+});
+
+test("prices of the other kind are said to be left out", async () => {
+  const signedIn = { audience: null, pricePaise: 100_000 };
+  const everyone = { pricePaise: 80_000 };
+  for (const [before, after, words] of [
+    [everyone, signedIn, /\nPrices for everyone aren’t counted here\./],
+    [
+      signedIn,
+      everyone,
+      /\nPrices that may not be the same for everyone aren’t counted here\./,
+    ],
+  ] as const) {
+    const p = phone();
+    for (let i = 0; i < 20; i++) await p.see(T0 + i * DAY, before);
+    await p.slot();
+    assert.doesNotMatch(p.words(), /counted here/);
+    await p.see(T0 + 20 * DAY, after);
+    await p.slot();
+    assert.match(p.words(), /Tracking since 23 Jan/);
+    assert.match(p.words(), words);
+    assert.equal(p.words().split("counted here").length, 2);
+  }
+});
+
 test("a fall says from which price and day it is measured, and for whom", async () => {
   const p = phone();
   await p.watch(T0, { audience: null }, 95_000);
@@ -397,7 +452,9 @@ test("a fall says from which price and day it is measured, and for whom", async 
   assert.match(p.words(), label);
   assert.equal(p.words().split(label).length, 2, "said once");
   // One sentence for a screen reader, with the same facts.
-  assert.ok(p.button(/^Steel kettle\. ₹900\. At or under.*for everyone/));
+  assert.ok(
+    p.button(/^Steel kettle\. Amazon\. ₹900\. At or under.*for everyone/),
+  );
   await p.slot();
   assert.match(p.words(), label);
   assert.doesNotMatch(p.words(), /₹123/);
@@ -421,7 +478,7 @@ test("a price of nobody known is never called a signed-in one", async () => {
   // Everyone's price carries no such word.
   await p.see(T0 + DAY);
   await p.slot();
-  assert.doesNotMatch(p.words(), /same for everyone/);
+  assert.doesNotMatch(p.words(), /This price may not be the same/);
 });
 
 test("the list opens, drops and closes; empty and unreadable say so", async () => {
@@ -436,12 +493,12 @@ test("the list opens, drops and closes; empty and unreadable say so", async () =
   assert.equal(back.at(-1)?.(), true);
   assert.deepEqual(did, ["Steel kettle", "closed"]);
   p.state.broken = true;
-  await p.press("Stop watching Steel kettle");
+  await p.press("Stop watching Steel kettle, Amazon");
   assert.match(p.words(), /couldn’t save this/);
   await p.list();
   assert.match(p.words(), /can’t be read right now/);
   p.state.broken = false;
   await p.list();
-  await p.press("Stop watching Steel kettle");
+  await p.press("Stop watching Steel kettle, Amazon");
   assert.match(p.words(), /Nothing watched yet/);
 });

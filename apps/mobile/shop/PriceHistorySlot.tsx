@@ -54,7 +54,11 @@ export function PriceHistorySlot({ offer }: { offer: Offer }) {
       {found?.list && (
         <>
           <Button
-            accessibilityLabel={watching ? "Stop watching" : "Watch this price"}
+            accessibilityLabel={
+              watching
+                ? `Stop watching ${offer.title}`
+                : `Watch this price: ${offer.title}`
+            }
             onPress={() => void press()}
             style={s.watch}
           >
