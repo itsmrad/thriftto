@@ -972,6 +972,8 @@ export function startSearch(options: {
   const paths = new Map<string, string>();
   const loads = new Map<string, number>();
   const statuses = new Map<string, number>();
+  /** Their document has begun. */
+  const begun = new Set<string>();
   return runJobs<StoreResult>({
     jobs,
     ...(options.timeoutMs ? { timeoutMs: options.timeoutMs } : {}),
@@ -988,6 +990,7 @@ export function startSearch(options: {
         paths.set(job.id, diagnosticPath(job.provider, event.url));
         if (!event.switched && !event.moved && !event.alive)
           loads.set(job.id, (loads.get(job.id) ?? 0) + 1);
+        if (event.alive) begun.add(job.id);
         return;
       }
       if (event.type === "error" && event.statusCode)
@@ -998,7 +1001,7 @@ export function startSearch(options: {
     timeout: (job) => ({
       status: "timed_out",
       url: job.url,
-      diagnostic: `${paths.get(job.id) ?? diagnosticPath(job.provider, job.url)} · timeout · ${Math.max(storeTimeout(job.provider), elapsed(job.id, now()))} ms · 0 cards · no response`,
+      diagnostic: `${paths.get(job.id) ?? diagnosticPath(job.provider, job.url)} · timeout · ${Math.max(storeTimeout(job.provider), elapsed(job.id, now()))} ms · 0 cards · no response${begun.has(job.id) ? " · page had begun" : ""}`,
     }),
     moved: (job) => options.moved?.(job.provider),
     update: (job, result, late) => {

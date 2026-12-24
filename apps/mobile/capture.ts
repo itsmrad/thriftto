@@ -135,7 +135,7 @@ function parserDiagnostic(value: unknown): ParserDiagnostic | undefined {
   const cards = record.cards;
   const facts =
     typeof record.facts === "string" &&
-    /^(?:none|path|field|sheet|words|offers|covered)(?: sheet)?(?: field)?(?: marked)?(?: unread| rupee)?(?: address)?(?: blank)?(?: broken)?(?: window-(?:question|place|advert|other))?(?: advert-(?:closed(?: line-(?:text|link|button))? page-(?:same|changed)|left(?: button\d)?(?: link\d)?(?: box\d)?(?: field\d)?))?$/.test(
+    /^(?:none|path|field|sheet|words|offers|covered)(?: sheet)?(?: field)?(?: marked)?(?: unread| rupee)?(?: address)?(?: blank)?(?: broken)?(?: window-(?:question|place|advert|other))?(?: advert-(?:closed(?: line-(?:text|link|button))? page-(?:same|changed)|left(?: button\d)?(?: link\d)?(?: box\d)?(?: field\d)?))?(?: ready-\d{1,7} (?:complete|loading) (?:visible|hidden) (?:un)?drawn \d{1,5}x\d{1,5} cards-\d{1,4} skipped-\d{1,4} asked-(?:\d{1,3}|none) came-(?:\d{1,3}|none) rows-(?:\d{1,3}|none) basket-\d{1,4} other-\d{1,4})?$/.test(
       record.facts,
     )
       ? record.facts

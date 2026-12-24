@@ -1485,7 +1485,12 @@ test("a window over JioMart's results that speaks of a place gets five seconds t
     const { ms, outcome, facts } = read(() => windows.other, provider);
     assert.equal(outcome, "location", provider);
     assert.ok(ms < 3_000, `${provider} ${ms}`);
-    assert.equal(facts, "none sheet unread address", provider);
+    // Blinkit's numbers may follow.
+    assert.match(
+      facts ?? "",
+      /^none sheet unread address(?: ready-|$)/,
+      provider,
+    );
   }
 });
 
@@ -1724,6 +1729,7 @@ for (const [what, cards] of Object.entries(blinkitLists))
   });
 
 test("behind any other window under Blinkit's mark no price counts, and what it asks for is told", (t) => {
+  // Before the cards are read, or while they are.
   for (const [inside, outcome] of [
     [
       '<h2>Select your Location</h2><input placeholder="search delivery location">',
@@ -1741,7 +1747,6 @@ test("behind any other window under Blinkit's mark no price counts, and what it 
     ["<p>Are you a robot?</p>", "captcha"],
     ["<p>Access denied</p>", "blocked"],
   ] as const)
-    // Before the cards are read, or while they are.
     for (const beside of ["", blinkitWindow(blinkitApp)])
       for (const from of [0, 1_500]) {
         const run = play(t, {
@@ -1804,4 +1809,55 @@ test("under a mark on the whole body the other stores are read as before", (t) =
     });
     assert.equal(run.count, count, provider);
   }
+});
+
+test("the development log says why Blinkit's page showed no cards, in numbers and fixed words only", (t) => {
+  const lines: string[] = [];
+  t.mock.method(console, "log", (line: string) => lines.push(line));
+  Object.assign(globalThis, { __DEV__: true });
+  t.after(() => Reflect.deleteProperty(globalThis, "__DEV__"));
+  const line = (options: Partial<Play>) => {
+    lines.length = 0;
+    play(t, {
+      provider: "blinkit",
+      late: true,
+      ends: [1_000],
+      page: () => "",
+      ...options,
+    });
+    assert.doesNotMatch(lines.join(), /private|199|free delivery/i);
+    return lines[0] ?? "";
+  };
+  const numbers = (text: string) =>
+    text.replace(/^.* · sign-in: /, "").replace(/ · loads.*$/, "");
+  assert.equal(
+    numbers(
+      line({
+        page: () =>
+          '<p>Private Person</p><p>Free delivery above ₹199</p><a href="/cart">₹50</a>',
+      }),
+    ),
+    "none rupee ready-0 loading hidden undrawn 0x0 cards-0 skipped-0 asked-none came-none rows-none basket-1 other-1",
+  );
+  assert.match(
+    line({
+      marked: () => true,
+      page: () => blinkitLists.milk + blinkitWindow("<p>Private</p>"),
+    }),
+    /covered sheet marked unread ready-\d+ .* cards-3 skipped-3 /,
+  );
+  // Told with prices too, where the page is marked: that is the state in question.
+  assert.match(
+    line({
+      marked: () => true,
+      page: () => blinkitLists.milk + blinkitWindow(blinkitApp),
+    }),
+    /3 cards .* marked .* cards-3 skipped-3 /,
+  );
+  // Without a word from the reader: had the page begun at all?
+  assert.match(line({ ends: [200_000] }), / · no response · loads 0$/);
+  assert.match(
+    line({ ends: [200_000], begins: 3_000 }),
+    / · no response · page had begun · loads 0$/,
+  );
 });

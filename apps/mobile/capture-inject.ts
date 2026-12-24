@@ -17,7 +17,7 @@ import {
   unpriced,
 } from "./bridge";
 import { type Provider, storeHost } from "./capture";
-import { bodyMarked, lookPastBody } from "./cover";
+import { bodyMarked, lookPastBody, measurable } from "./cover";
 import { applyListing, type ListingMap, listingOnly } from "./listing";
 import { closeAdvert, lookAway, SURE_MS } from "./location-inject";
 import { minutesBanner } from "./minutes-hours";
@@ -75,7 +75,7 @@ const nowUrls =
     : [];
 const nowStore = nowUrls.includes(href);
 const destinations = nowStore ? nowUrls : searchDestinations(href);
-const blinkit = /^(?:www\.)?blinkit\.com$/.test(location.hostname);
+const blinkit = /^(?:www\.)?blinkit\.com$/.test(new URL(href).hostname);
 if (blinkit) lookPastBody();
 const minutes =
   /^https:\/\/www\.flipkart\.com\/(?:search|hyperlocal\/pr)\/?\?/.test(href);
@@ -93,6 +93,15 @@ let previousListing: ListingMap | undefined;
 let advert: string | undefined;
 /** JioMart's window: when it was first seen, and what it was. */
 let over: { since: number; what: ReturnType<typeof jiomartWindow> } | undefined;
+/** Whether the page draws at all while nobody sees it. */
+let drawn = false;
+if (blinkit && typeof requestAnimationFrame === "function")
+  requestAnimationFrame(() => {
+    drawn = true;
+  });
+/** ms from the start of the load to this script, which runs at the document's end. */
+const ready =
+  typeof performance === "object" ? Math.round(performance.now()) : 0;
 /** The app knows that nothing came so far. It decides how long this page stays open. */
 let told = false;
 /** Cards that never hold steady are sent then. */
@@ -157,6 +166,43 @@ function hold(cards: typeof steady & object) {
   later(250);
 }
 
+/** Why Blinkit's page may show no cards: numbers and fixed words only, nothing that stands on it. */
+function blinkitFacts() {
+  const cards = [
+    ...document.querySelectorAll('[role="button"][data-pf][id]'),
+  ].filter((el) => /^\d+$/.test(el.id));
+  const { __thrifttoCalls: calls, __thrifttoListing: rows } = globalThis as {
+    __thrifttoCalls?: { asked: number; came: number };
+    __thrifttoListing?: ListingMap;
+  };
+  const rupees = [...document.querySelectorAll("body *")].filter(
+    (el) =>
+      !el.matches("script,style") &&
+      [...el.childNodes].some(
+        (node) => node.nodeType === 3 && node.textContent?.includes("₹"),
+      ),
+  );
+  const basket = rupees.filter((el) =>
+    el.closest('[class*="cart" i],[id*="cart" i],a[href*="cart"]'),
+  );
+  return [
+    `ready-${ready}`,
+    document.readyState === "complete" ? "complete" : "loading",
+    document.visibilityState === "visible" ? "visible" : "hidden",
+    drawn ? "drawn" : "undrawn",
+    measurable()
+      ? `${Math.round(innerWidth)}x${Math.round(innerHeight)}`
+      : "0x0",
+    `cards-${cards.length}`,
+    `skipped-${cards.filter((el) => el.closest('[hidden],[aria-hidden="true"]')).length}`,
+    `asked-${calls?.asked ?? "none"}`,
+    `came-${calls?.came ?? "none"}`,
+    `rows-${rows?.size ?? "none"}`,
+    `basket-${basket.length}`,
+    `other-${rupees.length - basket.length}`,
+  ].join(" ");
+}
+
 /** Which sign-in rule spoke, and what stood on the page. The app writes it to the development log only. */
 function facts(rule: string, gate: Page | undefined, more: string[]) {
   const { secret, sheet, field } = signInFacts();
@@ -176,6 +222,7 @@ function facts(rule: string, gate: Page | undefined, more: string[]) {
     // One that leads off the search ends it as "navigation".
     advert?.startsWith("advert-closed") &&
       `page-${location.href === href ? "same" : "changed"}`,
+    blinkit && blinkitFacts(),
   ]
     .filter(Boolean)
     .join(" ");
@@ -407,7 +454,11 @@ function poll() {
               !seen &&
               rendered().includes("₹") && { unread: true }),
             ...(page === "ok" && !seen && saysNone && { empty: true }),
-            ...((page !== "ok" || !seen || over || advert) && {
+            ...((page !== "ok" ||
+              !seen ||
+              over ||
+              advert ||
+              (blinkit && bodyMarked())) && {
               facts: facts(
                 rule,
                 gate,
