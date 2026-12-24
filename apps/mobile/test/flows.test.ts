@@ -10794,15 +10794,18 @@ test("Home follows the store row's rule: a store being set up needs nothing yet,
     const labels = renderer.root
       .findAllByType("button" as never)
       .map((node) => node.props.accessibilityLabel);
+    const ticks = renderer.root.findAll(({ props }) => props.name === "check");
     act(() => renderer.unmount());
-    return { title, labels };
+    return { title, labels, ticks: ticks.length };
   };
+  assert.equal(shown({}).ticks, 1);
   const syncing = shown({ pending: ["blinkit", "zepto", "jiomart"] });
   assert.equal(syncing.title, undefined);
   for (const label of ["Zepto, syncing", "JioMart, syncing"])
     assert.ok(syncing.labels.includes(label), label);
   // As in the store list, a connected store in the queue is syncing too.
   assert.ok(syncing.labels.includes("Blinkit, syncing"));
+  assert.equal(syncing.ticks, 0);
 
   const away = shown({
     states: { blinkit: "connected" },

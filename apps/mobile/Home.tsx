@@ -269,7 +269,7 @@ export function Home({
   elsewhere?: readonly Provider[];
   /** Their place is being set, or about to be. */
   pending?: readonly Provider[];
-  /** Asked for a sign-in or a check, or refused, at a search too. The store may still be connected. */
+  /** Last asked for a sign-in or a check, or refused, at a search too. The store may still be connected. */
   stops?: Stops;
   recent: readonly RecentItem[];
   search: (query: string) => void;
