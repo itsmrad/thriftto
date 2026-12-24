@@ -1,4 +1,5 @@
 import { interruption } from "./address-search";
+import { AMAZON_PLACE } from "./amazon-press";
 import { pressable } from "./cover";
 import { stopWords } from "./stop-words";
 
@@ -39,6 +40,24 @@ const FIELDS =
 let presses = 0;
 let wrote = false;
 let sent = false;
+
+/**
+ * The search isn't sent yet, and the page's header shows a PIN. Only beside one does another place keep the search
+ * back: Amazon's header was seen with city and PIN, and a city alone may be the user's own name.
+ */
+export function nowPinShown() {
+  return (
+    !sent &&
+    [
+      ...document.querySelectorAll<HTMLElement>(
+        `${AMAZON_PLACE},header,[role=banner]`,
+      ),
+    ].some((el) =>
+      // biome-ignore lint/performance/useDomNodeTextContent: only what the header shows.
+      /(?<!\d)[1-9]\d{2}[ -]?\d{3}(?!\d)/.test(el.innerText ?? ""),
+    )
+  );
+}
 
 /** Why no search was sent: numbers and fixed words only, nothing that stands on the page. */
 export function nowFacts() {

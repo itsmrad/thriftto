@@ -6,7 +6,12 @@ import {
   signInFacts,
   signInWall,
 } from "./address-search";
-import { needsNowLocation, nowFacts, nowSearch } from "./amazon-search";
+import {
+  needsNowLocation,
+  nowFacts,
+  nowPinShown,
+  nowSearch,
+} from "./amazon-search";
 import {
   ELSEWHERE,
   NOW_HOME,
@@ -58,6 +63,11 @@ const settle = view.__thrifttoSettle;
 const full = typeof settle === "number" && settle > 0 ? settle : 0;
 const started = Date.now();
 const STABLE_MS = 1_200;
+/**
+ * So long another place has to stand on Amazon Now's home before its search is given up: longer than elsewhere, as a
+ * place drawn late there would cost the store, and only a page that shows another one waits.
+ */
+const NOW_AWAY_MS = 5_000;
 /** A window over JioMart's results that speaks of a place may go by itself: it gets this long. */
 const WINDOW_MS = 5_000;
 const left =
@@ -91,6 +101,7 @@ let steady: { cards: string; since: number; message: string } | undefined;
 let observer: MutationObserver | undefined;
 let dirty = true;
 let wasAway = false;
+let awayFor: number | undefined;
 /** The header has shown another place: the store's own answer may be from there, and it isn't drawn anew. */
 let everAway = false;
 let previousListing: ListingMap | undefined;
@@ -291,7 +302,11 @@ function facts(rule: string, gate: Page | undefined, more: string[]) {
 function poll() {
   if (!current()) return observer?.disconnect();
   // What was read under another place is read again.
-  const away = lookAway() !== undefined;
+  const awayMs = lookAway();
+  const away = awayMs !== undefined;
+  // It only grows while the header still shows that place.
+  const showsAway = away && awayMs !== awayFor;
+  awayFor = awayMs;
   everAway ||= away;
   if (away !== wasAway) {
     wasAway = away;
@@ -321,7 +336,14 @@ function poll() {
       later(250);
       return;
     }
-    if (gate !== "ok" || !submit || (!results && !steady && elapsed >= wait)) {
+    const elsewhere = !results && showsAway && nowPinShown();
+    const given = elsewhere && awayMs >= NOW_AWAY_MS;
+    if (
+      gate !== "ok" ||
+      !submit ||
+      given ||
+      (!results && !steady && elapsed >= wait)
+    ) {
       // A check page has no search to type into: say that, not "didn't load".
       const page = covered
         ? "ok"
@@ -340,11 +362,15 @@ function poll() {
         },
       });
       // Behind a sheet nothing is typed or pressed, so waiting on brings nothing.
-      if (covered || page !== "ok" || !submit || elapsed >= full)
+      if (covered || page !== "ok" || !submit || given || elapsed >= full)
         return post(message);
       tell(message);
     }
-    if (elapsed < Math.min(1000, wait) || (!results && !submit())) {
+    if (
+      elapsed < Math.min(1000, wait) ||
+      elsewhere ||
+      (!results && !submit())
+    ) {
       later(250);
       return;
     }
