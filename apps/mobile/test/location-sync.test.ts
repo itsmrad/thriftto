@@ -610,7 +610,7 @@ test("mobile delivery text, late location controls, PIN submit and saved-address
   ]);
   assert.deepEqual(run("amazon-now", "glow"), [
     "open",
-    "thriftto-location:test:manual",
+    "thriftto-location:test:no-control",
   ]);
   assert.deepEqual(run("bigbasket", "hydrate"), [
     "hydrate",
@@ -2479,7 +2479,8 @@ for (const provider of PROVIDERS) {
       for (const mode of ["match", "ambiguous", "mismatch", "map"])
         assert.deepEqual(run(provider, mode), [
           "open",
-          "thriftto-location:test:manual",
+          // The app goes on to amazon.in, which takes a PIN.
+          `thriftto-location:test:${provider === "amazon-now" ? "no-control" : "manual"}`,
         ]);
       return;
     }
@@ -4581,8 +4582,12 @@ function onAmazon(
     later = "",
     check = false,
     readAgain = false,
-    userOpened = false,
+    done = false,
+    own = false,
+    onTap,
     provider = "amazon-now",
+    asks = true,
+    places,
     link = '<a id="GLUXMobilePostalCodeLink">Enter a pincode</a>',
   }: Partial<{
     url: string;
@@ -4591,8 +4596,15 @@ function onAmazon(
     later: string;
     check: boolean;
     readAgain: boolean;
-    userOpened: boolean;
+    done: boolean;
+    own: boolean;
+    /** What the page does when its control with this id is tapped. */
+    onTap: (id: string, document: Document) => void;
     provider: Provider;
+    /** Off: the user went to amazon.in by a link of the page. */
+    asks: boolean;
+    /** Takes the headers it hands over. */
+    places: string[];
     link: string;
   }> = {},
 ) {
@@ -4615,16 +4627,18 @@ function onAmazon(
     },
   });
   Object.assign(document, { elementFromPoint: () => front });
-  document.addEventListener("click", (event) =>
-    tapped.push((event.target as Element).id),
-  );
+  document.addEventListener("click", (event) => {
+    const { id } = event.target as Element;
+    tapped.push(id);
+    onTap?.(id, document);
+  });
   // Pages share one prototype, and an earlier test may have replaced its click.
   dom.HTMLElement.prototype.click = function (this: Element) {
     this.dispatchEvent(new dom.Event("click", { bubbles: true }));
   };
   const window = {
     // The header it hands over is for the user's eyes, and has its own tests.
-    ReactNativeWebView: { postMessage: answers(posted) },
+    ReactNativeWebView: { postMessage: answers(posted, places) },
   };
   let waits = 0;
   runInNewContext(script, {
@@ -4639,8 +4653,9 @@ function onAmazon(
       token: "test",
       check,
       waits: readAgain,
-      ...(userOpened && { userOpened }),
-      ...(new URL(url).pathname === "/" && { askAccount: true }),
+      ...(done && { done }),
+      ...(own && { own }),
+      ...(asks && new URL(url).pathname === "/" && { askAccount: true }),
     },
     Event: dom.Event,
     HTMLInputElement: dom.HTMLInputElement,
@@ -4659,18 +4674,19 @@ function onAmazon(
 const account = (text: string) => `<a id="nav-link-accountList">${text}</a>`;
 const signIn = account("Hello, sign in Account & Lists");
 
-test("amazon.in is touched only for a guest, and only after its account control says so", () => {
+test("amazon.in is touched only after its account control says who is there", () => {
   const link = "GLUXMobilePostalCodeLink";
-  for (const guest of [
+  for (const known of [
     onAmazon(signIn),
     // A control that comes late.
     onAmazon("", { later: signIn }),
+    onAmazon(account("Hello, Zorblax")),
+    onAmazon(account("Zorblax ›")),
   ])
-    assert.ok(guest.tapped.includes(link), guest.said.join());
+    assert.deepEqual([...new Set(known.tapped)], [link], known.said.join());
   for (const [page, word] of [
-    [account("Hello, Zorblax"), "signed-in"],
     ["", "unclear"],
-    [account("Zorblax ›"), "unclear"],
+    [account("Zorblax"), "unclear"],
     [
       `${account("Hello, Zorblax")}<a id="nav-button-avatar">Sign in</a>`,
       "unclear",
@@ -4696,11 +4712,16 @@ test("the name on Amazon's account control is in no message", () => {
     }
 });
 
-test("Now's home with no place control goes to amazon.in, unless it says signed in", () => {
-  assert.equal(onAmazon("", { url: nowHome }).last, "no-control");
-  assert.equal(onAmazon(signIn, { url: nowHome }).last, "no-control");
+test("Now's home with no place control goes to amazon.in, whoever is there", () => {
+  for (const who of ["", signIn, account("Hello, Zorblax")])
+    assert.equal(onAmazon(who, { url: nowHome }).last, "no-control", who);
+  // Read once more after amazon.in, or after a restart, it stays.
   assert.equal(
-    onAmazon(account("Hello, Zorblax"), { url: nowHome }).last,
+    onAmazon(account("Zorblax ›"), {
+      url: nowHome,
+      check: true,
+      readAgain: true,
+    }).last,
     "unknown",
   );
 });
@@ -4719,43 +4740,101 @@ test("Now's home with a place control that leads nowhere goes on to amazon.in to
   for (const page of nowhere) {
     assert.equal(onAmazon(page, { url: nowHome }).last, "no-control", page);
     const signed = `${account("Hello, Zorblax")}${page}`;
-    assert.notEqual(
-      onAmazon(signed, { url: nowHome }).last,
-      "no-control",
-      signed,
-    );
+    assert.equal(onAmazon(signed, { url: nowHome }).last, "no-control", signed);
   }
-  // An offered saved address is the store's own way, also when none matches.
-  const saved = `${block("Delivery to somewhere")}<div role="dialog"><div data-testid="saved-address">560001</div></div>`;
-  assert.equal(onAmazon(saved, { url: nowHome }).last, "manual");
   // amazon.in's PIN link leading nowhere asks for the address, never for a sign-in.
   assert.equal(onAmazon(signIn).last, "unknown");
 });
 
-test("Now's home stays open while its sheet lists a signed-in user's addresses, whatever marks them", () => {
+test("Now's home listing a user's own addresses goes on to amazon.in, and none of them is pressed", () => {
   const header =
     '<div data-testid="delivery-address">Deliver to Zorblax - Sample City 560001</div>';
-  const own = "Zorblax, 1 Sample Road, Sample City 560001";
-  for (const rows of [
-    `<ul><li>${own}</li><li>Add a new address</li></ul>`,
-    `<button>${own}</button><button>Add a new address</button>`,
-    `<label><input type="radio" name="address">${own}</label>`,
-  ]) {
-    const { last, tapped } = onAmazon(
-      `${header}<div role="dialog"><h2>Choose your location</h2>${rows}</div>`,
-      { url: nowHome, userOpened: true },
-    );
-    assert.deepEqual(tapped, [], rows);
-    assert.equal(last, "manual", rows);
-  }
-  // A guest's sheet may name the city it found: that is no address, and the way to amazon.in stays theirs.
-  assert.equal(
-    onAmazon(
-      `${header}<div role="dialog"><button>Sample City, Sample State 560001</button></div>`,
-      { url: nowHome, userOpened: true },
-    ).last,
-    "no-control",
+  // Also one that names our area and PIN.
+  for (const own of [
+    "Zorblax, 1 Sample Road, Sample City 560001",
+    `Zorblax, 1 Sample Road, ${area.locality}, Sample City ${area.pin}`,
+  ])
+    for (const rows of [
+      `<ul><li>${own}</li><li>Add a new address</li></ul>`,
+      `<button>${own}</button><button>Add a new address</button>`,
+      `<label><input type="radio" name="address">${own}</label>`,
+      `<div data-testid="saved-address">${own}</div>`,
+    ]) {
+      const { last, tapped } = onAmazon(
+        `${account("Zorblax ›")}${header}<div role="dialog"><h2>Choose your location</h2>${rows}</div>`,
+        { url: nowHome },
+      );
+      assert.deepEqual(tapped, [], rows);
+      assert.equal(last, "no-control", rows);
+    }
+});
+
+/** amazon.in's window as it opens for a user: saved addresses, the PIN link, then the field with the PIN before in it. */
+function amazonWindow(who: string, more = {}, applies = area.pin) {
+  const own = `Zorblax, 1 Quibble Street, ${area.locality}, Sample City ${area.pin}`;
+  return onAmazon(
+    `<header>${who}<div id="glow-ingress-block">Deliver to Sample City 110001</div></header>
+    <div id="core" role="dialog" hidden><div id="GLUXAddressList"><div id="GLUXAddressBlock-0" data-address-id="a" role="button">${own}</div></div>
+    <p id="GLUXMobilePostalCodeLink"><a id="pin-link" href="javascript:void(0)">Enter an Indian pincode</a></p>
+    <button id="gps">Use my current location</button><button id="new">Add address</button>
+    <div id="GLUXZipUpdate" hidden><input type="text" id="GLUXZipUpdateInput" value="110001"><input type="submit" id="apply" value="Apply"></div></div>`,
+    {
+      link: "",
+      ...more,
+      onTap: (id: string, document: Document) => {
+        const at = (id: string) => document.getElementById(id);
+        if (id === "glow-ingress-block") at("core")?.removeAttribute("hidden");
+        if (id === "pin-link") {
+          at("GLUXMobilePostalCodeLink")?.setAttribute("hidden", "");
+          at("GLUXZipUpdate")?.removeAttribute("hidden");
+        }
+        if (id !== "apply") return;
+        const field = at("GLUXZipUpdateInput") as HTMLInputElement;
+        assert.equal(field.value, area.pin, "Apply only with exactly our PIN");
+        at("core")?.setAttribute("hidden", "");
+        const header = at("glow-ingress-block");
+        if (header) header.textContent = `Deliver to Sample City ${applies}`;
+      },
+    },
   );
+}
+test("signed in on amazon.in only the PIN link, the PIN and Apply are used, and the header has to show it", () => {
+  const steps = ["glow-ingress-block", "pin-link", "apply"];
+  for (const who of [signIn, account("Hello, Zorblax"), account("Zorblax ›")]) {
+    const set = amazonWindow(who);
+    assert.deepEqual([set.tapped, set.last], [steps, "synced"], who);
+    assert.doesNotMatch(set.said.join(), /zorblax|quibble/i);
+    // Amazon keeps a PIN of its own.
+    const kept = amazonWindow(who, {}, "110001");
+    assert.notEqual(kept.last, "synced", who);
+    assert.ok(kept.tapped.every((id) => steps.includes(id)));
+  }
+  const { said } = amazonWindow(account("Zorblax ›"));
+  assert.deepEqual(said.slice(-2), ["session:signed-in", "synced"]);
+  // Told before anything is pressed, as a window may hide the account control later.
+  assert.equal(said[0], "session:signed-in");
+});
+test("beside a name another sign-in on amazon.in makes nobody a guest, asked for or not", () => {
+  const page = `${account("Hello, Zorblax")}<a id="nav-button-avatar">Sign in</a>`;
+  for (const asks of [true, false])
+    assert.ok(
+      !onAmazon(page, { asks, check: true }).said.includes("session:guest"),
+      `${asks}`,
+    );
+});
+test("after a signed-in user's own choice nothing is pressed on amazon.in, and Done takes it", () => {
+  for (const more of [{ check: true, done: true }, { own: true }]) {
+    const places: string[] = [];
+    const { tapped, last } = amazonWindow(account("Zorblax ›"), {
+      ...more,
+      places,
+    });
+    assert.deepEqual([tapped, last], [[], "signed-in"]);
+    // amazon.in's header isn't Now's.
+    assert.deepEqual(places, []);
+  }
+  // A guest has no address of their own there.
+  assert.equal(amazonWindow(signIn, { own: true }).last, "synced");
 });
 
 test("a numbered area in a guest's sheet at Now's home still sends the hidden set-up on to amazon.in", () => {
@@ -4850,7 +4929,7 @@ test("what Amazon adds behind its place pages' address changes nothing, and anot
     '<div role="dialog"><div data-testid="saved-address" id="row">Sample Area, Sample City 400001</div></div>';
   for (const [page, html, tapped, last] of [
     [front, signIn, "GLUXMobilePostalCodeLink", undefined],
-    [nowHome, row, undefined, "manual"],
+    [nowHome, row, undefined, "no-control"],
     [nowHome, "", undefined, "no-control"],
   ] as const) {
     const plain = onAmazon(html, { url: page });
@@ -4951,10 +5030,11 @@ test("after a reload of amazon.in the account is still read first", () => {
   const header = `<div id="glow-ingress-block">Delivering to ${area.pin}</div>`;
   const reloaded = (who: string) =>
     onAmazon(`${account(who)}${header}`, { check: true });
-  const signed = reloaded("Hello, Zorblax");
-  assert.equal(signed.last, "signed-in");
-  assert.deepEqual(signed.tapped, []);
-  assert.equal(reloaded("Hello, sign in").last, "synced");
+  for (const who of ["Hello, sign in", "Hello, Zorblax", "Zorblax ›"]) {
+    const { last, tapped } = reloaded(who);
+    assert.deepEqual([last, tapped], ["synced", []], who);
+  }
+  assert.equal(reloaded("Zorblax").last, "unclear");
 });
 
 test("a name on the account control beside another Sign in is unclear, not a guest", () => {
@@ -5765,6 +5845,10 @@ const listed = (provider: Provider, words: string, inside = "") => {
   return `${guestAt(provider)}<div data-testid="address-bottom-sheet" role="dialog" box="0 250 400 550" style="position:fixed;z-index:10;background-color:rgb(255, 255, 255)">${search}<div ${mark} id="row" box="20 300 300 60">${text}${inside}</div></div>`;
 };
 
+/** What is said of a page where nothing may be pressed: Amazon Now goes on to amazon.in, which takes a PIN. */
+const leftAlone = (provider: Provider) =>
+  provider === "amazon-now" ? "no-control" : "manual";
+
 test("a row that orders, pays, agrees or installs is never pressed, though it names our area and PIN", () => {
   const ours = "Sample Area, Sample City 400001";
   for (const provider of PROVIDERS_HERE) {
@@ -5790,7 +5874,7 @@ test("a row that orders, pays, agrees or installs is never pressed, though it na
       ]) {
         const result = setUp(row, provider);
         assert.deepEqual(result.pressed, [], `${provider} ${words}`);
-        assert.equal(result.state, "manual", `${provider} ${words}`);
+        assert.equal(result.state, leftAlone(provider), `${provider} ${words}`);
       }
   }
 });
@@ -7477,7 +7561,7 @@ test("no store's card is confirmed that agrees, orders or costs, or that shows a
         listGoes(provider),
       );
       assert.deepEqual(result.pressed, rowAt(provider), `${provider} ${words}`);
-      assert.equal(result.state, "manual", `${provider} ${words}`);
+      assert.equal(result.state, leftAlone(provider), `${provider} ${words}`);
     }
   }
 });

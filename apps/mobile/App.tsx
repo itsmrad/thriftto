@@ -680,6 +680,7 @@ function Compare({
     connected,
     states = {},
     sessions,
+    amazonGuest = false,
     observe,
     record,
     connect,
@@ -2523,6 +2524,7 @@ function Compare({
               }}
               key={`${runId}:${area.scope ?? area.pin}:${provider}:${retry}:${recheck}:${cut.includes(provider)}:${recheck || placing.includes(provider) ? returns : ""}`}
               checkOnly={recheck}
+              keepsOwn={placing.includes(provider)}
               movedAway={() => doubt(provider)}
               read={(header, mapped) =>
                 void readPlace(provider, header, mapped)
@@ -2732,6 +2734,7 @@ function Compare({
           connected={counting}
           elsewhere={elsewhere}
           unconfirmed={unshown}
+          amazonGuest={amazonGuest}
           rechecking={[...doubted, ...waking]}
           waking={waking}
           reading={reading}

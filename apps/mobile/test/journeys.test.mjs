@@ -7505,6 +7505,9 @@ const answerThere = (state) => async (ui, web) => {
   // The helper files a page's scripts under the address it opened with.
   const script = await ui.load({ source: { uri: NOW_HOME } });
   const { token } = JSON.parse(/const target=(.*?);/.exec(script)[1]);
+  // Only a guest's place is proven there.
+  if (state === "synced")
+    await ui.send(web, `thriftto-location:${token}:session:guest`);
   await ui.send(web, `thriftto-location:${token}:${state}`);
 };
 const amazonVisits = (ui) => ui.loads.filter((url) => url === AMAZON_IN).length;
@@ -8113,13 +8116,20 @@ async function timed(t, plan = () => ({}), until = 600_000) {
         const script = web() && ui.script(page.mounted ?? web().source.uri);
         if (script && due("answers")) {
           const { token } = JSON.parse(/const target=(.*?);/.exec(script)[1]);
-          const data = `thriftto-location:${token}:synced`;
           // A page that changed its address answers from there.
-          await act(async () =>
-            web().onMessage({
-              nativeEvent: { url: page.sender ?? web().source.uri, data },
-            }),
-          );
+          const url = page.sender ?? web().source.uri;
+          // On amazon.in only a guest's place is proven.
+          for (const said of url === AMAZON_IN
+            ? ["session:guest", "synced"]
+            : ["synced"])
+            await act(async () =>
+              web().onMessage({
+                nativeEvent: {
+                  url,
+                  data: `thriftto-location:${token}:${said}`,
+                },
+              }),
+            );
         }
       }
       // What this step's answers mounted starts now, not at the next step.
