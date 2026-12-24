@@ -9081,6 +9081,13 @@ test("every amount in the cart can drop below its label at large text, whole, an
       String(node.type) === "Text" && /^All from|^No single/.test(words(node)),
   );
   assert.equal(single.props.numberOfLines, undefined, "never cut with dots");
+  const minimums = renderer.root.findAll(
+    (node) =>
+      String(node.type) === "Text" && /a minimum order of/.test(words(node)),
+  );
+  assert.ok(minimums.length);
+  for (const note of minimums)
+    assert.equal(note.props.numberOfLines, undefined, "never cut with dots");
   act(() => renderer.unmount());
 });
 
