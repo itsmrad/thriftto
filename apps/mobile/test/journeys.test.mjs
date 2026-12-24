@@ -8350,10 +8350,10 @@ test("a silent set-up page gives up its place after 1x when a store waits, and i
   const { pages, held, of } = await timed(t, (p) =>
     p === "blinkit" || p === "zepto" ? silent : {},
   );
-  assert.deepEqual(held("blinkit"), [15_000, 45_000]);
+  assert.deepEqual(held("blinkit"), [30_000, 90_000]);
   assert.equal(of("blinkit").length, 2);
-  // The next store starts then.
-  assert.equal(pages.find((p) => p.provider === "bigbasket").from, 15_000);
+  // The next store starts once the first place is free, and that is Zepto's.
+  assert.equal(pages.find((p) => p.provider === "bigbasket").from, 20_000);
 });
 test("every second try keeps 3x, also while other stores wait", async (t) => {
   const { held } = await timed(t, () => silent, 900_000);
@@ -8362,7 +8362,7 @@ test("every second try keeps 3x, also while other stores wait", async (t) => {
       held(provider)[1],
       ["zepto", "instamart"].includes(provider)
         ? 60_000
-        : ["amazon-now", "jiomart", "bigbasket"].includes(provider)
+        : ["amazon-now", "jiomart", "bigbasket", "blinkit"].includes(provider)
           ? 90_000
           : 45_000,
       provider,
@@ -8373,8 +8373,8 @@ test("with nobody waiting, a silent page keeps 3x on both tries", async (t) => {
   assert.deepEqual(held("instamart"), [60_000, 60_000]);
 });
 for (const [sign, plan] of [
-  ["says it is there", { ready: 14_500, answers: 25_000, load: null }],
-  ["has loaded", { ready: null, load: 14_500, answers: 25_000 }],
+  ["says it is there", { ready: 29_500, answers: 40_000, load: null }],
+  ["has loaded", { ready: null, load: 29_500, answers: 40_000 }],
 ])
   test(`a page that ${sign} just before the limit and answers later isn't cut off`, async (t) => {
     const { ui, held } = await timed(t, (p) => (p === "blinkit" ? plan : {}));
@@ -8383,13 +8383,13 @@ for (const [sign, plan] of [
   });
 for (const [name, plan] of [
   [
-    "that shows nothing for 25 s on every load",
-    () => ({ ready: 25_000, load: 25_000, answers: 25_500 }),
+    "that shows nothing for 40 s on every load",
+    () => ({ ready: 40_000, load: 40_000, answers: 40_500 }),
   ],
   [
     "whose second try answers between 2x and 3x",
     (attempt) =>
-      attempt === 1 ? silent : { ready: 40_000, load: null, answers: 40_500 },
+      attempt === 1 ? silent : { ready: 70_000, load: null, answers: 70_500 },
   ],
 ])
   test(`a page ${name} is connected on its second try, with one extra load`, async (t) => {
@@ -8411,7 +8411,7 @@ test("Android keeps 3x on every try, also while another store waits", async (t) 
   await openStores(ui);
   await ui.press("Sync location to all stores");
   const blinkit = () => uris(ui).includes("https://blinkit.com/");
-  await ui.tick(44_999);
+  await ui.tick(89_999);
   assert.ok(blinkit());
   await ui.tick(1);
   assert.ok(!blinkit());
@@ -8435,7 +8435,7 @@ test("a page given up on is gone, and what it says afterwards counts for nothing
   const { ui, run, of } = await timed(
     t,
     (p) => (p === "blinkit" ? silent : {}),
-    15_500,
+    30_500,
   );
   assert.ok(!uris(ui).some((url) => url.includes("blinkit")));
   const { first } = of("blinkit")[0];
@@ -8476,7 +8476,7 @@ for (const [what, run] of [
 ])
   test(`${what} just before the limit is not followed by a second load`, async (t) => {
     const { ui, of } = await timed(t, (p) =>
-      p === "blinkit" ? { ...silent, at: 14_000, run } : {},
+      p === "blinkit" ? { ...silent, at: 29_000, run } : {},
     );
     assert.equal(of("blinkit").length, 1);
     assert.equal(ui.loads.filter((url) => url.includes("blinkit")).length, 1);
@@ -8486,7 +8486,7 @@ test("an error status is not silence: that page isn't cut off at 1x", async (t) 
     p === "blinkit"
       ? {
           ...silent,
-          at: 14_000,
+          at: 29_000,
           run: (_, web) =>
             act(async () =>
               web.onHttpError({
@@ -8497,7 +8497,7 @@ test("an error status is not silence: that page isn't cut off at 1x", async (t) 
         }
       : {},
   );
-  assert.equal(held("blinkit")[0], 45_000);
+  assert.equal(held("blinkit")[0], 90_000);
 });
 test("Amazon Now sent on to Amazon's home page isn't cut off there", async (t) => {
   const sentOn = {
@@ -8553,7 +8553,7 @@ test("a silent look at a place keeps 3x, also while another look waits", async (
   }
   const looks = uris(ui);
   const loads = ui.loads.length;
-  await ui.tick(44_999);
+  await ui.tick(59_999);
   assert.deepEqual(uris(ui), looks);
   // A second try has the same address, so the loads are counted too.
   assert.equal(ui.loads.length, loads);
@@ -8572,8 +8572,8 @@ test("one or two silent stores hold the others up for 1x each at most", async (t
   }
   if (process.env.SLOW_TIMES) console.log(times);
   const normal = times["all answer"].others;
-  assert.ok(times["Blinkit silent"].others <= normal + 15_000);
-  assert.ok(times["Blinkit and BigBasket silent"].others <= normal + 30_000);
+  assert.ok(times["Blinkit silent"].others <= normal + 30_000);
+  assert.ok(times["Blinkit and BigBasket silent"].others <= normal + 60_000);
 });
 
 test("Minutes' row for a sign-in asked in a search opens the page that asked", async (t) => {
