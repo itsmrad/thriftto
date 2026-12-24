@@ -6079,7 +6079,7 @@ test("a total names every store it leaves out", () => {
     [["zepto", "blinkit"], "Without Blinkit and Zepto: 2 items not counted"],
     [PROVIDERS, "Without Blinkit, Zepto and JioMart: 3 items not counted"],
   ])
-    assert.equal(notInTotal(lines, stores), text);
+    assert.equal(notInTotal(lines, stores, new Date()), text);
 });
 
 test("the store list says what the store showed, and later only that it was another place", async (t) => {
