@@ -67,7 +67,10 @@ function paise(value: unknown): number | null {
 
 /** The one amount in a line of prose. Two, or a scaled one, is no amount. */
 function amountIn(line: string): number | null {
-  const [, after, ...more] = line.split("₹");
+  // A mark that draws nothing does not end a number.
+  const [, after, ...more] = line
+    .replace(/[\p{Default_Ignorable_Code_Point}\p{Cf}]/gu, "")
+    .split("₹");
   if (
     after === undefined ||
     more.length ||

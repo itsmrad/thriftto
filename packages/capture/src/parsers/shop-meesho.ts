@@ -149,21 +149,21 @@ function rupeeLines(card: Element): Element[] {
 
 const isRow = (node: Node) => (node as Partial<Element>).matches?.("div,p");
 
+/** A node's words without the marks that draw nothing: none of them ends a number. */
+const drawnText = (node: Node) =>
+  clean(
+    node.textContent?.replace(/[\p{Default_Ignorable_Code_Point}\p{Cf}]/gu, ""),
+  ) ?? "";
+
 /** A line's text, or nothing when its number goes on past it on the same row. */
 function amountText(line: Element, stop: Element | null) {
-  const said = clean(line.textContent) ?? "";
+  const said = drawnText(line);
   for (let box: Node | null = line; box && box !== stop; box = box.parentNode) {
     let next = box.nextSibling;
-    while (
-      next &&
-      !isRow(next) &&
-      (next.nodeType === 8 || !next.textContent?.trim())
-    )
+    while (next && !isRow(next) && (next.nodeType === 8 || !drawnText(next)))
       next = next.nextSibling;
     if (next)
-      return !isRow(next) && /^\s*[\d,.]/.test(next.textContent ?? "")
-        ? ""
-        : said;
+      return !isRow(next) && /^[\d,.]/.test(drawnText(next)) ? "" : said;
     if (isRow(box)) break;
   }
   return said;

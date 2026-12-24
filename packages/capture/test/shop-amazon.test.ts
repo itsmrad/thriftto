@@ -118,6 +118,18 @@ test("product page: variants, labelled details, offers kept apart", () => {
   assert.equal(offer.delivery?.pin, "400017");
 });
 
+test("an invisible character in an offer's saving never leaves a part", () => {
+  for (const mark of ["\u200B", "\u00AD", "\u2060", "\u200E"]) {
+    const offer = offersOf(
+      product(file("product").replace("Save ₹494", `Save ₹4${mark}94`)),
+    )[0];
+    assert.ok(
+      [null, 49400].includes(offer?.extras?.[0]?.amountPaise ?? null),
+      `U+${mark.charCodeAt(0).toString(16)}: ${offer?.extras?.[0]?.amountPaise}`,
+    );
+  }
+});
+
 test("empty, sign-in, blocked, check and changed", () => {
   assert.deepEqual(search(file("empty")), { state: "empty", at });
   const signIn = { state: "needs-user", why: "sign-in" };

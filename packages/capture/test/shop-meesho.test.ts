@@ -89,6 +89,44 @@ const good = card("good00", "<h5>₹10</h5>");
 const pricesOf = (html: string) =>
   offersOf(search(html)).map((o) => [o.key.storeProductId, o.pricePaise]);
 
+// Zero-width space, soft hyphen, word joiner, left-to-right mark.
+const unseen = ["\u200B", "\u00AD", "\u2060", "\u200E"];
+
+test("an invisible character between split digits never leaves a part", () => {
+  for (const mark of unseen) {
+    for (const inside of [
+      `<h5><span>₹1</span>${mark}23</h5>`,
+      `<h5><span>₹1</span>${mark}<span>23</span></h5>`,
+      `<h5><span>₹1</span><span>${mark}23</span></h5>`,
+      `<h5><span>₹1</span><i>${mark}</i>23</h5>`,
+      `<h5><span>₹1${mark}</span><span>23</span></h5>`,
+      `<h5><b><span>₹1</span>${mark}</b>23</h5>`,
+      `<h5>₹1${mark}23</h5>`,
+    ]) {
+      for (const after of ["", "<span>with 1 Special Offer</span>"]) {
+        const row = offersOf(
+          search(good + card("test01", `<div>${inside}</div>${after}`)),
+        )[1];
+        for (const paise of [row?.pricePaise, row?.withOffers?.paise]) {
+          assert.ok(
+            paise == null || paise === 12300,
+            `U+${mark.charCodeAt(0).toString(16)} ${inside}${after}: ${paise}`,
+          );
+        }
+      }
+    }
+    // The product's offer line, which its data does not check.
+    const read = product(
+      file("product").replace(
+        "<h4>₹123</h4>",
+        `<h5><span>₹1</span>${mark}23</h5><span>with 1 Special Offer</span>`,
+      ),
+    );
+    const row = offersOf(read)[0];
+    assert.equal(row?.withOffers?.paise ?? 12300, 12300, mark);
+  }
+});
+
 test("a card without one plain amount has no price", () => {
   for (const inside of [
     "<h5>₹123 onwards</h5>",
