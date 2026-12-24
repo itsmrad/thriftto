@@ -17,9 +17,8 @@ appId: host.exp.Exponent
 - waitForAnimationToEnd:
     timeout: 15000
 - takeScreenshot: 1-area-without-a-network
-- tapOn:
-    text: "Enter address manually"
-    optional: true
+- tapOn: "Enter address manually"
 - waitForAnimationToEnd:
     timeout: 5000
+- assertVisible: "Area or locality"
 - takeScreenshot: 2-by-hand

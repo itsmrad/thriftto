@@ -15,5 +15,6 @@ plain = re.sub(rb"\n//# (sourceMappingURL|debugId|sourceURL)=[^\n]*", b"", progr
 got = hashlib.sha256(plain).hexdigest()
 print(f"{variant}: program {len(program)} bytes, sha256 without its address lines {got}")
 print("the very same program as behind the link:", got == wanted)
+if variant == "user" and got != wanted.strip(): sys.exit("not the program behind the link")
 if b'unique "key" prop' in program: sys.exit("a development program")
 if (b"127.0.0.1:9089" in program) != (variant == "madeup"): sys.exit("made-up stores in the wrong program")
