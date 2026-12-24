@@ -1,5 +1,5 @@
 /** Everything outside shop/ imports from here only. */
 export { Shopping } from "./Shopping";
 
-/** The Shop tab exists only while this is on. */
-export const shoppingOn: boolean = true;
+/** This branch only, never merged: on in a development build, where index.ts then opens the look kit alone. */
+export const shoppingOn: boolean = typeof __DEV__ !== "undefined" && __DEV__;
