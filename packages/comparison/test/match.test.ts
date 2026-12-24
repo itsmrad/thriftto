@@ -439,6 +439,12 @@ const EXACT: [string, Offer, Offer, string][] = [
     "no match",
   ],
   [
+    "a combo on one side is another offer, not a missing word",
+    buds(`${BUDS} Combo`),
+    budsF(BUDS),
+    "similar bundle bundle",
+  ],
+  [
     "kind on one side only",
     amazon(Z7),
     flipkart(`${Z7} Earphones`, { brand: "Portronics" }),
