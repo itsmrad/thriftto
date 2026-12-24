@@ -33,8 +33,9 @@ export function draw(
   const gaps: { x: number; width: number }[] = [];
   /** Seen once with silence on both sides: a line of no length. */
   const dots: { x: number; y: number }[] = [];
+  // Clear of the marks on both sides, so that one between two gaps stands out.
   const gap = (from: number, to: number) =>
-    gaps.push({ x: x(from), width: Math.max(1, x(to) - x(from)) });
+    gaps.push({ x: x(from) + 5, width: Math.max(1, x(to) - x(from) - 10) });
 
   points.forEach((point, i) => {
     const [from, to] = times[i] as readonly [number, number];
