@@ -3,8 +3,6 @@ appId: host.exp.Exponent
 - extendedWaitUntil:
     visible: "Location synced on .* stores.*"
     timeout: 120000
-- assertVisible: "Blinkit, Connected.*"
-- assertVisible: "Zepto, Connected.*"
 - runFlow:
     when:
       visible: "Instamart, Set location.*"
@@ -12,18 +10,43 @@ appId: host.exp.Exponent
       - tapOn: "Instamart, Set location.*"
       - waitForAnimationToEnd:
           timeout: 10000
-- extendedWaitUntil:
-    visible: "Location synced on 7 of 7 connected stores"
-    timeout: 30000
+# Blinkit and Zepto are set by hand, once each (by-hand.yaml). Then every store, in the order of the list.
+- runFlow:
+    file: by-hand.yaml
+    env:
+      STORE: "Blinkit"
+- runFlow:
+    file: by-hand.yaml
+    env:
+      STORE: "Zepto"
 - scrollUntilVisible:
     element: "Instamart, Connected.*"
     direction: DOWN
+    timeout: 60000
+- scrollUntilVisible:
+    element: "BigBasket, Connected.*"
+    direction: DOWN
+    timeout: 60000
+# Signed in, Amazon Now is set by hand too; a guest's PIN thriftto still sets itself.
+- scrollUntilVisible:
+    element: "Amazon Now, .*"
+    direction: DOWN
     centerElement: true
-- assertVisible: "Instamart, Connected.*"
+- runFlow:
+    when:
+      visible: "Amazon Now, Set location.*"
+    file: by-hand.yaml
+    env:
+      STORE: "Amazon Now"
+- assertVisible: "Amazon Now, Connected.*"
+- scrollUntilVisible:
+    element: "Flipkart Minutes, Connected.*"
+    direction: DOWN
+    timeout: 60000
 - scrollUntilVisible:
     element: "JioMart, Connected.*"
     direction: DOWN
-- assertVisible: "JioMart, Connected.*"
+    timeout: 60000
 - takeScreenshot: store-list-bottom
 - tapOn: "Close store list"
 - runFlow: cart.yaml

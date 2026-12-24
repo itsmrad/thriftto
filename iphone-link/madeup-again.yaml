@@ -6,3 +6,20 @@ appId: host.exp.Exponent
     timeout: 60000
 - takeScreenshot: 6-opened-again
 - assertVisible: ".*Example Park.*"
+# Opened again, the stores set by hand are still connected and nothing is asked.
+- assertNotVisible: "Yes, .* is my area for .*"
+- tapOn: "Connect your stores.*"
+- scrollUntilVisible:
+    element: "Blinkit, Connected.*"
+    direction: DOWN
+    timeout: 60000
+- scrollUntilVisible:
+    element: "Zepto, Connected.*"
+    direction: DOWN
+    timeout: 60000
+- scrollUntilVisible:
+    element: "Amazon Now, Connected.*"
+    direction: DOWN
+    timeout: 60000
+- assertNotVisible: "Yes, .* is my area for .*"
+- tapOn: "Close store list"
