@@ -2428,6 +2428,36 @@ test("the setup doesn't confirm Minutes either when it moved during the price ch
   ui.label(/^Flipkart Minutes, Connected.*Location not confirmed/);
 });
 
+for (const end of ["silent", "unreadable"])
+  test(`Minutes that moved by itself during a set-up's price check that stays ${end} doesn't count as proven`, async (t) => {
+    t.mock.method(globalThis, "fetch", async () =>
+      Response.json(null, { status: 404 }),
+    );
+    const ui = await launch(t, false, ["flipkart-minutes"]);
+    await openStores(ui);
+    await ui.press("Sync location to all stores");
+    let moves = 0;
+    for (let i = 0; i < 40; i++) {
+      const web = ui.webs().find(hostOf);
+      const minutes = web && hostOf(web).includes("flipkart");
+      if (web && syncing(ui).includes(hostOf(web)))
+        await answerSync(ui, () => web, minutes ? "synced" : "address");
+      await ui.tick(web ? 0 : 1000);
+      if (minutes) {
+        await moveMinutes(ui, "flipkart.com/search");
+        moves++;
+        if (end === "unreadable")
+          await ui.capture("flipkart.com/search", unreadable);
+        await ui.tick(70_000);
+      }
+    }
+    assert.equal(moves, end === "silent" ? 2 : 1);
+    assert.ok(!ui.list().connected.includes("flipkart-minutes"));
+    await ui.press("Close store list");
+    await ui.search();
+    assert.equal(ui.hasPriceTile(), false);
+  });
+
 test("Minutes that moved in a setup which was then stopped is in doubt too", async (t) => {
   t.mock.method(globalThis, "fetch", async () =>
     Response.json(null, { status: 404 }),
