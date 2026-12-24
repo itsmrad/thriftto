@@ -2327,6 +2327,7 @@ function Compare({
                   ...(refusal && { instamart: refusal }),
                   ...answers,
                 }}
+                setUps={lateStores}
                 late={lateStore}
                 hasProducts={products.length > 0}
                 ask={(provider) => {

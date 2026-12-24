@@ -8934,6 +8934,32 @@ test("the row stops saying hours once a search finds BigBasket's quick prices", 
   assert.doesNotMatch(ui.text(), /hours here/);
 });
 
+test("results on screen name a store that was set up beside them without a quick price", async (t) => {
+  for (const [reason, line] of [
+    ["quickServiceUnknown", "Couldn’t confirm quick delivery at BigBasket."],
+    ["hoursOnly:3-5", "BigBasket delivers in 3 to 5 hours here."],
+  ])
+    await t.test(reason, async (t) => {
+      const ui = await launch(t);
+      await ui.search();
+      await ui.capture("blinkit", [milk("blinkit", 0, 29)]);
+      await ui.capture("zepto", [milk("zepto", 0, 30)]);
+      assert.doesNotMatch(
+        ui.text(),
+        /BigBasket (?:delivers|\.)|quick delivery/,
+      );
+      await openStores(ui);
+      await ui.press(/^BigBasket, /);
+      await answerSync(ui, () => pageOf(ui, "bigbasket"), "synced");
+      await ui.capture("bigbasket", priceCheck(reason));
+      if (ui.text().includes("Location synced on"))
+        await ui.press("Close store list");
+      const text = ui.text();
+      assert.equal(text.split(line).length, 2, text);
+      assert.match(text, /Not compared: .*BigBasket|Not compared: \d stores/);
+    });
+});
+
 test("BigBasket's hours never prove its place: the user is asked, also without a quick price", async (t) => {
   for (const reason of ["hoursOnly:5-5", "quickServiceUnknown"])
     await t.test(reason, async (t) => {
