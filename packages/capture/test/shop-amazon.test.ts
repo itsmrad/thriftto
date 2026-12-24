@@ -130,6 +130,14 @@ test("an invisible character in an offer's saving never leaves a part", () => {
   }
 });
 
+test("half a character costs its mark, never the page", () => {
+  const title = "Redmi \uD800 phone";
+  const doc = parse(file("product"));
+  (doc.querySelector("#productTitle, #title") as Element).textContent = title;
+  const read = readAmazonProduct(doc, productUrl, at);
+  assert.equal(offersOf(read)[0]?.title, "Redmi phone");
+});
+
 test("empty, sign-in, blocked, check and changed", () => {
   assert.deepEqual(search(file("empty")), { state: "empty", at });
   const signIn = { state: "needs-user", why: "sign-in" };

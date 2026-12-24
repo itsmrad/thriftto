@@ -28,7 +28,7 @@ const PRODUCT_PATH = /\/(?:dp|gp\/product|gp\/aw\/d)\/([A-Z0-9]{10})(?=[/?]|$)/;
 function clean(value: unknown): string | null {
   if (typeof value !== "string") return null;
   const text = value
-    .replace(/[\p{Cc}\p{Bidi_Control}]/gu, " ")
+    .replace(/[\p{Cc}\p{Cs}\p{Bidi_Control}]/gu, " ")
     .replace(/\s+/g, " ")
     .trim();
   return text || null;
