@@ -5,6 +5,7 @@ import { act } from "react-test-renderer";
 import { ELSEWHERE, unpriced } from "../bridge.ts";
 import { STORES } from "../capture.ts";
 import { placeOf } from "../confirm-area.ts";
+import { storeTimeout } from "../search.ts";
 import { launch } from "./journey.mjs";
 import { layout } from "./layout.ts";
 import { openStores, webOf } from "./store-pages.mjs";
@@ -358,6 +359,27 @@ for (const provider of ALL) {
     const now = await restart(t, cut);
     await now.search();
     await live(now, provider, made);
+    await expect(now, provider, counts);
+  });
+  test(`${provider}: a page that never finishes loading takes no yes away and counts for nothing`, async (t) => {
+    const { ui, made } = await given(t, provider, mine(provider));
+    const now = await restart(t, ui);
+    const was = saved(now).byYou[provider];
+    await openStores(now);
+    await now.press(new RegExp(`^${nameOf(provider)}, `));
+    for (const tap of [1, 2]) {
+      const web = webOf(now, provider);
+      await act(async () =>
+        web.onLoadStart?.({ nativeEvent: { url: web.source.uri } }),
+      );
+      await now.tick(3 * storeTimeout(provider));
+      if (tap === 1) await now.press(`Retry ${nameOf(provider)}`);
+    }
+    assert.match(now.text(), /page is taking too long/);
+    const { counts: some } = await state(now, provider);
+    assert.equal(some, false);
+    assert.deepEqual(saved(now).byYou[provider], was);
+    await visit(now, provider, made);
     await expect(now, provider, counts);
   });
   for (const first of [true, false])

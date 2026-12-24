@@ -1,0 +1,90 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { act } from "react-test-renderer";
+import { STORES } from "../capture.ts";
+import { storeTimeout } from "../search.ts";
+import { launch } from "./journey.mjs";
+import { openStores, webOf } from "./store-pages.mjs";
+
+/** A store page whose load never ends: seen at BigBasket, where one script of its own hung. */
+const area = { pin: "122002", locality: "DLF Phase 1" };
+
+for (const provider of [
+  "bigbasket",
+  "zepto",
+  "blinkit",
+  "jiomart",
+  "amazon-now",
+  "flipkart-minutes",
+]) {
+  const { name } = STORES[provider];
+  const slow = `${name}’s page is taking too long. Tap Retry.`;
+  const limit = 3 * storeTimeout(provider);
+  /** The keys above the store's page: a new load gives it a new one. */
+  const mounts = (ui) => {
+    const web = ui.hosts().find(({ type }) => type === "Web");
+    const keys = [];
+    for (let at = web._fiber; at; at = at.return) keys.push(at.key);
+    return keys.join();
+  };
+  /** The user opens the store, and its page starts without an end. */
+  const open = async (t, more = {}) => {
+    const ui = await launch(t, false, ["instamart"], undefined, {
+      area,
+      ...more,
+    });
+    await openStores(ui);
+    await ui.press(new RegExp(`^${name}, (?!not connected)`));
+    await start(ui);
+    return ui;
+  };
+  const start = (ui) => {
+    const web = webOf(ui, provider);
+    const event = { nativeEvent: { url: web.source.uri } };
+    return act(async () => web.onLoadStart?.(event));
+  };
+  const has = (ui, label) => ui.labels().includes(label);
+
+  test(`${provider}: a page that never finishes loading says so and offers one new load per tap, never by itself`, async (t) => {
+    const ui = await open(t);
+    const first = mounts(ui);
+    const uri = webOf(ui, provider).source.uri;
+    await ui.tick(limit - 1000);
+    assert.ok(!ui.text().includes(slow), "only slow so far");
+    assert.equal(ui.label(`Done with ${name}`).disabled, true);
+    await ui.tick(1000);
+    assert.ok(ui.text().includes(slow), ui.text());
+    for (let i = 0; i < 5; i++) await ui.tick(limit);
+    assert.equal(mounts(ui), first, "nothing loaded by itself");
+    await ui.press(`Retry ${name}`);
+    const second = mounts(ui);
+    assert.notEqual(second, first, "the tap loads it again");
+    assert.equal(webOf(ui, provider).source.uri, uri);
+    assert.ok(!ui.text().includes(slow));
+    assert.ok(!has(ui, `Retry ${name}`), "no second tap before the limit");
+    assert.equal(ui.label(`Done with ${name}`).disabled, true);
+    await start(ui);
+    for (let i = 0; i < 5; i++) await ui.tick(limit);
+    assert.equal(mounts(ui), second, "one load for one tap");
+    assert.ok(ui.text().includes(slow), "the new load has the same limit");
+    await ui.press(`Close ${name}`);
+    if (!has(ui, "Close store list")) await openStores(ui);
+    assert.ok(!ui.list().connected.includes(provider));
+  });
+
+  test(`${provider}: a page that finishes after its time limit is as usable as ever`, async (t) => {
+    const ui = await open(t);
+    const first = mounts(ui);
+    await ui.tick(limit);
+    assert.ok(ui.text().includes(slow));
+    const web = webOf(ui, provider);
+    await act(async () => web.onLoad({ nativeEvent: { url: web.source.uri } }));
+    assert.ok(!ui.text().includes(slow));
+    assert.ok(!has(ui, `Retry ${name}`));
+    // The store has no place yet, so its page waits for the user, as after a quick load.
+    const token = /"token":"([^"]+)"/.exec(ui.script(web.source.uri))[1];
+    await ui.send(webOf(ui, provider), `thriftto-location:${token}:manual`);
+    assert.ok(!ui.label(`Done with ${name}`).disabled);
+    assert.equal(mounts(ui), first);
+  });
+}

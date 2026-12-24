@@ -1233,6 +1233,22 @@ export function StorePage({
       clearTimeout(silence.current);
     };
   }, [awaited, page.provider]);
+  /** A page the user opened to set the place, and that doesn't finish loading. Only their tap loads it again. */
+  const [late, setLate] = useState(false);
+  const loading =
+    !!sync && !background && !loaded && !busy && !jobs.length && !notice.failed;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: each new load gets the whole time.
+  useEffect(() => {
+    if (!loading) return;
+    const timer = setTimeout(
+      () => setLate(true),
+      3 * storeTimeout(page.provider),
+    );
+    return () => {
+      clearTimeout(timer);
+      setLate(false);
+    };
+  }, [loading, attempt, page.provider]);
   /** The page itself was refused or showed a check. */
   const halted = useRef(false);
   /** Loads the store's page once more, from the start. */
@@ -2520,7 +2536,7 @@ export function StorePage({
                     : "Finish the check, then tap Done",
             };
   // The cart's own button already stands at the bottom, and there is only ever one, unless a payment is in doubt.
-  const inStrip = notice.failed && (notice.unsure || !reconcile);
+  const inStrip = late || (notice.failed && (notice.unsure || !reconcile));
   const line =
     busy || inStrip
       ? QUIET
@@ -2629,7 +2645,7 @@ export function StorePage({
           maxFontSizeMultiplier={1.2}
           style={[s.failure, s.warn]}
         >
-          {notice.text}
+          {late ? `${name}’s page is taking too long. Tap Retry.` : notice.text}
         </Text>
         {accountOnly && (
           <Button
@@ -2643,7 +2659,7 @@ export function StorePage({
           </Button>
         )}
         {/* A store may name no area only because nobody is signed in there. */}
-        {notice.text === unseen.text && signInOffer}
+        {!late && notice.text === unseen.text && signInOffer}
       </View>
     ) : (
       signInOffer
@@ -2745,13 +2761,17 @@ export function StorePage({
           ) : (
             <Button
               accessibilityLabel={
-                retry ? `Retry ${name} sign-in check` : `Done with ${name}`
+                late
+                  ? `Retry ${name}`
+                  : retry
+                    ? `Retry ${name} sign-in check`
+                    : `Done with ${name}`
               }
-              disabled={!loaded || !!jobs.length || syncing}
+              disabled={!late && (!loaded || !!jobs.length || syncing)}
               // A price alone never confirms the area.
               onPress={() => {
                 // Reading a refused page again would only repeat the refusal.
-                if (halted.current) return reload();
+                if (late || halted.current) return reload();
                 settled.current = false;
                 if (!sync) return finish(!!pin);
                 const url = shown.current;
@@ -2776,7 +2796,7 @@ export function StorePage({
             >
               {/* Leaves the title and hint beside it room for whole words. */}
               <Text maxFontSizeMultiplier={1.5} style={s.doneLabel}>
-                {retry ? "Retry" : "Done"}
+                {late || retry ? "Retry" : "Done"}
               </Text>
             </Button>
           )}

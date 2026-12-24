@@ -3521,6 +3521,55 @@ for (const provider of PROVIDERS)
     act(() => renderer.unmount());
   });
 
+test("only a page the user sets the place on has a time limit, never one to pay on or to sign in", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { setupPage, storeTimeout } = require("../search.ts");
+  const address = setupPage("bigbasket", "address");
+  for (const mode of [
+    "address",
+    "checkout",
+    "buy",
+    "session",
+    "connect",
+    "fix",
+  ]) {
+    const { renderer } = renderScreen(
+      "Stores",
+      {
+        page: { ...address, mode },
+        done() {},
+        unverified() {},
+        pin: offer.pin,
+        locality: "Sample Area",
+      },
+      {
+        "./session": require("../session.ts"),
+        "./cart": require("../cart.ts"),
+        "./search": require("../search.ts"),
+        "./capture.bundle": require("../capture.bundle.ts"),
+        "./minutes-hours": require("../minutes-hours.ts"),
+        "./ui": {
+          design: { ios: true, target: 44 },
+          palette: {},
+          Button: "button",
+          Bar: "bar",
+          Icon: "icon",
+        },
+      },
+      "StorePage",
+      false,
+      { injectJavaScript() {} },
+    );
+    act(() => t.mock.timers.tick(10 * storeTimeout("bigbasket")));
+    assert.equal(
+      JSON.stringify(renderer.toJSON()).includes("is taking too long"),
+      mode === "address",
+      mode,
+    );
+    act(() => renderer.unmount());
+  }
+});
+
 for (const provider of PROVIDERS)
   test(`Done reads ${STORES[provider].name} where it moved on by itself, and never a sign-in or cart page`, () => {
     const { setupPage } = require("../search.ts");
