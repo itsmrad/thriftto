@@ -2044,13 +2044,13 @@ export function StorePage({
               if (!design.ios) {
                 gone.current = true;
                 lateStart.current = event.nativeEvent.url;
+                setThere(false);
               }
               setLoaded(false);
-              setThere(false);
               // iOS names the page before, which is the one still seen.
               shows(event.nativeEvent.url, true);
               return warn(
-                design.ios
+                design.ios && there
                   ? "The next page didn’t load."
                   : "This page didn’t load.",
               );

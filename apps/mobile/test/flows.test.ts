@@ -5545,7 +5545,12 @@ test("at every store the cart can be ticked off after its page moved on inside i
       ui.starts(step);
       off(false, "moved on");
       act(() => ui.web().onError({ nativeEvent: { url: step } }));
-      off(true, "didn't load");
+      // iOS keeps the cart that was there before.
+      off(!ios, "didn't load");
+      assert.match(
+        ui.text(),
+        ios ? /The next page didn’t load\./ : /This page didn’t load\./,
+      );
       ui.at(uri);
       off(false, "there again");
       act(() =>
@@ -5558,6 +5563,20 @@ test("at every store the cart can be ticked off after its page moved on inside i
       off(false, "there once more");
       act(() => ui.renderer.unmount());
     }
+});
+
+test("a first page that doesn't load at checkout is no next page, and its cart can't be ticked off", () => {
+  for (const ios of [true, false]) {
+    const ui = checkout(ios, { props: { reconcile() {} } });
+    ui.starts(ui.uri);
+    act(() => ui.web().onError({ nativeEvent: { url: ui.uri } }));
+    assert.match(ui.text(), /This page didn’t load\./);
+    const { disabled } = ui.renderer.root.findByProps({
+      accessibilityLabel: "I checked my cart on Blinkit",
+    }).props;
+    assert.equal(disabled, true);
+    act(() => ui.renderer.unmount());
+  }
 });
 
 test("on iPhone a load of JioMart's cart that is given up brings no button under its own pay step", () => {
