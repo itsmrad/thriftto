@@ -1811,7 +1811,7 @@ function Compare({
         setBasketOffers([]);
         setHandoff(undefined);
         setTestAdd(undefined);
-        return updateCart(() => []);
+        return updateCart(() => [], PROVIDERS);
       },
       query,
       offers: lastSearch.current.filter((item) => found.includes(item)),
@@ -2722,8 +2722,10 @@ function Compare({
             )
               ? () => {
                   askLocked(page.provider, (decision) => {
-                    updateCart((current) =>
-                      reconcileStore(current, page.provider, decision),
+                    updateCart(
+                      (current) =>
+                        reconcileStore(current, page.provider, decision),
+                      decision === "unsure" ? [] : [page.provider],
                     );
                     if (orders && decision === "finished")
                       setOrders(nextOrder(orders, cart));
@@ -2803,11 +2805,21 @@ function Compare({
           pin={switchTo.pin}
           cart={cart}
           unlock={(provider) =>
-            askLocked(provider, (decision) =>
-              updateCart((current) =>
-                reconcileStore(current, provider, decision),
-              ),
-            )
+            askLocked(provider, (decision) => {
+              let empty = false;
+              updateCart(
+                (current) => {
+                  const next = reconcileStore(current, provider, decision);
+                  empty = !next.length;
+                  return next;
+                },
+                decision === "unsure" ? [] : [provider],
+              );
+              // Nothing is left to ask about: as with an empty cart.
+              if (!empty) return;
+              setSwitchTo(undefined);
+              whenSaved(switchTo, () => applyArea(switchTo));
+            })
           }
           close={() => {
             setPendingStore(undefined);

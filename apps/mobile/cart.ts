@@ -23,6 +23,8 @@ import {
 
 export const CART_KEY = "thriftto.cart";
 export const PIN_KEY = "thriftto.confirmedPin";
+/** What the marks of deleted lines are saved under. */
+export const MARKS_KEY = "thriftto.cartMarks";
 /** Saved carts that couldn't be read whole, as they were, one per line. */
 export const UNREADABLE_CART_KEY = "thriftto.cartUnreadable";
 
@@ -127,12 +129,70 @@ const PRICE = /^(?:0|[1-9]\d{0,6})(?:\.\d{1,2})?$/;
 export const paise = (inr: string) => Math.round(Number(inr) * 100);
 
 /** A mark that can't be read counts as the most there can be: rather bought again by hand than paid twice. */
+const mark = (opened: unknown) =>
+  Number.isInteger(opened) &&
+  (opened as number) >= 1 &&
+  (opened as number) <= MAX_QUANTITY
+    ? (opened as number)
+    : MAX_QUANTITY;
+
 function readMark(value: unknown): unknown {
-  const opened = (value as Partial<CartItem> | null)?.opened;
-  return opened === undefined ||
-    (Number.isInteger(opened) && opened >= 1 && opened <= MAX_QUANTITY)
-    ? value
-    : { ...(value as object), opened: MAX_QUANTITY };
+  const row = value as (Partial<CartItem> & { released?: unknown }) | null;
+  if (row?.opened === undefined) return value;
+  const { released, uncertain, ...line } = row;
+  return {
+    ...line,
+    ...(uncertain !== undefined && released !== true ? { uncertain } : {}),
+    opened: mark(row.opened),
+  };
+}
+
+/** A build that doesn't know `opened` would add such a line again, so it is saved as locked, and as released for this one. */
+export function savedCart(items: readonly CartItem[]) {
+  return JSON.stringify(
+    items.map((item) =>
+      item.opened && !needsReview(item)
+        ? { ...item, uncertain: true, released: true }
+        : item,
+    ),
+  );
+}
+
+/** What was deleted but may still be in a store's cart, or paid: how many, by the line's key. */
+export type Marks = Readonly<Record<string, number>>;
+
+export function parseMarks(raw: string | null): Marks {
+  try {
+    return Object.fromEntries(
+      Object.entries(JSON.parse(raw ?? "{}")).map(([key, n]) => [key, mark(n)]),
+    );
+  } catch {
+    return {};
+  }
+}
+
+/** A mark outlives its line until the user has `answered` for the store. A line added again gets it back. */
+export function keepMarks(
+  before: readonly CartItem[],
+  after: readonly CartItem[],
+  marks: Marks,
+  answered: readonly Provider[],
+) {
+  const deleted = before.flatMap(({ key, opened }) =>
+    opened && !after.some((line) => line.key === key)
+      ? [[key, opened] as const]
+      : [],
+  );
+  const kept: Marks = Object.fromEntries(
+    [...Object.entries(marks), ...deleted].filter(
+      ([key]) => !answered.some((store) => key.startsWith(`${store}:`)),
+    ),
+  );
+  const cart = after.map((line) => {
+    const opened = kept[line.key];
+    return line.opened || !opened ? line : { ...line, opened };
+  });
+  return { cart, marks: kept };
 }
 
 function validItem(value: unknown): value is CartItem {

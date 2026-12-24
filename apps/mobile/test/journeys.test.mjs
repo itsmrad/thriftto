@@ -2526,11 +2526,15 @@ test("a new price taken over at checkout in doubt goes when the store's page ope
 });
 
 const access = "thriftto.storeAccess";
+/** The saved lines as this build reads them: an unlocked one is saved locked, for older builds. */
+const savedLines = (ui) =>
+  JSON.parse(ui.saved.get("thriftto.cart")).map((item) => {
+    const { released, uncertain, ...line } = item;
+    return released ? line : item;
+  });
 /** The saved line of Blinkit. */
 const blinkitLine = (ui) =>
-  JSON.parse(ui.saved.get("thriftto.cart")).find(
-    (item) => item.provider === "blinkit",
-  );
+  savedLines(ui).find((item) => item.provider === "blinkit");
 /** Checkout on Blinkit up to the page with the script in it. */
 async function adding(ui) {
   await ui.press("Checkout on Blinkit");
@@ -6491,6 +6495,7 @@ test("items unlocked as perhaps in the store's cart are never added again by thr
   assert.deepEqual(uris(ui), ["https://blinkit.com/"]);
   // A guest whose cart shows only a sign-in has a true answer on the page too.
   await ui.load(ui.webs()[0]);
+  await ui.tick(1000);
   await ui.press("I checked my cart on Blinkit");
   await answer(ui, "Not ordered");
   await answer(ui, "In cart, or not sure");
@@ -6613,6 +6618,207 @@ test("both questions close without an answer as Keep locked, and none unlocks be
   ui.label(unlock);
 });
 
+/** thriftto added one on Blinkit, and the user said: not ordered, perhaps still in the cart there. */
+async function unsureCart(t) {
+  const ui = await mixedCart(t);
+  await ui.press(/^View cart/);
+  const { says } = await adding(ui);
+  await says({ status: "added", added: 1, priceInr: "20" });
+  await ui.press("Edit cart");
+  await ui.press(unlock);
+  await answer(ui, "Not ordered");
+  await answer(ui, "In cart, or not sure");
+  return ui;
+}
+/** The user takes the line out of the list, and adds the same product on Blinkit again. */
+async function addAgain(t, ui, restarted) {
+  await ui.press(fewer);
+  assert.equal(blinkitLine(ui), undefined);
+  await ui.press("Close cart");
+  if (restarted) {
+    t.mock.timers.reset();
+    t.mock.timers.enable({
+      apis: ["setTimeout", "setInterval", "Date"],
+      now: Date.parse("2026-01-01T09:01:00Z"),
+    });
+    ui = await later(t, ui, undefined, dlf);
+    await ui.search();
+    await ui.capture("blinkit", [milk("blinkit", 0, 20)]);
+    await ui.capture("zepto", [milk("zepto", 0, 30), milk("zepto", 1, 32)]);
+  }
+  await ui.press(/^Add Amul/);
+  await ui.press(/^Blinkit, ₹20/);
+  await ui.press(/^Add 1 Amul/);
+  await ui.press(/^View cart/);
+  assert.equal(blinkitLine(ui).quantity, 1);
+  return ui;
+}
+
+test("an unlocked item that is deleted and added again is asked about at checkout and never added a second time", async (t) => {
+  for (const restarted of [false, true]) {
+    const ui = await addAgain(t, await unsureCart(t), restarted);
+    assert.equal(blinkitLine(ui).opened, 1);
+    const asked = ui.alerts.length;
+    await ui.press("Checkout on Blinkit");
+    assert.equal(ui.alerts.length, asked + 1);
+    assert.equal(ui.alerts.at(-1).title, "Did you order on Blinkit?");
+    await answer(ui, "Not ordered, go to checkout");
+    assert.ok(!ui.labels().some((label) => /^Review on/.test(label)));
+    assert.deepEqual(uris(ui), ["https://blinkit.com/"]);
+    t.mock.timers.reset();
+  }
+});
+
+test("the mark of a deleted item ends with the user's answer, and with nothing else", async (t) => {
+  for (const [ends, reply] of [
+    [
+      true,
+      async (ui) => {
+        await answer(ui, "Not ordered, go to checkout");
+        await ui.load(ui.webs()[0]);
+        await ui.tick(1000);
+        await ui.press("I checked my cart on Blinkit");
+        await notInCart(ui);
+      },
+    ],
+    [
+      false,
+      async (ui) => {
+        await answer(ui, "Not ordered, go to checkout");
+        await ui.press("Close Blinkit");
+      },
+    ],
+    [false, (ui) => answer(ui, "Cancel")],
+  ]) {
+    let ui = await addAgain(t, await unsureCart(t));
+    await ui.press("Checkout on Blinkit");
+    await reply(ui);
+    ui = await addAgain(t, ui);
+    const asked = ui.alerts.length;
+    await ui.press("Checkout on Blinkit");
+    assert.equal(ui.alerts.length, asked + (ends ? 0 : 1));
+    assert.equal(
+      ui.labels().some((label) => /^Review on/.test(label)),
+      ends,
+    );
+    t.mock.timers.reset();
+  }
+  // The order is done, so a new line is a new wish.
+  for (const done of ["Order completed", "Mark done"]) {
+    const ui = await unsureCart(t);
+    if (done === "Mark done")
+      await ui.press("Mark Blinkit order done and clear it");
+    else {
+      await ui.press("Checkout on Blinkit");
+      await answer(ui, done);
+    }
+    assert.equal(blinkitLine(ui), undefined);
+    await ui.press("Close cart");
+    await ui.press(/^Add Amul/);
+    await ui.press(/^Blinkit, ₹20/);
+    await ui.press(/^Add 1 Amul/);
+    assert.equal(blinkitLine(ui).opened, undefined, done);
+    t.mock.timers.reset();
+  }
+});
+
+test("a build that doesn't know the mark keeps an unlocked line locked", async (t) => {
+  let ui = await unsureCart(t);
+  const line = JSON.parse(ui.saved.get("thriftto.cart")).find(
+    (item) => item.provider === "blinkit",
+  );
+  // The rules of 3a13a793: this one is valid there, and is neither added, moved, changed nor deleted.
+  assert.equal(line.uncertain, true);
+  assert.ok(line.quantity >= 1 && line.added === 0);
+  // This build reads it as unlocked, with its mark.
+  t.mock.timers.reset();
+  t.mock.timers.enable({
+    apis: ["setTimeout", "setInterval", "Date"],
+    now: Date.parse("2026-01-01T09:01:00Z"),
+  });
+  ui = await later(t, ui, undefined, dlf);
+  await ui.press(/^View cart/);
+  assert.ok(!has(ui, unlock));
+  await ui.press("Checkout on Blinkit");
+  assert.equal(ui.alerts.at(-1).title, "Did you order on Blinkit?");
+});
+
+test("the second question has the careful answer where the first had Not ordered", async (t) => {
+  const os = platform.OS;
+  t.after(() => {
+    platform.OS = os;
+  });
+  for (const phone of ["ios", "android"]) {
+    platform.OS = phone;
+    const ui = await lockedCart(t, true);
+    await ui.press(/^View cart/);
+    await ui.press(unlock);
+    await answer(ui, "Not ordered");
+    const [first, second] = ui.alerts
+      .slice(-2)
+      .map(({ buttons }) => buttons.map((b) => b.text));
+    assert.equal(second.length, 3);
+    assert.equal(
+      second.indexOf("In cart, or not sure"),
+      first.indexOf("Not ordered"),
+      phone,
+    );
+    t.mock.timers.reset();
+  }
+});
+
+test("Unlock items tapped twice asks once, in the cart and in the PIN sheet", async (t) => {
+  const ui = await lockedCart(t, true);
+  await ui.press(/^View cart/);
+  await ui.press(unlock);
+  await ui.press(unlock);
+  assert.equal(ui.alerts.length, 1);
+  await ui.press("Close cart");
+  await ui.press(/^Delivery PIN/);
+  await choosePlace(ui, "Test City", "560001");
+  await ui.tick(1000);
+  await ui.press(unlock);
+  await ui.press(unlock);
+  assert.equal(ui.alerts.length, 2);
+});
+
+test("a cart emptied by Order completed in the PIN sheet goes straight on to the new PIN", async (t) => {
+  for (const both of [false, true]) {
+    const first = await lockedCart(t, true);
+    const lines = JSON.parse(first.saved.get("thriftto.cart"));
+    first.saved.set(
+      "thriftto.cart",
+      JSON.stringify(
+        both
+          ? lines.map((line) => ({ ...line, uncertain: true }))
+          : lines.filter((line) => line.provider === "blinkit"),
+      ),
+    );
+    t.mock.timers.reset();
+    t.mock.timers.enable({
+      apis: ["setTimeout", "setInterval", "Date"],
+      now: Date.parse("2026-01-01T09:02:00Z"),
+    });
+    const ui = await later(t, first, undefined, dlf);
+    await ui.press(/^Delivery PIN/);
+    await choosePlace(ui, "Test City", "560001");
+    if (both) {
+      await ui.press("Unlock items from Zepto");
+      await answer(ui, "Order completed");
+      assert.match(ui.text(), /Items may already be in a store cart/);
+      ui.label("Keep current cart");
+      await ui.tick(1000);
+    }
+    await ui.press(unlock);
+    await answer(ui, "Order completed");
+    assert.deepEqual(savedLines(ui), []);
+    assert.ok(!has(ui, "Keep current cart"));
+    assert.doesNotMatch(ui.text(), /no confirmed PIN|stay in the cart/);
+    ui.label(/^Delivery PIN.*560001/);
+    t.mock.timers.reset();
+  }
+});
+
 /** The store took nothing from thriftto, so nothing is locked, and its checkout is open to add by hand. */
 async function byHandAtCheckout(t) {
   const ui = await mixedCart(t);
@@ -6626,9 +6832,7 @@ async function byHandAtCheckout(t) {
   return ui;
 }
 const blinkitCart = (ui) =>
-  JSON.parse(ui.saved.get("thriftto.cart")).filter(
-    (item) => item.provider === "blinkit",
-  );
+  savedLines(ui).filter((item) => item.provider === "blinkit");
 test("what was perhaps added by hand and paid is never offered again without a question, also after a restart", async (t) => {
   let ui = await byHandAtCheckout(t);
   await ui.press("Close Blinkit");
@@ -6829,6 +7033,7 @@ test("no savings plan moves an unlocked item that may be in the store's cart", a
   await answer(ui, "In cart, or not sure");
   assert.ok(!has(ui, plan));
   // Only the mark held it back.
+  await ui.tick(1000);
   await ui.press("Checkout on Blinkit");
   await answer(ui, "Not ordered, go to checkout");
   await ui.load(ui.webs()[0]);

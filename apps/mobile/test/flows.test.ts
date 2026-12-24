@@ -4138,8 +4138,8 @@ test("visible store failures discard the failing URL and disable reconciliation"
       }).props;
       assert.equal(disabled, true);
       // A grey button says why.
-      assert.equal(accessibilityHint, "Blinkit hasn’t loaded yet");
-      assert.match(rendered, /Blinkit hasn’t loaded yet/);
+      assert.equal(accessibilityHint, "Blinkit isn’t loaded");
+      assert.match(rendered, /Blinkit isn’t loaded/);
       assert.doesNotMatch(rendered, /children":\["I checked my cart on/);
     }
     act(() => modal.renderer.unmount());
@@ -4706,6 +4706,8 @@ test("a page the system ended while the user paid says so, and is not asked for 
       act(() => ui.web()[event]());
       assert.match(ui.text(), /Your phone closed this page\./);
       assert.match(ui.text(), DOUBT);
+      // It had loaded, so the grey button doesn't say "not yet".
+      assert.doesNotMatch(ui.text(), /loaded yet/);
       assert.equal(ui.page(), old, "no new load by itself");
       assert.equal(ui.web().source.uri, ui.uri);
       ui.press("Back to Blinkit");
@@ -11317,7 +11319,7 @@ test("in every store and mode the page starts right under the bar, with one shor
             said.join("|"),
             ends === "loaded"
               ? /^I checked my cart on [^|]+$/
-              : /pay again\.\|Back to [^|]+\|(I checked my cart on [^|]+|[^|]+ hasn’t loaded yet)$/,
+              : /pay again\.\|Back to [^|]+\|(I checked my cart on [^|]+|[^|]+ isn’t loaded)$/,
           );
         } else if (ends === "broken")
           assert.match(
