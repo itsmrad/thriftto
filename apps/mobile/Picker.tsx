@@ -1,12 +1,13 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Modal, ScrollView, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { type Provider, type ReviewItem, STORES } from "./capture";
-import { type CartItem, paise } from "./cart";
-import { current, lowest, lowestClaim } from "./grid";
+import { type CartItem, MAX_QUANTITY, needsReview, paise } from "./cart";
+import { cartLines, current, lowest, lowestClaim } from "./grid";
 import { ProductImage } from "./ProductImage";
 import { price } from "./products";
 import { alternative, quoteAge, rankedPacks, unitPrice } from "./quotes";
+import type { StoreResult } from "./search";
 import {
   availableQuantity,
   NO_PRICE,
@@ -26,10 +27,18 @@ type Props = {
   elsewhere?: readonly Provider[];
   unconfirmed: readonly Provider[];
   missing: readonly Provider[];
+  /** What each store answered in this search. */
+  results: Partial<Record<Provider, StoreResult | "loading">>;
   reduced: boolean;
   buy: (item: ReviewItem) => void;
-  add: (item: ReviewItem, count: number) => void;
+  /** False when it was refused. */
+  add: (item: ReviewItem, count: number) => boolean;
+  step: (line: CartItem, quantity: number) => void;
 };
+
+/** As in the cart: an offer's `id` changes each time its store is read. */
+const keyOf = (item: ReviewItem) => `${item.provider}:${item.productId}`;
+const size = (pack: string) => pack.toLowerCase().replace(/\s/g, "");
 
 /** Full-page product view: photo, packs, every store's price and a sticky add bar. */
 export function ProductSheet({
@@ -41,36 +50,54 @@ export function ProductSheet({
   elsewhere = [],
   unconfirmed,
   missing,
+  results,
   reduced,
   buy,
   add,
-  initial,
+  step,
   close,
-}: Props & { initial: number; close: () => void }) {
-  const [selected, setSelected] = useState(product.packs[0]?.items[0]?.id);
+}: Props & { close: () => void }) {
+  /** Only the user's tap changes the store or the pack. Without a price now it is the offer as last seen. */
+  const [chosen, setChosen] = useState(product.packs[0]?.items[0]);
+  /** Its store turned out to be at another place, so its last price isn't shown again either. */
+  const [lost, setLost] = useState(false);
   const [compare, setCompare] = useState(false);
-  const [quantity, setQuantity] = useState(initial);
-  const group =
-    product.packs.find((pack) =>
-      pack.items.some((item) => item.id === selected),
-    ) ?? product.packs[0];
-  const item =
-    group?.items.find((entry) => entry.id === selected) ?? group?.items[0];
-  if (!item || !group) return null;
+  /** The cart that the first tap was for: a second one before the next render adds nothing. */
+  const tapped = useRef<readonly CartItem[]>(undefined);
+  if (!chosen) return null;
+  const checking = results[chosen.provider] === "loading";
+  const listed = product.packs.find((p) => size(p.pack) === size(chosen.pack));
+  const group = listed ?? { pack: chosen.pack, items: [] };
+  const packs = listed ? product.packs : [...product.packs, group];
+  const offer = checking
+    ? undefined
+    : group.items.find((entry) => keyOf(entry) === keyOf(chosen));
+  if (offer && offer !== chosen) setChosen(offer);
+  if (lost && offer) setLost(false);
+  if (!lost && !offer && elsewhere.includes(chosen.provider)) setLost(true);
+  const item = offer ?? chosen;
+  const wait = checking ? "Checking price" : "No price now";
+  const gone = !offer && (lost || !checking);
   const ranked = rankedPacks(product.packs, now, unconfirmed);
   const age = quoteAge(item.observedAt, now);
-  const stale = age.stale;
+  const stale = !!offer && age.stale;
   const gap = group.items.find((entry) => !entry.available);
   const other = gap && alternative(product.packs, gap, now, unconfirmed);
   const limit = availableQuantity(cart, item);
-  const count = stale ? 0 : Math.min(quantity, limit);
+  const line =
+    stale || (offer && !item.available)
+      ? undefined
+      : cartLines(cart, item, item.pack).find(
+          (entry) => entry.key === keyOf(item),
+        );
   const value = paise(item.priceInr);
   const mrp = item.mrpInr ? paise(item.mrpInr) : 0;
   const discount = mrp > value ? Math.floor(((mrp - value) * 100) / mrp) : 0;
   const unit = unitPrice(item.pack, value);
-  const total = price(value * count);
+  const total = gone
+    ? wait
+    : price(line ? paise(line.priceInr) * line.quantity : value);
   const name = STORES[item.provider].name;
-  const label = `${count} item${count === 1 ? "" : "s"} · ${total} · Add to cart`;
   const unsure = (entry: ReviewItem) => unconfirmed.includes(entry.provider);
   const allUnsure = product.packs.every((pack) => pack.items.every(unsure));
   const best = lowest(group, now, unconfirmed)?.pricePaise;
@@ -83,8 +110,8 @@ export function ProductSheet({
         .map((entry) => paise(entry.priceInr)),
     ) - value;
   function choose(next: ReviewItem) {
-    setSelected(next.id);
-    setQuantity((current) => Math.min(current, availableQuantity(cart, next)));
+    setChosen(next);
+    setLost(false);
   }
   return (
     <Modal
@@ -127,17 +154,22 @@ export function ProductSheet({
             </Text>
             <Text style={s.meta}>{group.pack}</Text>
             <View style={s.amount}>
-              <Text style={s.price}>{price(value)}</Text>
-              {mrp > value && <Text style={s.mrp}>MRP {price(mrp)}</Text>}
-              {discount > 0 && <Text style={s.discount}>{discount}% off</Text>}
+              <Text style={s.price}>{gone ? total : price(value)}</Text>
+              {!gone && mrp > value && (
+                <Text style={s.mrp}>MRP {price(mrp)}</Text>
+              )}
+              {!gone && discount > 0 && (
+                <Text style={s.discount}>{discount}% off</Text>
+              )}
             </View>
             <Text style={[s.meta, stale && s.warning]}>
-              {unit ? `${unit.label} · ` : ""}
-              {name} · {age.label}
+              {unit && !gone ? `${unit.label} · ` : ""}
+              {name}
+              {` · ${offer ? age.label : wait}`}
               {unsure(item) ? ` · ${UNCONFIRMED}` : ""}
             </Text>
           </View>
-          {product.packs.length > 1 && (
+          {packs.length > 1 && (
             <>
               <View style={s.divider} />
               <View style={s.section}>
@@ -151,7 +183,7 @@ export function ProductSheet({
                   accessibilityLabel="Choose pack size"
                   contentContainerStyle={s.packs}
                 >
-                  {product.packs.map((pack) => {
+                  {packs.map((pack) => {
                     const low = lowest(pack, now, unconfirmed);
                     const from = low ?? lowest(pack, now, []);
                     return (
@@ -239,7 +271,7 @@ export function ProductSheet({
                   }
                   unsure={unsure(entry) && !allUnsure}
                   delta={
-                    unsure(entry) || unsure(item)
+                    !offer || unsure(entry) || unsure(item)
                       ? 0
                       : paise(entry.priceInr) - value
                   }
@@ -276,11 +308,15 @@ export function ProductSheet({
                 </Text>
               </Button>
             )}
-            {!stale && savings > 0 && !unsure(item) && value === best && (
-              <Text style={s.save}>
-                Save {price(savings)} vs the most expensive store
-              </Text>
-            )}
+            {offer &&
+              !stale &&
+              savings > 0 &&
+              !unsure(item) &&
+              value === best && (
+                <Text style={s.save}>
+                  Save {price(savings)} vs the most expensive store
+                </Text>
+              )}
             <Button
               accessibilityLabel={`Buy ${item.label} on ${name}`}
               onPress={() => {
@@ -296,7 +332,7 @@ export function ProductSheet({
         </ScrollView>
         <SafeAreaView edges={["bottom"]} style={s.bar}>
           <View style={s.grow}>
-            <Text style={s.barPrice}>{count > 1 ? total : price(value)}</Text>
+            <Text style={s.barPrice}>{total}</Text>
             <Text numberOfLines={1} style={s.meta}>
               {group.pack} · {name}
             </Text>
@@ -312,58 +348,66 @@ export function ProductSheet({
             >
               <Text style={s.outlineText}>Re-check</Text>
             </Button>
-          ) : count > 0 ? (
+          ) : (
             <>
-              <View style={s.stepper}>
-                <Button
-                  accessibilityLabel="Decrease quantity"
-                  onPress={() => setQuantity(count - 1)}
-                  style={s.step}
-                >
-                  <Icon name="minus" size={16} />
-                </Button>
-                <Text
-                  accessibilityLiveRegion="polite"
-                  accessibilityLabel={`Quantity ${count}`}
-                  style={s.count}
-                >
-                  {count}
-                </Text>
-                <Button
-                  accessibilityLabel="Increase quantity"
-                  disabled={count >= limit}
-                  onPress={() => setQuantity(count + 1)}
-                  style={s.step}
-                >
-                  <Icon name="plus" size={16} />
-                </Button>
-              </View>
+              {line && (
+                <View style={s.stepper}>
+                  <Button
+                    accessibilityLabel="Decrease quantity"
+                    disabled={needsReview(line)}
+                    onPress={() => step(line, line.quantity - 1)}
+                    style={s.step}
+                  >
+                    <Icon name="minus" size={16} />
+                  </Button>
+                  <Text
+                    accessibilityLiveRegion="polite"
+                    accessibilityLabel={`Quantity ${line.quantity}`}
+                    style={s.count}
+                  >
+                    {line.quantity}
+                  </Text>
+                  <Button
+                    accessibilityLabel="Increase quantity"
+                    disabled={
+                      needsReview(line) || line.quantity >= MAX_QUANTITY
+                    }
+                    onPress={() => step(line, line.quantity + 1)}
+                    style={s.step}
+                  >
+                    <Icon name="plus" size={16} />
+                  </Button>
+                </View>
+              )}
+              {/* Keeps its place and width once added, so a double tap can't land on the plus. */}
               <Button
-                accessibilityLabel={`${label} from ${name}`}
+                accessibilityLabel={
+                  line
+                    ? `${line.quantity} item${line.quantity === 1 ? "" : "s"} · ${total} · In cart from ${name}`
+                    : offer
+                      ? `Add ${item.label} from ${name}`
+                      : `${item.label} from ${name}, ${wait}`
+                }
+                disabled={!offer || !!line || !limit}
                 onPress={() => {
-                  add(item, count);
-                  close();
+                  if (tapped.current === cart) return;
+                  tapped.current = add(item, 1) ? cart : undefined;
                 }}
                 style={s.primary}
               >
-                <Text style={s.primaryText}>Add</Text>
+                <Text maxFontSizeMultiplier={1.2} style={s.primaryText}>
+                  {line
+                    ? "In cart"
+                    : checking
+                      ? wait
+                      : offer && !item.available
+                        ? "Out of stock"
+                        : limit || !offer
+                          ? "Add to cart"
+                          : "Cart limit"}
+                </Text>
               </Button>
             </>
-          ) : (
-            <Button
-              accessibilityLabel={`Add ${item.label} from ${name}`}
-              disabled={!limit}
-              onPress={() => setQuantity(1)}
-              style={s.primary}
-            >
-              <Text style={s.primaryText}>
-                {!item.available
-                  ? "Out of stock"
-                  : limit
-                    ? "Add to cart"
-                    : "Cart limit"}
-              </Text>
-            </Button>
           )}
         </SafeAreaView>
       </SafeAreaView>
@@ -553,8 +597,9 @@ const s = StyleSheet.create({
   },
   primary: {
     minHeight: 48,
-    minWidth: 112,
-    paddingHorizontal: space.l,
+    // Holds "Add to cart" at its largest text size.
+    minWidth: 120,
+    paddingHorizontal: space.m,
     borderRadius: radius.m,
     backgroundColor: c.green,
   },

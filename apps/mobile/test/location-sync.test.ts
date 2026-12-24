@@ -1631,6 +1631,258 @@ test("a name that was cut off is not that name, at any store", () => {
       );
 });
 
+/** Zepto's header as read at the store: the name, a dash and the address. Only the screen cuts it off. */
+const zeptoNamed = (name: string, address: string, dash = "<span> - </span>") =>
+  `<span class="cTJX6L cp67dA cbKqEk" style="color: rgb(0, 0, 0); text-transform: capitalize;">${name}</span>${dash}<span class="cXVBED cp67dA cbKqEk" style="color: rgb(0, 0, 0);">${address}</span>`;
+test("Zepto's header may put a place between our area's name and its address", () => {
+  const chosen = "DLF Phase 1, Gurgaon";
+  const seen = "EBRWA DLF-1, DLF Phase 1, Gurugram, Haryana";
+  const answers = (header: string, state: RegExp, locality = chosen) =>
+    assert.match(
+      look("zepto", locality, header, { pin: "122002" }).at(-1) ?? "",
+      state,
+      `${locality} | ${header}`,
+    );
+  for (const [name, address, locality] of [
+    ["DLF Phase 1", seen],
+    ["DLF Phase 1", seen, "DLF Phase 1, Gurugram"],
+    ["DLF Phase 1", seen, "DLF Phase 1, Gurugram, Haryana"],
+    ["DLF Phase 1", "EBRWA DLF-1, DLF Phase 1, Gurgaon, Haryana, India"],
+    // As its list writes our own row.
+    ["DLF Phase 1", "DLF Phase 1, Sector 26, Gurgaon, Haryana, India"],
+    // A block or a sector the user didn't name is a part of the area, as the address says.
+    ["DLF Phase 1", "Block E, DLF Phase 1, Gurugram, Haryana"],
+    ["DLF Phase 1", "Sector 26, DLF Phase 1, Gurugram, Haryana"],
+  ] as const)
+    for (const dash of [undefined, " - "])
+      answers(zeptoNamed(name, address, dash), /:synced$/, locality);
+  for (const [name, address, locality] of [
+    // Another place's name, or the user's own for an address.
+    ["DLF Phase 11", seen],
+    ["DLF Phase 21", seen],
+    ["Phase 1", seen],
+    ["DLF Phase 1 Extension", seen],
+    ["DLF Phase 1…", seen],
+    ["<i hidden>DLF Phase 1</i>", seen],
+    ["Home", seen],
+    ["Home, DLF Phase 1", seen],
+    ["Gurgaon - Faridabad Road", "A Block, DLF Phase 1, Gurugram, Haryana"],
+    // The address isn't in our area.
+    ["DLF Phase 1", "EBRWA DLF-1, Gurugram, Haryana"],
+    ["DLF Phase 1", "EBRWA DLF-1, DLF Phase 2, Gurugram, Haryana"],
+    ["DLF Phase 1", "DLF Phase 1, DLF Phase 2, Gurugram, Haryana"],
+    ["DLF Phase 1", "DLF Phase 2, DLF Phase 1, Gurugram, Haryana"],
+    ["DLF Phase 1", "EBRWA DLF-1, DLF Phase 11, Gurugram, Haryana"],
+    ["DLF Phase 1", "Near DLF Phase 1 Market, Gurugram, Haryana"],
+    // It holds two sectors, so it isn't clear where it is.
+    [
+      "DLF phase 1",
+      "DLF phase 1, Sector 28, DLF Phase 1, Sector 26, Gurgaon, Haryana, India",
+    ],
+    [
+      "DLF Phase 1",
+      seen.replace("1, G", "1, Sector 27, G"),
+      `DLF Phase 1, Sector 26, Gurgaon`,
+    ],
+    ["DLF Phase 1", "Sector 28, DLF Phase 1, Sector 26, Gurugram, Haryana"],
+    ["DLF Phase 1", "A Block, DLF Phase 1, Sector 25, Gurugram, Haryana"],
+    // The store still looks, or doesn't deliver there.
+    ["DLF Phase 1", "Loading, DLF Phase 1, Gurugram, Haryana"],
+    ["DLF Phase 1", "Location Unserviceable, DLF Phase 1, Gurugram, Haryana"],
+    // Another sector or block than the user's own, on either side of the area.
+    ...[
+      "Sector 27, DLF Phase 1",
+      "Block E, DLF Phase 1",
+      "DLF Phase 1, Block E",
+    ].map(
+      (place) =>
+        [
+          "DLF Phase 1",
+          `${place}, Gurugram, Haryana`,
+          "DLF Phase 1, Sector 26, Gurgaon",
+        ] as const,
+    ),
+    ...[
+      "Sector 6, Sector 5",
+      "Block B, Sector 5",
+      "Sector 5, Sector 6",
+      "Sector 50",
+    ].map(
+      (place) =>
+        [
+          "Sector 5",
+          `${place}, Gurugram, Haryana`,
+          "Sector 5, Gurugram",
+        ] as const,
+    ),
+    [
+      "Block B",
+      "Block B, Sector 54, Gurugram, Haryana",
+      "Block B, Sector 43, Gurugram",
+    ],
+    // Another city or state, or none.
+    ["DLF Phase 1", "EBRWA DLF-1, DLF Phase 1, Noida, Uttar Pradesh"],
+    ["DLF Phase 1", "EBRWA DLF-1, DLF Phase 1, Gurugram, Uttar Pradesh"],
+    ["DLF Phase 1", "EBRWA DLF-1, DLF Phase 1, Gurugram, Noida"],
+    ["DLF Phase 1", "Noida, DLF Phase 1, Gurugram, Haryana"],
+    ["DLF Phase 1", "Gurugram, DLF Phase 1, Noida, Uttar Pradesh"],
+    ["DLF Phase 1", "EBRWA DLF-1, DLF Phase 1, Haryana"],
+    ["DLF Phase 1", "EBRWA DLF-1, DLF Phase 1"],
+    ["DLF Phase 1", "EBRWA DLF-1, DLF Phase 1, Guru…"],
+    ["DLF Phase 1", `${seen} 201301`],
+    // One city can have two of an area that is only a number.
+    [
+      "Sector 5",
+      "IMT Manesar, Sector 5, Gurugram, Haryana",
+      "Sector 5, Gurugram",
+    ],
+    [
+      "Sector 5",
+      "Kharghar, Sector 5, Navi Mumbai, Maharashtra",
+      "Sector 5, Navi Mumbai",
+    ],
+    ["Block B", "Market, Block B, Gurugram, Haryana", "Block B, Gurugram"],
+    // Chosen without a city.
+    ["DLF Phase 1", seen, "DLF Phase 1"],
+  ] as const)
+    for (const dash of [undefined, " - "])
+      answers(
+        zeptoNamed(name, address, dash),
+        /:(?:unknown|manual)$/,
+        locality,
+      );
+  // Without the store's dash between them the name may go on, and words in one piece may be cut anywhere.
+  for (const header of [
+    zeptoNamed("DLF Phase 1", seen, " "),
+    zeptoNamed("DLF Phase 1", seen, ""),
+    zeptoNamed("DLF Phase 1", seen, "<span></span>"),
+    zeptoNamed("DLF Phase 1", seen, "<span>, </span>"),
+    zeptoNamed("DLF Phase 1", seen, " - Extension "),
+    zeptoNamed("DLF Phase 1", seen, "<span> - Extension </span>"),
+    zeptoNamed("DLF Phase 1", seen, "<span> Extension</span><span> - </span>"),
+    zeptoNamed("DLF Phase 1", seen, " Extension<span> - </span>"),
+    `${zeptoNamed("DLF Phase 1", seen)}<span>Noida</span>`,
+    `${zeptoNamed("DLF Phase 1", seen)} Noida`,
+    `DLF Phase 1 - ${seen}`,
+    `<span>DLF Phase 1</span><span> - </span>${seen}`,
+    `DLF Phase 1<span> - </span><span>${seen}</span>`,
+  ])
+    answers(header, /:unknown$/);
+  // No other store was seen with such a header.
+  for (const provider of ["blinkit", "flipkart-minutes"] as const)
+    assert.doesNotMatch(
+      look(provider, chosen, zeptoNamed("DLF Phase 1", seen), {
+        pin: "122002",
+      }).join(),
+      /synced/,
+      provider,
+    );
+});
+
+/** Zepto's page with its header where the store draws it: the address runs on beyond the screen. */
+const zeptoHeader = (address = "EBRWA DLF-1, DLF Phase 1, Gurugram, Haryana") =>
+  zeptoNamed("DLF Phase 1", address)
+    .replace("<span ", '<span box="16 39 77.8 18" ')
+    .replace("<span>", '<span box="93.8 37 13.9 22">')
+    .replace(
+      '<span class="cXVBED',
+      '<span box="107.6 39 303.7 19" class="cXVBED',
+    );
+const zeptoPage = (header: string, over = "") =>
+  `<header box="0 0 400 70"><button aria-haspopup="dialog" aria-label="DLF Phase 1" class="flex items-center VqOIQW_location-eta__button" type="button" box="16 36 332 24"><h3 class="VqOIQW_location-eta__address" data-testid="user-address" id="open" style="color: rgb(0, 0, 0);" box="16 36 316 24">${header}</h3><svg box="332 40 16 16"></svg></button></header><p box="20 100 150 40">Milk ₹27</p>${over}`;
+const zeptoSheet = `<div data-testid="address-modal" box="0 0 400 800" style="position:fixed;background-color:rgb(255, 255, 255);z-index:10"><div data-testid="address-search-input" class="QQeruG_searchInputWrapper" box="0 20 400 60"><input placeholder="Search a new address" box="0 20 400 60"></div></div>`;
+/** What the store lists for "DLF Phase 1", once it is typed. */
+const zeptoFound = [
+  ["DLF Phase 1", "DLF Phase 1, Sector 26, Gurgaon, Haryana, India"],
+  [
+    "DLF phase 1",
+    "DLF phase 1, Sector 28, DLF Phase 1, Sector 26, Gurgaon, Haryana, India",
+  ],
+  [
+    "Gurgaon - Faridabad Road",
+    "Gurgaon - Faridabad Road, A Block, DLF Phase 1, Gurugram, Haryana, India",
+  ],
+]
+  .map(
+    ([name, address], i) =>
+      `<div box="20 ${200 + 80 * i} 360 60"><p box="20 ${200 + 80 * i} 300 20">${name}</p><p id="row${i}" box="20 ${225 + 80 * i} 300 20">${address}</p></div>`,
+  )
+  .join("");
+const zeptoSetUp = (
+  body: string,
+  more: Parameters<typeof setUp>[4] = {},
+  check = false,
+) =>
+  setUp(body, "zepto", "DLF Phase 1, Gurgaon", undefined, {
+    target: { pin: "122002", check },
+    start: (page) => Object.assign(page, { readyState: "complete" }),
+    look: (page) => {
+      const sheet = page.querySelector("[data-testid=address-modal]");
+      if (sheet?.querySelector("input")?.value && !page.querySelector("#row0"))
+        sheet.insertAdjacentHTML("beforeend", zeptoFound);
+    },
+    ...more,
+  });
+
+test("Zepto's header that stands there after a restart is enough: its window stays shut", () => {
+  for (const check of [false, true]) {
+    const { pressed, state } = zeptoSetUp(zeptoPage(zeptoHeader()), {}, check);
+    assert.deepEqual([pressed, state], [[], "synced"]);
+  }
+  // Or it comes a second later.
+  const { pressed, state, looks } = zeptoSetUp(zeptoPage(""), {
+    before: (look, page) => {
+      const header = page.querySelector("#open");
+      if (header && look === 4) header.innerHTML = zeptoHeader();
+    },
+  });
+  assert.deepEqual([pressed, state], [[], "synced"]);
+  assert.ok(looks < 6, `${looks}`);
+});
+
+test("Zepto's header proves our place once the row is pressed and its window is gone", () => {
+  const run = (before: string, address?: string, closes = true, over = "") =>
+    zeptoSetUp(zeptoPage(before, over), {
+      after: (id, page) => {
+        if (id === "open")
+          page.body.insertAdjacentHTML("beforeend", zeptoSheet);
+        if (!id.startsWith("row")) return;
+        if (closes) page.querySelector("[data-testid=address-modal]")?.remove();
+        const header = page.querySelector("#open");
+        if (header) header.innerHTML = zeptoHeader(address);
+      },
+    });
+  const set = (before: string, address?: string) => {
+    const { pressed, state } = run(before, address);
+    return [pressed.filter((id) => /^(?:open|row)/.test(id)), state];
+  };
+  assert.deepEqual(set("Select Location"), [["open", "row0"], "synced"]);
+  // From another place.
+  assert.deepEqual(
+    set(
+      zeptoNamed("Indiranagar", "Indiranagar, Bengaluru, Karnataka").replaceAll(
+        "<span",
+        '<span id="open" box="16 39 300 18"',
+      ),
+    ),
+    [["open", "row0"], "synced"],
+  );
+  // The store took another place.
+  for (const address of [
+    "EBRWA DLF-1, DLF Phase 2, Gurugram, Haryana",
+    "Sector 28, DLF Phase 1, Sector 26, Gurugram, Haryana",
+    "Location Unserviceable, DLF Phase 1, Gurugram, Haryana",
+    "EBRWA DLF-1, DLF Phase 1, Noida, Uttar Pradesh",
+  ])
+    assert.notEqual(run("Select Location", address).state, "synced", address);
+  // Behind its window the header proves nothing, though it is right.
+  assert.notEqual(run("Select Location", undefined, false).state, "synced");
+  assert.notEqual(
+    run(zeptoHeader(), undefined, false, zeptoSheet).state,
+    "synced",
+  );
+});
+
 test("a block needs the user's own sector in the header: each sector can have one", () => {
   for (const provider of ["blinkit", "zepto", "flipkart-minutes"] as const)
     for (const [header, state] of [
