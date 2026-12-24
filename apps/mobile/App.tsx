@@ -2190,7 +2190,12 @@ function Compare({
                 states={states}
                 reduced={reduced}
                 connected={connected}
-                results={answers}
+                results={{
+                  // A store that stopped in its setup has no answer here, but a reason.
+                  ...stops,
+                  ...(refusal && { instamart: refusal }),
+                  ...answers,
+                }}
                 late={lateStore}
                 hasProducts={products.length > 0}
                 fix={(provider, uri, mode) => {

@@ -3635,7 +3635,7 @@ export function Results({
                 : STATUS_TEXT.loading
               : moved
                 ? anotherPlace(provider)
-                : on && issue
+                : issue
                   ? (issue.address ??
                     (result?.status === "timed_out"
                       ? `${name} didn’t load. Open to check`
@@ -3684,7 +3684,7 @@ export function Results({
                   ? "Sign in to Flipkart"
                   : retrySetup
                     ? `${name} · Prices unverified`
-                    : !on && access === "address"
+                    : !on && !issue && access === "address"
                       ? `${name} · Set location`
                       : on && !issue && result && result !== "loading"
                         ? // Only the mark tells the store otherwise.
