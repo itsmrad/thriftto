@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
 import { parseHTML } from "linkedom";
-import { bridge, NOW_SEARCH } from "../bridge.ts";
+import { bridge, ELSEWHERE, NOW_SEARCH } from "../bridge.ts";
 import { captureScript } from "../capture.bundle.ts";
 import {
   searchTarget,
@@ -52,6 +52,10 @@ function storefront(
     opener?: number;
     /** What that home page says besides. */
     says?: string;
+    /** What the home page's place control shows after so many ms, undefined while there is none. The results page has none. */
+    header?: (ms: number) => string | undefined;
+    /** The other PIN that the user has said yes to. */
+    yes?: string;
   } = {},
 ) {
   const { slow, opener } = options;
@@ -62,6 +66,15 @@ function storefront(
   </div>
   <button type="button" id="other">Add</button>
   </body></html>`);
+  const { header } = options;
+  const chip = document.createElement("div") as unknown as HTMLElement;
+  chip.setAttribute("data-testid", "delivery-address");
+  const draw = () => {
+    const text = header?.(ms);
+    chip.toggleAttribute("hidden", text === undefined);
+    chip.innerHTML = text ?? "";
+  };
+  if (header) document.body.prepend(chip as never);
   const field = document.querySelector("input") as unknown as HTMLInputElement;
   field.readOnly = true;
   const button = document.querySelector("button") as unknown as HTMLElement;
@@ -103,6 +116,7 @@ function storefront(
   });
   button.addEventListener("click", () => {
     clicks.push("submit");
+    sentAt = ms;
     assert.equal(field.value, "milk");
     if (options.reroute) location.href = "https://www.amazon.in/cart";
     const show = () => {
@@ -163,6 +177,7 @@ function storefront(
     });
     document.body.append(address);
   }
+  if (header) place(chip);
   for (const e of document.querySelectorAll("input,button"))
     place(e as unknown as Element);
   Object.defineProperty(document, "elementFromPoint", {
@@ -172,6 +187,8 @@ function storefront(
   const channel = bridge("test", target.url, undefined, target.storefrontQuery);
   assert.ok(channel.commit(target.url));
   let ms = slow?.ready ?? 0;
+  let sentAt: number | undefined;
+  draw();
   const shows: { at: number; show: () => void }[] = [];
   const replies: string[] = [];
   const timers: (() => void)[] = [];
@@ -203,13 +220,14 @@ function storefront(
         )
           check();
         ms += delay;
+        draw();
         if (shows[0] && ms >= shows[0].at) shows.shift()?.show();
         fn();
       }),
   };
   runInNewContext(
     channel.script(
-      `window.__thrifttoSettle=${slow ? settleMs(provider) : 8000};${slow ? `window.__thrifttoEnds=${storeTimeout(provider)};` : ""}${captureScript}`,
+      `${header ? `const target=${JSON.stringify({ provider, pin: "122009", locality: "DLF Phase 5, Gurugram", yes: options.yes })};` : ""}window.__thrifttoSettle=${slow ? settleMs(provider) : 8000};${slow ? `window.__thrifttoEnds=${storeTimeout(provider)};` : ""}${captureScript}`,
     ),
     context,
   );
@@ -223,7 +241,7 @@ function storefront(
       { type: "message", data: raw, url: target.url },
       new Date(),
     );
-  return { clicks, result, replies, raw, reads, ms };
+  return { clicks, result, replies, raw, reads, ms, sentAt };
 }
 
 test("a check on Now's home page is read before anything is typed or submitted", () => {
@@ -554,5 +572,78 @@ test("Now names a check or a refusal page, never a page that didn't load", () =>
       stopped,
     );
     assert.deepEqual(run.clicks, []);
+  }
+});
+
+test("Now's search isn't sent from a home page that keeps showing another place, and the app is told", () => {
+  for (const header of [
+    () => "Pune 411001",
+    () => "Deliver to Zorblax - Pune 411001",
+    // The same city: only the PIN tells.
+    () => "Gurugram 122002",
+    // Drawn late, but before the search is sent.
+    (ms: number) => (ms < 900 ? undefined : "Pune 411001"),
+  ]) {
+    const { clicks, raw, replies, ms } = storefront({ header });
+    assert.deepEqual(clicks, [], header(1_000));
+    assert.equal(replies.length, 1, "one answer");
+    assert.ok(raw?.startsWith(ELSEWHERE), header(1_000));
+    assert.doesNotMatch(raw, /Pune|Zorblax|Gurugram|\d{6}/);
+    assert.ok(ms < 7_000, `${ms}`);
+  }
+});
+
+test("Now's search goes out as before from a home page that doesn't surely show another place", () => {
+  const plain = storefront();
+  for (const text of [
+    undefined,
+    "",
+    "122009",
+    "Gurugram 122009",
+    "Gurgaon 122009",
+    "Deliver to Zorblax - Gurugram 122009",
+    "DLF Phase 5, Gurugram",
+    "Sample Street 7, Gurugram 122009",
+    "Home",
+    "Deliver to Zorblax",
+    "Select Location",
+    "Loading...",
+    // A number that is no PIN of the place.
+    "Zorblax, Order 411001",
+  ]) {
+    const run = storefront({ header: () => text });
+    assert.deepEqual(run.clicks, plain.clicks, text);
+    assert.equal(run.sentAt, plain.sentAt, `${text}: not a moment later`);
+    assert.equal(run.raw, plain.raw, text);
+  }
+  // Without a PIN a city may be the user's own name. What the answer then says is decided after the search, as before.
+  for (const text of ["Deliver to Salem", "Pune"]) {
+    const run = storefront({ header: () => text });
+    assert.deepEqual(run.clicks, plain.clicks, text);
+    assert.equal(run.sentAt, plain.sentAt, text);
+  }
+  // The user has said yes to this one.
+  const yes = storefront({ header: () => "Gurugram 122002", yes: "122002" });
+  assert.equal(yes.sentAt, plain.sentAt);
+  assert.equal(yes.raw, plain.raw);
+});
+
+test("Now's home that draws the user's own place late is searched once it stands there", () => {
+  for (const until of [600, 1_900, 3_000, 4_500]) {
+    const { clicks, result, sentAt } = storefront({
+      header: (ms) => (ms < until ? "Delhi 110001" : "Gurugram 122009"),
+    });
+    assert.deepEqual(clicks, ["open", "input", "submit"], `${until}`);
+    assert.ok(sentAt && sentAt >= until && sentAt < until + 1_300, `${sentAt}`);
+    assert.ok(result && result.status === "found", `${until}`);
+  }
+});
+
+test("another place that left Now's home again doesn't keep the search back", () => {
+  for (const after of [undefined, "Home"]) {
+    const { clicks } = storefront({
+      header: (ms) => (ms < 1_300 ? "Pune 411001" : after),
+    });
+    assert.deepEqual(clicks, ["open", "input", "submit"], after);
   }
 });
