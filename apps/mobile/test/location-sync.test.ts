@@ -1650,6 +1650,9 @@ test("Zepto's header may put a place between our area's name and its address", (
     ["DLF Phase 1", "EBRWA DLF-1, DLF Phase 1, Gurgaon, Haryana, India"],
     // As its list writes our own row.
     ["DLF Phase 1", "DLF Phase 1, Sector 26, Gurgaon, Haryana, India"],
+    // A block or a sector the user didn't name is a part of the area, as the address says.
+    ["DLF Phase 1", "Block E, DLF Phase 1, Gurugram, Haryana"],
+    ["DLF Phase 1", "Sector 26, DLF Phase 1, Gurugram, Haryana"],
   ] as const)
     answers(zeptoNamed(name, address), /:synced$/, locality);
   for (const [name, address, locality] of [
@@ -1679,6 +1682,37 @@ test("Zepto's header may put a place between our area's name and its address", (
       "DLF Phase 1",
       seen.replace("1, G", "1, Sector 27, G"),
       `DLF Phase 1, Sector 26, Gurgaon`,
+    ],
+    // Another sector or block than the user's own, on either side of the area.
+    ...[
+      "Sector 27, DLF Phase 1",
+      "Block E, DLF Phase 1",
+      "DLF Phase 1, Block E",
+    ].map(
+      (place) =>
+        [
+          "DLF Phase 1",
+          `${place}, Gurugram, Haryana`,
+          "DLF Phase 1, Sector 26, Gurgaon",
+        ] as const,
+    ),
+    ...[
+      "Sector 6, Sector 5",
+      "Block B, Sector 5",
+      "Sector 5, Sector 6",
+      "Sector 50",
+    ].map(
+      (place) =>
+        [
+          "Sector 5",
+          `${place}, Gurugram, Haryana`,
+          "Sector 5, Gurugram",
+        ] as const,
+    ),
+    [
+      "Block B",
+      "Block B, Sector 54, Gurugram, Haryana",
+      "Block B, Sector 43, Gurugram",
     ],
     // Another city or state, or none.
     ["DLF Phase 1", "EBRWA DLF-1, DLF Phase 1, Noida, Uttar Pradesh"],
