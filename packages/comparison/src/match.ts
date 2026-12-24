@@ -259,21 +259,30 @@ function lacks(a: Side, b: Side, kind: string) {
 const OWN_JOB =
   /^\d+(?:\.\d+)?gb ((?:ddr\d )?(?:ram|rom|storage|ssd|hdd|emmc|graphics))$/;
 
+/** The storage and RAM of a phone, told apart by their size alone. */
+const PHONE_MEMORY = /^(?:\d+gb(?: ram| rom| storage)?(?: |$))+$/;
+
 /** Changes no other word's meaning, wherever it stands. */
 const FILLER = /^(?:with|smartphone|in|on|over|the|ear)$/;
+
+/** "Bluetooth Headset", unless an amount stands before it: "30H Bluetooth". */
+const BLUETOOTH_EARPHONES =
+  /(?<!(?:^| )(?:\d+(?:\.\d+)?[a-z]+|\d+\.\d+) )\b(?:bluetooth )+(?=(?:(?:in|on|over|the|ear) )*(?:earphones|headphones|headset|earbuds|neckband)\b)/g;
 
 /** What a side says, without the parts that mean the same in any place. */
 function wordsInPlace(side: Side, other: Side, kind: string) {
   const jobs = side.parts.map((part) => OWN_JOB.exec(part)?.[1]);
-  // The storage and RAM of a phone are told apart by their size.
   const settled =
     ["phone", "tablet"].includes(kind) &&
     [side, other].every(
-      ({ storageGb, ramGb = "0" }) => storageGb && Number(ramGb) < 32,
+      ({ storageGb, ramGb = "0", parts }) =>
+        storageGb &&
+        Number(ramGb) < 32 &&
+        parts.every((part) => !/\dgb\b/.test(part) || PHONE_MEMORY.test(part)),
     );
   const free = (part: string, i: number) =>
     part === side.colour ||
-    (settled && /^(?:\d+gb(?: ram| rom| storage)?(?: |$))+$/.test(part)) ||
+    (settled && PHONE_MEMORY.test(part)) ||
     (jobs[i] &&
       jobs.indexOf(jobs[i]) === jobs.lastIndexOf(jobs[i]) &&
       other.parts.includes(part));
@@ -287,25 +296,28 @@ function wordsInPlace(side: Side, other: Side, kind: string) {
  *  has every word of "4GB RAM, 8GB Graphics", so an amount only counts together
  *  with its place. */
 function ordersDiffer(a: Side, b: Side, kind: string) {
-  const shared = kind === "packed" && (a.pack.shared || b.pack.shared);
+  const shared =
+    kind === "packed" &&
+    [a, b].some(({ pack }) => pack.shared || /\d/.test(pack.nameText));
   // One weight and one count of one thing: the pack rule compares them.
   const plain = kind === "packed" && !shared;
   const one = plain ? wordsOf(a.pack.nameText) : wordsInPlace(a, b, kind);
   const two = plain ? wordsOf(b.pack.nameText) : wordsInPlace(b, a, kind);
   // Two amounts of one unit: a word that only one side says may be their job.
   const exact = shared || repeatsUnit(one) || repeatsUnit(two);
-  const loose =
-    kind === "earphones" &&
-    !exact &&
-    ![one, two].some((words) =>
-      /\bwired\b|(?<!\S)v?\d+\.\d+(?!\S)/.test(words.join(" ")),
-    );
+  const bare = [one, two].map((words) =>
+    words.join(" ").replace(BLUETOOTH_EARPHONES, ""),
+  );
+  // Left out on both sides or on neither.
+  const skip = bare.some((text) => /\bbluetooth\b/.test(text))
+    ? ""
+    : "bluetooth";
   const compared = (words: string[], others: string[]) =>
     words
       .filter(
         (word) =>
           !FILLER.test(word) &&
-          !(loose && word === "bluetooth") &&
+          word !== skip &&
           (exact || others.includes(word)),
       )
       .filter((word, i, all) => word !== all[i - 1])

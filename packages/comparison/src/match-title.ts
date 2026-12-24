@@ -355,15 +355,13 @@ function packOf({ attributes: { pack }, packText }: Offer, title: string) {
     ],
     counts,
     /** Words after the amount or the count: it may belong to them. */
-    shared:
-      titleAmounts.length > 1 ||
-      /\p{L}/u.test(
-        title
-          .slice(COUNT_OR_AMOUNT.exec(title)?.index ?? title.length)
-          .replace(AMOUNT, " ")
-          .replace(COUNT, " ")
-          .replace(/\bpouch\b/g, " "),
-      ),
+    shared: /\p{L}/u.test(
+      title
+        .slice(COUNT_OR_AMOUNT.exec(title)?.index ?? title.length)
+        .replace(AMOUNT, " ")
+        .replace(COUNT, " ")
+        .replace(/\bpouch\b/g, " "),
+    ),
     line: inOrder(line),
     nameText: (inTitle && inTitle.unit === first?.unit
       ? title.replace(inTitle.raw, " ")

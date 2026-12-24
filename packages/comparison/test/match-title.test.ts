@@ -485,6 +485,15 @@ for (const [name, words, pair] of LISTS)
 /** The same words, and another product: what an amount belongs to is swapped.
  *  Brand, then the two titles, with an equal model number and colour. */
 const SWAPPED = `
+boAt|Airdopes 141 Earbuds, 30H Bluetooth, AUX (Black)|Airdopes 141 Earbuds, 30H AUX, Bluetooth (Black)
+boAt|Airdopes 141 Earbuds, 30H Wireless, AUX (Black)|Airdopes 141 Earbuds, 30H AUX, Bluetooth (Black)
+boAt|Rockerz 255, 30H Bluetooth Headphones, AUX (Black)|Rockerz 255, 30H AUX, Bluetooth Headset (Black)
+boAt|Rockerz 255, 5.3 Bluetooth Headphones, WiFi (Black)|Rockerz 255, 5.3 WiFi, Bluetooth Headset (Black)
+Samsung|Galaxy S24 5G (Black, 128GB Storage, 512GB)|Galaxy S24 5G (Black, 512GB Storage, 128GB)
+Lenovo|IdeaPad Gaming 3 Laptop (Black, 8GB RAM, 512GB SSD, Desktop, 256GB SSD)|IdeaPad Gaming 3 Laptop (Black, 8GB RAM, 256GB SSD, Desktop, 512GB SSD)
+boAt|Airdopes 141 Earbuds, 30H Bluetooth, 40H (Black)|Airdopes 141 Earbuds, 30H, 40H Bluetooth (Black)
+boAt|Airdopes 141 Earbuds, 5.3 Bluetooth, WiFi (Black)|Airdopes 141 Earbuds, 5.3 WiFi, Bluetooth (Black)
+Samsung|Galaxy S24 5G (Black, 12GB RAM, 128GB, 50MP Camera)|Galaxy S24 5G (Black, 50MP RAM, 128GB, 12GB Camera)
 Lenovo|IdeaPad Gaming 3 Laptop (Black, 8GB RAM, 4GB Graphics, 512GB SSD)|IdeaPad Gaming 3 Laptop (Black, 4GB RAM, 8GB Graphics, 512GB SSD)
 Lenovo|IdeaPad Gaming 3 Laptop (Black, 8GB RAM, 256GB SSD, 1TB HDD)|IdeaPad Gaming 3 Laptop (Black, 8GB RAM, 1TB SSD, 256GB HDD)
 Lenovo|IdeaPad Gaming 3 Laptop (Black, 8GB RAM, 256GB SSD, 1TB HDD)|IdeaPad Gaming 3 Laptop (Black, 8GB RAM, 1024GB SSD, 256GB HDD)
@@ -545,6 +554,7 @@ const SWAPPED_PACKS = `
 Tata Tea Gold 500 g with Cup|Tata Tea Gold with Cup 500 g
 Tata Tea Gold 500 g with Cup|Tata Tea Gold with Cup;500 g
 Tata Tea Gold 1 kg with Cup|Tata Tea Gold with Cup 1000 g
+Tata Tea Gold Spoon 3, 500 g|Tata Tea Gold Spoon 500 g, 3
 Tata Tea Gold 500 g, Sugar|Tata Tea Gold, Sugar 500 g
 Tata Tea Gold 500 g Pack of 2 with Cup|Tata Tea Gold 500 g with Cup Pack of 2
 Tata Tea Gold Pack of 2 & Cup;500 g|Tata Tea Gold & Cup Pack of 2;500 g
@@ -641,6 +651,28 @@ const MOVED: [string, Offer, Offer][] = [
     "a pack line and a count",
     milk("jiomart", "Amul Taaza Toned Milk, 2 x 500 ml"),
     milk("flipkart-minutes", "Amul Taaza Toned Milk", "500 ml x 2"),
+  ],
+  [
+    "the colour",
+    buds("boAt Airdopes 141 Earbuds, 42H Playtime (Black)"),
+    budsF("boAt Airdopes 141 (Black) Earbuds, 42H Playtime"),
+  ],
+  [
+    "a variant line that says it again",
+    buds("boAt Airdopes 141 Earbuds, 42H Playtime, 10mm Drivers (Black)"),
+    budsF("boAt Airdopes 141 Earbuds, 42H Playtime, 10mm Drivers (Black)", {
+      variantText: "Black, 42H Playtime",
+    }),
+  ],
+  [
+    "wireless and Bluetooth",
+    amazon("JBL Go 3 Wireless Bluetooth Speaker (Black)"),
+    flipkart("JBL Go 3 Bluetooth Speaker (Black)", { brand: "JBL" }),
+  ],
+  [
+    "a number in the name, the volume on the pack line",
+    milk("jiomart", "Amul Taaza Milk 3% Fat 1 L"),
+    milk("flipkart-minutes", "Amul Taaza Milk 3% Fat", "1000 ml"),
   ],
   [
     "one weight for a name of two things",
