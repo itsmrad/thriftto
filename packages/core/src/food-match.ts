@@ -55,14 +55,20 @@ function brand(name: string, places: Set<string>[]): string[] {
 /** Six digits, not starting with 0; a space after three is allowed. */
 const PIN = /(?<!\d)[1-9]\d{2} ?\d{3}(?!\d)/g;
 
-/** An address's PIN (the last such number) and its other words. */
+/** An address's PIN (the last such number), its other words and its street
+ *  numbers. A street number is a whole run: "2nd" and "4b" are one each. */
 function parts(address: string | null) {
   const text = (address ?? "").normalize("NFKC");
   const found = [...text.matchAll(PIN)].at(-1);
   const rest = found
     ? `${text.slice(0, found.index)} ${text.slice(found.index + found[0].length)}`
     : text;
-  return { pin: found?.[0].replace(" ", ""), words: new Set(words(rest)) };
+  const runs = rest.toLowerCase().match(/[\p{L}\p{M}\p{N}]+/gu) ?? [];
+  return {
+    pin: found?.[0].replace(" ", ""),
+    words: new Set(words(rest)),
+    numbers: new Set(runs.filter((run) => /\p{N}/u.test(run))),
+  };
 }
 
 /** The area's words stand in the address, in order and side by side. */
@@ -104,24 +110,27 @@ export function sameRestaurant(a: Restaurant, b: Restaurant): Outlet {
     stands(areaB, a.address);
   if (!agrees) return { verdict: "unsure", missing: "area" };
 
-  const numbered = (list: Set<string>) =>
-    [...list].filter((word) => /\p{N}/u.test(word));
-  const shared = numbered(x.words).some((word) => y.words.has(word));
   if (a.licence !== null && b.licence !== null) {
     if (a.licence !== b.licence) {
       return { verdict: "unsure", missing: "licence" };
     }
-    // An address that isn't shown can't back up "same".
+    // An address that isn't shown can't back up "same". Nor can two where
+    // each has a street number the other lacks.
     const clash =
-      numbered(x.words).length > 0 && numbered(y.words).length > 0 && !shared;
+      !within([...x.numbers], y.numbers) && !within([...y.numbers], x.numbers);
     return a.address === null || b.address === null || clash
       ? { verdict: "unsure", missing: "street" }
       : { verdict: "same" };
   }
+  // No licence to lean on: the street numbers must be the very same.
+  const matching =
+    x.numbers.size > 0 &&
+    x.numbers.size === y.numbers.size &&
+    within([...x.numbers], y.numbers);
   const [few, many] =
     x.words.size <= y.words.size ? [x.words, y.words] : [y.words, x.words];
   const common = [...few].filter((word) => many.has(word)).length;
-  return shared && common * 5 >= few.size * 3
+  return matching && common * 5 >= few.size * 3
     ? { verdict: "same" }
     : { verdict: "unsure", missing: "street" };
 }

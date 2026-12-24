@@ -321,3 +321,20 @@ test("another restaurant's meal, or an unknown id, gives no match", () => {
   assert.equal(matchDish(swiggy(dosa), "d9", zomato(dosa), "d1"), null);
   assert.equal(matchDish(swiggy(dosa), "d1", zomato(dosa), "d9"), null);
 });
+
+/** Two addresses under one name and PIN, with equal licences and without. */
+function streets(one: string, two: string, licensed: Outlet, bare: Outlet) {
+  const a = { address: `${one}, Example Nagar 560001` };
+  const b = { address: `${two}, Example Nagar 560001` };
+  outlet(a, b, licensed);
+  outlet({ ...a, licence: null }, { ...b, licence: null }, bare);
+}
+
+test("street numbers are compared whole", () => {
+  const street = unsure("street");
+  streets("12, 2nd Cross", "40, 2nd Cross", street, street);
+  streets("1, 12th Main", "12, 1st Main", street, street);
+  streets("Shop 4A, Test Street", "Shop 4B, Test Street", street, street);
+  streets("2nd Cross", "12, 2nd Cross", SAME, street);
+  streets("12, 2nd Cross", "12 2ND CROSS", SAME, SAME);
+});
