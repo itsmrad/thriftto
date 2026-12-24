@@ -1355,6 +1355,11 @@ function onOurCard(button: HTMLElement, pinOnly = false) {
     label(panel).length < 450 &&
     !costs.test(boxSays(panel)) &&
     !(target.provider === "jiomart" && ownLabel(panel)) &&
+    // BigBasket's label may stand outside the button's own box: the whole sheet is read, too.
+    !(
+      target.provider === "bigbasket" &&
+      [panel, sheetAround(button)].some((box) => box && ownLabel(box))
+    ) &&
     matches(panel, pinOnly) &&
     (!pinOnly ||
       (!cardAsks.test(boxSays(panel)) &&
