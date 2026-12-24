@@ -7,6 +7,9 @@ import { pageAnswerSchema } from "@thriftto/core/source";
 import { parseHTML } from "linkedom";
 import { pageScripts, sources } from "../capture.bundle.ts";
 
+/** The address of a search these words can make. */
+const asks = (words: string) => meesho.search(words) as string;
+
 const saved = (name: string) =>
   readFileSync(
     new URL(
@@ -18,7 +21,7 @@ const saved = (name: string) =>
 const meesho = (sources as readonly { id: string }[]).find(
   (source) => source.id === "meesho",
 ) as unknown as typeof import("../shop/meesho-source.ts").default;
-const SEARCH = meesho.search("cotton kurti");
+const SEARCH = asks("cotton kurti");
 
 /** The bundled script in a saved page. `tick` lets one of its waits pass. */
 function run(html: string, page: "search" | "product", url: string) {
@@ -58,7 +61,7 @@ test("addresses: the words and the product code must be the ones asked for", () 
   assert.ok(
     meesho.shows(SEARCH, "https://www.meesho.com/search?q=cotton+kurti"),
   );
-  assert.ok(!meesho.shows(SEARCH, meesho.search("saree")));
+  assert.ok(!meesho.shows(SEARCH, asks("saree")));
   assert.ok(
     !meesho.shows(SEARCH, "https://www.meesho.com/kurtis?q=cotton+kurti"),
   );

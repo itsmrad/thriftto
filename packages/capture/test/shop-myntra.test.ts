@@ -303,3 +303,35 @@ test("product: sold out", () => {
     assert.deepEqual([offer.inStock, offer.pricePaise], [false, null]);
   }
 });
+
+test("half a character costs its mark, never the page", () => {
+  const read = search("search", (s) => {
+    s.searchData.results.products[0].additionalInfo = "Plain \uD800 Tee";
+  });
+  assert.equal(rows(read)[0]?.title, "Quillmark Plain Tee");
+});
+
+test("refusal words count only at the start of a title", () => {
+  const titled = (title: string) => {
+    const { document } = page("blocked");
+    const node = document.querySelector("title") as Element;
+    node.textContent = title;
+    return readMyntraSearch(document, new URL(LIST), at, undefined);
+  };
+  assert.deepEqual(titled(" Access Denied"), { state: "blocked" });
+  assert.deepEqual(titled("Buy Access Denied Tshirts Online"), {
+    state: "changed",
+    code: "noData",
+  });
+});
+
+test("product: a size without a label still decides what is sold out", () => {
+  const { offer } = only(
+    product((item) => {
+      item.flags.outOfStock = false;
+      for (const size of item.sizes) size.available = false;
+      item.sizes.push({ ...item.sizes[0], label: "", available: true });
+    }),
+  );
+  assert.deepEqual([offer.inStock, offer.pricePaise !== null], [true, true]);
+});

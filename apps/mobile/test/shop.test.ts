@@ -15,6 +15,7 @@ import {
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { pageScripts, sources } from "../capture.bundle.ts";
 import { mediaUrl } from "../capture.ts";
+import myntraSource from "../shop/myntra-source.ts";
 import type { Load, ShopRead } from "../shop/run.ts";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
@@ -803,7 +804,10 @@ test("an ad and a price with offers stand beside the price, never as it", async 
     3,
   );
   const text = s.text();
-  assert.match(text, /Kurta 1\n₹721 Myntra\nAd\n₹555 with offers/);
+  assert.match(
+    text,
+    /Kurta 1\n₹721 Myntra\nAd\n₹555 with offers, conditions not known/,
+  );
   assert.match(text, /Kurta 2\n₹721 Myntra\n₹555 with offers/);
   assert.match(text, /Kurta 3\nNo price shown Myntra\n₹555 with offers/);
   const labels = s.renderer.root
@@ -811,11 +815,49 @@ test("an ad and a price with offers stand beside the price, never as it", async 
     .map((node) => String(node.props.accessibilityLabel));
   assert.ok(
     labels.some((label) =>
-      label.startsWith("Ad. Kurta 1. ₹721 at Myntra. ₹555 with offers"),
+      label.startsWith(
+        "Ad. Kurta 1. ₹721 at Myntra. ₹555 with offers, conditions not known",
+      ),
     ),
   );
   await s.press(/^Ad\. Kurta 1/);
   assert.match(s.text(), /₹721\nAd\nSeen just now at Myntra/);
+});
+
+test("the search's price with offers stays when the product page has none", async (t) => {
+  for (const [price, inStock, kept] of [
+    [72100, true, true],
+    [null, null, true],
+    // A page price this low leaves the old offer price saying nothing.
+    [55500, true, false],
+    [null, false, false],
+  ] as const) {
+    const s = await shopsBeside(t);
+    await s.search();
+    await s.results(
+      myntra,
+      (offer) => {
+        offer.withOffers = { paise: 55500, text: "Best price with a coupon" };
+      },
+      1,
+    );
+    await s.press(/^Kurta 1/);
+    await s.results(
+      myntra,
+      (offer) => {
+        offer.pricePaise = price;
+        offer.inStock = inStock;
+        offer.withOffers = null;
+      },
+      1,
+    );
+    const said =
+      /With offers\nNot in the price above\. Conditions not known[^\n]*\n₹555, Best price with a coupon\nSeen just now in the search/;
+    if (kept) assert.match(s.text(), said, `${price}`);
+    else assert.doesNotMatch(s.text(), /With offers\n/, `${price}`);
+    await act(async () => s.renderer.unmount());
+    t.mock.timers.reset();
+  }
 });
 
 test("other options: sold out is said, not known is not", async (t) => {
@@ -1209,6 +1251,43 @@ test("one tap costs three loads at most, however often the groceries search", as
   assert.equal(s.loads(), 4);
   await s.answer({ url: SEARCH, name: "search" });
   assert.match(s.text(), /4 results at Amazon/);
+});
+
+test("a read still waiting for a place loses no load to a grocery search", async (t) => {
+  const s = await screen(t, undefined, []);
+  // The search holds Amazon's one place, so the product waits.
+  await s.search();
+  let read: ShopRead | undefined;
+  const key = { store: "amazon", storeProductId: "B0G2B1S4YL" };
+  await act(async () => {
+    void s.run.readProduct(key as never).then((r) => {
+      read = r;
+    });
+  });
+  const groceries = async () => {
+    await s.tell({ groceriesBusy: true });
+    await s.tell({ groceriesBusy: false });
+  };
+  // The two take turns: five grocery searches end the search three times,
+  // and the product, which waited through three of them, only twice.
+  for (let i = 0; i < 5; i++) await groceries();
+  assert.match(s.text(), /Amazon was not read/);
+  assert.equal(read, undefined);
+  assert.equal(s.web().source.uri, PHONE);
+  await s.answer({ url: PHONE, name: "product" });
+  assert.equal((read as ShopRead | undefined)?.state, "ok");
+  assert.equal(s.loads(), 6);
+});
+
+test("a search the shop's address can't carry loads nothing and offers the shop", async (t) => {
+  const s = await screen(t, undefined, [myntraSource]);
+  await s.search("login");
+  assert.equal(s.loads(myntraSource), 0);
+  assert.equal(s.loads(), 1);
+  assert.match(s.text(), /Myntra can’t be searched for this/);
+  assert.doesNotMatch(s.text(), /Searching Myntra|Try again/);
+  await s.press("Open Myntra");
+  assert.equal(s.web(myntraSource).source.uri, "https://www.myntra.com/");
 });
 
 test("a read that was ended before it began answers and loads nothing", async (t) => {
