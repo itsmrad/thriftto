@@ -96,19 +96,20 @@ function both(a: Offer, b: Offer, decision?: Decision) {
   return short(one);
 }
 
-// REAL: word for word from store pages captured for the parser fixtures.
+// Made up, with the traps of real titles: no space after a comma or before a
+// bracket, extra words before the brand, no brand, no kind, no digit in the model.
 const ROCKERZ =
-  "boAt Rockerz 255 Pro+, 60H Battery, Fast Charge, IPX7, Dual Pair,Low Latency,Magnetic Buds, App Support, in Ear Wireless Bluetooth Neckband with Mic Earphones (Active Black)";
+  "boAt Rockerz 255 Pro+, IPX7 Neckband,60H Battery, Dual Pair, Magnetic Buds, App Support, Low Latency, Fast Charge, Bluetooth Wireless Earphones in Ear with Mic (Active Black)";
 const FOR_ONEPLUS =
-  "Original for OnePlus Wireless Z2 Bluetooth Neckband Earphones with Mic, 45dB Hybrid ANC, Deep Bass, 12.4mm Drivers, 10 Mins Fast Charge, 28 Hrs Battery Black";
+  "Made for OnePlus Wireless Z2 Neckband, Bluetooth Earphones with Mic, 40dB ANC, 10mm Drivers, 30 Hours Battery Black";
 const HARMONICS =
-  "Portronics Harmonics Z7 Bluetooth Wireless in Ear Earphones with Upto 40 Hours Playback, 10mm Dynamic Driver, Gaming Mode, High Bass, IPX4 Water and Sweat Resistant, Type C Fast Charging(Black)";
+  "Portronics Harmonics Z7 in Ear Bluetooth Earphones with Upto 40 Hours Playback, 12mm Driver, Low Latency, IPX5, Type C Charging(Black)";
 const WUKONG =
-  "TRIGGR Wukong 35dB ANC, 4-mic ENC, Dual Pairing, 60H Battery, Monkey-king Design, v6.0 Bluetooth Gaming";
+  "TRIGGR Wukong 40dB ANC, 4-mic ENC, 50H Battery, v5.3 Bluetooth, Game Mode";
 const KURTI =
-  "Cotton Kurti For Women With Embroidery ! Women Pure Cotton Straight Kurti ! Pink Cotton Kurti ! Plus size Kurti ! Kurti For Girls ! Causal Wear Kurti ! long Kurti";
+  "Kurti For Women ! Cotton Straight Kurti ! Pink Printed Kurti ! Kurti For Girls ! Plus size Kurti";
 const ROADSTER =
-  "Roadster Men Green & White Pure Cotton Colourblocked Polo Collar T-shirt";
+  "Roadster Men Blue & White Striped Pure Cotton Round Neck T-shirt";
 
 const rockerzSearch = amazon(ROCKERZ, { pricePaise: 109800 });
 const rockerzPage = amazon(ROCKERZ, {
@@ -144,10 +145,10 @@ const court = (title: string, store: Store, extra: Extra = {}) =>
 const milk = (store: Store, title: string, packText: string | null = null) =>
   offer(store, title, { packText });
 
-/** Real titles are the constants above and the milk marked R; the rest is made up. */
+/** R: word for word from a store page in the parser fixtures. M: made up. */
 const PAIRS: [string, Offer, Offer, string][] = [
   [
-    "1 R/M same earphones",
+    "1 M/M same earphones",
     rockerzSearch,
     rockerz(rockerzFlipkart, { pricePaise: 119900 }),
     "same same-model-and-variant",
@@ -179,31 +180,31 @@ const PAIRS: [string, Offer, Offer, string][] = [
     "same same-model-number",
   ],
   [
-    "6 R/M model too short",
+    "6 M/M model too short",
     rockerzPage,
     rockerz("boAt Rockerz Bluetooth"),
     "unsure missing-details model",
   ],
   [
-    "7 R/M shorter model",
+    "7 M/M shorter model",
     rockerzPage,
     rockerz("boAt Rockerz 255 with 60H Battery Bluetooth"),
     "similar different-model model",
   ],
   [
-    "8 R/M other colour",
+    "8 M/M other colour",
     rockerzPage,
     rockerz(rockerzFlipkart, { variantText: "Navy Blue, In the Ear" }),
     "similar different-variant colour",
   ],
   [
-    "9 R/M other battery",
+    "9 M/M other battery",
     rockerzPage,
     rockerz("boAt Rockerz 255 Pro+ with 25 Hours Playback Bluetooth"),
     "unsure conflicting-details specs",
   ],
   [
-    "10 R/M near colour",
+    "10 M/M near colour",
     amazon(HARMONICS),
     flipkart("Portronics Harmonics Z7 with 40 Hours Playback Bluetooth", {
       brand: "Portronics",
@@ -212,7 +213,7 @@ const PAIRS: [string, Offer, Offer, string][] = [
     "unsure missing-details colour",
   ],
   [
-    "11 R/M model without a digit",
+    "11 M/M model without a digit",
     flipkart(WUKONG, {
       brand: "TRIGGR",
       variantText: "Carbon Fury, True Wireless",
@@ -221,7 +222,7 @@ const PAIRS: [string, Offer, Offer, string][] = [
     "unsure missing-details model",
   ],
   [
-    "12 R/M made for the brand",
+    "12 M/M made for the brand",
     amazon(FOR_ONEPLUS, { pricePaise: 59900 }),
     flipkart("OnePlus Bullets Wireless Z2 Bluetooth Headset", {
       brand: "OnePlus",
@@ -261,19 +262,19 @@ const PAIRS: [string, Offer, Offer, string][] = [
     "similar different-pack pack",
   ],
   [
-    "18 R/M price far apart",
+    "18 M/M price far apart",
     rockerzSearch,
     rockerz(rockerzFlipkart, { pricePaise: 39900 }),
     "unsure price-far-apart",
   ],
   [
-    "19 R/M fashion without a code",
+    "19 M/M fashion without a code",
     offer("myntra", ROADSTER, { brand: "Roadster" }),
     flipkart(ROADSTER, { brand: "Roadster" }),
     "similar lookalike",
   ],
   [
-    "20 R/R unrelated",
+    "20 M/M unrelated",
     offer("meesho", KURTI),
     offer("myntra", ROADSTER, { brand: "Roadster" }),
     "no match",
