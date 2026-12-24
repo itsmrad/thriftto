@@ -189,10 +189,6 @@ function memory(title: string, line: string) {
   return {
     storageGb: storage >= 32 ? String(storage) : undefined,
     ramGb: rest.sort((x, y) => x - y).join("+") || undefined,
-    /** "8GB + 8GB" is not "8GB"; the line may repeat what the title says. */
-    twice: found
-      .map((part) => part.filter((n, i) => part.indexOf(n) !== i).sort())
-      .join("|"),
     /** The title and the line name two amounts, or one of them a choice. */
     unsettled: [
       ...(ram.size > 1 || choice.includes("ramGb") ? (["ramGb"] as const) : []),
@@ -201,6 +197,24 @@ function memory(title: string, line: string) {
         : []),
     ],
   };
+}
+
+/** Numbers said more than once in one text, as "8GB + 8GB" is not "8GB", and
+ *  signs that are no letters, such as a red dot. */
+function oddities({ attributes, ...offer }: Offer) {
+  const twice = [offer.title, offer.variantText].flatMap((text) => {
+    const numbers = wordsOf(clean(text ?? ""))
+      .filter((word) => /\d/.test(word))
+      .map((word) => word.replace(/^(\d+)tb$/, (_, n) => `${n * 1024}gb`));
+    return numbers.filter((word, i) => numbers.indexOf(word) !== i);
+  });
+  const { brand, model, modelNumber, colour, size } = attributes;
+  const signs = [offer.title, offer.variantText, offer.packText]
+    .concat(brand, model, modelNumber, colour, size)
+    .join(" ")
+    .slice(0, 2000)
+    .match(/[^\P{So}®©]/gu);
+  return [...twice.sort(), ...new Set(signs?.sort())].join(" ");
 }
 
 /** "": the offer names no colour where one belongs, or two that differ. */
@@ -309,7 +323,7 @@ function packOf({ attributes: { pack }, packText }: Offer, title: string) {
       : title
     )
       .replace(COUNT, " ")
-      .replace(/\b(?:homogeni[sz]ed|pouch)\b/g, " "),
+      .replace(/\bhomogeni[sz]ed\b/g, " "),
   };
 }
 
@@ -451,7 +465,7 @@ function read(offer: Offer) {
         ? wordsOf(clean(attributes.modelNumber ?? "")).join("")
         : "",
       pack: pack.unread.join(" "),
-      specs: mem.twice,
+      specs: oddities(offer),
     },
     // Core allows 300 characters, so a title that long was probably cut.
     cut: offer.title.length >= 300 || /\.\.|…/.test(offer.title),

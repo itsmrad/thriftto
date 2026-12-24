@@ -391,7 +391,7 @@ const LISTS: [string, string, (word: string) => readonly [Offer, Offer]][] = [
   ],
   [
     "a colour field on packed goods that names no colour",
-    "Multicolour|Assorted|Other|NA|As shown|Standard|Default|Wireless|Wired|In the Ear|With Mic|Mic|Size M|Size|Pack|Battery Life|Not Given|Available|With Lid|Without Lid",
+    "Multicolour|Assorted|Other|NA|As shown|Standard|Default|Wireless|Wired|In the Ear|With Mic|Mic|Size M|Size|Pack|Battery Life|Not Given|Available|With Lid|Without Lid|Multi|Others|Dual|Two Tone|Free|With Pouch|Without Pouch|As Specified|Bluetooth|WiFi|Wi-Fi|LTE|Cellular|Neckband|Earbuds|Headphones|Type C|Regular|Free Size|XL|Men|Women|Kids|Unisex|New|Single|Dual Tone|Printed|Solid|Plain|Mixed|Any|Random|As per image|See Picture|Not Specified|Not Available|Unknown|Nil|Null|None|No|Only|With Charger|Without Charger|Pro|Special Edition|Global Version|Earphones|Available Now",
     (colour) => twice(shade, "Maybelline", { colour }),
   ],
   [
@@ -628,6 +628,24 @@ const DOUBTS: [string, Offer, Offer][] = [
     `number field ${a} / ${b}`,
     ...doubt(plain, "boAt", { modelNumber: a }, { modelNumber: b }),
   ]),
+  ["a red dot / a blue dot", buds(`${BUDS} 🔴`), budsF(`${BUDS} 🔵`)],
+  [
+    "a red dot / a blue dot in the colour field",
+    ...doubt(shade, "Maybelline", { colour: "🔴" }, { colour: "🔵" }),
+  ],
+  [
+    "2 x 2 / 2 in the variant line",
+    ...doubt(
+      plain,
+      "boAt",
+      { variantText: "2 x 2 x 10 pcs" },
+      { variantText: "2 x 10 pcs" },
+    ),
+  ],
+  [
+    "a pouch in one title",
+    ...grocery("Amul Taaza Toned Milk 1 L Pouch", "Amul Taaza Toned Milk 1 L"),
+  ],
   [
     "S24 FE in the number field",
     amazon(PHONE, { modelNumber: "S24 FE" }),
@@ -681,6 +699,14 @@ test("the words before and after the name have their own rule", () => {
       both(amazon(`boAt Airdopes 141 ${word} Earbuds (Black)`), budsF(plain)),
       "similar different-condition condition",
     );
+  assert.equal(
+    both(...onOneSide(BUDS, "with Smartwatch", "boAt")),
+    "similar bundle bundle",
+  );
+  assert.equal(
+    both(...onOneSide(BUDS, "with Watch", "boAt")),
+    "similar bundle bundle",
+  );
   const milk = "Amul Taaza Toned Milk 500 ml";
   const two = offer("jiomart", `2 x ${milk}`, { brand: "Amul" });
   const one = offer("flipkart-minutes", milk, { brand: "Amul" });
