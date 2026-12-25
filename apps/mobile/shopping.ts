@@ -32,7 +32,8 @@ import {
   sections,
   setQuantity,
 } from "./cart.ts";
-import { packKey, packSize, quoteAge } from "./quotes.ts";
+import { packSize, quoteAge } from "./quotes.ts";
+import { asOffer, byProduct, maybeSame } from "./same-product.ts";
 import { groupByPack, type PackGroup, QUERY_SIZE } from "./search.ts";
 
 export type ProductPacks = { key: string; packs: PackGroup[] };
@@ -97,24 +98,20 @@ export function productsByName(
   query = "",
 ) {
   const score = relevance(query);
-  const byName = new Map<string, ReviewItem[]>();
-  for (const item of items) {
-    if (!connected.includes(item.provider) || !score(item)) continue;
-    const key = JSON.stringify(
-      [item.label, item.variant].map((text) =>
-        text.trim().toLowerCase().replace(/\s+/g, " "),
-      ),
-    );
-    const matches = byName.get(key) ?? [];
-    matches.push(item);
-    byName.set(key, matches);
-  }
+  const listed = items.filter(
+    (item) => connected.includes(item.provider) && score(item),
+  );
   const rank = (pack?: PackGroup) =>
     query && pack?.items[0] ? score(pack.items[0]) : 0;
-  return [...byName]
-    .map(([key, items]) => ({
+  // The store that answered last changes neither the heading nor the order of equal prices.
+  const place = (item: ReviewItem) => PROVIDERS.indexOf(item.provider);
+  return byProduct(listed)
+    .map(({ key, items }) => ({
       key,
-      packs: groupByPack(items, unconfirmed).sort((a, b) => rank(b) - rank(a)),
+      packs: groupByPack(
+        items.sort((a, b) => place(a) - place(b)),
+        unconfirmed,
+      ).sort((a, b) => rank(b) - rank(a)),
     }))
     .sort((a, b) => rank(b.packs[0]) - rank(a.packs[0]));
 }
@@ -190,30 +187,41 @@ export function refreshPrices(
       item.storeId ? [[item.provider, item.storeId] as const] : [],
     ),
   );
-  const same = (offer: ReviewItem, item: CartItem) =>
+  const inBranch = (offer: ReviewItem, item: CartItem) =>
+    offer.provider !== item.provider ||
+    offer.storeId ===
+      (item.storeId ?? branches.get(item.provider) ?? offer.storeId);
+  // The line's text is what the add looks for, so its own offer must still be written so.
+  const own = (offer: ReviewItem, item: CartItem) =>
+    offer.provider === item.provider &&
+    offer.productId === item.productId &&
     offer.pin === item.pin &&
     offer.label.toLowerCase() === item.label.toLowerCase() &&
-    // At its own store the line's text is what the add looks for, so there it must still be written so.
-    (offer.provider === item.provider
-      ? offer.pack.toLowerCase().replace(/\s/g, "") ===
-        item.pack.toLowerCase().replace(/\s/g, "")
-      : packKey(offer.pack) === packKey(item.pack)) &&
+    offer.pack.toLowerCase().replace(/\s/g, "") ===
+      item.pack.toLowerCase().replace(/\s/g, "") &&
     (item.variant === undefined || offer.variant === item.variant) &&
-    (offer.provider !== item.provider ||
-      offer.storeId ===
-        (item.storeId ?? branches.get(item.provider) ?? offer.storeId));
-  const fresh = [...latestQuotes(results).values()].filter((offer) =>
-    cart.some((item) => same(offer, item)),
+    inBranch(offer, item);
+  const read = [...latestQuotes(results).values()];
+  const lines = cart.map((item) =>
+    asOffer(
+      item,
+      [...read, ...offers].find((offer) => own(offer, item)),
+    ),
+  );
+  // Kept too if it is only maybe the same: `optimizeBasket` has to see what makes another offer doubtful.
+  const fresh = read.filter((offer) =>
+    cart.some(
+      (item, i) =>
+        own(offer, item) ||
+        (offer.pin === item.pin &&
+          inBranch(offer, item) &&
+          maybeSame(offer, lines[i] ?? item)),
+    ),
   );
   const latest = latestQuotes([...offers, ...fresh]);
   const unavailable: string[] = [];
   const next = cart.map((item) => {
-    const quote = fresh.find(
-      (o) =>
-        o.provider === item.provider &&
-        o.productId === item.productId &&
-        same(o, item),
-    );
+    const quote = fresh.find((offer) => own(offer, item));
     if (
       !quote ||
       latest.get(quoteKey(quote)) !== quote ||

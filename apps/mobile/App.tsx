@@ -107,6 +107,7 @@ import {
   type Visible,
 } from "./Stores";
 import { SwitchPin } from "./SwitchPin";
+import { asOffer, maybeSame } from "./same-product";
 import { useSavedSetup } from "./saved-setup";
 import {
   ADDRESS_PAGES,
@@ -1920,10 +1921,18 @@ function Compare({
   function addItem(item: ReviewItem, quantity: number, pinned = false) {
     setBasketOffers((previous) => {
       const offers = new Map<string, ReviewItem>();
-      for (const offer of [...previous, ...found]) {
+      const known = [...previous, ...found];
+      const lines = cart.map((line) =>
+        asOffer(
+          line,
+          known.find((o) => `${o.provider}:${o.productId}` === line.key),
+        ),
+      );
+      for (const offer of known) {
         if (
-          offer.label === item.label ||
-          cart.some((entry) => entry.label === offer.label)
+          [item, ...lines].some(
+            (entry) => entry.label === offer.label || maybeSame(offer, entry),
+          )
         )
           offers.set(`${offer.provider}:${offer.productId}`, offer);
       }
