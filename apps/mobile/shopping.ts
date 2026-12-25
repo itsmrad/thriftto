@@ -263,6 +263,8 @@ export function nextOrder(session: OrderSession, cart: readonly CartItem[]) {
 }
 
 export const UNCONFIRMED = "Location not confirmed";
+/** The store's place was confirmed before the app was closed, and is being read once more. */
+export const CHECKING = "Checking your area…";
 export const BY_YOU = "You confirmed this area";
 /** The same yes, to a place with another PIN than the user's. */
 export const byYouAt = (pin: string) => `Set by you, PIN ${pin}`;
