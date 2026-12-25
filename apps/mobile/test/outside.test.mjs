@@ -8,6 +8,7 @@ import { launch } from "./journey.mjs";
 const ACCESS = "thriftto.storeAccess";
 const instamart = (ui) =>
   ui.loads.filter((url) => /swiggy|instamart/i.test(url));
+const area = { pin: "560001", locality: "Test City" };
 /** No page answers, until none is left. */
 async function runOut(ui) {
   for (let i = 0; i < 60; i++) await ui.tick(30_000);
@@ -25,7 +26,7 @@ const line = {
   available: true,
   sku: "sample-curd",
   needsSkuMapping: true,
-  pin: "560001",
+  pin: area.pin,
 };
 
 test("a sync of all stores opens six, and the list ends with a way to Instamart outside thriftto", async (t) => {
@@ -59,6 +60,11 @@ test("an Instamart that was connected, waiting or in the cart before is not load
   const first = await launch(t);
   const access = JSON.parse(first.saved.get(ACCESS));
   await first.quit();
+  // The phone keeps the area in a safe of its own, which is the same box here.
+  first.saved.set(
+    "thriftto.confirmedPin",
+    JSON.stringify({ ...area, scope: access.scope }),
+  );
   first.saved.set(
     ACCESS,
     JSON.stringify({ ...access, instamart: "connected" }),
