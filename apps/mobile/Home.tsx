@@ -1,7 +1,7 @@
 import { Image, ScrollView, StyleSheet, Text, View } from "react-native";
 import { mediaUrl, PROVIDERS, type Provider, STORES } from "./capture";
 import { groceries, type RecentItem } from "./products";
-import { type Connections, openStoreCount } from "./search";
+import { type Connections, openStoreCount, searchText } from "./search";
 import { radius, space, type as t } from "./tokens";
 import { Button, palette as c, Icon, StoreMark } from "./ui";
 
@@ -210,7 +210,7 @@ export function Home({
                 <Button
                   key={`${item.label}:${item.pack}`}
                   accessibilityLabel={`Search for ${item.label}, ${item.pack}`}
-                  onPress={() => search(item.label)}
+                  onPress={() => search(searchText(item.label))}
                   style={s.again}
                 >
                   <View style={s.againPhoto}>

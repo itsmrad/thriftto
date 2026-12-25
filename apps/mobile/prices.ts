@@ -5,6 +5,7 @@ import { MAX_AGE } from "./quotes.ts";
 import {
   ATTENTION_TEXT,
   emptyText,
+  foundText,
   INSTAMART_BUSY,
   STATUS_TEXT,
   type StoreResult,
@@ -50,7 +51,7 @@ export function storeCoverage(
     (age > MAX_AGE || (!result && status === "stale"))
   )
     return `Prices from ${Math.floor(age / 60000)} min ago`;
-  return result ? `${result.items.length} found` : COVERAGE[status];
+  return result ? foundText(result) : COVERAGE[status];
 }
 
 const record = (value: unknown): value is Record<string, unknown> =>

@@ -127,6 +127,7 @@ import {
   PRODUCTION_PARALLEL,
   replied,
   type StoreResult,
+  saysNoList,
   setupPage,
   startSearch,
   stopped,
@@ -139,8 +140,10 @@ import {
   CHECKING,
   type Hear,
   heardKey,
+  matching,
   nextOrder,
   type OrderSession,
+  onlyClose,
   type ProductPacks,
   relevance,
 } from "./shopping";
@@ -995,8 +998,32 @@ function Compare({
     product.packs.every((pack) =>
       pack.items.every((item) => rereading.includes(item.provider)),
     );
+  const isClose = onlyClose(query);
+  // Close matches stand below what has every searched word, so they wait for the stores that may still have it. One
+  // slow store holds nothing back, and what is on show stays.
+  const awaited = Object.entries(answers).some(
+    ([provider, answer]) => answer === "loading" && provider !== lateStore,
+  );
+  const keyOf = (item: ReviewItem) => `${item.provider}:${item.productId}`;
+  const onScreen = new Set(
+    awaited
+      ? placed.current.cards.flatMap(({ packs }) =>
+          packs.flatMap((pack) => pack.items.map(keyOf)),
+        )
+      : [],
+  );
+  const listed = matches.products
+    .map((product) => ({ ...product, close: isClose(product) }))
+    .filter(
+      ({ packs, close }) =>
+        !close ||
+        !awaited ||
+        packs.some((pack) =>
+          pack.items.some((item) => onScreen.has(keyOf(item))),
+        ),
+    );
   // A card shows marked prices alone, and only while no other store's price of the product counts.
-  const offered = matches.products.map((product) => {
+  const offered = listed.map((product) => {
     if (!rereading.length || isMarked(product)) return product;
     const fresh = product.packs
       .flatMap((pack) => pack.items)
@@ -1021,7 +1048,9 @@ function Compare({
   });
   const cards = keepPlaces(
     sortProducts(offered, sort.by, now, unshown).sort(
-      (a, b) => Number(isMarked(a)) - Number(isMarked(b)),
+      (a, b) =>
+        Number(a.close) - Number(b.close) ||
+        Number(isMarked(a)) - Number(isMarked(b)),
     ),
     placed.current.sort === sort ? placed.current.cards : [],
     query,
@@ -1372,7 +1401,6 @@ function Compare({
       asked || report || provider === forStore ? undefined : stops[provider];
     for (const provider of providers)
       searchedUnder.current[provider] = latestPlaces.current[provider];
-    const score = relevance(next);
     if (providers.includes("instamart") && !before("instamart"))
       setRefusal(undefined);
     setStoreResults((all) => ({
@@ -1426,7 +1454,13 @@ function Compare({
         // It may be asked for at one product only, so the store stays connected and the next search asks again.
         if (state === "login" && !verify) noteSignIn(provider, outcome);
         else if (verify || !inconclusive) record(provider, state);
-        const result = verify ? outcome : fitting(outcome, score);
+        const read = outcome.status === "found" ? outcome.items : [];
+        const score = matching(next, read);
+        const fits = verify ? outcome : saysNoList(fitting(outcome, score));
+        const result: StoreResult =
+          !verify && fits.status === "found" && !read.some(relevance(next))
+            ? { ...fits, close: true }
+            : fits;
         if (result.status === "found") {
           const { items } = result;
           if (!verify && provider === "zepto")
@@ -1457,6 +1491,7 @@ function Compare({
                 : 2;
         if (!beside)
           setDoubted((stores) => [...stores].sort((a, b) => turn(a) - turn(b)));
+        const score = matching(next, items);
         // Which stores are elsewhere may have changed since the search began.
         const count = items.filter(
           (item) =>

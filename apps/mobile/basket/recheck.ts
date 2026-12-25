@@ -7,6 +7,7 @@ import {
   runJobs,
   type StoreResult,
   searchTarget,
+  searchText,
   settleSearch,
   walled,
 } from "../search.ts";
@@ -26,7 +27,9 @@ export function recheckQueue(
     ...cart.filter(stale),
     ...cart.filter((i) => !stale(i)),
   ]) {
-    const query = `${item.label} ${item.pack}`.trim().replace(/\s+/g, " ");
+    const query = `${searchText(item.label)} ${item.pack}`
+      .trim()
+      .replace(/\s+/g, " ");
     if (!query) continue;
     for (const provider of stores) {
       const target = searchTarget(provider, query);

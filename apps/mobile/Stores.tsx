@@ -96,6 +96,7 @@ import {
   connectionState,
   doneReads,
   emptyText,
+  foundText,
   INSTAMART_BUSY,
   initialConnection,
   instamartRefused,
@@ -4073,7 +4074,8 @@ export function Results({
       !unshown.includes(provider) &&
       typeof result === "object" &&
       result.status === "no_results" &&
-      !result.says
+      !result.says &&
+      !result.others
     );
   });
   const skipped = providers.filter(
@@ -4096,6 +4098,8 @@ export function Results({
       {
         provider,
         address,
+        /** Nothing to do at the store: the search needs other words. */
+        otherWords: result.status === "attention" && result.reason === "noList",
         url: blocked
           ? STORES[provider].start
           : address
@@ -4140,7 +4144,9 @@ export function Results({
     if (!connected.includes(provider) && pending.includes(provider))
       return false;
     return (
-      issues.some((entry) => entry.provider === provider) ||
+      issues.some(
+        (entry) => entry.provider === provider && !entry.otherWords,
+      ) ||
       away.includes(provider) ||
       !connected.includes(provider)
     );
@@ -4248,7 +4254,7 @@ export function Results({
                         ? `${name}: ${narrow ? "Couldn’t read" : "Couldn’t read results"}`
                         : `${name}: ${issue.hint}`))
                   : on && result?.status === "found"
-                    ? `${result.items.length} found`
+                    ? foundText(result)
                     : on && result?.status === "no_results"
                       ? emptyText(result)
                       : retrySetup
@@ -4269,10 +4275,12 @@ export function Results({
             ? "Sign in to Flipkart for Minutes prices"
             : unreadable
               ? `${name}: couldn’t read this store’s results. Opens ${name}.`
-              : (issue?.address ??
-                (access === "retry" && !retrySetup
-                  ? `Retry ${name}${issue && stopped(result) ? `. ${issue.hint}` : ""}`
-                  : state));
+              : issue?.otherWords
+                ? `${name} showed no list for these words. Try other words, or open ${name}.`
+                : (issue?.address ??
+                  (access === "retry" && !retrySetup
+                    ? `Retry ${name}${issue && stopped(result) ? `. ${issue.hint}` : ""}`
+                    : state));
           const check = away.includes(provider)
             ? `${moved ? "Change it" : "Check"} in ${name}`
             : `Check ${name}’s place`;
@@ -4399,7 +4407,7 @@ export function Results({
               </Text>
             )}
             <Text style={s.note}>
-              {issues.length
+              {issues.some(({ otherWords }) => !otherWords)
                 ? "Open a highlighted store above, then search again."
                 : connected.length
                   ? "Try a shorter name or leave out the pack size."

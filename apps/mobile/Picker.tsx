@@ -109,7 +109,14 @@ export function ProductSheet({
     ? wait
     : `${price(line ? paise(line.priceInr) * (each ? 1 : line.quantity) : value)}${each ? " each" : ""}`;
   const best = lowest(group, now, unconfirmed)?.pricePaise;
-  const claim = lowestClaim(group, now, connected, missing, unconfirmed);
+  const claim = lowestClaim(
+    group,
+    now,
+    connected,
+    missing,
+    unconfirmed,
+    product.close,
+  );
   const savings =
     Math.max(
       0,
