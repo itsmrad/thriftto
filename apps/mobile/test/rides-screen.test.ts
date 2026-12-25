@@ -79,12 +79,14 @@ type Props = Record<string, unknown>;
 
 function phone(t: TestContext, code = madeUpBuild, ios = false) {
   t.mock.timers.enable({
-    apis: ["setTimeout", "Date"],
+    apis: ["setTimeout", "setInterval", "Date"],
     now: 1_800_000_000_000,
   });
   const background: ((state: string) => void)[] = [];
   const back: (() => boolean)[] = [];
   const searched: string[] = [];
+  /** Where the list was told to scroll. */
+  const scrolled: unknown[] = [];
   const kept = new Map<string, string>();
   const net: { up: boolean; lookUp?: Promise<void>; count?: Promise<void> } = {
     up: true,
@@ -119,6 +121,7 @@ function phone(t: TestContext, code = madeUpBuild, ios = false) {
       },
     },
     Keyboard: { dismiss() {} },
+    useWindowDimensions: () => ({ width: 390, height: 844, fontScale: 1 }),
     StyleSheet: { create: Object, hairlineWidth: 1 },
   };
   const modules: Props = {
@@ -211,12 +214,18 @@ function phone(t: TestContext, code = madeUpBuild, ios = false) {
     button,
     kept,
     net,
+    scrolled,
     searched,
     wait,
     words,
     async show(name: keyof typeof parts, props: Props = {}) {
       await act(async () => {
-        tree = create(createElement(parts[name], props));
+        tree = create(createElement(parts[name], props), {
+          createNodeMock: ({ type }) =>
+            (type as string) === "ScrollView"
+              ? { scrollTo: (to: unknown) => scrolled.push(to) }
+              : null,
+        });
       });
       await wait();
     },
@@ -255,7 +264,9 @@ function phone(t: TestContext, code = madeUpBuild, ios = false) {
     },
     /** Asks for the fares. No page is made before our window lies over the app. */
     async ask() {
-      assert.ok(await self.press(/^(Compare|See|Refresh) fares/));
+      assert.ok(
+        await self.press(/^(Compare fares|See fares|Check again|Try again)/),
+      );
       assert.equal(all("WebView").length, 0, "no page before our window");
       await self.covered();
     },
@@ -308,8 +319,8 @@ const rows = (app: ReturnType<typeof phone>) =>
   app
     .all("Button")
     .map(({ props }) => String(props.accessibilityLabel))
-    .filter((label) => label.includes("Read "))
-    .map((label) => label.replace(/, Read .*/, ""));
+    .filter((label) => label.includes("Seen "))
+    .map((label) => label.replace(/, Seen .*/, ""));
 
 test("each company answers alone; a slow or broken one holds up nobody", async (t) => {
   const app = phone(t);
@@ -583,7 +594,7 @@ test("only a build that reads two companies says compare; Rapido alone is named"
   const app = phone(t, normalBuild);
   await app.compare();
   assert.match(app.words(), /^Rapido's fares for one trip$/m);
-  assert.match(app.words(), /^Refresh fares$/m);
+  assert.match(app.words(), /^Check again$/m);
   const said = () =>
     [
       app.words(),
@@ -973,7 +984,10 @@ test("trip and fares are still there after another tab", async (t) => {
   await app.tab("Rides", idle);
   await app.wait(600_000);
   await app.tab("Rides", shown);
-  assert.equal(app.words(), before);
+  assert.equal(
+    app.words(),
+    before.replaceAll("Seen just now", "Seen 10 min ago"),
+  );
 });
 
 test("a place typed just before another tab is chosen is searched only when Rides is back", async (t) => {
@@ -1303,4 +1317,152 @@ test("a page whose process stops while it is read says so, on both phones", asyn
     assert.ok(app.words().includes(WORDS.changed), event);
     t.mock.timers.reset();
   }
+});
+
+const ALL = ["alder", "birch", "cedar"];
+/** Three companies, a fare each. */
+async function fared(t: TestContext) {
+  const app = phone(t);
+  await app.compare();
+  for (const company of ALL)
+    await app.say(company, fares([ride("Bike", 62, 71)]));
+  return app;
+}
+
+test('"Seen" moves on by itself, loads nothing, and ends with the half hour', async (t) => {
+  const app = await fared(t);
+  assert.match(app.words(), /^Seen just now$/m);
+  await app.wait(2 * MINUTE);
+  assert.match(app.words(), /^Seen 2 min ago$/m);
+  assert.doesNotMatch(app.words(), /just now/);
+  nothingOpen(app);
+  await app.wait(28 * MINUTE);
+  assert.equal(rows(app).length, 3);
+  await app.wait(MINUTE);
+  assert.deepEqual(rows(app), []);
+  assert.doesNotMatch(app.words(), /₹|Seen |pickup:/);
+  assert.match(app.words(), /^Compare fares$/m);
+  nothingOpen(app);
+});
+
+test("half an hour on a company's page: its Back shows no old fares", async (t) => {
+  for (const way of ["our arrow", "Android's Back"]) {
+    const app = await fared(t);
+    await app.press(/^Alder, Bike/);
+    await app.covered();
+    await app.wait(31 * MINUTE);
+    if (way === "our arrow") await app.press(/^Back to fares/);
+    else await app.back();
+    assert.deepEqual(rows(app), [], way);
+    assert.doesNotMatch(app.words(), /₹|Lowest|pickup:/, way);
+    t.mock.timers.reset();
+  }
+});
+
+test("an answer that waited out the half hour with a frozen app is no fare", async (t) => {
+  const app = phone(t);
+  let found = () => {};
+  app.net.lookUp = new Promise((resolve) => {
+    found = resolve;
+  });
+  await app.compare();
+  await app.say("alder", fares([ride("Bike", 62, 71)]));
+  // The clock moves, and no timer of ours has run.
+  t.mock.timers.setTime(Date.now() + 31 * MINUTE);
+  found();
+  await app.wait();
+  assert.deepEqual(rows(app), []);
+  assert.doesNotMatch(app.words(), /₹/);
+});
+
+test("back from a company's page the list stands where it was left; a new search or trip starts at the top", async (t) => {
+  const app = await fared(t);
+  const list = () => app.all("ScrollView")[0]?.props;
+  const scroll = (y: number) =>
+    act(async () =>
+      list()?.onScroll?.({ nativeEvent: { contentOffset: { x: 0, y } } }),
+    );
+  const visit = async (way: string) => {
+    await app.press(/^Alder/);
+    await app.covered();
+    if (way === "our arrow") await app.press(/^Back to fares/);
+    else await app.back();
+  };
+  for (const [way, y] of [
+    ["our arrow", 420],
+    ["Android's Back", 180],
+  ] as const) {
+    await scroll(y);
+    await visit(way);
+    assert.deepEqual(list()?.contentOffset, { x: 0, y }, way);
+  }
+  app.scrolled.length = 0;
+  await app.ask();
+  assert.deepEqual(app.scrolled, [{ y: 0, animated: false }], "a new search");
+  for (const company of ALL)
+    await app.say(company, fares([ride("Bike", 62, 71)]));
+  await visit("our arrow");
+  assert.deepEqual(list()?.contentOffset, { x: 0, y: 0 }, "a new search");
+  await scroll(300);
+  await app.press(/^Change drop/);
+  await app.choose("Drop", "Oak Gate");
+  await app.ask();
+  await app.press(/^Stop reading/);
+  await visit("our arrow");
+  assert.deepEqual(list()?.contentOffset, { x: 0, y: 0 }, "a new trip");
+});
+
+test("one company's name and the note stand once; a screen reader hears both on every row", async (t) => {
+  const app = phone(t);
+  await app.compare();
+  const list = [ride("Bike", 62, 71), ride("Auto", 95), ride("Van")];
+  await app.say("alder", fares(list, OWN));
+  await app.say("birch", { state: "empty" });
+  await app.say("cedar", { state: "empty" });
+  const lines = () => app.words().split("\n");
+  const times = (line: string) => lines().filter((it) => it === line).length;
+  assert.equal(times("Alder"), 1);
+  assert.equal(times(CHECK), 1);
+  // Beside the two addresses, with the name over the fares.
+  assert.ok(lines().indexOf("Alder") < lines().indexOf("₹62–71"));
+  assert.equal(
+    lines()[lines().indexOf(CHECK) + 1],
+    `Alder's pickup: ${OWN.pickup}`,
+  );
+  assert.deepEqual(rows(app), [
+    "Alder, Bike, ₹62–71, Check the places",
+    "Alder, Auto, ₹95, Check the places",
+    "Alder, Van, Fare not read",
+  ]);
+  // With a second company each row names its own again.
+  await app.ask();
+  await app.say("alder", fares(list, OWN));
+  await app.say("birch", fares([ride("Cab", 80, 85)], OWN));
+  await app.say("cedar", { state: "empty" });
+  assert.equal(times("Alder"), 3);
+  assert.equal(times(CHECK), 3);
+});
+
+test("each state names one next step", async (t) => {
+  const app = phone(t);
+  await app.show("Rides", shown);
+  assert.match(app.words(), /^Choose a pickup and a drop to see fares\.$/m);
+  await app.choose("Pickup", "Lime Street");
+  await app.choose("Drop", "Lime Street");
+  assert.match(app.words(), /same place\. Change one of them\./);
+  assert.equal(!!app.button(/^(Compare|Check|Try)/), false);
+  await app.press(/^Change drop/);
+  await app.choose("Drop", "Fern Park");
+  await app.ask();
+  await app.say("alder", { state: "empty" });
+  await app.say("birch", { state: "blocked" });
+  await app.say("cedar", { state: "empty" });
+  // Nothing was read: it is tried again. With fares on the screen they are checked.
+  assert.ok(!!app.button(/^Try again/));
+  assert.equal(!!app.button(/^Check again/), false);
+  await app.ask();
+  await app.say("alder", fares([ride("Bike", 62, 71)]));
+  await app.say("cedar", { state: "empty" });
+  assert.ok(!!app.button(/^Check again/));
+  assert.equal(!!app.button(/^Try again/), false);
 });
