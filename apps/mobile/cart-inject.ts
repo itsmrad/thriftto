@@ -16,7 +16,7 @@ import {
   productIdFromUrl,
   SAYS_NO,
 } from "@thriftto/capture";
-import { askingSheets, overlaid } from "./address-search";
+import { askingSheets, overlaid, xtraSaver } from "./address-search";
 import { bigbasketSpellings, ELSEWHERE } from "./bridge";
 import { type Look, MAX_STEPS, safeNodes } from "./cart-diagnostic";
 import {
@@ -890,13 +890,8 @@ const struck = (el: Element) =>
     ));
 
 /** A price to pay on a listing card: not struck out, and not what only Flipkart's "XtraSaver" offers it for. */
-function payable(el: Element) {
-  if (!el.textContent?.includes("₹") || struck(el)) return false;
-  let box: Element | null = el;
-  while (box && box.textContent?.trim() === el.textContent.trim())
-    box = box.parentElement;
-  return !/^₹[\d,.\s]+XtraSaver$/i.test(box?.textContent?.trim() ?? "");
-}
+const payable = (el: Element) =>
+  !!el.textContent?.includes("₹") && !struck(el) && !xtraSaver(el);
 
 /** Zepto shows in a badge what a product saves: "₹4", exactly the struck price less the one beside it, or "₹4 OFF". */
 function withoutSaving(prices: HTMLElement[], old: HTMLElement[]) {
