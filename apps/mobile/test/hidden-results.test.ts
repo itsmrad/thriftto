@@ -340,3 +340,26 @@ test("for a product already chosen, a tetra pack stays one", () => {
   assert.ok(relevance(LABEL)(plain));
   assert.equal(relevance(LABEL, true)(plain), 0);
 });
+
+test("a card is a full match by any of its stores' names, and keeps them all", () => {
+  const list = [
+    offer("zepto", [LABEL, "250 ml", "27"], 1),
+    offer("amazon-now", ["Amul Lactose Free Milk", "250 ml", "26"], 2),
+    {
+      ...offer("blinkit", ["Lactose Free Milk", "250 ml", "25"], 3),
+      brand: "Amul",
+    },
+    offer("jiomart", ["Amul Slim Milk", "1 l", "9"], 4),
+  ];
+  const connected = list.map((item) => item.provider);
+  const query = "amul lactose free milk tetra pack";
+  const [card, close, ...rest] = productsByName(list, connected, [], query);
+  assert.deepEqual(card?.packs[0]?.items.map((item) => item.provider).sort(), [
+    "amazon-now",
+    "blinkit",
+    "zepto",
+  ]);
+  assert.ok(card && close);
+  assert.equal(rest.length, 0);
+  assert.deepEqual([card, close].map(onlyClose(query)), [false, true]);
+});

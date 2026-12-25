@@ -1,5 +1,6 @@
 import type { Provider, ReviewItem } from "./capture.ts";
 import { paise } from "./cart.ts";
+import { sameProduct } from "./same-product.ts";
 import type { PackGroup } from "./search.ts";
 
 export const MAX_AGE = 30 * 60_000;
@@ -92,10 +93,7 @@ export function alternative(
     .find(
       (item) =>
         item.id !== selected.id &&
-        item.label.trim().toLowerCase() ===
-          selected.label.trim().toLowerCase() &&
-        item.variant.trim().toLowerCase() ===
-          selected.variant.trim().toLowerCase() &&
+        sameProduct(item, selected) &&
         item.available &&
         item.pin === selected.pin &&
         !unconfirmed.includes(item.provider) &&

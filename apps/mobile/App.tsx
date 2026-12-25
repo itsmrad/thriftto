@@ -107,6 +107,7 @@ import {
   type Visible,
 } from "./Stores";
 import { SwitchPin } from "./SwitchPin";
+import { maybeSame } from "./same-product";
 import { useSavedSetup } from "./saved-setup";
 import {
   ADDRESS_PAGES,
@@ -1003,13 +1004,23 @@ function Compare({
   const awaited = Object.entries(answers).some(
     ([provider, answer]) => answer === "loading" && provider !== lateStore,
   );
+  const keyOf = (item: ReviewItem) => `${item.provider}:${item.productId}`;
+  const onScreen = new Set(
+    awaited
+      ? placed.current.cards.flatMap(({ packs }) =>
+          packs.flatMap((pack) => pack.items.map(keyOf)),
+        )
+      : [],
+  );
   const listed = matches.products
     .map((product) => ({ ...product, close: isClose(product) }))
     .filter(
-      ({ key, close }) =>
+      ({ packs, close }) =>
         !close ||
         !awaited ||
-        placed.current.cards.some((card) => card.key === key),
+        packs.some((pack) =>
+          pack.items.some((item) => onScreen.has(keyOf(item))),
+        ),
     );
   // A card shows marked prices alone, and only while no other store's price of the product counts.
   const offered = listed.map((product) => {
@@ -1947,8 +1958,9 @@ function Compare({
       const offers = new Map<string, ReviewItem>();
       for (const offer of [...previous, ...found]) {
         if (
-          offer.label === item.label ||
-          cart.some((entry) => entry.label === offer.label)
+          [item, ...cart].some(
+            (entry) => entry.label === offer.label || maybeSame(offer, entry),
+          )
         )
           offers.set(`${offer.provider}:${offer.productId}`, offer);
       }

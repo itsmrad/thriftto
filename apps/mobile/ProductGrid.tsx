@@ -11,9 +11,9 @@ import {
 import { mediaUrl, type Provider, type ReviewItem, STORES } from "./capture";
 import { type CartItem, MAX_QUANTITY, needsReview, paise } from "./cart";
 import {
-  cartLines,
   lowest,
   lowestClaim,
+  packLines,
   productLines,
   SORTS,
   type Sort,
@@ -281,7 +281,7 @@ export function ProductTile({
   );
   const shown = low?.item ?? first;
   // Only the shown pack's, so + and − never change another pack. They repeat the most recent choice.
-  const lines = cartLines(cart, first, pack.pack);
+  const lines = packLines(cart, pack);
   const last = lines.at(-1);
   const count = lines.reduce((sum, line) => sum + line.quantity, 0);
   // With ADD, the card says so if another pack of it is in the cart.

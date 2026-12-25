@@ -33,7 +33,8 @@ import {
   setQuantity,
 } from "./cart.ts";
 import { CONTAINERS, SPELLINGS } from "./product-words.ts";
-import { packKey, packSize, quoteAge } from "./quotes.ts";
+import { packSize, quoteAge } from "./quotes.ts";
+import { asOffer, byProduct, maybeSame } from "./same-product.ts";
 import { groupByPack, type PackGroup, QUERY_SIZE } from "./search.ts";
 
 export type ProductPacks = {
@@ -48,6 +49,7 @@ const words = (text: string): string[] =>
     text
       .normalize("NFKC")
       .toLowerCase()
+      .replace(/['’`]/g, "")
       .match(/[\p{L}\p{M}\d]+/gu) ?? []
   )
     .map((word) => word.replace(/^([a-z]{2,}[^s])s$/, "$1"))
@@ -86,14 +88,18 @@ function searched(query: string, chosen: boolean) {
   return { terms, required: core.length ? core : terms };
 }
 
-/** The words of an offer; none for an advert. */
-function offerWords(
-  item: Pick<ReviewItem, "label" | "variant" | "pack">,
-  milk: boolean,
-) {
+type Offer = Pick<ReviewItem, "label" | "variant" | "pack"> &
+  Partial<Pick<ReviewItem, "brand">>;
+
+/** The words of an offer; none for an advert. A store may name the brand beside the label only. */
+function offerWords(item: Offer, milk: boolean, branded: boolean) {
   if (/^\s*(?:sponsored\b|ad\s*[·:|])/i.test(item.label)) return undefined;
   const title = words(item.label);
-  const tokens = new Set([...title, ...words(item.variant)]);
+  const tokens = new Set([
+    ...words((branded && item.brand) || ""),
+    ...title,
+    ...words(item.variant),
+  ]);
   if (
     milk &&
     tokens.has("amul") &&
@@ -114,8 +120,8 @@ export function relevance(query: string, chosen = false) {
   const wanted = searchedSize(query);
   const { terms, required } = searched(query, chosen);
   const named = terms.filter((term) => chosen || CONTAINERS[term] !== "");
-  return (item: Pick<ReviewItem, "label" | "variant" | "pack">) => {
-    const offer = offerWords(item, required.includes("milk"));
+  return (item: Offer) => {
+    const offer = offerWords(item, required.includes("milk"), !chosen);
     if (!offer || required.some((term) => !offer.tokens.has(term))) return 0;
     const exact = wanted?.(item.pack);
     if (!terms.length && wanted && !exact) return 0;
@@ -137,7 +143,7 @@ export function matching(query: string, items: readonly ReviewItem[]) {
   const required = [...new Set(searched(query, false).required)];
   const kind = kindOf(required);
   const near = (item: ReviewItem) => {
-    const offer = kind && offerWords(item, kind === "milk");
+    const offer = kind && offerWords(item, kind === "milk", true);
     return offer && kindOf([...offer.tokens]) === kind
       ? required.filter((term) => offer.tokens.has(term)).length /
           (required.length + 1)
@@ -171,24 +177,20 @@ export function productsByName(
   query = "",
 ) {
   const score = matching(query, items);
-  const byName = new Map<string, ReviewItem[]>();
-  for (const item of items) {
-    if (!connected.includes(item.provider) || !score(item)) continue;
-    const key = JSON.stringify(
-      [item.label, item.variant].map((text) =>
-        text.trim().toLowerCase().replace(/\s+/g, " "),
-      ),
-    );
-    const matches = byName.get(key) ?? [];
-    matches.push(item);
-    byName.set(key, matches);
-  }
+  const listed = items.filter(
+    (item) => connected.includes(item.provider) && score(item),
+  );
   const rank = (pack?: PackGroup) =>
-    query && pack?.items[0] ? score(pack.items[0]) : 0;
-  return [...byName]
-    .map(([key, items]) => ({
+    query && pack ? Math.max(0, ...pack.items.map(score)) : 0;
+  // The store that answered last changes neither the heading nor the order of equal prices.
+  const place = (item: ReviewItem) => PROVIDERS.indexOf(item.provider);
+  return byProduct(listed)
+    .map(({ key, items }) => ({
       key,
-      packs: groupByPack(items, unconfirmed).sort((a, b) => rank(b) - rank(a)),
+      packs: groupByPack(
+        items.sort((a, b) => place(a) - place(b)),
+        unconfirmed,
+      ).sort((a, b) => rank(b) - rank(a)),
     }))
     .sort((a, b) => rank(b.packs[0]) - rank(a.packs[0]));
 }
@@ -264,30 +266,41 @@ export function refreshPrices(
       item.storeId ? [[item.provider, item.storeId] as const] : [],
     ),
   );
-  const same = (offer: ReviewItem, item: CartItem) =>
+  const inBranch = (offer: ReviewItem, item: CartItem) =>
+    offer.provider !== item.provider ||
+    offer.storeId ===
+      (item.storeId ?? branches.get(item.provider) ?? offer.storeId);
+  // The line's text is what the add looks for, so its own offer must still be written so.
+  const own = (offer: ReviewItem, item: CartItem) =>
+    offer.provider === item.provider &&
+    offer.productId === item.productId &&
     offer.pin === item.pin &&
     offer.label.toLowerCase() === item.label.toLowerCase() &&
-    // At its own store the line's text is what the add looks for, so there it must still be written so.
-    (offer.provider === item.provider
-      ? offer.pack.toLowerCase().replace(/\s/g, "") ===
-        item.pack.toLowerCase().replace(/\s/g, "")
-      : packKey(offer.pack) === packKey(item.pack)) &&
+    offer.pack.toLowerCase().replace(/\s/g, "") ===
+      item.pack.toLowerCase().replace(/\s/g, "") &&
     (item.variant === undefined || offer.variant === item.variant) &&
-    (offer.provider !== item.provider ||
-      offer.storeId ===
-        (item.storeId ?? branches.get(item.provider) ?? offer.storeId));
-  const fresh = [...latestQuotes(results).values()].filter((offer) =>
-    cart.some((item) => same(offer, item)),
+    inBranch(offer, item);
+  const read = [...latestQuotes(results).values()];
+  const lines = cart.map((item) =>
+    asOffer(
+      item,
+      [...read, ...offers].find((offer) => own(offer, item)),
+    ),
+  );
+  // Kept too if it is only maybe the same: `optimizeBasket` has to see what makes another offer doubtful.
+  const fresh = read.filter((offer) =>
+    cart.some(
+      (item, i) =>
+        own(offer, item) ||
+        (offer.pin === item.pin &&
+          inBranch(offer, item) &&
+          maybeSame(offer, lines[i] ?? item)),
+    ),
   );
   const latest = latestQuotes([...offers, ...fresh]);
   const unavailable: string[] = [];
   const next = cart.map((item) => {
-    const quote = fresh.find(
-      (o) =>
-        o.provider === item.provider &&
-        o.productId === item.productId &&
-        same(o, item),
-    );
+    const quote = fresh.find((offer) => own(offer, item));
     if (
       !quote ||
       latest.get(quoteKey(quote)) !== quote ||
