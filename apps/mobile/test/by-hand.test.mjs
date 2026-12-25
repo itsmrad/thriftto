@@ -1135,7 +1135,7 @@ test("Minutes: results that show another address after the yes give no price, an
   assert.ok(yesOf(ui), ui.text());
   assert.equal(ui.hasPriceTile(), false);
 });
-test("Minutes: connected by the last version, it is asked about once after the update and gives no price before", async (t) => {
+test("Minutes: connected by the last version, it is asked about once after the update, and its price is marked as not confirmed before", async (t) => {
   const { ui, made } = await set(t, MINUTES, OURS);
   const { byYou: _, ...list } = saved(ui);
   ui.saved.set(ACCESS, JSON.stringify({ ...list, unshown: [], placeRule: 3 }));
@@ -1148,7 +1148,8 @@ test("Minutes: connected by the last version, it is asked about once after the u
   await searchPage(again, MINUTES, HERE);
   await answer(again, MINUTES, made);
   await again.tick(1000);
-  assert.equal(again.hasPriceTile(), false);
+  // As at every store, the price is there but marked, and never the lowest.
+  again.label(/^Flipkart Minutes: 1 found\. Location not confirmed/);
   await openStores(again);
   again.label(/^Flipkart Minutes, Check your area/);
   if (!yesOf(again)) await again.press("Check Flipkart Minutes’s place");

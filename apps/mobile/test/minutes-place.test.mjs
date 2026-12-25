@@ -1553,29 +1553,33 @@ for (const os of ["ios", "android"])
         assert.ok(!it.web(), "its page is closed");
       });
 
-test('Minutes: a "Done" that led back to its window counts once, and the next pick waits for its own', async (t) => {
-  const it = await site(t, {
-    next: WINDOW,
-    home: WINDOW,
-    stores: [],
-    automatic: false,
-  });
-  await it.ui.press("Flipkart Minutes, Set location");
-  await it.run(8_000);
-  for (const id of ["bar", "saved1", "confirm"]) {
-    it.tap(id);
+for (const [pick, ms] of [
+  ["while that look still runs", 3_000],
+  ["after that look", 15_000],
+])
+  test(`Minutes: a "Done" that led back to its window counts once, and a pick ${pick} waits for its own`, async (t) => {
+    const it = await site(t, {
+      next: WINDOW,
+      home: WINDOW,
+      stores: [],
+      automatic: false,
+    });
+    await it.ui.press("Flipkart Minutes, Set location");
     await it.run(8_000);
-  }
-  await it.ui.press("Done with Flipkart Minutes");
-  await it.run(8_000);
-  assert.doesNotMatch(it.ui.text(), /Is this your area\?/);
-  it.go(STORE);
-  await it.run(8_000);
-  assert.doesNotMatch(it.ui.text(), /Is this your area\?/);
-  await it.ui.press("Done with Flipkart Minutes");
-  await it.run(8_000);
-  assert.match(it.ui.text(), /Is this your area\?/);
-});
+    for (const id of ["bar", "saved1", "confirm"]) {
+      it.tap(id);
+      await it.run(8_000);
+    }
+    await it.ui.press("Done with Flipkart Minutes");
+    await it.run(ms);
+    assert.doesNotMatch(it.ui.text(), /Is this your area\?/);
+    it.go(STORE);
+    await it.run(8_000);
+    assert.doesNotMatch(it.ui.text(), /Is this your area\?/);
+    await it.ui.press("Done with Flipkart Minutes");
+    await it.run(8_000);
+    assert.match(it.ui.text(), /Is this your area\?/);
+  });
 
 test("Minutes: the trace tells the row, the page after Confirm and the header, and no word of them", () => {
   const steps = (page) =>

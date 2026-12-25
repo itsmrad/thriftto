@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import { runInNewContext } from "node:vm";
-import { DOMParser, parseHTML } from "linkedom";
+import { parseHTML } from "linkedom";
 import { ELSEWHERE, nowListing, STILL_LOADING, unpriced } from "../bridge.ts";
 import { captureScript, cartScript } from "../capture.bundle.ts";
 import { PROVIDERS, type Provider } from "../capture.ts";
@@ -252,7 +252,8 @@ async function minutesResults(
     `(()=>{const target=${JSON.stringify({ provider: "flipkart-minutes", ...place, yes })};${captureScript}})();`,
     {
       ...made,
-      DOMParser,
+      // Of the same copy of linkedom as the page: the nodes of two don't mix.
+      DOMParser: made.document.defaultView?.DOMParser,
       getComputedStyle: (el: Element) => ({
         ...made.getComputedStyle(el),
         textDecorationLine: "none",

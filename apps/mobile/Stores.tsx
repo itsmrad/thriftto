@@ -1899,6 +1899,8 @@ export function StorePage({
       doneThere.current,
       moved,
     );
+    // Back in Minutes' window that "Done" is used up: the user may pick before this look ends.
+    if (minutesLocationGate(url)) doneThere.current = false;
     opened.current = true;
   }
   const verificationPages = (
