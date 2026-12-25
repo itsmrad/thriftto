@@ -53,6 +53,9 @@ import {
   TERMS_WORDS,
 } from "./stop-words";
 
+/** After a "Done" on the page before, the same header must still stand this long after the first look. */
+const STANDS_MS = 2500;
+
 type Target = {
   provider: Provider;
   pin: string;
@@ -95,6 +98,8 @@ type Target = {
   byUser?: boolean;
   /** After Done the app asks the user about whatever header can be read. */
   asks?: boolean;
+  /** The app may take the Done on the page before for this one: its header is told once more, later. */
+  stands?: boolean;
   /** The other place that the user has said yes to in this store's header. */
   yes?: string;
   origin?: string;
@@ -3160,6 +3165,18 @@ export function sync() {
     const place = shown && state !== "synced" ? wholeHeader(shown) : "";
     if (place) post(`place:${place}`);
     post(state);
+    // A page may first draw the place it had before. Nor does a Done count under something, or once the user touches the page.
+    if (target.stands && state === "unknown")
+      setTimeout(() => {
+        const over = interruption();
+        const still =
+          !interrupted &&
+          !covered() &&
+          (!over || over === "captcha") &&
+          samePlacePage(location.href, target.url) &&
+          readable();
+        post(`still:${still ? wholeHeader(still) : ""}`);
+      }, STANDS_MS);
   }
   /** At Amazon only what carries its known marks is pressed. */
   const known = (control: HTMLElement) =>

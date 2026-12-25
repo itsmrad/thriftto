@@ -713,6 +713,7 @@ function Compare({
     visited,
     away,
     heard,
+    isYes,
     unread: storesUnread,
     readAgain,
   } = useConnected(ready && !unread, savedArea);
@@ -2126,13 +2127,23 @@ function Compare({
     connect(provider, pinNotShown);
   }
 
-  function finishPage(pinNotShown = false, moved = false, late?: StoreResult) {
+  function finishPage(
+    pinNotShown = false,
+    moved = false,
+    late?: StoreResult,
+    known = false,
+  ) {
     if (page?.mode === "connect" || page?.mode === "fix") {
       const uri =
         ADDRESS_PAGES[page.provider] ??
         (area?.locality ? STORES[page.provider].start : undefined);
       if (uri) {
-        setPage({ provider: page.provider, uri, mode: "address" });
+        setPage({
+          provider: page.provider,
+          uri,
+          mode: "address",
+          ...(page.mode === "fix" && { afterDone: true }),
+        });
         return;
       }
     }
@@ -2147,7 +2158,8 @@ function Compare({
       // What the store showed is the user's to judge, right away.
       const asks =
         pinNotShown && page.mode === "address" && asksUser(page.provider);
-      if (asks) setStoresOpen(page.provider);
+      // A place they have said yes to is no question.
+      if (asks && !known) setStoresOpen(page.provider);
       const place = placeOf(
         page.provider,
         latestPlaces.current[page.provider],
@@ -2981,6 +2993,7 @@ function Compare({
             void readPlace(page.provider, header, mapped)
           }
           saidYes={saidYes.includes(page.provider)}
+          isYes={(header) => isYes(page.provider, header)}
           hasPrices={() =>
             connected.includes(page.provider) &&
             pricesRead.current.has(page.provider)

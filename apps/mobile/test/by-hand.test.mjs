@@ -849,11 +849,10 @@ for (const provider of HANDS)
       await again.press(new RegExp(`^${nameOf(provider)}, `));
       await answer(again, provider, made);
       await done(again, provider, made);
-      // First for the check, then its page opens anew for the place.
-      if (webOf(again, provider)) {
-        await answer(again, provider, made);
-        await done(again, provider, made);
-      }
+      // Once for the check: its page then opens anew for the place, and shows the header of the yes.
+      await again.load(webOf(again, provider));
+      await tell(again, provider, made);
+      assert.ok(!has(again, `Done with ${nameOf(provider)}`));
       assert.ok(!yesOf(again), "asked again");
       assert.equal(saved(again).byYou?.[provider]?.held, false);
     });
