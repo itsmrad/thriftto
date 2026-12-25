@@ -1443,6 +1443,61 @@ test("Blinkit and BigBasket confirm a place without a PIN only by the area with 
     );
 });
 
+test("BigBasket: another block or sector beside our PIN is asked about, and a name that is only missing isn't", () => {
+  const pin = "122002";
+  const home = "DLF Phase 3-U Block, Gurugram";
+  const at = (locality: string, line: string, options = {}) =>
+    look("bigbasket", locality, `<div>Delivers in 5 mins</div><div>${line}</div>`, {
+      pin,
+      ...options,
+    });
+  for (const [locality, line] of [
+    // The two lines of BigBasket for one user, 25 Dec 2026: this is the right one.
+    [home, "U Block, Sector 24, Gurgaon, 122002"],
+    [home, "Block U, Sector 24, Gurgaon - 122002"],
+    [home, "U-Block, DLF Phase 3, Gurugram, Haryana 122002"],
+    ["DLF Phase 3-Block U", "U Block, Sector 24, Gurgaon, 122002"],
+    ["DLF Phase 3-U Block", "DLF Phase III, Gurgaon - 122002"],
+    ["Sector 26A, Gurugram", "Block E, Sector 26-A, Gurgaon - 122002"],
+    ["Sector 26A, Gurugram", "Block E, Gurgaon - 122002"],
+    ["5th Block, Bengaluru", "Block 5, Bangalore 122002"],
+    // Nothing to compare.
+    [home, "Gurgaon - 122002"],
+    [home, "122002"],
+    [home, "Sample Heights, Gurgaon - 122002"],
+    ["Sample Nagar, Gurugram", "Block E, Sector 26A, Gurgaon - 122002"],
+  ] as const)
+    for (const check of [true, false])
+      assert.deepEqual(
+        at(locality, line, { check }),
+        ["thriftto-location:test:synced"],
+        `${locality} | ${line}`,
+      );
+  for (const [locality, line] of [
+    [home, "Block E, Sector 26A, Gurgaon - 122002"],
+    [home, "E Block, DLF Phase 3, Gurgaon - 122002"],
+    [home, "DLF Phase 2, Gurgaon - 122002"],
+    ["Sector 24, Gurugram", "Block E, Sector 26A, Gurgaon - 122002"],
+    ["Sector 26, Gurugram", "Sector 26A, Gurgaon - 122002"],
+    ["DLF Phase 3, Sector 24, Gurugram", "Sector 26A, Gurgaon - 122002"],
+  ] as const)
+    for (const options of [
+      { check: true },
+      { check: false },
+      { check: false, hasPoint: true },
+    ])
+      // Asked about, with no press on the header.
+      assert.deepEqual(
+        at(locality, line, options),
+        ["thriftto-location:test:unknown"],
+        `${locality} | ${line}`,
+      );
+  assert.equal(
+    at(home, "Block E, Sector 26A, Gurgaon - 122001").at(-1),
+    "thriftto-location:test:manual",
+  );
+});
+
 test("our PIN proves a place only where the user can see it, at every store", () => {
   const own = "122001";
   for (const provider of PROVIDERS) {

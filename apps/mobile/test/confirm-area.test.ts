@@ -40,7 +40,13 @@ const cutParts: Record<Provider, string[]> = {
     "Delivery in 16 mins",
   ],
   instamart: ["8 mins", "1 min", "12 MINS"],
-  bigbasket: [],
+  bigbasket: [
+    "Delivers in 9 mins",
+    "Delivers in 2 hrs",
+    "8 mins",
+    "1 min",
+    "12 MINS",
+  ],
   jiomart: [],
   "amazon-now": [],
   "flipkart-minutes": ["In 8 mins", "8 mins", "1 min", "12 MINS"],
@@ -66,6 +72,25 @@ test("only the listed delivery times are left out when two headers are compared"
         `${provider}: ${part}`,
       );
   }
+});
+
+test("BigBasket: the line that names another block is a place to ask about, and the yes to it outlasts its minutes", () => {
+  const place = { locality: "DLF Phase 3-U Block, Gurugram", pin: "122002" };
+  const line = "Block E, Sector 26A, Gurgaon - 122002";
+  const at = (time: string, text = line) => header(time, text);
+  assert.deepEqual(says(at("Delivers in 9 mins"), place, "bigbasket"), [
+    { says: "place", text: `Delivers in 9 mins\n${line}` },
+  ]);
+  const yes = comparedText("bigbasket", at("Delivers in 9 mins"));
+  assert.equal(comparedText("bigbasket", at("Delivers in 14 mins")), yes);
+  assert.equal(comparedText("bigbasket", at("Delivers in 2 hrs")), yes);
+  assert.notEqual(
+    comparedText(
+      "bigbasket",
+      at("Delivers in 9 mins", "Block F, Sector 26A, Gurgaon - 122002"),
+    ),
+    yes,
+  );
 });
 
 test("a cut part never holds a place, and every other letter counts", () => {
