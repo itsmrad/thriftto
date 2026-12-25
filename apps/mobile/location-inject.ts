@@ -817,10 +817,10 @@ function otherBar(most = 6) {
   if (minutesWindow()) return;
   const bars = visible("body *").filter((el) => {
     const box = el.getBoundingClientRect();
+    // First what costs little: a results page looks here again and again.
+    if (box.top < 0 || box.top + box.height > 230) return false;
     const parts = shownPlace(el);
     return (
-      box.top >= 0 &&
-      box.top + box.height <= 230 &&
       label(el).length < 150 &&
       parts.length > 1 &&
       parts.length <= most &&
@@ -1274,21 +1274,38 @@ const minutesAsksNothing = () =>
   minutesMapPage(location.href) ||
   // biome-ignore lint/performance/useDomNodeTextContent: only what the page shows.
   noDelivery.test(document.body.innerText ?? "");
+/** Minutes' header as a real page had it: tabs on top, and the time beside the place. Good for a question, no proof. */
+const besideTime = (bar: HTMLElement) => {
+  const { top, bottom, right } = bar.getBoundingClientRect();
+  return visible("body *").some((el) => {
+    const box = el.getBoundingClientRect();
+    const middle = (box.top + box.bottom) / 2;
+    return (
+      middle > top &&
+      middle < bottom &&
+      box.left >= right &&
+      minutesTime.test(words(label(el)))
+    );
+  });
+};
+const minutesTimed = (el: HTMLElement) => leads(el) || besideTime(el);
+/** Minutes' header without a mark of its own, as plain text with its time. */
+function minutesLine() {
+  const bar = otherBar(12);
+  // Two words with a comma can be goods as well: a place has our city, a state or a PIN.
+  return bar &&
+    (hasOurCity(partsBare(bar)) || addressLine(bar) || shownPins(bar).length) &&
+    minutesTimed(bar)
+    ? bar
+    : undefined;
+}
 /** The one line that the user is asked about at Minutes, and that each later look compares. Never a hint. */
 function minutesHeader() {
   if (minutesAsksNothing()) return;
   const chip = onlyChip(deliveryChips(headerOf(target.provider)));
-  const bar = otherBar(12);
-  // Two words with a comma can be goods as well: a place has our city, a state or a PIN.
-  const line =
-    bar &&
-    (hasOurCity(partsBare(bar)) || addressLine(bar) || shownPins(bar).length)
-      ? bar
-      : undefined;
-  return [chip, line].find(
+  return [chip && minutesTimed(chip) ? chip : undefined, minutesLine()].find(
     (el) =>
       el &&
-      leads(el) &&
       placeOf(target.provider, parseHeader(wholeHeader(el)), target).says !==
         "nothing",
   );
@@ -1941,7 +1958,12 @@ const headerOf = (provider: Provider) =>
 function headerPlace() {
   // Pages opened for no area have none to compare with.
   if (typeof target === "undefined") return;
-  const chips = deliveryChips(headerOf(target.provider));
+  let chips = deliveryChips(headerOf(target.provider));
+  if (target.provider === "flipkart-minutes" && chips.length !== 1) {
+    // The line that the user's yes was asked about. Here it only takes prices back.
+    const line = minutesLine();
+    if (line) chips = [line];
+  }
   const [chip, second] =
     !chips.length && target.provider === "blinkit" && bodyMarked()
       ? // Under its open window the header still says where the prices behind it are for.
@@ -3240,7 +3262,10 @@ export function sync() {
       return setTimeout(step, 300);
     if (shown) return finish("unknown");
     if (visible("input[type=tel]").length) return finish("login");
-    finish(!target.done ? "manual" : covered() ? "covered" : "unread");
+    // At Minutes the end of the look tells what stands there instead of its header.
+    finish(
+      !target.done || minutes ? "manual" : covered() ? "covered" : "unread",
+    );
   }
   /**
    * Minutes' map page: "Confirm", once. Where the store doesn't deliver it takes the button away after a second, so
@@ -3307,6 +3332,10 @@ export function sync() {
       visible("input[type=password],input[autocomplete=one-time-code]").length
     )
       return finish("login");
+    if (minutes) {
+      const hours = minutesBanner();
+      if (hours) return finish(hours);
+    }
     if (target.byUser) return byUser();
     if (minutes && minutesMapPage(location.href)) return onMap();
     if (minutes && target.confirmed) {
@@ -3359,10 +3388,6 @@ export function sync() {
         if (!press(link, "step")) return verdict("manual");
         return setTimeout(step, 600);
       }
-    }
-    if (target.provider === "flipkart-minutes") {
-      const hours = minutesBanner();
-      if (hours) return finish(hours);
     }
     if (target.provider === "jiomart" && (!target.check || target.waits)) {
       const dismiss = visible("button.AppDownloadSheet__closeBtn")[0];

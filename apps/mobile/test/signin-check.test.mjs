@@ -212,7 +212,7 @@ for (const provider of checks) {
       await page.ui.press(`Close ${name}`);
       const row = page.ui.label(
         new RegExp(
-          `^${name}, ${["zepto", "blinkit", "amazon-now"].includes(provider) ? "Check your area" : "Connected"}`,
+          `^${name}, ${["zepto", "blinkit", "amazon-now", "flipkart-minutes"].includes(provider) ? "Check your area" : "Connected"}`,
         ),
       );
       assert.equal(row.accessibilityValue.text, "Sign-in status unknown");
