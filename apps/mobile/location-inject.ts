@@ -558,10 +558,17 @@ function unitsIn(parts: string[]) {
 }
 /**
  * BigBasket's header names another sector, block or phase than the user's place: one PIN has many, with other
- * warehouses. A name that only one of the two gives says nothing against the place.
+ * warehouses. A name that only one of the two gives says nothing against the place. Another PIN isn't asked about:
+ * there the place still has to be set.
  */
 function contradicts(el: HTMLElement) {
-  if (target.provider !== "bigbasket") return false;
+  const pins = shownPins(el);
+  if (
+    target.provider !== "bigbasket" ||
+    !pins.length ||
+    pins.some((pin) => pin !== target.pin)
+  )
+    return false;
   const shown = unitsIn(shownPlace(el));
   return [...unitsIn(target.locality.split(",").map(words))].some(
     ([kind, ours]) => {
@@ -3708,10 +3715,7 @@ export function sync() {
     if (doubted && !matched) return setTimeout(step, 300);
     held = matched ? held + 1 : 0;
     // The user may write their place another way, so they are asked. Nothing is pressed, and no other place is chosen.
-    apart =
-      closed && !phones && chip && shownPins(chip).length && contradicts(chip)
-        ? apart + 1
-        : 0;
+    apart = closed && !phones && chip && contradicts(chip) ? apart + 1 : 0;
     if (apart)
       // Our point or our row was just taken: the header may still say the place before.
       return apart < (detected || selected ? 20 : 8)

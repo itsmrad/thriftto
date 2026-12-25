@@ -1497,10 +1497,10 @@ test("BigBasket: another block or sector beside our PIN is asked about, and a na
         ["thriftto-location:test:unknown"],
         `${locality} | ${line}`,
       );
-  assert.equal(
-    at(home, "Block E, Sector 26A, Gurgaon - 122001").at(-1),
-    "thriftto-location:test:manual",
-  );
+  // Another PIN is no question: a look says so, and the set-up opens the store's own control to change it.
+  const before = "Block E, Sector 26A, Gurgaon - 122001";
+  assert.deepEqual(at(home, before), ["thriftto-location:test:manual"]);
+  assert.equal(at(home, before, { check: false })[0], "open");
 });
 
 test("our PIN proves a place only where the user can see it, at every store", () => {
@@ -8152,8 +8152,13 @@ test("a moved page's header with our PIN beside a label is our place, beside oth
         blinkit ? "unknown" : "synced",
         `${provider} ${place}`,
       );
+    // Another sector than our Sector 5: BigBasket's line goes to the user as a question, too.
+    assert.equal(
+      moved(provider, "Sector 9, Gurugram 122009"),
+      blinkit || provider === "bigbasket" ? "unknown" : "manual",
+      `${provider} Sector 9`,
+    );
     for (const place of [
-      "Sector 9, Gurugram 122009",
       // A name and another area under our PIN look alike: the user says whether this is the place.
       "Deliver to Rahul - Gurugram 122009",
       "Deliver to Sohna Road - Gurugram 122009",
