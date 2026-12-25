@@ -2327,13 +2327,18 @@ export function StorePage({
                           : page.provider === "flipkart-minutes" &&
                               minutesMapPage(activeUrl.current)
                             ? onMap
-                            : {
-                                text:
-                                  page.provider === "instamart"
-                                    ? `Finish location on ${name}. Search for ${locality} by name in ${name}’s location search, pick it and tap Done.`
-                                    : `Finish location on ${name}. Choose ${locality} and tap Done.`,
-                                short: pick,
-                              },
+                            : page.provider === "flipkart-minutes"
+                              ? {
+                                  text: `Pick your saved address on ${name}, then tap Done. It should be in ${locality}.`,
+                                  short: "Pick your saved address, tap Done",
+                                }
+                              : {
+                                  text:
+                                    page.provider === "instamart"
+                                      ? `Finish location on ${name}. Search for ${locality} by name in ${name}’s location search, pick it and tap Done.`
+                                      : `Finish location on ${name}. Choose ${locality} and tap Done.`,
+                                  short: pick,
+                                },
                 );
             },
           }),
@@ -2890,7 +2895,10 @@ export function StorePage({
                 // Minutes' window has no header. Its own page is only read, as after our own "Confirm".
                 if (minutesLocationGate(url)) {
                   confirmed.current = wentHome.current = true;
-                  return reload();
+                  reload();
+                  // One "Done" is enough: the header there is what the user is asked about.
+                  doneThere.current = byUser;
+                  return;
                 }
                 // Another site, or a sign-in, payment or cart page: the address page comes back.
                 if (

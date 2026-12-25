@@ -10,7 +10,7 @@ import { layout } from "./layout.ts";
 import { openStores, turnOf, webOf } from "./store-pages.mjs";
 
 /**
- * At Zepto, at Blinkit and as a signed-in user of Amazon Now the user sets the place on the store's page, once.
+ * At Zepto, Blinkit and Flipkart Minutes and as a signed-in user of Amazon Now the user sets the place on the store's page, once.
  * The names of the elements are the stores', the words around the areas are ours.
  */
 const area = { pin: "122002", locality: "DLF Phase 1" };
@@ -257,7 +257,7 @@ test("only Instamart is told nothing of all this", () => {
       .sort(),
     ["instamart"],
   );
-  assert.deepEqual([...BY_HAND], ["zepto", "blinkit"]);
+  assert.deepEqual([...BY_HAND], ["zepto", "blinkit", "flipkart-minutes"]);
 });
 
 /** amazon.in's window for a signed-in user, with the list's marks as the store writes them. */
@@ -991,6 +991,63 @@ test("Minutes: the map page and a window over the store's page lead to no questi
   assert.deepEqual(said, ["thriftto-location:t:manual"]);
   const { state, place } = look(MINUTES, page(MINUTES, OURS, { over: dimmed }));
   assert.deepEqual([state, place], ["covered", undefined]);
+});
+
+/** Minutes' window as a signed-in user has it: its search field, a suggestion in our area, a saved address there. */
+const WINDOW = `<div box="0 0 400 800" style="position:fixed;z-index:9;background-color:rgb(255, 255, 255)"><div box="10 20 380 20">Select delivery address</div><input id="field" type="text" placeholder="Search by area, street name, pin code" box="10 60 380 40"><div id="row" box="10 150 380 46"><div box="10 150 380 20">DLF Phase 1</div><div box="10 174 380 20">Gurugram, Haryana, India</div></div><div box="10 420 380 20">Saved addresses</div><div id="own" box="10 450 380 50"><div box="10 450 380 20">Home</div><div box="10 472 380 20">9 Quibble Street, DLF Phase 1, Gurugram 122002</div></div></div>`;
+test("Minutes: thriftto types and presses nothing in its window, and asks for a saved address in few words", async (t) => {
+  const own = { ...area, locality: "DLF Phase 1, Gurugram" };
+  const made = page(MINUTES, null, { over: WINDOW });
+  const ui = await open(t, MINUTES, made, own);
+  assert.deepEqual([made.presses, made.typed], [[], []]);
+  assert.ok(
+    ui
+      .text()
+      .includes("Pick your saved address on Flipkart Minutes, then tap Done"),
+    ui.text(),
+  );
+  await ui.quit();
+  t.mock.timers.reset();
+  // The same in a hidden set-up.
+  const hidden = await launch(t, false, ["jiomart", MINUTES], undefined, {
+    area: own,
+  });
+  await openStores(hidden);
+  await hidden.press("Sync location to all stores");
+  await turnOf(hidden, MINUTES);
+  const before = made.reads();
+  await answer(hidden, MINUTES, made);
+  assert.ok(made.reads() > before, "the set-up has read its page");
+  assert.deepEqual([made.presses, made.typed], [[], []]);
+});
+/** The header as a picture of the real page shows it (22 Dec): tabs on top, then the place with the time beside it. */
+const tabbed = (place, below = "") =>
+  `<div box="0 0 400 180" style="z-index:1"><div box="0 6 400 50">${["Flipkart", "Minutes", "Travel", "Value 365"].map((tab, i) => `<div box="${16 + i * 95} 40 84 14">${tab}</div>`).join("")}</div><div box="16 70 370 42"><div box="16 80 280 22"><svg box="18 84 12 14"></svg><div box="38 82 250 18">${place}</div></div><div box="320 70 66 42"><span box="333 78 14 24">6</span><span box="352 82 24 16"> min</span></div></div>${below}</div>`;
+test("Minutes: a place with the time beside it and tabs above is asked about after Done, and only so", async (t) => {
+  for (const place of [OURS, OTHER_PIN, OTHER_AREA]) {
+    const made = page(MINUTES, place, { head: tabbed });
+    const { state, place: shown } = look(MINUTES, made);
+    assert.equal(state, "unknown", place);
+    assert.ok(shown?.includes(spot(place)), shown);
+    assert.deepEqual(made.presses, []);
+  }
+  // A line further down isn't beside the time, and the place itself is still missing.
+  const hint = `<div box="16 125 370 18">${OTHER_AREA}</div>`;
+  const made = page(MINUTES, "", { head: () => tabbed("", hint) });
+  assert.equal(look(MINUTES, made).place, undefined);
+  const real = page(MINUTES, null, { head: tabbed });
+  const ui = await open(t, MINUTES, real);
+  real.show(OURS);
+  await done(ui, MINUTES, real);
+  await ui.press(yesOf(ui));
+  await ui.tick(0);
+  assert.equal(saved(ui).byYou[MINUTES].held, false);
+});
+test("Minutes: its closed hours are still told where only the user sets the place", () => {
+  const night = `<div box="0 100 400 100"><p box="10 110 380 20">Closed for the day! We'll be back at 6 AM</p></div>`;
+  const made = page(MINUTES, "", { head: () => night });
+  for (const target of [{}, { check: false, done: false, asks: false }])
+    assert.equal(look(MINUTES, made, target).state, "closed:6 AM");
 });
 
 for (const place of [OURS, OTHER_PIN, OTHER_AREA]) {

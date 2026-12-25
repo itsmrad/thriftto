@@ -1274,6 +1274,20 @@ const minutesAsksNothing = () =>
   minutesMapPage(location.href) ||
   // biome-ignore lint/performance/useDomNodeTextContent: only what the page shows.
   noDelivery.test(document.body.innerText ?? "");
+/** Minutes' header as a real page had it: tabs on top, and the time beside the place. Good for a question, no proof. */
+const besideTime = (bar: HTMLElement) => {
+  const { top, bottom, right } = bar.getBoundingClientRect();
+  return visible("body *").some((el) => {
+    const box = el.getBoundingClientRect();
+    const middle = (box.top + box.bottom) / 2;
+    return (
+      middle > top &&
+      middle < bottom &&
+      box.left >= right &&
+      minutesTime.test(words(label(el)))
+    );
+  });
+};
 /** The one line that the user is asked about at Minutes, and that each later look compares. Never a hint. */
 function minutesHeader() {
   if (minutesAsksNothing()) return;
@@ -1288,7 +1302,7 @@ function minutesHeader() {
   return [chip, line].find(
     (el) =>
       el &&
-      leads(el) &&
+      (leads(el) || besideTime(el)) &&
       placeOf(target.provider, parseHeader(wholeHeader(el)), target).says !==
         "nothing",
   );
@@ -3240,7 +3254,10 @@ export function sync() {
       return setTimeout(step, 300);
     if (shown) return finish("unknown");
     if (visible("input[type=tel]").length) return finish("login");
-    finish(!target.done ? "manual" : covered() ? "covered" : "unread");
+    // At Minutes the end of the look tells what stands there instead of its header.
+    finish(
+      !target.done || minutes ? "manual" : covered() ? "covered" : "unread",
+    );
   }
   /**
    * Minutes' map page: "Confirm", once. Where the store doesn't deliver it takes the button away after a second, so
@@ -3307,6 +3324,10 @@ export function sync() {
       visible("input[type=password],input[autocomplete=one-time-code]").length
     )
       return finish("login");
+    if (minutes) {
+      const hours = minutesBanner();
+      if (hours) return finish(hours);
+    }
     if (target.byUser) return byUser();
     if (minutes && minutesMapPage(location.href)) return onMap();
     if (minutes && target.confirmed) {
@@ -3359,10 +3380,6 @@ export function sync() {
         if (!press(link, "step")) return verdict("manual");
         return setTimeout(step, 600);
       }
-    }
-    if (target.provider === "flipkart-minutes") {
-      const hours = minutesBanner();
-      if (hours) return finish(hours);
     }
     if (target.provider === "jiomart" && (!target.check || target.waits)) {
       const dismiss = visible("button.AppDownloadSheet__closeBtn")[0];
