@@ -18,6 +18,7 @@ import {
   type JobEvent,
   listingFor,
   runJobs,
+  searchText,
   searchUrl,
 } from "./search.ts";
 
@@ -660,9 +661,9 @@ export function startCheckout(options: {
         ? undefined
         : ((offer && listingFor(offer)) ??
           (item.provider === "amazon-now"
-            ? nowListing(`${item.label} ${item.pack}`)
+            ? nowListing(`${searchText(item.label)} ${item.pack}`)
             : inSearch
-              ? searchUrl(item.provider, item.label)
+              ? searchUrl(item.provider, searchText(item.label))
               : undefined));
     return {
       id: item.key,

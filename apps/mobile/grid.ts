@@ -2,7 +2,7 @@ import { lowestOf } from "./basket/fees.ts";
 import { mediaUrl, type Provider, type ReviewItem, STORES } from "./capture.ts";
 import { type CartItem, paise } from "./cart.ts";
 import { packKey, packSize, quoteAge, unitPrice } from "./quotes.ts";
-import type { PackGroup } from "./search.ts";
+import { type PackGroup, searchText } from "./search.ts";
 import {
   availableQuantity,
   type ProductPacks,
@@ -64,9 +64,11 @@ export function lowestClaim(
   connected: readonly Provider[],
   missing: readonly Provider[],
   unconfirmed: readonly Provider[],
+  /** Not what was searched for, so no lowest price for it. */
+  close = false,
 ) {
   const low = lowest(pack, now, unconfirmed);
-  if (!low) return undefined;
+  if (!low || close) return undefined;
   return lowestOf(
     low.others + 1,
     connected.length > 1 &&
@@ -292,7 +294,7 @@ export function suggest(
     if (hit(item.label)) {
       const image = mediaUrl(item.provider, item.imageUrl);
       add({
-        text: item.label,
+        text: searchText(item.label),
         kind: "product",
         ...(image ? { image, provider: item.provider } : {}),
       });

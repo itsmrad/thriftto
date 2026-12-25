@@ -32,10 +32,16 @@ import {
   sections,
   setQuantity,
 } from "./cart.ts";
+import { CONTAINERS, SPELLINGS } from "./product-words.ts";
 import { packKey, packSize, quoteAge } from "./quotes.ts";
 import { groupByPack, type PackGroup, QUERY_SIZE } from "./search.ts";
 
-export type ProductPacks = { key: string; packs: PackGroup[] };
+export type ProductPacks = {
+  key: string;
+  packs: PackGroup[];
+  /** See `onlyClose`. */
+  close?: boolean;
+};
 
 const words = (text: string): string[] =>
   (
@@ -43,7 +49,9 @@ const words = (text: string): string[] =>
       .normalize("NFKC")
       .toLowerCase()
       .match(/[\p{L}\p{M}\d]+/gu) ?? []
-  ).map((word) => word.replace(/^([a-z]{2,}[^s])s$/, "$1"));
+  )
+    .map((word) => word.replace(/^([a-z]{2,}[^s])s$/, "$1"))
+    .map((word) => (Object.hasOwn(SPELLINGS, word) && SPELLINGS[word]) || word);
 
 /** Whether a pack is the size named in the search; undefined if the search names none. */
 export function searchedSize(query: string) {
@@ -55,39 +63,105 @@ export function searchedSize(query: string) {
   };
 }
 
-export function relevance(query: string) {
+/** Words that say how a product comes, not what it is. */
+const DESCRIBING = ["fresh", "pouch", "pack", "packet", "bottle", "carton"];
+/** What a grocery is. A store's closest products have to be of the searched kind, so a search for another kind has none. */
+const KINDS = new Set(
+  "milk buttermilk lassi curd dahi yogurt paneer cheese butter ghee bread bun egg rice atta flour dal oil tea coffee juice water biscuit cookie cake chip noodle pasta chocolate soap shampoo detergent".split(
+    " ",
+  ),
+);
+/** The last one says it: milk chocolate is chocolate, and chocolate milk is milk. */
+const kindOf = (text: readonly string[]) =>
+  text.findLast((word) => KINDS.has(word));
+
+function searched(query: string, chosen: boolean) {
   const size = QUERY_SIZE.exec(query)?.[0];
-  const wanted = searchedSize(query);
   const terms = words(size ? query.replace(size, " ") : query);
   const core = terms.filter(
     (term) =>
-      !["fresh", "pouch", "pack", "packet", "bottle", "carton"].includes(term),
+      !DESCRIBING.includes(term) &&
+      (chosen || !Object.hasOwn(CONTAINERS, term)),
   );
-  const required = core.length ? core : terms;
-  return (item: Pick<ReviewItem, "label" | "variant" | "pack">) => {
-    if (/^\s*(?:sponsored\b|ad\s*[·:|])/i.test(item.label)) return 0;
-    const title = words(item.label);
-    const tokens = new Set([...title, ...words(item.variant)]);
-    const pack = packSize(item.pack);
-    if (
-      required.includes("milk") &&
-      tokens.has("amul") &&
-      pack?.basis === "100 ml" &&
-      ["gold", "taaza", "shakti", "toned", "cow", "buffalo"].some((term) =>
-        tokens.has(term),
-      )
+  return { terms, required: core.length ? core : terms };
+}
+
+/** The words of an offer; none for an advert. */
+function offerWords(
+  item: Pick<ReviewItem, "label" | "variant" | "pack">,
+  milk: boolean,
+) {
+  if (/^\s*(?:sponsored\b|ad\s*[·:|])/i.test(item.label)) return undefined;
+  const title = words(item.label);
+  const tokens = new Set([...title, ...words(item.variant)]);
+  if (
+    milk &&
+    tokens.has("amul") &&
+    packSize(item.pack)?.basis === "100 ml" &&
+    ["gold", "taaza", "shakti", "toned", "cow", "buffalo"].some((term) =>
+      tokens.has(term),
     )
-      tokens.add("milk");
-    if (required.some((term) => !tokens.has(term))) return 0;
+  )
+    tokens.add("milk");
+  return { title, tokens };
+}
+
+/**
+ * How well an offer with every searched word fits, from 1 up; 0 if a word is missing. The size and what it comes in
+ * only rank. `chosen`: the search is for a product the user already has in a list or the cart, so a tetra pack stays one.
+ */
+export function relevance(query: string, chosen = false) {
+  const wanted = searchedSize(query);
+  const { terms, required } = searched(query, chosen);
+  const named = terms.filter((term) => chosen || CONTAINERS[term] !== "");
+  return (item: Pick<ReviewItem, "label" | "variant" | "pack">) => {
+    const offer = offerWords(item, required.includes("milk"));
+    if (!offer || required.some((term) => !offer.tokens.has(term))) return 0;
     const exact = wanted?.(item.pack);
     if (!terms.length && wanted && !exact) return 0;
     return (
       1 +
       (exact ? 4 : 0) +
-      Number(terms.every((term) => title.includes(term))) +
-      1 / (1 + title.length)
+      Number(named.every((term) => offer.title.includes(term))) +
+      1 / (1 + offer.title.length)
     );
   };
+}
+
+/**
+ * `relevance` for what stores answered: one without any full match shows its closest products of the same kind, scored
+ * below 1. Only for the screen. What the cart or a list takes is never looked for with it.
+ */
+export function matching(query: string, items: readonly ReviewItem[]) {
+  const full = relevance(query);
+  const required = [...new Set(searched(query, false).required)];
+  const kind = kindOf(required);
+  const near = (item: ReviewItem) => {
+    const offer = kind && offerWords(item, kind === "milk");
+    return offer && kindOf([...offer.tokens]) === kind
+      ? required.filter((term) => offer.tokens.has(term)).length /
+          (required.length + 1)
+      : 0;
+  };
+  const best = new Map<Provider, number>();
+  for (const item of items)
+    best.set(
+      item.provider,
+      Math.max(best.get(item.provider) ?? 0, full(item) || near(item)),
+    );
+  return (item: ReviewItem) => {
+    const score = full(item);
+    if (score) return score;
+    const share = near(item);
+    return share === best.get(item.provider) ? share : 0;
+  };
+}
+
+/** Nothing of it has every searched word: it stands below what has, and is no lowest price for the search. */
+export function onlyClose(query: string) {
+  const full = relevance(query);
+  return ({ packs }: ProductPacks) =>
+    !packs.some((pack) => pack.items.some(full));
 }
 
 export function productsByName(
@@ -96,7 +170,7 @@ export function productsByName(
   unconfirmed: readonly Provider[],
   query = "",
 ) {
-  const score = relevance(query);
+  const score = matching(query, items);
   const byName = new Map<string, ReviewItem[]>();
   for (const item of items) {
     if (!connected.includes(item.provider) || !score(item)) continue;

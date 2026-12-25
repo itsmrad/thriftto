@@ -782,7 +782,7 @@ export function CartSheet({
           if (keys?.includes(item.key))
             hear(
               item,
-              replied(fitting(result, relevance(item.label)))
+              replied(fitting(result, relevance(item.label, true)))
                 ? [job.provider]
                 : [],
               [job.provider],
