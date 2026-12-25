@@ -218,6 +218,7 @@ function loadScreen(
     "./place-watch": placeWatch,
     "./shopping": shopping,
     "./quotes": require("../quotes.ts"),
+    "./same-product": require("../same-product.ts"),
     "./products": {
       useFavorites: () => ({}),
       useRecentSearches: () => ({ recent: [], remember() {} }),

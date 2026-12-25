@@ -107,6 +107,7 @@ import {
   type Visible,
 } from "./Stores";
 import { SwitchPin } from "./SwitchPin";
+import { maybeSame } from "./same-product";
 import { useSavedSetup } from "./saved-setup";
 import {
   ADDRESS_PAGES,
@@ -1930,8 +1931,9 @@ function Compare({
       const offers = new Map<string, ReviewItem>();
       for (const offer of [...previous, ...found]) {
         if (
-          offer.label === item.label ||
-          cart.some((entry) => entry.label === offer.label)
+          [item, ...cart].some(
+            (entry) => entry.label === offer.label || maybeSame(offer, entry),
+          )
         )
           offers.set(`${offer.provider}:${offer.productId}`, offer);
       }
