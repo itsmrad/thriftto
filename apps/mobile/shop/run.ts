@@ -16,7 +16,8 @@ export type ShopSource = Adapter & {
   name: string;
   /** Hosts of its product pictures. One from elsewhere is not shown. */
   pictures: readonly string[];
-  search: (words: string) => string;
+  /** Nothing: the shop can't be searched for these words. */
+  search: (words: string) => string | undefined;
   product: (id: string) => string;
   /** The page at `href` is the one asked for, perhaps under a longer address. */
   shows: (asked: string, href: string) => boolean;

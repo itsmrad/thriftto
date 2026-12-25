@@ -36,13 +36,14 @@ import { ShopProduct } from "./ShopProduct";
 import { ShopVisit } from "./ShopVisit";
 import { deliveryText, priceText, problem, rupees, waitText } from "./words";
 
-type Reads = Record<string, ShopRead | undefined>;
+type Said = ShopRead | { state: "no-search" };
+type Reads = Record<string, Said | undefined>;
 /** Beside other shops, one shows this many results until the user asks for the rest. */
 const FIRST = 6;
 const shopOf = (offer: Offer) =>
   shops.find((shop) => shop.id === offer.key.store) as ShopSource;
 const idOf = ({ key }: Offer) => `${key.store}:${key.storeProductId}`;
-const found = (read: ShopRead | undefined) =>
+const found = (read: Said | undefined) =>
   read?.state === "ok" ? read.data.offers : [];
 
 /** A screen reader skips what lies under another view. */
@@ -74,7 +75,9 @@ export function Shopping({
   const [draft, setDraft] = useState("");
   const [words, setWords] = useState<string>();
   const [reads, setReads] = useState<Reads>({});
-  const [products, setProducts] = useState<Reads>({});
+  const [products, setProducts] = useState<
+    Record<string, ShopRead | undefined>
+  >({});
   const [open, setOpen] = useState<Offer>();
   const [visit, setVisit] = useState<{ source: ShopSource; url: string }>();
   const [whole, setWhole] = useState<readonly string[]>([]);
@@ -97,14 +100,17 @@ export function Shopping({
   /** One shop's search. The other shops' results and faults stay as they are. */
   function ask(source: ShopSource, asked: string) {
     const signal = searching.current?.signal;
-    setReads((all) => ({ ...all, [source.id]: undefined }));
-    void readPage(source, "search", source.search(asked), signal).then(
-      (read) => {
-        if (signal?.aborted) return;
-        setReads((all) => ({ ...all, [source.id]: read }));
-        heard(read);
-      },
-    );
+    const url = source.search(asked);
+    setReads((all) => ({
+      ...all,
+      [source.id]: url ? undefined : { state: "no-search" },
+    }));
+    if (!url) return;
+    void readPage(source, "search", url, signal).then((read) => {
+      if (signal?.aborted) return;
+      setReads((all) => ({ ...all, [source.id]: read }));
+      heard(read);
+    });
   }
   function search() {
     const asked = draft.trim();
@@ -221,7 +227,14 @@ export function Shopping({
                 read={reads[source.id]}
                 waiting={groceriesBusy}
                 again={() => words && ask(source, words)}
-                open={() => words && enter(source, source.search(words))}
+                open={() =>
+                  words &&
+                  enter(
+                    source,
+                    // The shop's front page, when it can't be asked for these words.
+                    source.search(words) ?? `https://${source.hosts[0]}/`,
+                  )
+                }
               />
             )
           }
@@ -274,7 +287,7 @@ function ShopState({
   open,
 }: {
   name: string;
-  read: ShopRead | undefined;
+  read: Said | undefined;
   waiting: boolean;
   again: () => void;
   open: () => void;
@@ -317,7 +330,7 @@ function ShopState({
             <Text style={s.actText}>Open {name}</Text>
           </Button>
         )}
-        {read.state !== "empty" && (
+        {read.state !== "empty" && read.state !== "no-search" && (
           <Button accessibilityLabel={`Try ${name} again`} onPress={again}>
             <Text style={s.link}>Try again</Text>
           </Button>
@@ -346,7 +359,8 @@ function Result({
       : undefined;
   // Apart from the price: it needs a coupon, a card or an account.
   const cheaper =
-    offer.withOffers && `${rupees(offer.withOffers.paise)} with offers`;
+    offer.withOffers &&
+    `${rupees(offer.withOffers.paise)} with offers, conditions not known`;
   const delivery = deliveryText(offer);
   const seen = quoteAge(offer.seen.at, now).label;
   return (
