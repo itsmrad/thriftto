@@ -1,4 +1,5 @@
 import {
+  bigbasketCounter,
   bigbasketQuickCard,
   bigbasketUntimed,
   blinkitSearchCards,
@@ -785,6 +786,14 @@ function scopedCard(
   // Any button that asks for the size comes first, whatever stands beside it: no number and no Add there is surely ours.
   const sized = readback ? undefined : buttons.find(asksSize);
   const button = sized ?? adds[0];
+  // What BigBasket's basket holds before our press is told, and nothing is pressed then.
+  if (provider === "bigbasket" && !readback && !button) {
+    const counter = bigbasketCounter(element, id);
+    const number = fields.find((el) => el === counter);
+    const count = number && stepperCount(number);
+    if (count)
+      return { element, button: number, count, priceInr, minus: undefined };
+  }
   // At JioMart a piece that is there before our press is read as well, so that it can be told.
   if (!readback && (button || provider !== "jiomart")) {
     if (
