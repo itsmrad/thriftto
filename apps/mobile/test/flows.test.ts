@@ -867,18 +867,17 @@ test("saved data: a list that was read but is cut off stays on the phone until a
 const five = { ...allThree, bigbasket: "connected", jiomart: "connected" };
 
 test("saved data: only the place rule with a list of unconfirmed stores confirms a store that its area's name was once enough for", async () => {
-  const newer = ["blinkit", "zepto", "bigbasket"];
+  const byHand = ["blinkit", "zepto", "flipkart-minutes"];
   const four = ["blinkit", "zepto", "bigbasket", "flipkart-minutes"];
   // With the list broken or gone, no store's warning is known: all of them are unconfirmed.
   const all = ["blinkit", "zepto", "bigbasket", "flipkart-minutes", "jiomart"];
   for (const [damage, doubted] of [
     [{}, []],
     // An older version took the PIN for proof where the user is asked now.
-    [{ placeRule: 2 }, ["blinkit", "zepto"]],
-    [{ placeRule: 2, unshown: ["jiomart"] }, ["blinkit", "zepto", "jiomart"]],
-    // Rule 1 had already confirmed Minutes by its city.
-    [{ placeRule: 1 }, newer],
-    [{ placeRule: 1, unshown: ["jiomart"] }, [...newer, "jiomart"]],
+    [{ placeRule: 2 }, byHand],
+    [{ placeRule: 2, unshown: ["jiomart"] }, [...byHand, "jiomart"]],
+    [{ placeRule: 1 }, four],
+    [{ placeRule: 1, unshown: ["jiomart"] }, [...four, "jiomart"]],
     [{ placeRule: "invalid" }, four],
     [{ placeRule: 4 }, four],
     // The old form, which never had to have a list.
@@ -906,8 +905,11 @@ test("saved data: a store is doubted for the place rule once, until its own plac
   for (const [saved, doubted] of [
     [blinkit, ["blinkit"]],
     [{ ...blinkit, unshown: [], placeRule: 1 }, ["blinkit"]],
-    [{ ...five, placeRule: 1 }, ["blinkit", "zepto", "bigbasket"]],
-    [{ ...five, placeRule: 2 }, ["blinkit", "zepto"]],
+    [
+      { ...five, placeRule: 1 },
+      ["blinkit", "zepto", "bigbasket", "flipkart-minutes"],
+    ],
+    [{ ...five, placeRule: 2 }, ["blinkit", "zepto", "flipkart-minutes"]],
   ] as const) {
     const left: string[] = [...doubted];
     let list = JSON.stringify(saved);

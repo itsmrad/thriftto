@@ -47,7 +47,7 @@ const app = () => {
 const bundles = {};
 let byHand = true;
 /**
- * The automatic steps on Zepto and Blinkit, which are switched off in confirm-area.ts but still there:
+ * The automatic steps on Zepto, Blinkit and Flipkart Minutes, which are switched off in confirm-area.ts but still there:
  * for the rest of a test file, or of the test that is given.
  */
 export function withAutomaticSteps(t) {

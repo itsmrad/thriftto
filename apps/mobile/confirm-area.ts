@@ -15,7 +15,12 @@ import {
  * presses nothing, and only the user's yes to the header connects the store. A signed-in user of Amazon Now gets
  * the same, but only its page knows who that is. Take a store out, and its automatic steps are back.
  */
-export const BY_HAND: readonly Provider[] = ["zepto", "blinkit"];
+export const BY_HAND: readonly Provider[] = [
+  "zepto",
+  "blinkit",
+  // It takes a searched area back before our search page opens, and a saved address is the user's to pick.
+  "flipkart-minutes",
+];
 /** Where the user may set the place: until their yes the store isn't called connected. */
 export const userSets = (provider: Provider) =>
   BY_HAND.includes(provider) || provider === "amazon-now";
