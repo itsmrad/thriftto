@@ -199,6 +199,20 @@ export function bigbasketQuickCard(card: Element): boolean {
   );
 }
 
+/** None of the page's cards says when it comes, neither in minutes nor in hours or on another day. */
+export function bigbasketUntimed(doc: Document): boolean {
+  const hidden = concealed(doc);
+  return ![...doc.querySelectorAll('li,article,[role="listitem"]')].some(
+    (card) => {
+      const hours: number[] = [];
+      return (
+        !!card.querySelector('a[href*="/pd/"]') &&
+        (delivery(card, hidden, hours) !== undefined || hours.length > 0)
+      );
+    },
+  );
+}
+
 function embeddedBigbasket(
   doc: Document,
   url: URL,

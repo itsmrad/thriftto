@@ -1147,7 +1147,7 @@ export function CartSheet({
             Adding to your {STORES[running.provider].name} cart…{" "}
             {Math.min(running.done + 1, running.total)} of {running.total}
           </Text>
-          {running.provider === "instamart" && (
+          {["instamart", "bigbasket"].includes(running.provider) && (
             <Text style={s.note}>
               Its page can take up to two minutes to load.
             </Text>

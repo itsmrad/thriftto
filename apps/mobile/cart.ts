@@ -701,7 +701,12 @@ export function startCheckout(options: {
       options.mount(jobs);
     },
     settle: (job, event) => {
-      if (event.type !== "error") started = true;
+      // A page that has only begun has no script yet.
+      if (
+        event.type === "message" ||
+        (event.type === "loading" && event.switched)
+      )
+        started = true;
       const result = settleAdd(job, event);
       if (result?.status === "progress") {
         const item = byKey.get(job.id);
