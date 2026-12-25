@@ -498,6 +498,16 @@ const markedQuick = (card: Element, id: string) =>
         (row) => row.productId === id && row.quickService,
       );
 
+/** How often a card says "Sponsored" in a line of its own, as Amazon Now's adverts do. */
+const adverts = (card: Element) =>
+  [card, ...card.querySelectorAll("*")]
+    .flatMap((el) => [...el.childNodes])
+    .filter(
+      (node) =>
+        node.nodeType === 3 &&
+        /^\s*sponsored\s*$/i.test(node.textContent ?? ""),
+    ).length;
+
 /** `kept`: only a product that Amazon Now's basket already holds. */
 function scopedListing(id: string, readback: boolean, kept = false) {
   unmarked = false;
@@ -541,30 +551,76 @@ function scopedListing(id: string, readback: boolean, kept = false) {
     provider === "amazon-now" &&
     url.pathname === "/tez/browse/search"
   ) {
-    cards = [
+    const all = [
       ...document.querySelectorAll<HTMLElement>(
         '[data-csa-c-search-result-count] div[role="button"]',
       ),
-    ].filter((card) =>
-      kept
-        ? nowInBasket(card, params?.label ?? "") === id
-        : card.querySelector(
-            `button[data-csa-c-content-id="AsinFaceout-AddToCart-${id}"]`,
-          ) ||
-          (readback &&
-            (card === selectedCard ||
-              card.querySelector(
-                `button[data-csa-c-content-id^="AsinFaceout-"][data-csa-c-content-id$="-${id}"]`,
-              )) &&
-            !card.querySelector(
-              'button[data-csa-c-content-id^="AsinFaceout-AddToCart-"]',
-            )),
+    ];
+    /** Our product's card without an Add, as it is once the basket holds it. */
+    const counted = all.filter(
+      (card) =>
+        !card.querySelector(
+          'button[data-csa-c-content-id^="AsinFaceout-AddToCart-"]',
+        ) &&
+        ((readback && card === selectedCard) ||
+          card.querySelector(
+            `button[data-csa-c-content-id^="AsinFaceout-"][data-csa-c-content-id$="-${id}"]`,
+          )),
     );
+    // Before the press nothing is added then, whatever stands on its other card: `kept` reads the number.
+    if (counted.length && !readback && !kept) return;
+    if (kept)
+      cards = all.filter(
+        (card) => nowInBasket(card, params?.label ?? "") === id,
+      );
+    else
+      cards = counted.length
+        ? counted
+        : all.filter((card) =>
+            card.querySelector(
+              `button[data-csa-c-content-id="AsinFaceout-AddToCart-${id}"]`,
+            ),
+          );
   } else return;
   const element = cards[0];
   if (__DEV__) lookedAt = element;
-  if (!element || cards.length !== 1)
+  // Amazon Now shows a product as an advert beside its normal card, too.
+  if (
+    !element ||
+    (cards.length > 1 &&
+      (provider !== "amazon-now" ||
+        cards.filter((card) => !adverts(card)).length > 1))
+  )
     return lose(element ? "two_cards" : "no_card");
+  const found = [];
+  for (const card of cards) {
+    const read = scopedCard(card, id, provider, readback, kept);
+    if (!read) return;
+    found.push(read);
+  }
+  const [first] = found;
+  if (
+    !first ||
+    found.some(
+      (card) =>
+        card.count !== first.count ||
+        paise(card.priceInr) !== paise(first.priceInr),
+    )
+  )
+    return lose("two_cards");
+  const chosen = found.find((card) => !adverts(card.element)) ?? first;
+  if (!readback && !kept) selectedCard = chosen.element;
+  return chosen;
+}
+
+function scopedCard(
+  element: HTMLElement,
+  id: string,
+  provider: "bigbasket" | "jiomart" | "amazon-now",
+  readback: boolean,
+  kept: boolean,
+) {
+  if (!params?.label) return;
   if (!visible(element)) return lose("card_hidden");
   if (
     element.closest(
@@ -575,10 +631,13 @@ function scopedListing(id: string, readback: boolean, kept = false) {
     )
   )
     return lose("card_in_sheet");
+  const said = element.textContent ?? "";
   if (
-    /sponsored|advertisement|unavailable|sold out|out of stock|notify me|checkout|payment|buy now/i.test(
-      element.textContent ?? "",
-    )
+    /advertisement|unavailable|sold out|out of stock|notify me|checkout|payment|buy now/i.test(
+      said,
+    ) ||
+    (said.match(/sponsored/gi)?.length ?? 0) !==
+      (provider === "amazon-now" ? adverts(element) : 0)
   )
     return lose("card_words");
   const fields = [...element.querySelectorAll<HTMLElement>("*")].filter(
@@ -720,7 +779,6 @@ function scopedListing(id: string, readback: boolean, kept = false) {
       unmarked = true;
       return;
     }
-    selectedCard = element;
     return { element, button, count: 0, priceInr, minus: undefined };
   }
   if (adds.length) return lose("add_there");
