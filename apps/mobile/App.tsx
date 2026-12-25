@@ -2342,7 +2342,7 @@ function Compare({
         windowSize={5}
         renderItem={({ item: product }) => (
           <ProductTile
-            marked={false}
+            marked={isMarked(product)}
             product={product}
             cart={cart}
             connected={connected}
