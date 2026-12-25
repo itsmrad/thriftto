@@ -1086,7 +1086,9 @@ test("listing adds require a unique product, visible label, pack, price and matc
       : "<div><svg></svg><div><div><div>1</div></div></div><svg></svg></div>";
     for (const [html, taps, confirmed] of [
       [card, 1, true],
-      [card + card, 0, false],
+      // Zepto shows a product as an advert and as a normal card, too.
+      [card + card, zepto ? 1 : 0, zepto],
+      [card + card.replace("₹27", "₹28"), 0, false],
       [card.replace("Toned Milk", "Other Milk"), 0, false],
       [card.replace("500 ml", "1 l"), 0, false],
       [card.replace("₹27", "₹28"), 0, false],
