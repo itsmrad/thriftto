@@ -1,5 +1,6 @@
 import {
   bigbasketQuickCard,
+  bigbasketUntimed,
   blinkitSearchCards,
   hostProvider,
   instamartSearchCards,
@@ -63,6 +64,8 @@ const SLOW_MS = 90_000;
  * minutes 1.5 s later: our card is waited for until then, as in the search.
  */
 const REFRESH_MS = 12_000;
+/** As in the search: while its page still says no time at all, it isn't finished. */
+const UNTIMED_MS = 25_000;
 /** BigBasket's products came up to 26 s after its page. The app gives these pages 120 s as well. */
 const LATE_MS = 30_000;
 /**
@@ -1653,8 +1656,26 @@ async function run(id: string, quantity: number, expected: string) {
     ["bigbasket", "jiomart"].includes(hostProvider(url) ?? "");
   const zepto = !!params?.label && hostProvider(url) === "zepto";
   const limit = slow ? SLOW_MS : late ? LATE_MS : zepto ? ZEPTO_MS : SETTLE_MS;
+  const bigbasket = late && hostProvider(url) === "bigbasket";
+  const usual = limit + STEADY_MS + 500;
+  // A slow device: the time counts from the first products, and the press must still be confirmed within the app's 120 s.
+  const patience = bigbasket
+    ? Math.max(
+        usual,
+        Math.min(
+          usual + UNTIMED_MS,
+          100_000 - (typeof performance === "object" ? performance.now() : 0),
+        ),
+      )
+    : usual;
   const began = Date.now();
   let drawn: number | undefined;
+  /** BigBasket's page isn't finished: its first products stand there, and it may still draw them anew. */
+  const untimed = () =>
+    bigbasket &&
+    drawn !== undefined &&
+    Date.now() - drawn < UNTIMED_MS &&
+    bigbasketUntimed(document);
   /** Our card's "Add" and price, for how long they stand there, and when we last looked. */
   let held:
     | { button: Element; priceInr: string; ms: number; last: number }
@@ -1682,7 +1703,7 @@ async function run(id: string, quantity: number, expected: string) {
         // Without the second list the first one counts, as late as a card in hours is given up.
         if (refetches && !refetched()) {
           drawn ??= Date.now();
-          if (Date.now() - drawn < REFRESH_MS) {
+          if (Date.now() - drawn < REFRESH_MS || untimed()) {
             held = undefined;
             return;
           }
@@ -1702,8 +1723,10 @@ async function run(id: string, quantity: number, expected: string) {
       const cards = slow ? CARDS : zepto && '[data-testid="product-card"]';
       if (cards ? document.querySelector(cards) : late && listed())
         drawn ??= Date.now();
-      return Date.now() - began >= limit ||
+      return (Date.now() - began >= limit &&
+        !(bigbasket && drawn !== undefined)) ||
         (drawn !== undefined &&
+          !untimed() &&
           Date.now() - drawn >=
             (unmarked && hostProvider(url) === "bigbasket"
               ? REFRESH_MS
@@ -1714,7 +1737,7 @@ async function run(id: string, quantity: number, expected: string) {
         : undefined;
     },
     // A card that comes just before the limit still gets its time, and looking takes some too. At Instamart ten taps must follow within the app's 120 s.
-    slow ? limit : limit + STEADY_MS + 500,
+    slow ? limit : patience,
   );
   if (!active()) return;
   const page = pageState(0);

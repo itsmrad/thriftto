@@ -374,6 +374,37 @@ test("BigBasket: without a second list the first one counts after 12 s, and hour
   assert.deepEqual(hours.pressed, []);
 });
 
+test("BigBasket: on a slow device the add waits for the minutes of a page that says no time yet", async () => {
+  for (const [comes, minutes] of [
+    [9_000, 17_500],
+    [19_900, 35_000],
+  ] as const) {
+    const { result, pressed, elapsed } = await add("bigbasket", {
+      href: opened,
+      comes,
+      refetched: minutes - 500,
+      html: gold({ eta: "" }),
+      tick: (now, document) => {
+        if (now < minutes) return;
+        for (const el of document.querySelectorAll("li div"))
+          if (!el.childElementCount && !el.textContent)
+            el.textContent = "5 mins";
+      },
+    });
+    assert.equal(result.status, "added", `${comes}: ${JSON.stringify(result)}`);
+    assert.deepEqual(pressed, [first.bigbasket]);
+    assert.ok(elapsed >= minutes + 2_000, `${elapsed}`);
+  }
+  const never = await add("bigbasket", {
+    href: opened,
+    comes: 28_000,
+    html: gold({ eta: "" }),
+  });
+  assert.equal(never.result.reason, "not_quick");
+  assert.deepEqual(never.pressed, []);
+  assert.ok(never.elapsed >= 53_000 && never.elapsed < 54_000);
+});
+
 test("BigBasket: an add goes on where the page writes the same search in another way", async () => {
   const same = await add("bigbasket", {
     href: opened,

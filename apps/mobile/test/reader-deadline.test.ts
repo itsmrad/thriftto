@@ -387,7 +387,7 @@ test("an error inside the reader is an answer, not silence", (t) => {
   );
 });
 
-test("BigBasket's slow page gets the time it needs, and goods that only come later are told within 15 s", (t) => {
+test("BigBasket's slow page gets the time it needs, and goods that only come later are told within 15 s of their cards", (t) => {
   const provider = "bigbasket";
   const late = play(t, {
     provider,
@@ -408,7 +408,7 @@ test("BigBasket's slow page gets the time it needs, and goods that only come lat
   const slots = play(t, {
     provider,
     ends: [1_000],
-    page: () => listing(provider, 2).replaceAll("10 mins", ""),
+    page: () => listing(provider, 2).replaceAll("10 mins", "Tomorrow"),
   });
   assert.ok(slots.ms < 15_000, `${slots.ms}`);
 });
@@ -2041,7 +2041,7 @@ test("the development log says what BigBasket's cards tell of their delivery, be
   assert.equal(mixed.waited, mixed.now);
   assert.match(mixed.scrolled ?? "", /^cards-6 quick-1 minutes-3 /);
 
-  // A time that comes after its card, on a page that was slow already.
+  // A time that comes even after the wait for it, on a page that was slow already.
   const tabs =
     '<button role="tab" aria-selected="true">Slot delivery</button><button role="tab">bbnow</button>';
   const late = look({
@@ -2049,7 +2049,7 @@ test("the development log says what BigBasket's cards tell of their delivery, be
     page: (ms) =>
       ms < 27_000
         ? ""
-        : tabs + card(1, ms < 29_000 ? "" : "<div>10 mins</div>"),
+        : tabs + card(1, ms < 54_000 ? "" : "<div>10 mins</div>"),
   });
   assert.match(late.line, / · delivery: read-\d+ first-21\d\d\d now: /);
   assert.equal(
@@ -2062,13 +2062,12 @@ test("the development log says what BigBasket's cards tell of their delivery, be
 
   // On a slow phone the looks take longer than what is left: the first one has asked for more time.
   const slow = look({
-    ends: [6_000],
-    page: (ms) => (ms < 22_000 ? "" : card(1, "")),
+    page: () => card(1, ""),
     slow: 1_500,
   });
   assert.equal(slow.run.outcome, "quickService");
-  const read = Number(/read-(\d+)/.exec(slow.line)?.[1]) + 6_000;
-  assert.ok(read > 22_000 && read < 27_000, `${read}`);
+  const read = Number(/read-(\d+)/.exec(slow.line)?.[1]) + 1_000;
+  assert.ok(read > 26_000 && read < 28_800, `${read}`);
 
   // Nothing of it for the user.
   assert.doesNotMatch(captureScript, /scrolled|superfast|waited:/);
@@ -2132,21 +2131,25 @@ test("BigBasket's cards that come late get time for their minutes too", (t) => {
 
 test("BigBasket's cards that are only for later give no price, early or late, and wait little longer", (t) => {
   const provider = "bigbasket";
-  // Cards that come early are answered 12 s after the script starts, late ones get 3 s for their minutes.
-  for (const [cardsAt, answered] of [
-    [2_000, 14_250],
-    [9_000, 14_250],
-    [22_000, 26_750],
+  // Their minutes get 12 s from the first cards. Without a place to stay open, the app's limit ends a page before that:
+  // then nothing is known about quick delivery, and the page didn't finish.
+  for (const [cardsAt, answered, late, outcome] of [
+    [2_000, 16_000, false, "quickService"],
+    [9_000, 23_000, false, "quickService"],
+    [22_000, 36_500, true, "quickService"],
+    [22_000, 30_000, false, "unreadable"],
   ] as const) {
     const run = play(t, {
       provider,
+      late,
+      begins: 1_000,
       ends: [1_000],
       page: (ms) =>
         ms < cardsAt
           ? "<main></main>"
           : listing(provider, 2).replaceAll("10 mins", "Tomorrow"),
     });
-    assert.equal(run.outcome, "quickService", `cards after ${cardsAt} ms`);
+    assert.equal(run.outcome, outcome, `cards after ${cardsAt} ms`);
     assert.ok(run.ms <= answered, `cards after ${cardsAt} ms: ${run.ms}`);
     t.diagnostic(`${cardsAt} -> ${run.ms}`);
   }
@@ -2211,6 +2214,100 @@ test("BigBasket's document that comes just before the app's limit, or after it, 
       assert.equal(quick.count, 5, at);
       assert.ok(quick.ms <= end + 3_000, `${at}: ${quick.ms}`);
     }
+});
+
+test("BigBasket's minutes count on a slow device, however long after the first cards they come", (t) => {
+  // Two real searches on 25 Dec 2026: ms from the reader's start to the first cards and to the minutes.
+  for (const [cardsAt, minutesAt] of [
+    [9_000, 17_500],
+    [19_900, 35_000],
+  ] as const)
+    for (const end of [1_000, 14_000, 59_000]) {
+      const at = `document at ${end} ms, cards ${cardsAt}, minutes ${minutesAt}`;
+      const run = play(t, {
+        provider: "bigbasket",
+        late: true,
+        begins: 1_000,
+        ends: [end],
+        page: (ms) =>
+          `<header>Delivers in ${ms < end + minutesAt ? "..." : "5 mins"}</header>${
+            ms < end + cardsAt
+              ? ""
+              : ms < end + minutesAt
+                ? bigbasketList("", "2")
+                : bigbasketList("5 mins", "3")
+          }`,
+      });
+      assert.equal(run.outcome, "found", at);
+      assert.deepEqual(pricesOf(run), ["31", "32", "33", "34", "35"], at);
+      assert.ok(run.ms <= end + minutesAt + 2_250, `${at}: ${run.ms}`);
+    }
+});
+
+test("BigBasket's cards that never say a time are unconfirmed only 25 s after they came, and unfinished before that", (t) => {
+  for (const [end, late, outcome, from, to] of [
+    [1_000, true, "quickService", 26_000, 28_500],
+    [20_000, true, "quickService", 45_000, 47_500],
+    // The app's limit comes first and the page can't stay.
+    [20_000, false, "unreadable", 28_000, 30_000],
+  ] as const) {
+    const run = play(t, {
+      provider: "bigbasket",
+      late,
+      begins: 500,
+      ends: [end],
+      page: () => bigbasketList("", "2"),
+    });
+    const at = `document at ${end} ms, late place ${late}: ${run.ms}`;
+    assert.equal(run.outcome, outcome, at);
+    assert.ok(run.ms >= from && run.ms <= to, at);
+  }
+});
+
+test("BigBasket's header that has no number yet keeps hours waiting, and a card without a time is never quick", (t) => {
+  const waiting = play(t, {
+    provider: "bigbasket",
+    late: true,
+    begins: 500,
+    ends: [1_000],
+    page: (ms) =>
+      `<header>Delivers in ${ms < 20_000 ? "..." : "5 mins"}</header>${bigbasketList(ms < 20_000 ? "2 hrs" : "5 mins", "3")}`,
+  });
+  assert.equal(waiting.count, 5, waiting.outcome);
+  // Three cards in minutes count at once, two without a time never.
+  const mixed = (badge: string) =>
+    play(t, {
+      provider: "bigbasket",
+      ends: [1_000],
+      page: () =>
+        [1, 2, 3, 4, 5]
+          .map((n) =>
+            (cards.bigbasket?.(n) ?? "").replace("10 mins", n < 4 ? badge : ""),
+          )
+          .join(""),
+    });
+  const quick = mixed("5 mins");
+  assert.equal(quick.count, 3);
+  assert.ok(quick.ms < 3_000, `${quick.ms}`);
+  // Some cards say hours, so the page has its times: the usual 12 s are enough.
+  const hours = mixed("2 hrs");
+  assert.equal(hours.outcome, "quickService");
+  assert.ok(hours.ms <= 15_000, `${hours.ms}`);
+});
+
+test("BigBasket's fast page answers as soon as its minutes stand still", (t) => {
+  const run = play(t, {
+    provider: "bigbasket",
+    ends: [500],
+    page: (ms) =>
+      ms < 2_000
+        ? ""
+        : ms < 6_500
+          ? bigbasketList("", "2")
+          : bigbasketList("5 mins", "3"),
+  });
+  assert.deepEqual(pricesOf(run), ["31", "32", "33", "34", "35"]);
+  assert.ok(run.ms < 8_750, `${run.ms}`);
 });
 
 test("BigBasket's hours for good are told as hours after a late document, too, and at once where the page can't stay", (t) => {

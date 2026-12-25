@@ -199,6 +199,25 @@ export function bigbasketQuickCard(card: Element): boolean {
   );
 }
 
+/**
+ * The page is still being put together: none of its cards says when it comes, neither in minutes nor in hours or on
+ * another day, or the header's "Delivers in" has no number yet.
+ */
+export function bigbasketUntimed(doc: Document): boolean {
+  // biome-ignore lint/performance/useDomNodeTextContent: the rendered page, not inline script payloads.
+  if (/\bdelivers in(?!\s*\d)/i.test(doc.body?.innerText ?? "")) return true;
+  const hidden = concealed(doc);
+  return ![...doc.querySelectorAll('li,article,[role="listitem"]')].some(
+    (card) => {
+      const hours: number[] = [];
+      return (
+        !!card.querySelector('a[href*="/pd/"]') &&
+        (delivery(card, hidden, hours) !== undefined || hours.length > 0)
+      );
+    },
+  );
+}
+
 function embeddedBigbasket(
   doc: Document,
   url: URL,
