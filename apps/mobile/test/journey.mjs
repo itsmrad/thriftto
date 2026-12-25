@@ -139,6 +139,8 @@ const native = {
       }
     },
     View: "View",
+    createAnimatedComponent: (component) => component,
+    timing: () => ({ start: noop, stop: noop }),
   },
   FlatList: ({
     ListHeaderComponent,
@@ -314,6 +316,8 @@ export async function launch(
     "react-native-safe-area-context": {
       SafeAreaProvider: "Provider",
       SafeAreaView: "Safe",
+      initialWindowMetrics: null,
+      useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
       ...(tabs && {
         SafeAreaInsetsContext: insets,
         useSafeAreaInsets: () => useContext(insets),
