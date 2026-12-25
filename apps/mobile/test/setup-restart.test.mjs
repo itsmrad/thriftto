@@ -777,7 +777,7 @@ for (const [what, change] of [
     assert.equal(times(ui, "blinkit"), 2);
     assert.deepEqual(ui.markedTiles(), []);
     assert.equal(ui.hasPriceTile(), false);
-    ui.label("Blinkit: Searching…");
+    ui.label(/^Blinkit: Searching….*Location not confirmed/);
   });
 
 test("restart: a look takes no page from a store that still waits for its search", async (t) => {
