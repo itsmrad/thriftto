@@ -705,6 +705,21 @@ test("restart: a price shows at once, marked, and nothing can be done with it un
 });
 
 test("restart: a marked price is gone once the place is another one", async (t) => {
+  const ui = await reopen(t, await launch(t, false, ["blinkit"]), {
+    pin: "560001",
+    locality: "MG Road, Bengaluru",
+  });
+  await ui.search();
+  await ui.capture("blinkit", [milk(1, "blinkit")]);
+  await ui.tick(1000);
+  assert.equal(ui.markedTiles().length, 1);
+  await shows(ui, "blinkit", ["Connaught Place, New Delhi"]);
+  assert.deepEqual(ui.markedTiles(), []);
+  assert.equal(ui.hasPriceTile(), false);
+  assert.doesNotMatch(ui.text(), /₹29/);
+});
+
+test("restart: a marked price whose place can't be proven says so, as it did without the mark", async (t) => {
   const ui = await restarted(t, ["blinkit"]);
   await ui.search();
   await ui.capture("blinkit", [milk(1, "blinkit")]);
@@ -712,7 +727,9 @@ test("restart: a marked price is gone once the place is another one", async (t) 
   assert.equal(ui.markedTiles().length, 1);
   await say(ui, "blinkit", "manual");
   assert.deepEqual(ui.markedTiles(), []);
-  assert.equal(ui.hasPriceTile(), false);
+  assert.match(ui.text(), /₹29/);
+  assert.match(ui.text(), /Location not confirmed/);
+  assert.doesNotMatch(ui.text(), /lowest/i);
 });
 
 test("restart: a marked price changes nothing in the cart, also not with its tile's plus", async (t) => {
