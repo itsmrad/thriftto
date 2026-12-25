@@ -3421,7 +3421,7 @@ async function zeptoTwice({
     const card = el.closest("a");
     const button = el.closest("button");
     pressed.push(
-      `${drawn.findIndex((a) => a === (card as unknown))} ${button?.getAttribute("aria-label") ?? button?.textContent}`,
+      `${card ? drawn.indexOf(card) : -1} ${button?.getAttribute("aria-label") ?? button?.textContent}`,
     );
     pressedAt ||= ms;
     store += 1;
