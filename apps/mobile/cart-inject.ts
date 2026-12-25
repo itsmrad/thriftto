@@ -1680,13 +1680,12 @@ async function run(id: string, quantity: number, expected: string) {
       else {
         if (found.count) return found;
         // Without the second list the first one counts, as late as a card in hours is given up.
-        if (
-          refetches &&
-          Date.now() - (drawn ??= Date.now()) < REFRESH_MS &&
-          !refetched()
-        ) {
-          held = undefined;
-          return;
+        if (refetches && !refetched()) {
+          drawn ??= Date.now();
+          if (Date.now() - drawn < REFRESH_MS) {
+            held = undefined;
+            return;
+          }
         }
         const { button, priceInr } = found;
         const last = Date.now();
