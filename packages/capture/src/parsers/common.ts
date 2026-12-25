@@ -124,6 +124,11 @@ export type DomPdp = {
 
 const PRICE_TEXT = /^(?:0|[1-9]\d{0,13})(?:\.\d{1,2})?$/;
 const MARKED_PRICE = /(?:₹|\brs\.?|\binr)\s*(\d[\d,]*(?:\.\d{1,2})?)/gi;
+// "Save ₹5" and "₹10 cashback" name what one gets back, never what one pays.
+const SAVING_BEFORE =
+  /\b(?:sav(?:e|ed|ings?)|cash\s?back)(?:\s+(?:up\s?to|of|extra|flat))*\s*:?\s*$/i;
+const SAVING_AFTER =
+  /^\s*(?:off\b|cash\s?back\b(?!\s*(?:up\s?to|of)?\s*:?\s*(?:₹|rs\b|inr\b)))/i;
 const MRP_LABEL = /\bm\.?\s*r\.?\s*p\.?\s*[:\-–—]?\s*$/i;
 const PACK =
   /\b(?:pack\s+of\s+(\d+)|(?:(\d+)\s*[x×]\s*)?(\d+(?:\.\d+)?)\s*(ml|millilitre|milliliter|l|ltr|litre|liter|g|gm|gms|gram|grams|kg|kilogram|pcs|pc|pack|packs|pieces|piece|units?)(?:\s*[x×]\s*(\d+))?)\b/gi;
@@ -150,6 +155,17 @@ const UNITS: Record<string, string> = {
   piece: "pcs",
   unit: "unit",
   units: "unit",
+};
+const ANY_UNIT = Object.keys(UNITS).join("|");
+const TIMES_BEFORE = /(^|[^\w.,₹])(\d+(?:\*\d+)+)/g;
+const TIMES_AFTER = new RegExp(
+  `(\\d\\s*(?:${ANY_UNIT}))((?:\\*\\d+)+)(?![\\d.]|\\s*(?:${ANY_UNIT})\\b)`,
+  "gi",
+);
+const HALVES: Record<string, string> = {
+  "1/2": "0.5",
+  "1/4": "0.25",
+  "3/4": "0.75",
 };
 const STOCK_TRUE = [
   "available",
@@ -313,15 +329,85 @@ export function availabilityFromSchema(value: unknown): boolean | undefined {
   return undefined;
 }
 
-export function availabilityFromText(text: string): boolean | undefined {
-  const lower = text.toLowerCase();
+/** "In stock" that says no. */
+const NOT_IN_STOCK =
+  /(?:\bnot|no\s+longer)\s+in\s+stock\b|back\s+in\s+stock\s+soon\b/g;
+
+/** `wholePage`: "not in stock" may be a policy line's or a neighbour's, so on its own it says nothing. */
+export function availabilityFromText(
+  text: string,
+  wholePage = false,
+): boolean | undefined {
+  // Some stores' text comes glued: "500 mlNot in stock". A "Garlic Knot" is no "not".
+  const lower = text.replace(/([a-z\d])Not\b/g, "$1 not").toLowerCase();
+  const rest = lower.replace(NOT_IN_STOCK, " ");
+  const inn = /\bin stock\b|\bavailable now\b/.test(rest);
   const out =
     /out of stock|sold out|currently unavailable|not available|unavailable|notify me when available/.test(
       lower,
-    );
-  const inn = /\bin stock\b|\bavailable now\b/.test(lower);
+    ) ||
+    (!wholePage && !inn && rest !== lower);
   if (out === inn) return undefined;
   return !out;
+}
+
+/** A card with any of these words is not in stock by its counter alone. */
+export const SAYS_NO =
+  /notify me|sold out|out of stock|unavailable|not available|(?:not|no longer) in stock|back in stock soon/i;
+
+/** "− 1 +" or a number between two buttons with pictures only: what stands where ADD was, once it is in the basket. */
+export function isCounter(el: Element) {
+  const [less, count, more, extra] = el.children;
+  if (!less || !count || !more || extra || count.childElementCount)
+    return false;
+  const signs = [less, more].map((b) => b.textContent?.trim() ?? "").join("");
+  return (
+    less.matches("button,[role=button]") &&
+    more.matches("button,[role=button]") &&
+    /^[1-9]\d?$/.test(count.textContent?.trim() ?? "") &&
+    /^(?:[-−]\+)?$/.test(signs)
+  );
+}
+
+// As the add's own reader in the app's cart script names them.
+const MINUS =
+  /^(?:[-−–]|decrease(?: quantity)?|decrement|remove(?: one| item| from cart)?|minus)$/i;
+const PLUS =
+  /^(?:\+|increase(?: item)?(?: quantity)?|increment(?: quantity)?|add one(?: more)?|plus|add one item)$/i;
+const NUMBER = /^[1-9]\d?$/;
+
+/**
+ * One counter as the add reads it back after its press, confirmed at Zepto and JioMart: a number, and at most three
+ * levels up a box whose two buttons are named minus and plus. Buttons without a name don't count.
+ */
+export function hasNamedCounter(card: Element) {
+  const numbers = (root: Element) =>
+    [...root.querySelectorAll("*")].filter(
+      (el) =>
+        !el.childElementCount &&
+        NUMBER.test(el.textContent?.trim() ?? "") &&
+        !el.closest("button,select,[hidden],[aria-hidden=true]"),
+    );
+  const named = (count: Element) => {
+    let box = count.parentElement;
+    for (let i = 0; box && card.contains(box) && i < 3; i++) {
+      const buttons = [...box.querySelectorAll("button")];
+      const names = buttons.map((b) =>
+        (b.getAttribute("aria-label") || b.textContent || "").trim(),
+      );
+      if (
+        buttons.length === 2 &&
+        !buttons.some((b) => b.closest("[hidden]")) &&
+        numbers(box).length === 1 &&
+        names.some((name) => MINUS.test(name)) &&
+        names.some((name) => PLUS.test(name))
+      )
+        return true;
+      box = box.parentElement;
+    }
+    return false;
+  };
+  return numbers(card).filter(named).length === 1;
 }
 
 export function explicitStock(
@@ -349,11 +435,48 @@ export function explicitStock(
   return signal;
 }
 
+/** "1/2 kg", ".5 kg", "1,500 g", "4*100 g" and "70 g*12" in the way PACK reads. Nothing for "1 1/2 kg". */
+function plainSize(value: string): string | undefined {
+  let mixed = false;
+  const plain = value
+    .replace(/(^|[\s(]|\d[x×*])\.(?=\d)/gi, (_, before) => `${before}0.`)
+    .replace(
+      /(^|[^\w.,₹]|\d[x×])([1-9]\d{0,2}(?:,\d{3})+)(?!,?\d)/gi,
+      (all, before, amount, at, text) =>
+        // "Pack of 2,500 ml" and "500 ml x 2,250 reviews" are two numbers.
+        /(?:\bof|\d\s*[a-z]+\s*[x×*])\s*$/i.test(text.slice(0, at) + before)
+          ? all
+          : before + amount.replaceAll(",", ""),
+    )
+    .replace(
+      /(^|[\s(-]|\d[x×*])(1\/2|1\/4|3\/4)(?=\s*(?:kg|kilogram|gms?|grams?|g|ml|ltr|lit(?:re|er)|l)\b)/gi,
+      (_, before, part, at, all) => {
+        const left = all.slice(0, at) + before;
+        mixed ||=
+          // A whole number: the "2" of "A2 1/2 L" is part of a word.
+          /(?<![a-z\d])\d+\s*(?:&|and)?[\s-]+$/i.test(left) &&
+          !/(?:₹|\brs\.?|\binr)\s*[\d,]+(?:\.\d+)?\s+$/i.test(left);
+        return before + HALVES[part];
+      },
+    )
+    .replace(
+      TIMES_BEFORE,
+      (_, before, times) => before + times.replaceAll("*", "x"),
+    )
+    .replace(
+      TIMES_AFTER,
+      (_, size, times) => size + times.replaceAll("*", "x"),
+    );
+  return mixed ? undefined : plain;
+}
+
 export function packText(value: unknown): string | undefined {
-  if (typeof value !== "string" || /[x×]\s*\d+\s*[x×]/i.test(value)) return;
+  if (typeof value !== "string") return;
+  const plain = plainSize(value);
+  if (!plain || /[x×]\s*\d+\s*[x×]/i.test(plain)) return;
   let size: string | undefined;
   let count: string | undefined;
-  for (const [, group, prefix, amount, rawUnit, suffix] of value.matchAll(
+  for (const [, group, prefix, amount, rawUnit, suffix] of plain.matchAll(
     PACK,
   )) {
     if (rawUnit) {
@@ -522,7 +645,7 @@ export function domPdp(doc: Document): DomPdp {
   const label = textField(h1?.textContent ?? "");
   const pack = packText(h1?.textContent ?? "") ?? packFromClass(doc);
   const { priceInr, ambiguous } = pickPrice(collectPrices(doc));
-  const available = availabilityFromText(visibleText(doc));
+  const available = availabilityFromText(visibleText(doc), true);
   const row: DomPdp = { ambiguous };
   if (label) row.label = label;
   if (pack) row.pack = pack;
@@ -883,7 +1006,11 @@ export function domListing(
     const add = [...card.querySelectorAll("button, [role=button]")].some(
       (el) =>
         !el.matches('[disabled],[aria-disabled="true"],[hidden]') &&
-        /^\s*add(?: to cart)?\s*$/i.test(el.textContent ?? ""),
+        (/^\s*add(?: to cart)?\s*$/i.test(el.textContent ?? "") ||
+          // Blinkit's "ADD" over "2 options", one button.
+          (provider === "blinkit" &&
+            !SAYS_NO.test(text) &&
+            /^\s*add\s*[2-9]\s*options\s*$/i.test(el.textContent ?? ""))),
     );
     const offer: ParsedOffer = {
       productUrl: link.href,
@@ -896,7 +1023,20 @@ export function domListing(
     if (pack) offer.pack = pack;
     if (price.priceInr) offer.priceInr = price.priceInr;
     if (price.minMrp) offer.mrpInr = price.minMrp;
-    const available = availabilityFromText(text) ?? (add ? true : undefined);
+    // Only where the card is the element itself: a box found round a link can hold the page's cart.
+    const inBasket =
+      !SAYS_NO.test(text) &&
+      ((provider === "blinkit" &&
+        !anchor &&
+        [...card.querySelectorAll("*")].filter(
+          (el) => !hidden(el) && isCounter(el),
+        ).length === 1) ||
+        (provider === "zepto" &&
+          url.pathname === "/search" &&
+          a.matches('[data-testid="product-card"]') &&
+          hasNamedCounter(a)));
+    const available =
+      availabilityFromText(text) ?? (add || inBasket ? true : undefined);
     if (available !== undefined) offer.available = available;
     const image = productImage(card, url);
     if (image) offer.imageUrl = image;
@@ -1656,6 +1796,20 @@ function zeptoPrices(card: Element) {
   return hits.length ? hits : collectPrices(card);
 }
 
+/** The same words in elements of their own: "₹5" over "OFF" in a box with nothing else. */
+function savingBox(el: Element, text: string): boolean {
+  const amount = text.trim();
+  let box: Element | null = el;
+  while (box && visibleText(box).trim() === amount) box = box.parentElement;
+  const [before, after, more] = box ? visibleText(box).split(amount) : [];
+  return (
+    more === undefined &&
+    ((/^\s*(?:you\s+)?sav(?:e|ed|ings?)\s*:?\s*$/i.test(before ?? "") &&
+      !after?.trim()) ||
+      /^\s*(?:off|cash\s?back)\s*$/i.test(after ?? ""))
+  );
+}
+
 function collectPrices(
   root: Document | Element,
 ): { inr: string; mrp: boolean; labeled: boolean }[] {
@@ -1674,7 +1828,11 @@ function collectPrices(
       !mrp &&
       marked(el, ["selling", "sale-price", "offer-price", "final-price"], []);
     for (const match of text.matchAll(MARKED_PRICE)) {
-      if (/^\s*off\b/i.test(text.slice(match.index + match[0].length)))
+      if (
+        SAVING_BEFORE.test(text.slice(0, match.index)) ||
+        SAVING_AFTER.test(text.slice(match.index + match[0].length)) ||
+        savingBox(el, text)
+      )
         continue;
       const inr = parseInr(match[0]);
       if (inr)

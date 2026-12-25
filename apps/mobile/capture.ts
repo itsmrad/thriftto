@@ -1,4 +1,5 @@
 import { mediaUrl, searchIdentity } from "@thriftto/capture";
+import { safeDelivery } from "./delivery-trace.ts";
 import { allowedTransport } from "./transport.ts";
 
 export { mediaUrl };
@@ -124,6 +125,8 @@ type ParserDiagnostic = {
   empty?: true;
   /** The sign-in rule that spoke and what stood on the page, in fixed words. */
   facts?: string;
+  /** Development only: what BigBasket's cards say of their delivery. */
+  delivery?: string;
 };
 
 function parserDiagnostic(value: unknown): ParserDiagnostic | undefined {
@@ -135,11 +138,12 @@ function parserDiagnostic(value: unknown): ParserDiagnostic | undefined {
   const cards = record.cards;
   const facts =
     typeof record.facts === "string" &&
-    /^(?:none|path|field|sheet|words|offers|covered)(?: sheet)?(?: field)?(?: marked)?(?: unread| rupee)?(?: address)?(?: blank)?(?: broken)?(?: window-(?:question|place|advert|other))?(?: advert-(?:closed(?: line-(?:text|link|button))? page-(?:same|changed)|left(?: button\d)?(?: link\d)?(?: box\d)?(?: field\d)?))?(?: ready-\d{1,7} (?:complete|loading) (?:visible|hidden) (?:un)?drawn \d{1,5}x\d{1,5} cards-\d{1,4} skipped-\d{1,4} asked-(?:\d{1,3}|none) came-(?:\d{1,3}|none) rows-(?:\d{1,3}|none) basket-\d{1,4} other-\d{1,4})?$/.test(
+    /^(?:none|path|field|sheet|words|offers|covered)(?: sheet)?(?: field)?(?: marked)?(?: unread| rupee)?(?: address)?(?: blank)?(?: broken)?(?: window-(?:question|place|advert|other))?(?: advert-(?:closed(?: line-(?:text|link|button))? page-(?:same|changed)|left(?: button\d)?(?: link\d)?(?: box\d)?(?: field\d)?))?(?: ready-\d{1,7} (?:complete|loading) (?:visible|hidden) (?:un)?drawn \d{1,5}x\d{1,5} (?:cards-\d{1,4} skipped-\d{1,4} asked-(?:\d{1,3}|none) came-(?:\d{1,3}|none) rows-(?:\d{1,3}|none) basket-\d{1,4} other-\d{1,4}|now-(?:home|search) fields-\d{1,2} shown-\d{1,2} free-\d{1,2} presses-\d{1,2} (?:un)?typed (?:un)?sent))?$/.test(
       record.facts,
     )
       ? record.facts
       : undefined;
+  const delivery = safeDelivery(record.delivery) ? record.delivery : undefined;
   if (
     reason &&
     typeof cards === "number" &&
@@ -150,7 +154,8 @@ function parserDiagnostic(value: unknown): ParserDiagnostic | undefined {
       2 +
         Number(record.unread === true) +
         Number(record.empty === true) +
-        Number(!!facts)
+        Number(!!facts) +
+        Number(!!delivery)
   )
     return {
       cards,
@@ -158,6 +163,7 @@ function parserDiagnostic(value: unknown): ParserDiagnostic | undefined {
       ...(record.unread === true && { unread: true }),
       ...(record.empty === true && { empty: true }),
       ...(facts && { facts }),
+      ...(delivery && { delivery }),
     };
 }
 const PRICE = /^(0|[1-9]\d{0,13})(\.\d{1,2})?$/;
@@ -429,7 +435,7 @@ export function productPage(url: string) {
   return productIdentity(url) !== undefined;
 }
 
-function parseCandidate(value: unknown, expected: Provider) {
+export function parseCandidate(value: unknown, expected: Provider) {
   if (!value || typeof value !== "object" || Array.isArray(value)) return;
   const row = value as Record<string, unknown>;
   if (Object.keys(row).some((key) => !CANDIDATE_KEYS.has(key))) return;

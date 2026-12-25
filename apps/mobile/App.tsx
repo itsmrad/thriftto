@@ -128,6 +128,7 @@ import {
   setupPage,
   startSearch,
   stopped,
+  walled,
 } from "./search";
 import { type GroceryTab, Tabs, tabbed } from "./shell/Tabs";
 import {
@@ -756,25 +757,36 @@ function Compare({
   const [cartWorking, setCartWorking] = useState(false);
   /** A refresh in the open cart waits for the places of `waking`. */
   const [cartWaits, setCartWaits] = useState(false);
+  /** The stores of `rechecks` whose page is open. */
+  const looking = useRef<readonly Provider[]>([]);
+  const goesOn = (store: Provider) => looking.current.includes(store);
   // Never a look on its own at a store that refused, wanted a check or asked for a sign-in.
-  const rechecks = doubted.filter(
-    (provider) =>
-      connected.includes(provider) &&
-      !queue.includes(provider) &&
-      !stops[provider],
-  );
+  const rechecks = doubted
+    .filter(
+      (provider) =>
+        connected.includes(provider) &&
+        !queue.includes(provider) &&
+        !stops[provider],
+    )
+    // One that goes on comes first: cut off, it would be loaded once more.
+    .sort((a, b) => Number(goesOn(b)) - Number(goesOn(a)));
   const shopVisit = tab?.visit;
   // Read now, it could be the place from before the user changes it on the shop's page.
   const held = shopVisit?.inFront ? shopVisit.provider : undefined;
   /** Its place is read, or about to be, since a trip to Shop. No search asks it before that. */
   const reread =
     area?.locality && rechecks.find((store) => store === afterShop);
+  const inShop = useRef({ held, reread });
+  useLayoutEffect(() => {
+    inShop.current = { held, reread };
+  });
   /**
    * A sync waits for a search, the cart and a store's own page, so that no store has two pages at work.
    * The stores it was busy with start again after that.
    * A place that is only read again, or lost and set again, also goes on behind the cart, where its prices count,
    * and so does one that the cart's refresh waits for.
-   * After a trip to Shop it is also read beside a search, where that leaves a page free.
+   * After a trip to Shop it is also read beside a search, where that leaves a page free, and so is, after a start,
+   * the place of a store that has answered: its prices wait only for that.
    */
   const wanted = [
     ...rechecks,
@@ -790,18 +802,28 @@ function Compare({
       store !== held &&
       (!lateStore || (store !== lateStore && store !== "jiomart")),
   );
+  /** A look since the start may go on beside the search. None begins while a store that Shop left out comes first. */
+  const besideSearch = (store: Provider) =>
+    rechecks.includes(store) &&
+    replied(storeResults[store]) &&
+    (goesOn(store) ||
+      (waking.includes(store) && !Object.values(storeResults).some(leftOut)));
   const activeSync =
     listSearching || (cartOpen && cartWorking) || page
       ? []
       : working
-        ? wanted.filter(
-            (store) =>
-              store === reread &&
-              pages < PRODUCTION_PARALLEL &&
-              // After a sign-in stop the search on screen asks the store itself.
-              ![...jobs, ...extraJobs].some((job) => job.provider === store),
-          )
+        ? wanted
+            .filter(
+              (store) =>
+                (store === reread || besideSearch(store)) &&
+                // After a sign-in stop the search on screen asks the store itself.
+                ![...jobs, ...extraJobs].some((job) => job.provider === store),
+            )
+            .slice(0, Math.max(0, PRODUCTION_PARALLEL - pages))
         : activeSyncStores(wanted);
+  useLayoutEffect(() => {
+    looking.current = activeSync.filter((store) => rechecks.includes(store));
+  });
   const { cut, setCut, gone } = useSavedSetup(
     ready && !unread,
     savedArea?.scope,
@@ -1139,6 +1161,14 @@ function Compare({
   const notYetRead = waking.filter(
     (store) => !(BY_HAND.includes(store) && inDoubt.includes(store)),
   );
+  /** Their place still has to be set: more than not read yet since the start. */
+  const unplaced = unshown.filter((store) => !notYetRead.includes(store));
+  /** Only for the number on show: a store that merely waits for its look since the start stays in it. */
+  const connectedCount = connected.filter(
+    (store) =>
+      !unshown.includes(store) ||
+      (waking.includes(store) && !inDoubt.includes(store)),
+  ).length;
   /** Whether each store's last header was the one the user said yes to. */
   const sameAsYes = useRef<Partial<Record<Provider, Promise<boolean>>>>({});
   /**
@@ -1293,6 +1323,7 @@ function Compare({
     const mine = beside ? extraRun : run;
     let open = 0;
     let settled = false;
+    const answering = new Set<Provider>();
     const current = startSearch({
       // The other page is the one that reads the place, and after it that store's own search.
       parallel: PRODUCTION_PARALLEL - Number(!!reread && !beside),
@@ -1316,6 +1347,7 @@ function Compare({
       moved: doubt,
       update: (provider, outcome) => {
         noteRead(provider, outcome);
+        if (replied(outcome)) answering.add(provider);
         const state = connectionState(outcome);
         observe?.(provider, state === "login" ? "price-gate" : outcome.session);
         if (!verify && lostPlace(provider, state, outcome)) return;
@@ -1348,6 +1380,20 @@ function Compare({
         if (mine.current !== current) return;
         settled = true;
         if (!open) mine.current = null;
+        // Their prices wait only for their place, and a silent store's page may keep its slot for 90 s. Only here,
+        // before the looks begin, and behind the one that goes on already: a page cut off is loaded once more.
+        // Shop's open page and a late page hold two of them back: those go last, or they would cut one off later.
+        const { held, reread } = inShop.current;
+        const turn = (store: Provider) =>
+          store === held || store === "jiomart"
+            ? 3
+            : store === reread
+              ? 0
+              : answering.has(store)
+                ? 1
+                : 2;
+        if (!beside)
+          setDoubted((stores) => [...stores].sort((a, b) => turn(a) - turn(b)));
         // Which stores are elsewhere may have changed since the search began.
         const count = items.filter(
           (item) =>
@@ -1634,6 +1680,8 @@ function Compare({
   /** The list or the cart read this store, maybe a new price. */
   function readElsewhere(provider: Provider, outcome?: StoreResult) {
     noteRead(provider, outcome);
+    // What the set-up said of its delivery no longer holds.
+    if (outcome?.status === "found") noteLate(provider);
     answered(provider, outcome);
     noteSignIn(provider, outcome);
   }
@@ -2190,7 +2238,7 @@ function Compare({
             </View>
           </Button>
           <Button
-            accessibilityLabel={`Connect your stores. ${connected.length} of ${openStoreCount(states)} connected`}
+            accessibilityLabel={`Connect your stores. ${connectedCount} of ${openStoreCount(states)} connected`}
             onPress={() => {
               Keyboard.dismiss();
               setStoresOpen(true);
@@ -2316,7 +2364,7 @@ function Compare({
             {showing && searched && (
               <Results
                 pending={queue}
-                unshown={unshown.filter((store) => !notYetRead.includes(store))}
+                unshown={unplaced}
                 elsewhere={elsewhere}
                 states={states}
                 reduced={reduced}
@@ -2327,6 +2375,7 @@ function Compare({
                   ...(refusal && { instamart: refusal }),
                   ...answers,
                 }}
+                setUps={lateStores}
                 late={lateStore}
                 hasProducts={products.length > 0}
                 ask={(provider) => {
@@ -2335,12 +2384,19 @@ function Compare({
                 }}
                 fix={(provider, uri, mode) => {
                   visitStore(provider);
-                  const next =
-                    mode === "address"
-                      ? setupPage(provider, "address")
-                      : { provider, uri, mode };
+                  const answer = answers[provider] ?? stops[provider];
+                  // Without a place that comes first, unless the store asks for something on that very page.
+                  const place =
+                    mode === "address" ||
+                    (typeof answer === "object" &&
+                      !walled(answer) &&
+                      (unplaced.includes(provider) ||
+                        !connected.includes(provider)));
+                  const next = place
+                    ? setupPage(provider, "address")
+                    : { provider, uri, mode };
                   if (!askPlace(next)) {
-                    if (mode === "address" && pointStores.includes(provider))
+                    if (place && pointStores.includes(provider))
                       lookUp("retry");
                     setPage(next);
                   }
@@ -2422,6 +2478,7 @@ function Compare({
                     width={Math.min(width, 680) - 2 * space.m}
                     states={states}
                     connected={connected}
+                    count={connectedCount}
                     unconfirmed={unshown}
                     recent={recentItems.items}
                     search={(name) => submit(name)}
@@ -2808,6 +2865,7 @@ function Compare({
           sessions={sessions}
           pending={queue}
           syncAll={() => syncStores()}
+          count={connectedCount}
           unshown={unshown}
           waking={notYetRead}
           byYou={byYou}

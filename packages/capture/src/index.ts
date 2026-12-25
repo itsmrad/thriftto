@@ -2,7 +2,9 @@ export { mediaUrl } from "../../comparison/dist/image.js";
 export { parseUrl } from "../../comparison/dist/product-id.js";
 export {
   nowAddLabel,
+  nowInBasket,
   nowSellingPrice,
+  nowSizeText,
   parseAmazonNow,
   readAmazonNow,
 } from "./parsers/amazon-now.js";
@@ -32,6 +34,7 @@ export {
   explicitStock,
   finishOffer,
   hostProvider,
+  isCounter,
   jsonLdOffers,
   noteSkuMapping,
   type PageRead,
@@ -50,6 +53,7 @@ export {
   readStore,
   redactPageSample,
   requiresQuickService,
+  SAYS_NO,
   schemaSellingPrice,
   searchIdentity,
   sellingFromPair,

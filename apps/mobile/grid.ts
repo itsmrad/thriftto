@@ -1,7 +1,7 @@
 import { lowestOf } from "./basket/fees.ts";
 import { mediaUrl, type Provider, type ReviewItem, STORES } from "./capture.ts";
 import { type CartItem, paise } from "./cart.ts";
-import { packSize, quoteAge, unitPrice } from "./quotes.ts";
+import { packKey, packSize, quoteAge, unitPrice } from "./quotes.ts";
 import type { PackGroup } from "./search.ts";
 import {
   availableQuantity,
@@ -116,8 +116,8 @@ export function keepPlaces(
     pack.items.some((item) => item.available);
   const place = new Map(shown.map(({ key }, index) => [key, index]));
   const at = ({ key }: ProductPacks) => place.get(key) ?? shown.length;
-  // Matching products across stores writes "500 ml" as "500ml".
-  const size = (pack?: PackGroup) => pack?.pack.replace(/\s+/g, "");
+  // The heading's text may change: "500ml" after stores are matched, "1000 ml" for "1 l".
+  const size = (pack?: PackGroup) => pack && packKey(pack.pack);
   return products
     .map((product) => {
       const was = size(shown[at(product)]?.packs[0]);
@@ -143,7 +143,7 @@ export function cartLines(
   return cart.filter(
     (entry) =>
       text(entry.label) === text(item.label) &&
-      text(entry.pack) === text(pack) &&
+      packKey(entry.pack) === packKey(pack) &&
       (entry.variant === undefined ||
         text(entry.variant) === text(item.variant)),
   );

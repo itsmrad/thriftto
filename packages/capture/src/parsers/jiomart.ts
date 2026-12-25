@@ -6,6 +6,7 @@ import {
   embeddedPrice,
   explicitStock,
   finishOffer,
+  hasNamedCounter,
   noteSkuMapping,
   type PageRead,
   type ParsedOffer,
@@ -15,6 +16,7 @@ import {
   productImage,
   readNextData,
   readStore,
+  SAYS_NO,
   storeId,
   textField,
   visibleInrAmounts,
@@ -373,7 +375,11 @@ function listing(doc: Document, url: URL, words: Words): PageRead | undefined {
     const text = wrapper.textContent ?? "";
     const available = /notify me/i.test(text)
       ? false
-      : (availabilityFromText(text) ?? (add ? true : undefined));
+      : (availabilityFromText(text) ??
+        // In the basket the counter stands where Add was.
+        (add || (!SAYS_NO.test(text) && hasNamedCounter(card))
+          ? true
+          : undefined));
     const offer: ParsedOffer = {
       productUrl,
       productId,

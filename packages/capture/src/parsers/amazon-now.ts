@@ -18,6 +18,7 @@ import {
   productImage,
   readNextData,
   readStore,
+  SAYS_NO,
   storeId,
   textField,
   visibleInrAmounts,
@@ -335,6 +336,78 @@ export function nowAddLabel(value: string, name: string) {
   );
 }
 
+/**
+ * The product of a card whose Add has made way for "Remove one" and "Add one more", both for this name.
+ * A card that says no has none, so it stays out.
+ */
+export function nowInBasket(card: Element, name: string) {
+  const buttons = [...card.querySelectorAll("button")];
+  if (buttons.length !== 2 || SAYS_NO.test(card.textContent ?? "")) return;
+  const labels = buttons.map((button) =>
+    button.matches("[hidden],[aria-hidden=true]")
+      ? ""
+      : button
+          .getAttribute("aria-label")
+          ?.replace(/\s+/g, " ")
+          .trim()
+          .toLowerCase(),
+  );
+  const product = name.toLowerCase();
+  if (
+    !labels.includes(`remove one ${product} from cart`) ||
+    !labels.includes(`add one more ${product} to cart`)
+  )
+    return;
+  const ids = new Set(
+    buttons.flatMap((button) => {
+      const value = button.getAttribute("data-csa-c-content-id");
+      return value ? [/^AsinFaceout-[a-z]+-(.+)$/i.exec(value)?.[1]] : [];
+    }),
+  );
+  return ids.size === 1 ? asin([...ids][0]) : undefined;
+}
+
+const NUTRIENT =
+  "(?:protein|fib(?:re|er)|fat|sugars?|carbs?|carbohydrates?|calcium)";
+// Two digits at most: "Sugar 500 g" is a pack.
+const GRAMS = String.raw`\d{1,2}(?:\.\d+)?\s*(?:g|gms?|grams?)`;
+const NUTRITION = new RegExp(
+  String.raw`^(?:(?:with\s+)?${GRAMS}\s*(?:(?:of|high)\s+)?${NUTRIENT}|${NUTRIENT}\s*:?\s*${GRAMS})$`,
+  "i",
+);
+
+const PER_AMOUNT =
+  /^\(?\s*₹\s*\d[\d,]*(?:\.\d+)?\s*(?:\/|per\b)\s*(?:\d+(?:\.\d+)?\s*)?[a-z]+\s*\)?$/i;
+
+/**
+ * Reads the text of a card's elements without the lines whose amount is not the pack's:
+ * nutrition, "25 g PROTEIN" or "With 25g Protein", and a price per amount, "₹9/100 ml".
+ * Only a line with nothing else in it counts, and never the product's own name: "50 g Sugar" is a size.
+ * A line for one piece, "500 ml", reads as the name does when that tells the pack: "500 ml (Pack of 2)".
+ */
+export function nowSizeText(card: Element, name: string) {
+  const lines = new Set<Node>(
+    [...card.querySelectorAll("*")].filter((el) => {
+      const line = (el.textContent ?? "").replace(/\s+/g, " ").trim();
+      return (
+        (NUTRITION.test(line) || PER_AMOUNT.test(line)) &&
+        line.toLowerCase() !== name.trim().toLowerCase()
+      );
+    }),
+  );
+  const rest = (node: Node): string => {
+    if (lines.has(node)) return " ";
+    if (node.nodeType === 3) return node.textContent ?? "";
+    return [...node.childNodes].map(rest).join("");
+  };
+  const pack = packText(name);
+  return (el: Element) => {
+    if ([...lines].some((line) => line.contains(el))) return "";
+    const text = rest(el);
+    return pack?.endsWith(` x ${packText(text)}`) ? name : text;
+  };
+}
+
 export function nowSellingPrice(card: Element) {
   const prices = [...card.querySelectorAll("p,span[aria-label]")].filter(
     (el) => {
@@ -396,15 +469,6 @@ function nowResults(doc: Document, url: URL): PageRead {
           'button[data-csa-c-content-id^="AsinFaceout-AddToCart-"]',
         )
       : null;
-    if (mobile && (!action || card.querySelectorAll("button").length !== 1))
-      continue;
-    const id = asin(
-      mobile
-        ? action
-            ?.getAttribute("data-csa-c-content-id")
-            ?.slice("AsinFaceout-AddToCart-".length)
-        : card.getAttribute("data-asin"),
-    );
     const name =
       textField(
         card
@@ -414,6 +478,21 @@ function nowResults(doc: Document, url: URL): PageRead {
       textField(
         card.querySelector('[data-testid="product-name"],h2,h3')?.textContent,
       );
+    const inBasket =
+      mobile && !action ? nowInBasket(card, name ?? "") : undefined;
+    if (
+      mobile &&
+      (action ? card.querySelectorAll("button").length !== 1 : !inBasket)
+    )
+      continue;
+    const id = asin(
+      mobile
+        ? (inBasket ??
+            action
+              ?.getAttribute("data-csa-c-content-id")
+              ?.slice("AsinFaceout-AddToCart-".length))
+        : card.getAttribute("data-asin"),
+    );
     if (!id || !name || seen.has(id)) continue;
     const paragraphs = mobile
       ? Array.from(card.querySelectorAll("p,span")).filter(
@@ -424,9 +503,10 @@ function nowResults(doc: Document, url: URL): PageRead {
       : [];
     const price = mobile ? nowSellingPrice(card) : undefined;
     if (mobile && !price) continue;
+    const sizeText = nowSizeText(card, name);
     const pack =
       packText(card.querySelector('[data-testid="pack-size"]')?.textContent) ??
-      paragraphs.map((p) => packText(p.textContent)).find(Boolean) ??
+      paragraphs.map((p) => packText(sizeText(p))).find(Boolean) ??
       packText(name);
     const selling =
       price ??
@@ -461,7 +541,8 @@ function nowResults(doc: Document, url: URL): PageRead {
         ),
     );
     const stock =
-      availabilityFromText(card.textContent ?? "") ?? (add ? true : undefined);
+      availabilityFromText(card.textContent ?? "") ??
+      (add || inBasket ? true : undefined);
     if (stock !== undefined) offer.available = stock;
     const photo = productImage(card, url);
     if (photo) offer.imageUrl = photo;

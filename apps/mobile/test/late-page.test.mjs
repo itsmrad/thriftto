@@ -217,6 +217,41 @@ test("Instamart's kept page makes room for another store's late page", async (t)
   ui.label("Instamart: 1 found");
 });
 
+test("JioMart's look, held back by a late page, cuts no other store's look off when that page ends", async (t) => {
+  const ui = await launch(t, false, [
+    "blinkit",
+    "zepto",
+    "instamart",
+    "jiomart",
+  ]);
+  await ui.press(/^Connect your stores/);
+  for (const name of ["Blinkit", "Zepto", "JioMart"]) {
+    await ui.press(`Check sign-in on ${name}`);
+    await ui.press(`Close ${name}`);
+  }
+  await ui.press("Close store list");
+  await ui.search();
+  ui.loads.length = 0;
+  await ui.capture("blinkit", [], "error");
+  await ui.capture("zepto", [], "error");
+  await ui.capture("jiomart");
+  await ui.capture("swiggy", nothingYet);
+  await ui.tick(20_000);
+  ui.label("Instamart: Loading prices");
+  const looks = () => [pages(ui, "blinkit").length, pages(ui, "zepto").length];
+  assert.deepEqual(looks(), [1, 1]);
+  await ui.capture("swiggy", [milk("instamart", 25)]);
+  assert.deepEqual(looks(), [1, 1]);
+  for (const host of ["blinkit", "zepto"]) {
+    const [page] = pages(ui, host);
+    const script = await ui.load(page);
+    const { token } = JSON.parse(/const target=(.*?);/.exec(script)[1]);
+    await ui.send(page, `thriftto-location:${token}:synced`);
+  }
+  assert.deepEqual([loads(ui, "blinkit"), loads(ui, "zepto")], [1, 1]);
+  assert.equal(pages(ui, "jiomart").length, 1, "its place is read after them");
+});
+
 test("the setup of other stores goes on beside a late page", async (t) => {
   const ui = await launch(t, true);
   await ui.send(

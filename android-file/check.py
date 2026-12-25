@@ -13,8 +13,8 @@ import zipfile
 
 apk, variant, app_json = sys.argv[1:4]
 source = json.load(open(app_json))["expo"]
-package = source["android"]["package"] + (".testbuild.rehearsal" if variant == "test" else "")
-name = "thriftto rehearsal" if variant == "test" else source["name"]
+package = source["android"]["package"] + (".testbuild" if variant == "test" else "")
+name = "thriftto test" if variant == "test" else source["name"]
 problems = []
 
 
@@ -65,13 +65,11 @@ if bundle[:8] != bytes.fromhex("c61fbc03c103191f"):
 # Only React's development build has this warning.
 if b'unique "key" prop' in bundle:
     problems.append("the JavaScript is a development bundle")
-# Rehearsal: the made-up stores must be in it, or it would load real ones.
-if b"http://127.0.0.1:9199" not in bundle:
-    problems.append("REHEARSAL file without the made-up stores")
 # A mock or pilot store is reached by its address. The one such address the app itself
 # has is the default for sending prices, which a release refuses.
-text = bundle.decode("latin-1").replace("http://127.0.0.1:3000/v2/observations", "").replace("http://127.0.0.1:9199", "")
-# As in the user's check: the hidden Rides screen's rule, its two choices side by side as plain text.
+text = bundle.decode("latin-1").replace("http://127.0.0.1:3000/v2/observations", "")
+# The hidden Rides screen allows a made-up server on this machine in development only. Compiled, that
+# rule's two choices stand side by side as plain text; only that one spot is excused.
 text = re.sub(r"http://127\.0\.0\.1(?=[^a-z]{1,8}https://localhost)", "", text)
 for url in sorted(
     set(
@@ -82,8 +80,20 @@ for url in sorted(
     )
 ):
     problems.append(f"mock or local host in the JavaScript: {re.sub(r'100[.][0-9.]+', '100.x.x.x', url)}")
-if (b"Test build: " in bundle) != (variant == "test"):
+# The store switch's own top line. The hidden Rides screen has a "Test build:" text of its own.
+if (b"check EXPO_PUBLIC_ONLY_STORES" in bundle) != (variant == "test"):
     problems.append("the test build's top line is in the wrong file")
+
+# The web inspector is only a yes or no in the compiled file, so the source it was built from is asked.
+dev_only = 'webviewDebuggingEnabled: typeof __DEV__ !== "undefined" && __DEV__,'
+uses = subprocess.run(
+    ["git", "grep", "--untracked", "-h", "webviewDebuggingEnabled", "--", "apps/mobile", ":!apps/mobile/test"],
+    capture_output=True,
+    text=True,
+).stdout.split("\n")
+uses = {line.strip() for line in uses} - {"", "webviewDebuggingEnabled?: boolean;"}
+if variant == "user" and uses != {dev_only}:
+    problems.append(f"the web inspector is on, or can't be read from the source: {sorted(uses)}")
 
 abis = {entry.split("/")[1] for entry in entries if entry.startswith("lib/")}
 if abis != {"arm64-v8a", "x86_64"}:
@@ -125,8 +135,8 @@ manifest = tool("aapt2", "dump", "xmltree", "--file", "AndroidManifest.xml", apk
 for attribute in ("usesCleartextTraffic", "allowBackup"):
     if not re.search(rf"{attribute}\([^)]*\)=false", manifest):
         problems.append(f"{attribute} is not false")
-if "networkSecurityConfig" not in manifest:
-    problems.append("the rehearsal file lacks its loopback exception")
+if "networkSecurityConfig" in manifest:
+    problems.append("the file has a network exception")
 
 certificate = tool("apksigner", "verify", "--print-certs", apk)
 if "Android Debug" in certificate:

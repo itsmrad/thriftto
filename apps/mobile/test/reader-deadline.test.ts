@@ -4,8 +4,9 @@ import { createRequire } from "node:module";
 import test, { type TestContext } from "node:test";
 import { runInNewContext } from "node:vm";
 import { bridge, NOW_SEARCH, STILL_LOADING } from "../bridge.ts";
-import { captureScript } from "../capture.bundle.ts";
+import { captureDebugScript, captureScript } from "../capture.bundle.ts";
 import { PROVIDERS, type Provider } from "../capture.ts";
+import { deliveryTrace, safeDelivery } from "../delivery-trace.ts";
 import {
   closeLatePage,
   connectionState,
@@ -40,6 +41,41 @@ const cards: Partial<Record<Provider, (n: number) => string>> = {
   "flipkart-minutes": (n) =>
     `<article data-id="SAMPLE123456789${n}"><a href="/sample/p/itm0123456789ab${n}?marketplace=HYPERLOCAL&pid=SAMPLE123456789${n}" aria-label="Sample Milk ${n}">Milk</a><span>500 ml</span><span>₹2${n}</span><button>Add</button></article>`,
 };
+/** Those that only the Android tests need. */
+const drawnCards: typeof cards = {
+  ...cards,
+  // These stores' product IDs have a fixed length.
+  "flipkart-minutes": (n) =>
+    (cards["flipkart-minutes"]?.(n) ?? "")
+      .replaceAll(
+        /SAMPLE123456789\d+/g,
+        `SAMPLE12345678${`${n}`.padStart(2, "0")}`,
+      )
+      .replace(
+        /itm0123456789ab\d+/,
+        `itm0123456789a${`${n}`.padStart(2, "0")}`,
+      ),
+  zepto: (n) =>
+    (cards.zepto?.(n) ?? "").replace(/ad0\d+/, `ad${`${n}`.padStart(2, "0")}`),
+  jiomart: (n) =>
+    `<div class="product-listing__searchResultGrid"><div data-product-slug="milk-abc123-12${n}"><div class="productCard__cardWrapper quickDelivery"><h3 class="productCard__productTitle">Sample Milk ${n}</h3><span class="productCard__sizeSpan">500 ml</span><span class="PriceContainer__currentPrice">₹2${n}</span><button aria-label="Add to cart">Add</button></div></div></div>`,
+  "amazon-now": (n) =>
+    `<div data-csa-c-search-result-count="1"><div role="button"><img alt="Sample Milk ${n}"><p>500 ml</p><p>₹<span>2${n}</span></p><button data-csa-c-content-id="AsinFaceout-AddToCart-SAMPLE12${`${n}`.padStart(2, "0")}">Add</button></div></div>`,
+};
+const headers: Record<Provider, string> = {
+  blinkit: 'class="LocationBar__Container-sc-x8ezho-6"',
+  zepto: 'data-testid="user-address"',
+  instamart: 'data-testid="address-bar"',
+  bigbasket: 'data-testid="addressDropdown"',
+  jiomart: 'class="DeliverySection__addressCntAndDropdown"',
+  "amazon-now": 'data-testid="delivery-address"',
+  "flipkart-minutes": 'data-testid="delivery-pincode"',
+};
+const area = { pin: "560001", locality: "Sample Nagar, Bengaluru" };
+const ours = "Sample Nagar, Bengaluru 560001";
+/** A page with a header that shows this place, and so many products. */
+const shop = (provider: Provider, count: number, place = ours) =>
+  `<header><div ${headers[provider]}>${place}</div></header><main>${Array.from({ length: count }, (_, i) => drawnCards[provider]?.(i + 1)).join("")}</main>`;
 const listing = (provider: Provider, count: number) =>
   Array.from({ length: count }, (_, i) => cards[provider]?.(i + 1)).join("");
 
@@ -70,7 +106,22 @@ type Play = {
   pressed?: (control: Element) => void;
   /** An open window marks the whole body as hidden for a screen reader, with itself in it. */
   marked?: (ms: number) => boolean;
+  /** The development build's reader, and what its scroll does. */
+  debug?: () => void;
+  /** A slow phone: every timer of a second or more comes this much later. */
+  slow?: number;
+  /** Android: when the page is drawn, before its only load ends. The early reader starts then. */
+  drawn?: number;
 };
+
+/** Each element has a line of its own on the screen, so that nothing lies on another. */
+function layOut(document: Document) {
+  const all = [...document.querySelectorAll("*")];
+  for (const [top, el] of all.entries())
+    el.getBoundingClientRect = () =>
+      ({ left: 0, top, width: 40, height: 1 }) as DOMRect;
+  document.elementFromPoint = (_, y) => all[Math.floor(y)] ?? null;
+}
 
 /** One search on a fake clock: the app's own job limit, and the reader inside each load of the page. */
 function play(t: TestContext, options: Play) {
@@ -99,11 +150,20 @@ function play(t: TestContext, options: Play) {
   const { url, id } = job;
   const at = options.at ?? url;
   const typed = "storefrontQuery" in job ? job.storefrontQuery : undefined;
+  const placed = (code: string) =>
+    options.area
+      ? `(()=>{const target=${JSON.stringify({ provider, ...options.area })};${code}})();`
+      : code;
   const channel = bridge("job", url, undefined, typed);
   assert.ok(channel.commit(at));
-  const script = channel.script(
-    `${typed ? `window.__thrifttoQuery=${JSON.stringify(typed)};` : ""}window.__thrifttoSettle=${settleMs(provider)};${options.blind ? "" : `window.__thrifttoEnds=${jobEnds(job)};`}${captureScript}`,
-  );
+  const ends = jobEnds(job);
+  const reader = (more = "") =>
+    channel.script(
+      placed(
+        `${more}${typed ? `window.__thrifttoQuery=${JSON.stringify(typed)};` : ""}window.__thrifttoSettle=${settleMs(provider)};${options.blind ? "" : `window.__thrifttoEnds=${ends};`}${options.debug ? captureDebugScript : captureScript}`,
+      ),
+    );
+  let context: Record<string, unknown> | undefined;
   const loads = [...options.ends];
   const limit = options.late
     ? LATE_PAGE_MS
@@ -116,6 +176,7 @@ function play(t: TestContext, options: Play) {
     if (live && live.html !== html) {
       live.document.body.innerHTML = html;
       live.html = html;
+      if (options.area) layOut(live.document);
     }
     if (live && options.marked)
       live.document.body.setAttribute(
@@ -123,8 +184,12 @@ function play(t: TestContext, options: Play) {
         String(options.marked(ms)),
       );
     // The app closes the page of a job that has its answer.
-    if (loads[0] === ms && !updates.length) {
+    if (context && loads[0] === ms && !updates.length) {
       loads.shift();
+      context.__thrifttoLoaded = true;
+      runInNewContext(reader(), context);
+    } else if ((loads[0] === ms || options.drawn === ms) && !updates.length) {
+      if (options.drawn === undefined) loads.shift();
       run.event(id, { type: "loading", url: at });
       const { document, DOMParser } = parseHTML(
         `<html><body aria-hidden="${!!options.marked?.(ms)}">${html}</body></html>`,
@@ -163,6 +228,7 @@ function play(t: TestContext, options: Play) {
           elementFromPoint: (_: number, y: number) => all()[Math.floor(y)],
         });
       }
+      if (options.area) layOut(document);
       const { on } = options;
       for (const [selector, top] of [
         ["i", 0],
@@ -201,12 +267,12 @@ function play(t: TestContext, options: Play) {
           },
         },
       };
-      runInNewContext(script, {
+      const shownPage = {
         document,
         location: new URL(at),
         window,
         top: window,
-        ...(options.area && { target: { provider, ...options.area } }),
+        ...(options.debug && { scrollTo: options.debug }),
         URL,
         URLSearchParams,
         DOMParser,
@@ -225,8 +291,16 @@ function play(t: TestContext, options: Play) {
         }),
         Date,
         setTimeout: (fn: () => void, delay: number) =>
-          setTimeout(() => live === page && fn(), delay),
-      });
+          setTimeout(
+            () => live === page && fn(),
+            delay + (delay >= 1_000 ? (options.slow ?? 0) : 0),
+          ),
+      };
+      if (options.drawn !== undefined) context = shownPage;
+      runInNewContext(
+        reader(context && "window.__thrifttoEarly=true;"),
+        shownPage,
+      );
     }
     t.mock.timers.tick(25);
   }
@@ -1911,4 +1985,322 @@ test("the development log says why Blinkit's page showed no cards, in numbers an
     line({ ends: [200_000], begins: 3_000 }),
     / · no response · page had begun · loads 0$/,
   );
+});
+
+test("the development log says what BigBasket's cards tell of their delivery, before and after a scroll", (t) => {
+  const lines: string[] = [];
+  t.mock.method(console, "log", (line: string) => lines.push(line));
+  Object.assign(globalThis, { __DEV__: true });
+  t.after(() => Reflect.deleteProperty(globalThis, "__DEV__"));
+  const card = (n: number, badge: string) =>
+    (cards.bigbasket?.(n) ?? "").replace("<div>10 mins</div>", badge);
+  const header =
+    "<header><button>Delivers in 6 mins Private Lane 26A, 122002</button></header><p>Private Person</p>";
+  const badges = [
+    "<div>\u26a16 mins</div>",
+    '<img alt="Express" src="https://www.bbassets.com/static/bbnow-6min.svg?u=99">',
+    "<div><b>6</b> <i>mins</i></div>",
+    '<div aria-label="Private 10 hrs"></div>',
+    "<div>Tomorrow, 7 AM - 9 AM</div>",
+  ];
+  const look = (options: Partial<Play>) => {
+    lines.length = 0;
+    const run = play(t, {
+      provider: "bigbasket",
+      late: true,
+      ends: [1_000],
+      page: () => "",
+      debug: () => {},
+      ...options,
+    });
+    assert.equal(lines.length, 1);
+    assert.doesNotMatch(lines.join(), /private|lane|26a|122002|sample|99/i);
+    const [, now, waited, scrolled] =
+      / · delivery: read-.*? now: (.*) waited: (.*) scrolled: (.*) · loads/.exec(
+        lines[0] ?? "",
+      ) ?? [];
+    return { run, now, waited, scrolled, line: lines[0] ?? "" };
+  };
+
+  let down = false;
+  const mixed = look({
+    page: () =>
+      header +
+      badges
+        .concat(down ? "<div>10 mins</div>" : [])
+        .map((badge, i) => card(i + 1, badge))
+        .join(""),
+    debug: () => {
+      down = true;
+    },
+  });
+  assert.equal(
+    mixed.now,
+    "cards-5 quick-0 minutes-3 hours-1 later-1 none-0 words [ text * 6 mins x1 ] [ alt express x1 ] [ icon bbnow - 6min . svg x1 ] [ split 6 mins x1 ] [ text mins x1 ] [ aria … 10 hrs x1 ] [ text tomorrow , 7 am - 9 am x1 ] switch [ button delivers in 6 mins … , … ]",
+  );
+  assert.equal(mixed.waited, mixed.now);
+  assert.match(mixed.scrolled ?? "", /^cards-6 quick-1 minutes-3 /);
+
+  // A time that comes after its card, on a page that was slow already.
+  const tabs =
+    '<button role="tab" aria-selected="true">Slot delivery</button><button role="tab">bbnow</button>';
+  const late = look({
+    ends: [6_000],
+    page: (ms) =>
+      ms < 27_000
+        ? ""
+        : tabs + card(1, ms < 29_000 ? "" : "<div>10 mins</div>"),
+  });
+  assert.match(late.line, / · delivery: read-\d+ first-21\d\d\d now: /);
+  assert.equal(
+    late.now,
+    "cards-1 quick-0 minutes-0 hours-0 later-0 none-1 words-none switch [ tab-on slot delivery ] [ tab bbnow ]",
+  );
+  assert.match(late.waited ?? "", /^cards-1 quick-1 .* \[ text 10 mins x1 \]/);
+  // The looks change no answer.
+  assert.equal(late.run.outcome, "quickService");
+
+  // On a slow phone the looks take longer than what is left: the first one has asked for more time.
+  const slow = look({
+    ends: [6_000],
+    page: (ms) => (ms < 22_000 ? "" : card(1, "")),
+    slow: 1_500,
+  });
+  assert.equal(slow.run.outcome, "quickService");
+  const read = Number(/read-(\d+)/.exec(slow.line)?.[1]) + 6_000;
+  assert.ok(read > 22_000 && read < 27_000, `${read}`);
+
+  // Nothing of it for the user.
+  assert.doesNotMatch(captureScript, /scrolled|superfast|waited:/);
+  play(t, {
+    provider: "bigbasket",
+    late: true,
+    ends: [1_000],
+    page: () => card(1, ""),
+  });
+  assert.doesNotMatch(lines.at(-1) ?? "", /delivery:/);
+  Reflect.deleteProperty(globalThis, "__DEV__");
+  lines.length = 0;
+  play(t, {
+    provider: "bigbasket",
+    late: true,
+    ends: [1_000],
+    page: () => card(1, ""),
+    debug: () => {},
+  });
+  assert.deepEqual(lines, []);
+});
+
+test("a house number is no time in the development log", () => {
+  const { document } = parseHTML(
+    "<html><body><button>Delivery 12 H Block 7 m</button></body></html>",
+  );
+  assert.match(
+    deliveryTrace(document as unknown as Document),
+    / switch \[ button delivery … \]$/,
+  );
+  for (const line of ["text 12 h", "text 12h", "text 7m"])
+    assert.equal(safeDelivery(line), false);
+});
+
+test("a delivery line with any other word is not taken", () => {
+  assert.ok(safeDelivery("now: cards-5 words [ text 6 mins x2 ] switch-none"));
+  for (const line of ["now: Private", "text 122002", "text 6 mins\nLane", 5])
+    assert.equal(safeDelivery(line), false);
+});
+
+test("BigBasket's cards that come late get time for their minutes too", (t) => {
+  const provider = "bigbasket";
+  // The place stands, every card has its price; only the "10 mins" on them follows 2 s later.
+  for (const late of [false, true])
+    for (const cardsAt of [2_000, 7_000, 9_000, 14_000, 20_000]) {
+      const run = play(t, {
+        provider,
+        late,
+        ends: [1_000],
+        page: (ms) =>
+          ms < cardsAt
+            ? "<main></main>"
+            : ms < cardsAt + 2_000
+              ? listing(provider, 2).replaceAll("10 mins", "")
+              : listing(provider, 2),
+      });
+      assert.equal(run.outcome, "found", `cards after ${cardsAt} ms`);
+      assert.equal(run.count, 2, `cards after ${cardsAt} ms`);
+    }
+});
+
+test("BigBasket's cards that are only for later give no price, early or late, and wait little longer", (t) => {
+  const provider = "bigbasket";
+  // Cards that come early are answered 8 s after the script starts, as before; late ones get 3 s for their minutes.
+  for (const [cardsAt, answered] of [
+    [2_000, 10_250],
+    [9_000, 13_750],
+    [22_000, 26_750],
+  ] as const) {
+    const run = play(t, {
+      provider,
+      ends: [1_000],
+      page: (ms) =>
+        ms < cardsAt
+          ? "<main></main>"
+          : listing(provider, 2).replaceAll("10 mins", "Tomorrow"),
+    });
+    assert.equal(run.outcome, "quickService", `cards after ${cardsAt} ms`);
+    assert.ok(run.ms <= answered, `cards after ${cardsAt} ms: ${run.ms}`);
+    t.diagnostic(`${cardsAt} -> ${run.ms}`);
+  }
+});
+
+const unbadged = (html: string) => html.replaceAll("10 mins", "");
+test("Android: BigBasket's and Zepto's late products count as if the reader had only begun at the end of the load", (t) => {
+  for (const [provider, end, first] of [
+    ["bigbasket", 8_000, 25_000],
+    ["bigbasket", 10_000, 25_000],
+    ["zepto", 8_000, 17_000],
+  ] as const) {
+    const run = play(t, {
+      provider,
+      area,
+      drawn: 1_000,
+      ends: [end],
+      page: (ms) => shop(provider, ms < first ? 0 : 2),
+    });
+    assert.equal(run.count, 2, `${provider}: ${run.outcome} at ${run.ms}`);
+  }
+  // The minutes come late, too.
+  const badge = play(t, {
+    provider: "bigbasket",
+    area,
+    drawn: 1_000,
+    ends: [15_000],
+    page: (ms) =>
+      ms < 20_000 ? unbadged(shop("bigbasket", 2)) : shop("bigbasket", 2),
+  });
+  assert.equal(badge.count, 2, `${badge.outcome} at ${badge.ms}`);
+});
+
+test("Android: a good page's prices come before its load ends, also if that never ends", (t) => {
+  for (const provider of PROVIDERS)
+    for (const ends of [[15_000], []]) {
+      const run = play(t, {
+        provider,
+        area,
+        ...(provider === "amazon-now" && { at: nowResults }),
+        drawn: 1_000,
+        ends,
+        page: (ms) => shop(provider, ms < 2_000 ? 0 : 2),
+      });
+      assert.equal(run.count, 2, `${provider}: ${run.outcome}`);
+      assert.ok(run.ms < 7_000, `${provider}: ${run.ms}`);
+    }
+});
+
+test("Android: products drawn in steps are all there, and the usual reader waits for none of it", (t) => {
+  for (const provider of PROVIDERS) {
+    const at = provider === "amazon-now" && { at: nowResults };
+    const start = { provider, area, ...at, drawn: 1_000 };
+    for (const rest of [1_300, 2_500]) {
+      const run = play(t, {
+        ...start,
+        ends: [],
+        page: (ms) =>
+          shop(provider, ms < 2_000 ? 0 : ms < 2_000 + rest ? 4 : 20),
+      });
+      assert.equal(run.count, 20, `${provider}, rest ${rest}: ${run.outcome}`);
+    }
+    // The load ends while the early reader still waits.
+    const page = (ms: number) => shop(provider, ms < 2_000 ? 0 : 9);
+    const run = play(t, { ...start, ends: [2_500], page });
+    const main = play(t, { provider, area, ...at, ends: [2_500], page });
+    assert.equal(run.count, 9);
+    assert.equal(run.ms, main.ms, provider);
+  }
+  // As many cards, but one gets its minutes later.
+  const late = (shown: string) =>
+    shop("bigbasket", 1) +
+    (cards.bigbasket?.(2) ?? "").replace("10 mins", shown);
+  const run = play(t, {
+    provider: "bigbasket",
+    area,
+    drawn: 1_000,
+    ends: [],
+    page: (ms) => late(ms < 3_500 ? "" : "10 mins"),
+  });
+  assert.equal(run.count, 2);
+});
+
+test("Android: products under a header without the user's place don't count before the end of the load", (t) => {
+  for (const provider of PROVIDERS) {
+    const start = {
+      provider,
+      area,
+      ...(provider === "amazon-now" && { at: nowResults }),
+      ends: [12_000],
+    };
+    for (const before of ["", "Example Park 500001"]) {
+      // The default place's three products, then the header, then the user's two.
+      const run = play(t, {
+        ...start,
+        drawn: 1_000,
+        ends: [],
+        page: (ms) =>
+          ms < 7_000
+            ? shop(provider, 3, before)
+            : shop(provider, ms < 8_000 ? 3 : 2),
+      });
+      assert.equal(run.count, 2, `${provider}, "${before}": ${run.outcome}`);
+      assert.ok(run.ms >= 11_000, `${provider}: ${run.ms}`);
+    }
+    // A header that stays empty: the usual reader answers, as ever.
+    const page = () => shop(provider, 2, "");
+    const run = play(t, { ...start, drawn: 1_000, page });
+    const main = play(t, { ...start, page });
+    assert.equal(run.outcome, main.outcome, provider);
+    assert.equal(run.count, main.count, provider);
+    assert.equal(run.ms, main.ms, provider);
+    assert.ok(run.ms > 12_000, provider);
+  }
+});
+
+test("Android: reading from the drawn page on never gives up earlier, says less or ends later than from the load's end on", (t) => {
+  const words = (html: string) => (provider: Provider) =>
+    shop(provider, 0, "") + html;
+  const pages: [string, (provider: Provider) => string][] = [
+    ["blank", () => ""],
+    ["empty shop", (provider) => shop(provider, 0)],
+    ["place prompt", words("<p>Select your delivery location</p>")],
+    ["sign-in", words("<p>Log in to continue</p>")],
+    ["sheet", words('<div role="dialog"><p>Welcome</p></div>')],
+    ["check", words("<p>Verify you are human</p>")],
+    ["no minutes", (provider) => unbadged(shop(provider, 2))],
+    ["another place", (provider) => shop(provider, 2, "Example Park 500001")],
+  ];
+  let early = 0;
+  for (const provider of PROVIDERS)
+    for (const late of [false, true])
+      for (const end of [1_025, 8_000, 14_000])
+        for (const [name, before] of pages)
+          for (const first of [3_000, 12_000, 25_000, Infinity]) {
+            const options: Play = {
+              provider,
+              area,
+              late,
+              begins: 500,
+              ends: [end],
+              ...(provider === "amazon-now" && { at: nowResults }),
+              page: (ms) => (ms < first ? before(provider) : shop(provider, 2)),
+            };
+            const main = play(t, options);
+            const run = play(t, { ...options, drawn: 1_000 });
+            const what = `${provider}, late ${late}, load ${end}, ${name} until ${first}: ${main.outcome} ${main.count} at ${main.ms}, now ${run.outcome} ${run.count} at ${run.ms}`;
+            assert.ok(run.ms <= main.ms, what);
+            assert.ok(run.count >= main.count, what);
+            if (run.ms < main.ms) early++;
+            if (!run.count) {
+              assert.equal(run.outcome, main.outcome, what);
+              assert.equal(run.ms, main.ms, what);
+            }
+          }
+  assert.ok(early > 100, `the early reader answered ${early} times`);
 });

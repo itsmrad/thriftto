@@ -12,6 +12,7 @@ const scripts = [
   ["locationScript", "location-start.ts", "thriftto-location"],
   ["locationDebugScript", "location-start.ts", "thriftto-location"],
   ["captureScript", "capture-inject.ts", "thriftto-capture"],
+  ["captureDebugScript", "capture-inject.ts", "thriftto-capture"],
   ["listingScript", "listing-inject.ts", "__thrifttoListing"],
   ["cartScript", "cart-inject.ts", "thriftto-cart"],
   ["cartDebugScript", "cart-inject.ts", "thriftto-cart"],

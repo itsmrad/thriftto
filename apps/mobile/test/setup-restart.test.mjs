@@ -618,6 +618,131 @@ test("restart: a store that was in doubt before is read once more, too, and JioM
   assert.doesNotMatch(await ui.load(pageOf(ui, "jiomart")), /"waits":true/);
 });
 
+test("restart: the stores that answered the first search have their places read before the silent ones, with no more loads", async (t) => {
+  const stores = ["blinkit", "zepto", "instamart", "bigbasket", "amazon-now"];
+  const quick = ["bigbasket", "amazon-now"];
+  const item = {
+    ...milk("SAMPLE1234"),
+    productUrl: "https://www.amazon.in/dp/SAMPLE1234",
+  };
+  const ui = await restarted(t, stores);
+  await ui.search();
+  let shown;
+  for (let second = 1; second <= 600; second++) {
+    await ui.tick(1000);
+    assert.ok(ui.webs().length <= 2, "a third page");
+    for (const store of quick) {
+      if (!pageOf(ui, store)) continue;
+      if (setUps(ui).includes(pageOf(ui, store))) {
+        assert.equal(ui.hasPriceTile(), !!shown, "a price before its place");
+        await say(ui, store, "synced");
+      } else if (store === "bigbasket") await ui.capture(store);
+      else await ui.capture("amazon", [item]);
+    }
+    if (!shown && ui.hasPriceTile()) shown = second;
+  }
+  // One search and one look each.
+  assert.deepEqual(
+    stores.map((store) => times(ui, store)),
+    [2, 2, 2, 2, 2],
+  );
+  // The search ends with its slowest store after 40 s. A silent look alone takes 60 to 90 s.
+  assert.ok(shown <= 45, `the first price came after ${shown} s`);
+});
+
+test("restart: a store's price shows after its own look, while another store is still searching", async (t) => {
+  const ui = await restarted(t, ["blinkit", "zepto"]);
+  await ui.search();
+  await ui.capture("blinkit", [milk(1, "blinkit")]);
+  assert.equal(ui.hasPriceTile(), false);
+  assert.deepEqual(waitingFor(ui), ["blinkit"]);
+  assert.equal(ui.webs().length, 2);
+  await say(ui, "blinkit", "synced");
+  assert.equal(ui.hasPriceTile(), true);
+  ui.label("Zepto: Searching…");
+  // Zepto hasn't answered, so its place waits.
+  assert.deepEqual(waitingFor(ui), []);
+  await ui.capture("zepto");
+  assert.deepEqual(waitingFor(ui), ["zepto"]);
+  await say(ui, "zepto", "synced");
+  await ui.tick(600_000);
+  assert.deepEqual([times(ui, "blinkit"), times(ui, "zepto")], [2, 2]);
+  // The next search asks both at once, and nobody's place.
+  await next(ui, "bread");
+  assert.equal(ui.webs().length, 2);
+  assert.deepEqual(waitingFor(ui), []);
+});
+
+test("restart: a look takes no page from a store that still waits for its search", async (t) => {
+  const stores = ["blinkit", "zepto", "bigbasket", "amazon-now"];
+  const ui = await restarted(t, stores);
+  await ui.search();
+  const open = () =>
+    ui
+      .webs()
+      .map((web) => storeOf(web.source.uri))
+      .toSorted();
+  await ui.capture("blinkit", [milk(1, "blinkit")]);
+  await ui.capture("zepto");
+  assert.deepEqual(open(), ["amazon-now", "bigbasket"]);
+  assert.deepEqual(waitingFor(ui), []);
+  await ui.capture("amazon", []);
+  // The first page that no search needs.
+  assert.deepEqual(open(), ["bigbasket", "blinkit"]);
+  assert.deepEqual(waitingFor(ui), ["blinkit"]);
+  assert.equal(ui.hasPriceTile(), false);
+  await say(ui, "blinkit", "synced");
+  assert.equal(ui.hasPriceTile(), true);
+  assert.deepEqual(open(), ["bigbasket", "zepto"]);
+  // The search ends, and the look that goes on is not cut off.
+  await ui.capture("bigbasket");
+  assert.equal(ui.webs().length, 2);
+  assert.ok(waitingFor(ui).includes("zepto"));
+  for (let i = 0; i < stores.length && waitingFor(ui).length; i++)
+    await say(ui, waitingFor(ui)[0], "synced");
+  await ui.tick(600_000);
+  assert.deepEqual(
+    stores.map((store) => times(ui, store)),
+    [2, 2, 2, 2],
+  );
+});
+
+test("restart: a look that fails beside a search shows no price, and the place is set only after the search", async (t) => {
+  withAutomaticSteps(t);
+  const ui = await restarted(t, ["blinkit", "zepto"]);
+  await ui.search();
+  await ui.capture("blinkit", [milk(1, "blinkit")]);
+  await say(ui, "blinkit", "manual");
+  await ui.tick(1000);
+  assert.equal(ui.hasPriceTile(), false);
+  calm(ui, STORES.blinkit);
+  assert.deepEqual(waitingFor(ui), []);
+  assert.equal(times(ui, "blinkit"), 2);
+  await ui.capture("zepto");
+  await ui.tick(1000);
+  assert.equal(times(ui, "blinkit"), 3);
+  assert.equal(ui.hasPriceTile(), false);
+});
+
+test("restart: a new search during a look repeats that look once, not more", async (t) => {
+  const ui = await restarted(t, ["blinkit", "zepto"]);
+  await ui.search();
+  await ui.capture("blinkit", [milk(1, "blinkit")]);
+  assert.deepEqual(waitingFor(ui), ["blinkit"]);
+  await next(ui, "bread");
+  assert.equal(ui.webs().length, 2);
+  assert.deepEqual(waitingFor(ui), []);
+  await ui.capture("blinkit", [milk(1, "blinkit")]);
+  assert.deepEqual(waitingFor(ui), ["blinkit"]);
+  await ui.capture("zepto");
+  await say(ui, "blinkit", "synced");
+  await say(ui, "zepto", "synced");
+  await ui.tick(600_000);
+  // Two searches, the look and its repetition.
+  assert.equal(times(ui, "blinkit"), 4);
+  assert.ok(times(ui, "zepto") <= 4);
+});
+
 test("restart: a look that gets no answer is not repeated, and only then the store says so", async (t) => {
   const ui = await restarted(t, ["blinkit"]);
   await ui.search();

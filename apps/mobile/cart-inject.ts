@@ -3,12 +3,16 @@ import {
   blinkitSearchCards,
   hostProvider,
   instamartSearchCards,
+  isCounter,
   nowAddLabel,
+  nowInBasket,
   nowSellingPrice,
+  nowSizeText,
   packText,
   parseInr,
   parseUrl,
   productIdFromUrl,
+  SAYS_NO,
 } from "@thriftto/capture";
 import { askingSheets, overlaid } from "./address-search";
 import { ELSEWHERE } from "./bridge";
@@ -38,6 +42,11 @@ type CartWindow = Window & {
 /** shortcut: ADD and + controls are found by visible label text; unverified on every store until a phone test. */
 const ADD =
   /^(?:add|add to cart|add to basket|add to bag|add item|add item to cart)$/i;
+/** Words that mean several pieces: "Pack of 2", "x 2". */
+const PIECES = /(?:\b(?:pack|combo|set)\s+of|\bx|×)\s*(?!1\b)[1-9]/i;
+/** Words that name an amount, whether packText can tell the size from them or not. */
+const AMOUNT =
+  /\d\s*(?:ml|millilit(?:re|er)s?|l|ltrs?|lit(?:re|er)s?|g|gms?|grams?|kgs?|kilograms?|pcs?|pieces?|packs?|units?)\b/i;
 const PLUS =
   /^(?:\+|increase(?: item)?(?: quantity)?|increment(?: quantity)?|add one(?: more)?|plus|add one item)$/i;
 const MINUS =
@@ -65,6 +74,8 @@ const BUSY =
   '[role="progressbar"]:not([aria-valuenow]),[class*="skeleton" i],[class*="shimmer" i],[class*="spinner" i]';
 const BASKET =
   '[data-testid="cart-bar"],[data-testid="cart-button"],a[href^="/cart"],a[href^="/viewcart"],a[href="/instamart/cart"],a[href^="/basket"]';
+/** Zepto's products are waited for as long as in its search (settleMs). */
+const ZEPTO_MS = 13_000;
 const CARDS =
   '[data-testid="item-collection-card-full"],[data-testid="buttonpair-add"]';
 
@@ -487,10 +498,22 @@ const markedQuick = (card: Element, id: string) =>
         (row) => row.productId === id && row.quickService,
       );
 
-function scopedListing(id: string, readback: boolean) {
+/** How often a card says "Sponsored" in a line of its own, as Amazon Now's adverts do. */
+const adverts = (card: Element) =>
+  [card, ...card.querySelectorAll("*")]
+    .flatMap((el) => [...el.childNodes])
+    .filter(
+      (node) =>
+        node.nodeType === 3 &&
+        /^\s*sponsored\s*$/i.test(node.textContent ?? ""),
+    ).length;
+
+/** `kept`: only a product that Amazon Now's basket already holds. */
+function scopedListing(id: string, readback: boolean, kept = false) {
   unmarked = false;
-  if (!params?.label || params.quantity !== 1) return;
+  if (!params?.label) return;
   const provider = hostProvider(url);
+  if (params.quantity !== 1 && provider !== "jiomart") return;
   let cards: HTMLElement[];
   if (provider === "bigbasket" && /^\/ps\/?$/.test(url.pathname)) {
     cards = [
@@ -529,29 +552,76 @@ function scopedListing(id: string, readback: boolean) {
     provider === "amazon-now" &&
     url.pathname === "/tez/browse/search"
   ) {
-    cards = [
+    const all = [
       ...document.querySelectorAll<HTMLElement>(
         '[data-csa-c-search-result-count] div[role="button"]',
       ),
-    ].filter(
+    ];
+    /** Our product's card without an Add, as it is once the basket holds it. */
+    const counted = all.filter(
       (card) =>
-        card.querySelector(
-          `button[data-csa-c-content-id="AsinFaceout-AddToCart-${id}"]`,
-        ) ||
-        (readback &&
-          (card === selectedCard ||
-            card.querySelector(
-              `button[data-csa-c-content-id^="AsinFaceout-"][data-csa-c-content-id$="-${id}"]`,
-            )) &&
-          !card.querySelector(
-            'button[data-csa-c-content-id^="AsinFaceout-AddToCart-"]',
+        !card.querySelector(
+          'button[data-csa-c-content-id^="AsinFaceout-AddToCart-"]',
+        ) &&
+        ((readback && card === selectedCard) ||
+          card.querySelector(
+            `button[data-csa-c-content-id^="AsinFaceout-"][data-csa-c-content-id$="-${id}"]`,
           )),
     );
+    // Before the press nothing is added then, whatever stands on its other card: `kept` reads the number.
+    if (counted.length && !readback && !kept) return;
+    if (kept)
+      cards = all.filter(
+        (card) => nowInBasket(card, params?.label ?? "") === id,
+      );
+    else
+      cards = counted.length
+        ? counted
+        : all.filter((card) =>
+            card.querySelector(
+              `button[data-csa-c-content-id="AsinFaceout-AddToCart-${id}"]`,
+            ),
+          );
   } else return;
   const element = cards[0];
   if (__DEV__) lookedAt = element;
-  if (!element || cards.length !== 1)
+  // Amazon Now shows a product as an advert beside its normal card, too.
+  if (
+    !element ||
+    (cards.length > 1 &&
+      (provider !== "amazon-now" ||
+        cards.filter((card) => !adverts(card)).length > 1))
+  )
     return lose(element ? "two_cards" : "no_card");
+  const found = [];
+  for (const card of cards) {
+    const read = scopedCard(card, id, provider, readback, kept);
+    if (!read) return;
+    found.push(read);
+  }
+  const [first] = found;
+  if (
+    !first ||
+    found.some(
+      (card) =>
+        card.count !== first.count ||
+        paise(card.priceInr) !== paise(first.priceInr),
+    )
+  )
+    return lose("two_cards");
+  const chosen = found.find((card) => !adverts(card.element)) ?? first;
+  if (!readback && !kept) selectedCard = chosen.element;
+  return chosen;
+}
+
+function scopedCard(
+  element: HTMLElement,
+  id: string,
+  provider: "bigbasket" | "jiomart" | "amazon-now",
+  readback: boolean,
+  kept: boolean,
+) {
+  if (!params?.label) return;
   if (!visible(element)) return lose("card_hidden");
   if (
     element.closest(
@@ -562,10 +632,13 @@ function scopedListing(id: string, readback: boolean) {
     )
   )
     return lose("card_in_sheet");
+  const said = element.textContent ?? "";
   if (
-    /sponsored|advertisement|unavailable|sold out|out of stock|notify me|checkout|payment|buy now/i.test(
-      element.textContent ?? "",
-    )
+    /advertisement|unavailable|sold out|out of stock|notify me|checkout|payment|buy now/i.test(
+      said,
+    ) ||
+    (said.match(/sponsored/gi)?.length ?? 0) !==
+      (provider === "amazon-now" ? adverts(element) : 0)
   )
     return lose("card_words");
   const fields = [...element.querySelectorAll<HTMLElement>("*")].filter(
@@ -597,12 +670,44 @@ function scopedListing(id: string, readback: boolean) {
       listing.pack !== params.pack)
   )
     return lose("listing_differs");
+  const title = params.label;
+  const sizeText =
+    provider === "amazon-now" ? nowSizeText(element, title) : text;
   const sizes = new Set(
     fields
       .filter((el) => !el.childElementCount)
-      .map((el) => packText(text(el)))
+      .map((el) => packText(sizeText(el)))
       .filter(Boolean),
   );
+  // A size beside "Pack of 2" is one piece only, unless the name says the same. Leaves only: joined text can't be trusted.
+  if (
+    provider === "amazon-now" &&
+    fields.some((el) => {
+      const line = sizeText(el).trim().replace(/\s+/g, " ");
+      return (
+        !el.childElementCount &&
+        PIECES.test(line) &&
+        !packText(line) &&
+        !title.toLowerCase().includes(line.toLowerCase())
+      );
+    })
+  )
+    return lose("pack_differs");
+  // As the search does: a card that shows no size has it in its name, which can be the photo's text only.
+  // Not while the card names another amount, or one we can't read: "Pack of 2" is not the one piece we saved.
+  if (provider === "amazon-now" && !sizes.size) {
+    const named = packText(title);
+    if (
+      named &&
+      !fields.some((el) => {
+        const line = sizeText(el);
+        return (
+          (PIECES.test(line) || AMOUNT.test(line)) && packText(line) !== named
+        );
+      })
+    )
+      sizes.add(named);
+  }
   if (sizes.size ? sizes.size !== 1 || !sizes.has(params.pack) : !listing)
     return lose("pack_differs");
   const selling =
@@ -634,7 +739,19 @@ function scopedListing(id: string, readback: boolean) {
           : "no_price",
     );
   const buttons = fields.filter((el) => el.matches("button"));
-  const title = params.label;
+  if (kept) {
+    const [button, more] = buttons;
+    let box: Element | null | undefined = button;
+    while (box && more && !box.contains(more)) box = box.parentElement;
+    // The number between its two buttons: a price can be a bare number, too.
+    const numbers = fields.flatMap((el) =>
+      box?.contains(el) ? (stepperCount(el) ?? []) : [],
+    );
+    const [count] = numbers;
+    return button && more && count && numbers.length === 1
+      ? { element, button, count, priceInr, minus: undefined }
+      : undefined;
+  }
   const adds = buttons.filter((el) =>
     provider === "amazon-now"
       ? nowAddLabel(label(el), title)
@@ -663,7 +780,6 @@ function scopedListing(id: string, readback: boolean) {
       unmarked = true;
       return;
     }
-    selectedCard = element;
     return { element, button, count: 0, priceInr, minus: undefined };
   }
   if (adds.length) return lose("add_there");
@@ -677,7 +793,12 @@ function scopedListing(id: string, readback: boolean) {
           : "no_number",
     );
   }
-  for (const count of fields.filter((el) => stepperCount(el) === 1)) {
+  // Our one piece leaves a 1; further ones, at JioMart, are pressed on the plus beside the number.
+  // Before the press any number but 0 is what the basket holds already.
+  for (const count of fields) {
+    const number = stepperCount(count);
+    if (!number || (readback && params.quantity === 1 && number !== 1))
+      continue;
     let box = count.parentElement;
     for (
       let i = 0;
@@ -713,23 +834,59 @@ function scopedListing(id: string, readback: boolean) {
           (controls.some((el) => MINUS.test(label(el))) &&
             controls.some((el) => PLUS.test(label(el)))))
       )
-        return { element, button: count, count: 1, priceInr, minus: undefined };
+        return {
+          element,
+          button:
+            (params.quantity !== 1 &&
+              controls.find((el) => PLUS.test(label(el)))) ||
+            count,
+          count: number,
+          priceInr,
+          minus: undefined,
+        };
     }
   }
 }
 
+/** At Zepto also by the words that its search goes by: it tells the two prices apart where no line may be computed. */
+const struck = (el: Element) =>
+  !!el.closest("del,s,strike") ||
+  !!getComputedStyle(el).textDecorationLine?.includes("line-through") ||
+  (hostProvider(url) === "zepto" &&
+    /mrp|line-through/i.test(
+      `${el.id} ${el.getAttribute("class")} ${el.getAttribute("style")}`,
+    ));
+
 /** A price to pay on a listing card: not struck out, and not what only Flipkart's "XtraSaver" offers it for. */
 function payable(el: Element) {
-  if (
-    !el.textContent?.includes("₹") ||
-    el.closest("del,s,strike") ||
-    getComputedStyle(el).textDecorationLine?.includes("line-through")
-  )
-    return false;
+  if (!el.textContent?.includes("₹") || struck(el)) return false;
   let box: Element | null = el;
   while (box && box.textContent?.trim() === el.textContent.trim())
     box = box.parentElement;
   return !/^₹[\d,.\s]+XtraSaver$/i.test(box?.textContent?.trim() ?? "");
+}
+
+/** Zepto shows in a badge what a product saves: "₹4", exactly the struck price less the one beside it, or "₹4 OFF". */
+function withoutSaving(prices: HTMLElement[], old: HTMLElement[]) {
+  const text = (el: Element) => el.textContent?.trim() ?? "";
+  const left = prices.filter((el) => !/^₹\s*[\d,.]+\s*off$/i.test(text(el)));
+  const pairs = left.flatMap((price) =>
+    old
+      .filter((el) => price.parentElement?.contains(el))
+      .map((el) => ({ price, old: el })),
+  );
+  const [pair] = pairs;
+  if (!pair || pairs.length !== 1) return left;
+  const saving =
+    paise(parseInr(text(pair.old)) ?? "") -
+    paise(parseInr(text(pair.price)) ?? "");
+  // The badge can stand beside the struck price instead: then the "saving" is the price the user agreed to, and the other isn't.
+  const agreed = paise(params?.priceInr ?? "");
+  if (saving === agreed && paise(parseInr(text(pair.price)) ?? "") !== agreed)
+    return left;
+  return left.filter(
+    (el) => el === pair.price || paise(parseInr(text(el)) ?? "") !== saving,
+  );
 }
 
 /**
@@ -760,11 +917,19 @@ function minutesCard(link: HTMLElement) {
 const UNWANTED =
   /\b(ad|sponsored|advertisement|unavailable|sold out|out of stock|notify me|checkout|payment|buy now)\b/i;
 
+/** Zepto's sign on a card that is an advert. */
+const ADVERT = '[data-slot-id="SponsorTag"],img[alt="Ad icon.png" i]';
+
+/**
+ * Zepto shows a product twice, as an advert and as a normal card (seen 25 Dec 2026). Every card of it that shows a price
+ * must be read and tell the same name, pack and price, else nothing is pressed. A counter on any of them is the
+ * product's; several must agree, and count once.
+ */
 function listingTarget(id: string, readback: boolean) {
   const provider = hostProvider(url);
   if (
     !params?.label ||
-    params.quantity !== 1 ||
+    (params.quantity !== 1 && provider !== "zepto") ||
     (provider !== "zepto" && provider !== "flipkart-minutes") ||
     (url.pathname !== "/search" &&
       !(provider === "flipkart-minutes" && url.pathname === "/hyperlocal/pr"))
@@ -779,8 +944,44 @@ function listingTarget(id: string, readback: boolean) {
       productIdFromUrl(provider, href.href) === id
     );
   });
-  const link = links[0];
-  if (!link || links.length !== 1) return;
+  if (links.length > 1 && provider !== "zepto") return;
+  const found = [];
+  for (const link of links) {
+    const card = listingCard(link, provider);
+    if (card) found.push({ ...card, advert: !!link.querySelector(ADVERT) });
+    else if (
+      links.length === 1 ||
+      [...link.querySelectorAll("*")].some(
+        (el) =>
+          !el.childElementCount && el.textContent?.includes("₹") && visible(el),
+      )
+    )
+      return;
+  }
+  const [first] = found;
+  if (
+    !first ||
+    found.some((card) => paise(card.priceInr) !== paise(first.priceInr))
+  )
+    return;
+  const counted = found.filter((card) => card.count);
+  const count = counted[0]?.count ?? 0;
+  if (
+    counted.some((card) => card.count !== count) ||
+    // Our one piece leaves a 1 and nothing else; further ones are pressed on the plus beside the number.
+    // Before the press any number but 0 is what the basket holds already.
+    (readback && (!count || (params.quantity === 1 && count !== 1)))
+  )
+    return;
+  const cards = counted.length ? counted : found;
+  return cards.find((card) => !card.advert) ?? cards[0];
+}
+
+function listingCard(
+  link: HTMLAnchorElement,
+  provider: "zepto" | "flipkart-minutes",
+) {
+  if (!params?.label) return;
   const card = provider === "zepto" ? link : minutesCard(link);
   if (
     !card ||
@@ -830,7 +1031,12 @@ function listingTarget(id: string, readback: boolean) {
       ),
     );
   const packs = fields.filter((el) => packText(el.textContent));
-  const prices = fields.filter(payable);
+  let prices = fields.filter(payable);
+  if (provider === "zepto")
+    prices = withoutSaving(
+      prices,
+      fields.filter((el) => el.textContent?.includes("₹") && struck(el)),
+    );
   const price = prices[0];
   const priceInr = price && parseInr(price.textContent);
   const pack = packs[0];
@@ -862,7 +1068,6 @@ function listingTarget(id: string, readback: boolean) {
   if (!element || !card.contains(element)) return;
   if (adds.length) {
     if (
-      readback ||
       adds.length !== 1 ||
       counts.length ||
       !button.matches(provider === "zepto" ? "button" : "div")
@@ -870,27 +1075,35 @@ function listingTarget(id: string, readback: boolean) {
       return;
     return { element, button, count: 0, priceInr, minus: undefined };
   }
-  if (counts.length !== 1 || stepperCount(button) !== 1) return;
+  const count = stepperCount(button);
+  if (counts.length !== 1 || !count) return;
   let group = button.parentElement;
   for (
     let depth = 0;
     group && depth < 3 && element.contains(group);
     depth++, group = group.parentElement
   ) {
-    if (group.textContent?.trim() !== "1") return;
+    if (group.textContent?.trim() !== `${count}`) return;
     const icons = group.querySelectorAll("svg");
     const controls = [...group.querySelectorAll("button")];
+    const plus = controls.find((el) => PLUS.test(label(el)));
     if (
       provider === "zepto"
         ? controls.length === 2 &&
           controls.every(visible) &&
           controls.some((el) => MINUS.test(label(el))) &&
-          controls.some((el) => PLUS.test(label(el)))
+          plus
         : group.children.length === 3 &&
           icons.length === 2 &&
           [...icons].every(visible)
     )
-      return { element, button, count: 1, priceInr, minus: undefined };
+      return {
+        element,
+        button: params.quantity === 1 || !plus ? button : plus,
+        count,
+        priceInr,
+        minus: undefined,
+      };
   }
 }
 
@@ -898,6 +1111,52 @@ const itemCard = (id: string) =>
   params?.searchOnly ? searchCard(id) : productCard(id);
 const UNAVAILABLE =
   /out of stock|sold out|unavailable|not available|notify me/i;
+
+const NAMES = ["aria-label", "aria-labelledby", "title", "alt"];
+
+/**
+ * Blinkit's counter: one number between two buttons with pictures and no name (seen 25 Dec 2026). The plus is the one
+ * right of the number, and only if the page's order and the screen say so. Anything else in the box: no counter.
+ */
+function pictureCounter(box: HTMLElement) {
+  const parts = [...box.querySelectorAll<HTMLElement>("*")];
+  const [number, another] = parts.filter(
+    (el) => stepperCount(el) !== undefined,
+  );
+  const [minus, plus, extra] = parts.filter((el) =>
+    el.matches(`${CONTROLS},a,input,select`),
+  );
+  const count = number && stepperCount(number);
+  if (!count || another || !minus || !plus || extra) return;
+  if (
+    label(box) !== `${count}` ||
+    ![minus, plus].every(
+      (el) =>
+        el.matches("button") &&
+        visible(el) &&
+        !el.textContent?.trim() &&
+        ![el, ...el.querySelectorAll("*")].some((part) =>
+          NAMES.some((name) => part.getAttribute(name)?.trim()),
+        ),
+    ) ||
+    parts.indexOf(minus) > parts.indexOf(number) ||
+    parts.indexOf(plus) < parts.indexOf(number)
+  )
+    return;
+  const [left, middle, right] = [minus, number, plus].map((el) => {
+    const { left, top, width, height } = el.getBoundingClientRect();
+    return { left, top, right: left + width, bottom: top + height };
+  });
+  if (!left || !middle || !right) return;
+  const x = (middle.left + middle.right) / 2;
+  const y = (middle.top + middle.bottom) / 2;
+  const beside = [left, right].every(
+    ({ top, bottom }) => top < y && y < bottom,
+  );
+  return beside && left.right <= x && x <= right.left
+    ? { plus, count }
+    : undefined;
+}
 
 function target(id: string, readback = false) {
   if (!active()) return;
@@ -918,6 +1177,17 @@ function target(id: string, readback = false) {
         MINUS.test(label(el)),
       ),
     );
+  // One piece needs no plus: it is only read back, below.
+  if (blinkit && !buttons.length && (params?.quantity ?? 1) > 1) {
+    const [box, other] =
+      element.querySelectorAll<HTMLElement>('div[role="button"]');
+    const counter =
+      box && !other && visible(box) ? pictureCounter(box) : undefined;
+    if (counter) {
+      const { plus, count } = counter;
+      return { element, button: plus, count, priceInr, minus: undefined };
+    }
+  }
   if (blinkit && readback && !buttons.length) {
     const steppers =
       element.querySelectorAll<HTMLElement>('div[role="button"]');
@@ -980,6 +1250,30 @@ function target(id: string, readback = false) {
       return;
     return { element, button, count, priceInr, minus: minus[0] };
   }
+}
+
+/**
+ * A product that the store's basket already holds, on the cards that the search reads as such: Amazon Now's and
+ * Blinkit's with pictures for signs. Asked only before the first press, and only for the number: no button here is pressed.
+ */
+function alreadyThere(id: string) {
+  if (!active()) return;
+  if (hostProvider(url) === "amazon-now")
+    return params?.label ? scopedListing(id, false, true) : undefined;
+  const card = blinkit ? itemCard(id) : undefined;
+  const text = card?.element.textContent ?? "";
+  if (!card || SAYS_NO.test(text) || /sponsored|\bmrp\b/i.test(text)) return;
+  const [counter, other] = [
+    ...card.element.querySelectorAll<HTMLElement>("*"),
+  ].filter((el) => visible(el) && isCounter(el));
+  const count = Number(counter?.children[1]?.textContent);
+  // A number to choose beside an Add is not in the basket yet.
+  const add = [...card.element.querySelectorAll(CONTROLS)].some(
+    (el) => ADD.test(label(el)) && !counter?.contains(el),
+  );
+  return counter && count && !other && !add
+    ? { ...card, button: counter, count, minus: undefined }
+    : undefined;
 }
 
 const MESSAGES =
@@ -1334,7 +1628,8 @@ async function run(id: string, quantity: number, expected: string) {
   const late =
     !!params?.label &&
     ["bigbasket", "jiomart"].includes(hostProvider(url) ?? "");
-  const limit = slow ? SLOW_MS : late ? LATE_MS : SETTLE_MS;
+  const zepto = !!params?.label && hostProvider(url) === "zepto";
+  const limit = slow ? SLOW_MS : late ? LATE_MS : zepto ? ZEPTO_MS : SETTLE_MS;
   const began = Date.now();
   let drawn: number | undefined;
   /** Our card's "Add" and price, for how long they stand there, and when we last looked. */
@@ -1354,7 +1649,8 @@ async function run(id: string, quantity: number, expected: string) {
       }
       if (page !== "ok" && page !== "covered") return "blocked";
       if (away !== undefined && away >= SURE_MS) return "away";
-      const found = away === undefined ? target(id) : undefined;
+      const found =
+        away === undefined ? (target(id) ?? alreadyThere(id)) : undefined;
       // A sheet over the page may still close.
       unsettled = page === "ok" && !!found && pressable(found.button);
       if (!unsettled || !found || basketUnknown(found.button)) held = undefined;
@@ -1372,7 +1668,8 @@ async function run(id: string, quantity: number, expected: string) {
         return ms >= STEADY_MS ? found : undefined;
       }
       // Products stand there: ours gets the usual time from then on.
-      if (slow ? document.querySelector(CARDS) : late && listed())
+      const cards = slow ? CARDS : zepto && '[data-testid="product-card"]';
+      if (cards ? document.querySelector(cards) : late && listed())
         drawn ??= Date.now();
       return Date.now() - began >= limit ||
         (drawn !== undefined && Date.now() - drawn >= SETTLE_MS)

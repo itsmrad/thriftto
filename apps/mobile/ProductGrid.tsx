@@ -22,7 +22,7 @@ import {
 } from "./grid";
 import { ProductImage } from "./ProductImage";
 import { price } from "./products";
-import { quoteAge } from "./quotes";
+import { packKey, quoteAge } from "./quotes";
 import type { StoreResult } from "./search";
 import {
   availableQuantity,
@@ -496,7 +496,9 @@ export function AddSheet({
   const [quantity, setQuantity] = useState(1);
   if (!size) return null;
   // By name: a store that answers late can change the order. Only the user's tap changes the pack or a chosen store.
-  const listed = product.packs.find((entry) => entry.pack === size);
+  const listed = product.packs.find(
+    (entry) => packKey(entry.pack) === packKey(size),
+  );
   const pack = listed ?? { pack: size, items: [] };
   const packs = listed ? product.packs : [...product.packs, pack];
   const best = lowest(pack, now, unconfirmed);
@@ -528,7 +530,13 @@ export function AddSheet({
   const count = wait ? quantity : Math.max(0, Math.min(quantity, limit));
   const name =
     (low?.item ?? pack.items[0] ?? product.packs[0]?.items[0])?.label ?? "";
-  const total = wait ?? (picked ? price(paise(picked.priceInr) * count) : "—");
+  /** A price whose place isn't confirmed stands in no total. */
+  const each = count > 1 && !!picked && unconfirmed.includes(picked.provider);
+  const total =
+    wait ??
+    (picked
+      ? `${price(paise(picked.priceInr) * (each ? 1 : count))}${each ? " each" : ""}`
+      : "—");
   const where = choice === "auto" ? "auto-adjust" : STORES[choice].name;
   return (
     <Sheet
@@ -576,7 +584,9 @@ export function AddSheet({
             }}
             style={s.primary}
           >
-            <Text style={s.primaryText}>{wait ?? `Add · ${total}`}</Text>
+            <Text style={s.primaryText}>
+              {wait ?? `Add ${each ? `${count} ` : ""}· ${total}`}
+            </Text>
           </Button>
         </View>
       }
