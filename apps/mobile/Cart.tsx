@@ -1023,9 +1023,20 @@ export function CartSheet({
     };
     if (!items.some((item) => item.opened)) return next();
     const { name } = STORES[provider];
+    // "Not ordered" opens the store's cart, where another number than ours may stand: said before, not after.
+    const changed = items
+      .filter((item) => item.opened && item.opened !== item.quantity)
+      .map(
+        (item) =>
+          `${item.label} · ${item.pack}: ${item.opened} before, now ${item.quantity} here`,
+      );
     askOrdered(
       provider,
-      `If you may have paid, first check your orders on ${name}, or your bank. What you added there may still be in its cart, so thriftto won't add it again.`,
+      `If you may have paid, first check your orders on ${name}, or your bank. What you added there may still be in its cart, so thriftto won't add it again.${
+        changed.length
+          ? `\n\n${name}'s cart may have another number:\n${changed.join("\n")}\nCheck the number on ${name}'s page.`
+          : ""
+      }`,
       "Cancel",
       () => finish(provider),
       { text: "Not ordered", onPress: next },
