@@ -116,7 +116,7 @@ test("the minutes of a product page's bar are not the product's, those beside it
   };
   assert.equal(quick(""), false);
   assert.equal(quick("<div>5 mins</div>"), true);
-  assert.equal(quick("<div>2 hrs</div>"), false);
+  assert.equal(quick("<div>5 mins</div><div>2 hrs</div>"), false);
 });
 
 test("a selling price above MRP, hidden paise, and unclear stock are skipped", () => {
