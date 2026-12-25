@@ -56,6 +56,7 @@ import type { TestAdd } from "./dev-e2e";
 import {
   brands,
   byBrand,
+  current as isCurrent,
   keepPlaces,
   type Sort,
   sortProducts,
@@ -993,22 +994,30 @@ function Compare({
     product.packs.every((pack) =>
       pack.items.every((item) => rereading.includes(item.provider)),
     );
-  // A price that counts is never beside or below one that doesn't.
-  const offered = matches.products.map((product) =>
-    !rereading.length || isMarked(product)
-      ? product
-      : {
-          ...product,
-          packs: product.packs
-            .map((pack) => ({
-              ...pack,
-              items: pack.items.filter(
-                (item) => !rereading.includes(item.provider),
-              ),
-            }))
-            .filter((pack) => pack.items.length),
-        },
-  );
+  // A card shows marked prices alone, and only while no other store's price of the product counts.
+  const offered = matches.products.map((product) => {
+    if (!rereading.length || isMarked(product)) return product;
+    const fresh = product.packs
+      .flatMap((pack) => pack.items)
+      .filter((item) => isCurrent(item, now));
+    const onlyMarked =
+      fresh.some((item) => rereading.includes(item.provider)) &&
+      fresh.every(
+        (item) =>
+          rereading.includes(item.provider) || unshown.includes(item.provider),
+      );
+    return {
+      ...product,
+      packs: product.packs
+        .map((pack) => ({
+          ...pack,
+          items: pack.items.filter(
+            (item) => rereading.includes(item.provider) === onlyMarked,
+          ),
+        }))
+        .filter((pack) => pack.items.length),
+    };
+  });
   const cards = keepPlaces(
     sortProducts(offered, sort.by, now, unshown).sort(
       (a, b) => Number(isMarked(a)) - Number(isMarked(b)),

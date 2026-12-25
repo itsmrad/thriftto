@@ -779,6 +779,32 @@ test("restart: a confirmed price stands without the marked one of the same produ
   assert.match(ui.text(), /₹19/);
 });
 
+test("restart: another store's sold-out offer doesn't hide a marked price of the same product", async (t) => {
+  const ui = await restarted(t, ["blinkit", "zepto"]);
+  await ui.search();
+  await ui.capture("blinkit", [{ ...milk(1, "blinkit"), available: false }]);
+  await say(ui, "blinkit", "synced");
+  assert.match(ui.text(), /Out of stock/);
+  await ui.capture("zepto", [
+    {
+      ...milk(2, "blinkit"),
+      productUrl:
+        "https://www.zepto.com/pn/milk/pvid/2a231315-2b07-4de0-af4a-3a4f9c48a101",
+      productId: "2a231315-2b07-4de0-af4a-3a4f9c48a101",
+      priceInr: "19",
+    },
+  ]);
+  const [tile, ...others] = ui.markedTiles();
+  assert.deepEqual(others, []);
+  assert.ok(tile.includes("₹19"));
+  assert.equal(ui.hasPriceTile(), false);
+  assert.doesNotMatch(ui.text(), /Out of stock|lowest/i);
+  await say(ui, "zepto", "synced");
+  assert.deepEqual(ui.markedTiles(), []);
+  assert.equal(ui.hasPriceTile(), true);
+  assert.match(ui.text(), /₹19/);
+});
+
 for (const [what, change] of [
   ["in doubt", { unshown: ["blinkit"] }],
   ["at another place", { elsewhere: ["blinkit"], unshown: ["blinkit"] }],
