@@ -220,8 +220,8 @@ const withoutBrackets = (query: string) =>
     .trim() || query;
 /**
  * A store's own name for a product as a search for it at every store: without brackets, sizes and what it comes in, as
- * others write those differently, and each word once. The brand and every other word stay. A container stands at the
- * end or alone in brackets: a bottle gourd isn't one.
+ * others write those differently, and each word once. The brand and every other word stay. A container stands alone in
+ * brackets, or at the end if it can't be the product there: a water bottle and a face pack can.
  */
 export function searchText(label: string) {
   const words = wordsIn(
@@ -231,7 +231,15 @@ export function searchText(label: string) {
         wordsIn(part).every(isContainer) ? " " : part,
       ),
   );
-  while (isContainer(words.at(-1))) words.pop();
+  for (;;) {
+    const [before, last] = [words.at(-2), words.at(-1)].map((word) =>
+      spelled(word ?? ""),
+    );
+    const packed = CONTAINERS[last ?? ""] === "" && before === "tetra";
+    if (!packed && !["tetra", "brick", "pouch", "carton"].includes(last ?? ""))
+      break;
+    words.pop();
+  }
   const once = new Map(words.map((word) => [spelled(word), word]));
   return [...once.values()].join(" ") || label.trim();
 }
@@ -802,7 +810,7 @@ export function foundText({
 
 /** The chip of a store that answered without products. */
 export function emptyText(result: { says?: StoreSays; others?: true }) {
-  if (result.others) return "Only other products";
+  if (result.others) return "Nothing with these words";
   if (isHoursOnly(result.says)) {
     const [from, to] = result.says.slice("hoursOnly:".length).split("-");
     return `BigBasket delivers in ${from === to ? `about ${from}` : `${from} to ${to}`} ${to === "1" ? "hour" : "hours"} here`;

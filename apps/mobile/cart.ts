@@ -663,7 +663,11 @@ export function startCheckout(options: {
           (item.provider === "amazon-now"
             ? nowListing(`${searchText(item.label)} ${item.pack}`)
             : inSearch
-              ? searchUrl(item.provider, searchText(item.label))
+              ? searchUrl(
+                  item.provider,
+                  // JioMart writes the size in the name; Zepto's search leaves it out.
+                  `${searchText(item.label)} ${item.provider === "jiomart" ? item.pack : ""}`,
+                )
               : undefined));
     return {
       id: item.key,

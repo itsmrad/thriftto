@@ -52,7 +52,11 @@ const words = (text: string): string[] =>
       .replace(/['’`]/g, "")
       .match(/[\p{L}\p{M}\d]+/gu) ?? []
   )
-    .map((word) => word.replace(/^([a-z]{2,}[^s])s$/, "$1"))
+    .map((word) =>
+      word
+        .replace(/^([a-z]{3,}o)es$/, "$1")
+        .replace(/^([a-z]{2,}[^s])s$/, "$1"),
+    )
     .map((word) => (Object.hasOwn(SPELLINGS, word) && SPELLINGS[word]) || word);
 
 /** Whether a pack is the size named in the search; undefined if the search names none. */
@@ -73,9 +77,25 @@ const KINDS = new Set(
     " ",
   ),
 );
-/** The last one says it: milk chocolate is chocolate, and chocolate milk is milk. */
-const kindOf = (text: readonly string[]) =>
-  text.findLast((word) => KINDS.has(word));
+/** After a word of `KINDS` these make another thing of it, as in bread knife. No search for one has close matches. */
+const OTHER_KINDS = new Set(
+  "silk knife wash lotion powder shake cooker cleaner".split(" "),
+);
+/** With one of these in its name a product is never a close match: hair oil is no oil to cook with. */
+const NEVER_CLOSE = ["hair", "baby", "body", "face", "rose", "cadbury"];
+/** The last one says it: milk chocolate is chocolate, and chocolate milk is milk. In doubt there is none. */
+function kindOf(text: readonly string[]) {
+  if (NEVER_CLOSE.some((word) => text.includes(word))) return undefined;
+  const kind = text.findLast(
+    (word) => KINDS.has(word) || OTHER_KINDS.has(word),
+  );
+  // A water bottle may be an empty one.
+  return !kind ||
+    OTHER_KINDS.has(kind) ||
+    (kind === "water" && text.includes("bottle"))
+    ? undefined
+    : kind;
+}
 
 function searched(query: string, chosen: boolean) {
   const size = QUERY_SIZE.exec(query)?.[0];

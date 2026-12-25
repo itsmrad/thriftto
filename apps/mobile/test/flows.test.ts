@@ -7557,7 +7557,7 @@ test("an unrelated price beside a card whose price can’t be read isn’t no ma
   assert.doesNotMatch(text, /quick delivery|Blinkit: No matches/);
 });
 
-test("a store with only unrelated confirmed cards says it has other products, even beside adverts", () => {
+test("a store with only unrelated confirmed cards says nothing has these words, even beside adverts", () => {
   for (const store of ["jiomart", "bigbasket", "blinkit"] as const) {
     const { read, shown, text, counted } = milkAt(
       store,
@@ -7566,7 +7566,7 @@ test("a store with only unrelated confirmed cards says it has other products, ev
       "none",
     );
     assert.deepEqual([read, shown, counted], [2, 0, true], store);
-    assert.match(text, / · Only other products"/, store);
+    assert.match(text, / · Nothing with these words"/, store);
     assert.doesNotMatch(text, /No matches/, store);
   }
 });
