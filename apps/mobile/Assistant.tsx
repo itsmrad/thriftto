@@ -249,7 +249,7 @@ export function Assistant({
     if (!pin || !stores.length) return;
     setBusy(`Searching for ${query}…`);
     const heard: Provider[] = [];
-    const score = relevance(query);
+    const score = relevance(query, true);
     const starting = onFirstPage(stores, (started) => asked?.(started));
     run.current = startSearch({
       parallel: PRODUCTION_PARALLEL,

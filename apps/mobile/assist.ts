@@ -119,7 +119,7 @@ export async function matchProducts(
         (group) => group.items,
       );
       result[i] = {
-        key: left.key,
+        ...left,
         packs: groupByPack(items, unconfirmed, size),
       };
       result.splice(j, 1);

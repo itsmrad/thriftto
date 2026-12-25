@@ -4083,6 +4083,33 @@ test("a shown card keeps its place while stores still answer; a new search or so
   assert.deepEqual(cards(), ["Dairy Milk Two 30", "Dairy Milk Cheap 1"]);
   act(() => app.find("brands").props.choose(undefined));
   assert.deepEqual(cards(), [...byPrice, "Dairy Milk Cheap 1"]);
+  // Close matches wait for the stores that may still have every word, and stand below them with any sort.
+  act(() => app.find("TextInput").props.onChangeText("dairy lactofree milk"));
+  app.press("Compare prices");
+  answer("blinkit", ["Dairy Milk Two", "3"], ["Butter Cookies", "1"]);
+  assert.deepEqual(cards(), []);
+  answer("zepto", ["Dairy Lactofree Milk", "50"], ["Milk", "2"]);
+  assert.deepEqual(cards(), ["Dairy Lactofree Milk 50"]);
+  answer("jiomart", ["Bread", "5"]);
+  const ordered = ["Dairy Lactofree Milk 50", "Dairy Milk Two 3"];
+  assert.deepEqual(cards(), ordered);
+  sort("Price");
+  assert.deepEqual(cards(), ordered);
+  const { results } = app.find("results").props;
+  assert.equal(results.blinkit.close, true);
+  assert.equal(results.zepto.close, undefined);
+  assert.equal(results.jiomart.others, true);
+  // A page that left the search says so in its row, and only in the user's own search.
+  app.press("Compare prices");
+  act(() =>
+    search.update("jiomart", {
+      status: "attention",
+      reason: "error",
+      left: true,
+      url: "https://www.jiomart.com/products?q=milk",
+    }),
+  );
+  assert.equal(app.find("results").props.results.jiomart.reason, "noList");
   act(() => app.renderer.unmount());
 });
 
@@ -7578,7 +7605,7 @@ test("an unrelated price beside a card whose price can’t be read isn’t no ma
   assert.doesNotMatch(text, /quick delivery|Blinkit: No matches/);
 });
 
-test("a store with only unrelated confirmed cards says no matches, even beside adverts", () => {
+test("a store with only unrelated confirmed cards says it has other products, even beside adverts", () => {
   for (const store of ["jiomart", "bigbasket", "blinkit"] as const) {
     const { read, shown, text, counted } = milkAt(
       store,
@@ -7587,7 +7614,8 @@ test("a store with only unrelated confirmed cards says no matches, even beside a
       "none",
     );
     assert.deepEqual([read, shown, counted], [2, 0, true], store);
-    assert.match(text, /: No matches"/, store);
+    assert.match(text, / · Only other products"/, store);
+    assert.doesNotMatch(text, /No matches/, store);
   }
 });
 
@@ -7605,6 +7633,36 @@ test("a store with a matching price counts, whatever else can’t be confirmed",
     assert.deepEqual([shown, counted], [1, true], store);
     assert.match(text, /: 1 found"/, store);
   }
+});
+
+test("a store without a list for the words asks for other words, not for the user's attention", () => {
+  const { renderer } = renderScreen(
+    "Stores",
+    {
+      connected: ["jiomart"],
+      states: { jiomart: "connected" },
+      results: {
+        jiomart: {
+          status: "attention",
+          reason: "noList",
+          url: "https://www.jiomart.com/products?q=milk",
+        },
+      },
+      hasProducts: false,
+      reduced: true,
+    },
+    {},
+    "Results",
+  );
+  const text = JSON.stringify(renderer.toJSON());
+  assert.match(text, /JioMart: No list for these words\. Try others/);
+  assert.match(text, /Try other words, or open JioMart/);
+  assert.match(text, /Try a shorter name/);
+  assert.doesNotMatch(
+    text,
+    /needs attention|didn’t load|highlighted store above/,
+  );
+  act(() => renderer.unmount());
 });
 
 test("a disconnected Minutes location gate has no sign-in offer in results", () => {

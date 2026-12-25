@@ -21,6 +21,7 @@ import {
 } from "./capture.ts";
 import { closedMinutes } from "./minutes-hours.ts";
 import { sensitivePath } from "./paths.ts";
+import { CONTAINERS, SPELLINGS } from "./product-words.ts";
 import { packKey } from "./quotes.ts";
 
 export const ADDRESS_PAGES: Partial<Record<Provider, string>> = {
@@ -202,6 +203,38 @@ export function searchTarget(provider: Provider, query: string) {
   return provider === "amazon-now"
     ? { url, storefrontQuery: oneSpaced(query) }
     : { url };
+}
+
+const SIZES = new RegExp(
+  `\\b(?:\\d+\\s*[x×]\\s*)?${QUERY_SIZE.source.replace("\\b", "")}|\\bpac?k of \\d+\\b`,
+  "gi",
+);
+const spelled = (word: string) => {
+  const lower = word.toLowerCase();
+  return Object.hasOwn(SPELLINGS, lower) ? (SPELLINGS[lower] ?? lower) : lower;
+};
+const wordsIn = (text: string) =>
+  text
+    .split(/[\s()[\]{}|]+/)
+    .map((word) => word.replace(/^[^\p{L}\p{N}]+|[,;:.–-]+$/gu, ""))
+    .filter(Boolean);
+const isContainer = (word = "") => Object.hasOwn(CONTAINERS, spelled(word));
+/**
+ * A store's own name for a product as a search for it at every store: without brackets, sizes and what it comes in, as
+ * others write those differently, and each word once. The brand and every other word stay. A container stands at the
+ * end or alone in brackets: a bottle gourd isn't one.
+ */
+export function searchText(label: string) {
+  const words = wordsIn(
+    label
+      .replace(SIZES, " ")
+      .replace(/[([][^()[\]]*[)\]]/g, (part) =>
+        wordsIn(part).every(isContainer) ? " " : part,
+      ),
+  );
+  while (isContainer(words.at(-1))) words.pop();
+  const once = new Map(words.map((word) => [spelled(word), word]));
+  return [...once.values()].join(" ") || label.trim();
 }
 
 export function parseConnected(raw: string | null): Provider[] {
@@ -674,7 +707,9 @@ export type Attention =
   | "quickService"
   | "unverified"
   /** Its place may have changed on a shop's page, which took its answer. No page says this. */
-  | "leftOut";
+  | "leftOut"
+  /** The store's page left the search: see `left`. No page says this. */
+  | "noList";
 
 type StoreSays = "laterOnly" | "notHere" | HoursOnly;
 
@@ -689,9 +724,12 @@ export type StoreResult = {
       /** Other cards couldn't be confirmed: if no item fits the search, this is the answer, not "no matches". */
       unconfirmed?: { reason: Attention; url: string };
       says?: StoreSays;
+      /** None has every searched word: these are the store's closest. */
+      close?: true;
     }
   /** `says`: the store's own words for why there is nothing to compare. */
-  | { status: "no_results"; says?: StoreSays }
+  /** `others`: products were read, and none is like the searched one. */
+  | { status: "no_results"; says?: StoreSays; others?: true }
   /**
    * `busy`: HTTP 503 or a page that stayed empty, so the set-up doesn't ask the store again by itself.
    * `share`: the place waits for the user's tap on the store's own "Share location".
@@ -702,6 +740,8 @@ export type StoreResult = {
       url: string;
       busy?: true;
       share?: true;
+      /** Its page went to an address that isn't this search, as for words the store has no list for. */
+      left?: true;
     }
   | { status: "timed_out"; url: string }
 );
@@ -719,11 +759,17 @@ export function fitting(
       ? { status: "attention", ...outcome.unconfirmed }
       : {
           status: "no_results",
-          ...(outcome.says ? { says: outcome.says } : {}),
+          ...(outcome.says ? { says: outcome.says } : { others: true }),
         }),
     ...(outcome.diagnostic ? { diagnostic: outcome.diagnostic } : {}),
   };
 }
+
+/** The row of a store whose page left the search says to try other words. Only there: a set-up's own search isn't the user's. */
+export const saysNoList = (result: StoreResult): StoreResult =>
+  result.status === "attention" && result.left
+    ? { ...result, reason: "noList" }
+    : result;
 
 /** Whether a store answered a search, with products or without. */
 export const replied = (result: StoreResult | "loading" | undefined) =>
@@ -749,8 +795,19 @@ export const STATUS_TEXT: Record<StoreResult["status"] | "loading", string> = {
   timed_out: "Didn’t load in time",
 };
 
+/** The chip of a store that answered with products. */
+export function foundText({
+  items: { length },
+  close,
+}: Extract<StoreResult, { status: "found" }>) {
+  return close
+    ? `${length} close match${length === 1 ? "" : "es"}`
+    : `${length} found`;
+}
+
 /** The chip of a store that answered without products. */
-export function emptyText(result: { says?: StoreSays }) {
+export function emptyText(result: { says?: StoreSays; others?: true }) {
+  if (result.others) return "Only other products";
   if (isHoursOnly(result.says)) {
     const [from, to] = result.says.slice("hoursOnly:".length).split("-");
     return `BigBasket delivers in ${from === to ? `about ${from}` : `${from} to ${to}`} ${to === "1" ? "hour" : "hours"} here`;
@@ -795,6 +852,7 @@ export const ATTENTION_TEXT: Record<Attention, string> = {
   unreadable: "Couldn’t read this store’s results",
   quickService: "Prices found, but quick delivery wasn’t confirmed",
   unverified: "Prices unverified",
+  noList: "No list for these words. Try others",
   leftOut: "Not in these results, as its location may have changed",
 };
 
@@ -890,6 +948,8 @@ export function settleSearch(
           ? (minutesFallback(job.url, event.statusCode) ?? job.url)
           : job.url,
       ...(event.statusCode === 503 && { busy: true as const }),
+      ...(job.kind === "search" &&
+        event.reason === "navigation" && { left: true as const }),
       diagnostic: describe(event.reason ?? "error", 0, "not parsed"),
     };
   if (

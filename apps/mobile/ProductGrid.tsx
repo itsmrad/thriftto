@@ -271,7 +271,14 @@ export function ProductTile({
   const best = lowest(pack, now, unconfirmed);
   const low = best ?? lowest(pack, now, []);
   const unsure = !!low && !best;
-  const claim = lowestClaim(pack, now, connected, missing, unconfirmed);
+  const claim = lowestClaim(
+    pack,
+    now,
+    connected,
+    missing,
+    unconfirmed,
+    product.close,
+  );
   const shown = low?.item ?? first;
   // Only the shown pack's, so + and − never change another pack. They repeat the most recent choice.
   const lines = packLines(cart, pack);
@@ -294,7 +301,7 @@ export function ProductTile({
   const others = low?.others
     ? `, ${low.others} more store${low.others === 1 ? "" : "s"}`
     : "";
-  const sure = marked ? `, ${CHECKING}` : "";
+  const sure = `${product.close ? ", close match" : ""}${marked ? `, ${CHECKING}` : ""}`;
   const summary = low
     ? `${price(low.pricePaise)}, ${claim ? `${claim.label.toLowerCase()} ` : ""}on ${store}${marked ? "" : unsure ? `, ${UNCONFIRMED}` : others}${low.mrpPaise ? `, MRP ${price(low.mrpPaise)}` : ""}${unit ? `, ${unit}` : ""}`
     : stale
@@ -453,9 +460,17 @@ export function ProductTile({
           numberOfLines={1}
           maxFontSizeMultiplier={GRID_TEXT_SCALE}
           accessibilityLabel={claim?.label}
-          style={[s.meta, !marked && s.lowest, fixed(t.caption.lineHeight)]}
+          style={[
+            s.meta,
+            !marked && !product.close && s.lowest,
+            fixed(t.caption.lineHeight),
+          ]}
         >
-          {marked ? CHECKING : (claim?.short ?? "")}
+          {marked
+            ? CHECKING
+            : product.close
+              ? "Close match"
+              : (claim?.short ?? "")}
         </Text>
       )}
       {/* Always takes its line, so the grid stays put when the last store answers. Names don't fit: they are read out, and the sheets show them. */}
@@ -518,7 +533,14 @@ export function AddSheet({
   const best = lowest(pack, now, unconfirmed);
   const low = best ?? lowest(pack, now, []);
   const unsure = !!low && !best;
-  const claim = lowestClaim(pack, now, connected, missing, unconfirmed);
+  const claim = lowestClaim(
+    pack,
+    now,
+    connected,
+    missing,
+    unconfirmed,
+    product.close,
+  );
   const options = storeOptions(pack, connected, unconfirmed, cart, now);
   const selectable = options.filter((o) => !o.reason);
   const only = selectable.length === 1 ? selectable[0]?.provider : undefined;
