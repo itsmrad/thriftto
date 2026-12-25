@@ -97,7 +97,7 @@ test("two late stores' prices both come onto the screen, from one load each", as
   // Amazon Now's page has the script already: a second load would be another page.
   const [amazon] = pages(ui, "amazon");
   const context = JSON.parse(
-    /const context=(.*?);/.exec(ui.script(amazon.source.uri))[1],
+    /const context=(.*?);/.exec(amazon.injectedJavaScript)[1],
   );
   const data = JSON.stringify({
     type: "thriftto-capture",

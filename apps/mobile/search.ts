@@ -413,6 +413,7 @@ export function runJobs<T>(options: {
   /**
    * At its time limit a page stays open in the late place: up to LATE_PAGE_MS, or twice its limit if it hasn't begun.
    * With that place taken, one page that has begun keeps its own, up to twice its limit. No page is opened for this.
+   * One that hadn't begun at its limit leaves the late place when another that had needs it.
    */
   late?: boolean;
   /** The user waits for this store alone: a page with a sign of life keeps its place just as long. */
@@ -441,6 +442,8 @@ export function runJobs<T>(options: {
     last?: T;
     /** It is past its limit. */
     extended?: true;
+    /** It hadn't begun at its limit. */
+    tardy?: true;
     /** Set while the page is the late one. */
     release?: (() => void) | undefined;
   };
@@ -454,7 +457,8 @@ export function runJobs<T>(options: {
       if (queue[i]?.provider === provider) queue.splice(i, 1);
   }
 
-  function finish(id: string, result: T) {
+  /** `outside`: closed by the app, not by its own answer or time. Nothing else changes its place then. */
+  function finish(id: string, result: T, outside = false) {
     const run = active.get(id);
     if (!run || stopped) return;
     timers.clear(run.timer);
@@ -464,7 +468,7 @@ export function runJobs<T>(options: {
     options.update(run.job, result, !!run.release);
     if (options.abort?.(result)) queue.length = 0;
     if (options.refused?.(result)) drop(run.job.provider);
-    fill();
+    fill(outside);
   }
 
   const limitMs = (job: Job) => options.timeoutMs ?? storeTimeout(job.provider);
@@ -483,7 +487,16 @@ export function runJobs<T>(options: {
   const keptRun = () =>
     [...active.values()].find((run) => run.extended && !run.release);
   const place = (job: Job) =>
-    takeLatePlace(() => finish(job.id, options.timeout(job)));
+    takeLatePlace(() => finish(job.id, options.timeout(job), true));
+
+  /** `run` gets the late place of `other`, which goes on in the working place or ends. */
+  function takeOver(run: Run, other: Run, goesOn: boolean) {
+    other.release?.();
+    other.release = undefined;
+    run.release = place(run.job);
+    if (goesOn) extend(other);
+    else finish(other.job.id, options.timeout(other.job));
+  }
 
   /** A page past its limit, `ms` after its opening, gets the rest of its longer time. */
   function extend(run: Run, ms = spent(run.job)) {
@@ -494,8 +507,15 @@ export function runJobs<T>(options: {
         : 2 * limitMs(job);
     timers.clear(run.timer);
     run.timer = timers.set(
-      // Closed while it still loads: its reader's word so far is no answer.
-      () => finish(job.id, options.timeout(job)),
+      () => {
+        const late = options.late ? lateRun() : undefined;
+        if (late?.tardy && late !== run && !run.tardy) {
+          takeOver(run, late, false);
+          return extend(run);
+        }
+        // Closed while it still loads: its reader's word so far is no answer.
+        finish(job.id, options.timeout(job));
+      },
       Math.max(0, all - ms),
     );
   }
@@ -510,6 +530,7 @@ export function runJobs<T>(options: {
   function expire(job: Job, ms: number) {
     const run = active.get(job.id);
     if (!run) return;
+    if (!run.alive) run.tardy = true;
     if (options.late) {
       // One page is kept at most, so that another place stays free for the stores that wait.
       const stays =
@@ -518,18 +539,13 @@ export function runJobs<T>(options: {
         (!queue.length || (options.parallel ?? MAX_PARALLEL) > 1);
       run.release = place(job);
       const other = run.release ? undefined : lateRun();
-      // Instamart is known to be slow, so it needs the longer wait. A page that never began yields to one that has.
+      // Instamart is known to be slow, so it needs the longer wait.
       if (
         other &&
         run.alive &&
-        (job.provider === "instamart" || (!other.alive && !stays))
-      ) {
-        other.release?.();
-        other.release = undefined;
-        run.release = place(job);
-        if (other.alive && stays) extend(other);
-        else finish(other.job.id, options.timeout(other.job));
-      }
+        (job.provider === "instamart" || (other.tardy && !stays))
+      )
+        takeOver(run, other, !!other.alive && stays);
       if (!run.release && !stays)
         return finish(job.id, run.last ?? options.timeout(job));
     } else if (!options.patient || !run.alive)
@@ -540,8 +556,8 @@ export function runJobs<T>(options: {
     if (run.release) fill();
   }
 
-  function fill() {
-    const kept = options.late ? keptRun() : undefined;
+  function fill(outside = false) {
+    const kept = options.late && !outside ? keptRun() : undefined;
     if (kept) {
       kept.release = place(kept.job);
       if (kept.release) extend(kept);
