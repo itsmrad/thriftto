@@ -1726,13 +1726,14 @@ async function run(id: string, quantity: number, expected: string) {
       return (Date.now() - began >= limit &&
         !(bigbasket && drawn !== undefined)) ||
         (drawn !== undefined &&
-          !untimed() &&
           Date.now() - drawn >=
             (unmarked && hostProvider(url) === "bigbasket"
               ? REFRESH_MS
               : refetches && unsettled
                 ? REFRESH_MS + SETTLE_MS
-                : SETTLE_MS))
+                : SETTLE_MS) &&
+          // Reads the whole page, so only once the time is over.
+          !untimed())
         ? "missing"
         : undefined;
     },

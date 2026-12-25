@@ -2131,13 +2131,12 @@ test("BigBasket's cards that come late get time for their minutes too", (t) => {
 
 test("BigBasket's cards that are only for later give no price, early or late, and wait little longer", (t) => {
   const provider = "bigbasket";
-  // Their minutes get 12 s from the first cards. Without a place to stay open, the app's limit ends a page before that:
-  // then nothing is known about quick delivery, and the page didn't finish.
+  // Their minutes get 12 s from the first cards. Without a place to stay open, the app's limit ends a page before that.
   for (const [cardsAt, answered, late, outcome] of [
     [2_000, 16_000, false, "quickService"],
     [9_000, 23_000, false, "quickService"],
     [22_000, 36_500, true, "quickService"],
-    [22_000, 30_000, false, "unreadable"],
+    [22_000, 30_000, false, "quickService"],
   ] as const) {
     const run = play(t, {
       provider,
@@ -2249,7 +2248,7 @@ test("BigBasket's cards that never say a time are unconfirmed only 25 s after th
     [1_000, true, "quickService", 26_000, 28_500],
     [20_000, true, "quickService", 45_000, 47_500],
     // The app's limit comes first and the page can't stay.
-    [20_000, false, "unreadable", 28_000, 30_000],
+    [20_000, false, "quickService", 28_000, 30_000],
   ] as const) {
     const run = play(t, {
       provider: "bigbasket",
@@ -2260,6 +2259,10 @@ test("BigBasket's cards that never say a time are unconfirmed only 25 s after th
     });
     const at = `document at ${end} ms, late place ${late}: ${run.ms}`;
     assert.equal(run.outcome, outcome, at);
+    assert.equal(run.count, 0, at);
+    // A set-up's check for prices has no late place: the store answered with products, so it is connected.
+    assert.equal(connectionState(run.result), "connected", at);
+    assert.ok(!("says" in run.result), `no "only for later" is claimed, ${at}`);
     assert.ok(run.ms >= from && run.ms <= to, at);
   }
 });

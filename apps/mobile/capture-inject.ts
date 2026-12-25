@@ -558,9 +558,11 @@ function poll() {
     ? "searchIncomplete"
     : !report
       ? "parserError"
-      : unfinished || unproven || undecided
+      : unfinished || unproven
         ? "searchIncomplete"
-        : flagged;
+        : undecided
+          ? "quickServiceUnknown"
+          : flagged;
   // They count after the whole wait, with nothing on the page against them.
   const saysNone =
     empty &&
