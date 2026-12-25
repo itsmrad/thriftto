@@ -29,7 +29,9 @@ import {
   type Page,
   pageState,
   placeComes,
+  secondList,
   setUp,
+  watchLists,
 } from "./page-state";
 import { capturePath } from "./paths";
 import { press } from "./press";
@@ -77,13 +79,11 @@ const unplaced = () => early && !setUp.knowsHeader();
 /** A window over JioMart's results that speaks of a place may go by itself: it gets this long. */
 const WINDOW_MS = 5_000;
 /**
- * BigBasket's first cards may say hours, or no time. Its page asks for them again about 5 s after its document and has
- * the answer 1.5 s later (seen 25 Dec 2026). A slow device takes longer for all of it, so this counts from the first
- * cards.
+ * BigBasket's first cards may say hours, or no time. Its page asks for them again by itself: the minutes came 4 to
+ * 15 s after the first cards (seen 25 Dec 2026). Without that second list the first one counts after this time.
  */
-const REFRESH_MS = 12_000;
-/** While its page still says no time at all it isn't finished: the minutes came up to 15 s after the first cards. */
 const UNTIMED_MS = 25_000;
+const LOOK_MS = 500;
 const left =
   typeof view.__thrifttoEnds === "number"
     ? view.__thrifttoEnds - started
@@ -102,6 +102,7 @@ const nowStore = nowUrls.includes(href);
 const destinations = nowStore ? nowUrls : searchDestinations(href);
 const blinkit = /^(?:www\.)?blinkit\.com$/.test(new URL(href).hostname);
 if (blinkit) lookPastBody();
+if (new URL(href).hostname === "www.bigbasket.com") watchLists();
 const minutes =
   /^https:\/\/www\.flipkart\.com\/(?:search|hyperlocal\/pr)\/?\?/.test(href);
 let submit =
@@ -510,9 +511,9 @@ function poll() {
     found > 0 &&
     (page === "ok" || covered) &&
     !rows.some((row) => row.quickService === true) &&
-    (elapsed < REFRESH_MS ||
-      shownFor < REFRESH_MS ||
-      (shownFor < UNTIMED_MS && bigbasketUntimed(initialDocument)));
+    (early ||
+      (shownFor < UNTIMED_MS &&
+        (!secondList(LOOK_MS) || bigbasketUntimed(initialDocument))));
   const waitingForCards = !rows.length || placeless || refreshes;
   if (waitingForCards) steady = undefined;
   // This wait has its own end. Only the app's limit cuts it short: just before that the app is told, below.
@@ -520,7 +521,7 @@ function poll() {
   if (refreshes && (told || early || Date.now() < last)) {
     // Cards that come after the usual wait must hold still, too.
     until = Math.max(until, Math.min(Date.now() + full, last));
-    return later(500);
+    return later(LOOK_MS);
   }
   // Cut short by the limit: neither "no matches" nor a prompt that may pass is proven.
   // Instamart shows placeholders for a minute and more, Minutes for longer than its wait.

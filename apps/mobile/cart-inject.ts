@@ -64,7 +64,7 @@ const SLOW_MS = 90_000;
  * minutes 1.5 s later: our card is waited for until then, as in the search.
  */
 const REFRESH_MS = 12_000;
-/** As in the search: while its page still says no time at all, it isn't finished. */
+/** As in the search: until the second list is there, or while the page says no time at all, it isn't finished. */
 const UNTIMED_MS = 25_000;
 /** BigBasket's products came up to 26 s after its page. The app gives these pages 120 s as well. */
 const LATE_MS = 30_000;
@@ -108,17 +108,7 @@ const sameAddress = () =>
 /** Opened like this, BigBasket's page asks for its cards once more and then draws them anew. */
 const refetches =
   spellings.length > 0 && url.searchParams.get("sorted_on") === "relevance";
-/** Its first list has a store of its own, so a card is pressed only once the second one is there. */
-const refetched = () =>
-  typeof performance === "object" &&
-  performance
-    .getEntriesByType("resource")
-    .some(
-      ({ name }) => parseUrl(name)?.pathname === "/listing-svc/v4/products",
-    );
-if (refetches && typeof performance === "object")
-  // A page with many pictures would fill the usual 250 lines before that.
-  performance.setResourceTimingBufferSize?.(2_000);
+if (refetches) watchLists();
 const blinkit =
   url.hostname === "blinkit.com" || url.hostname === "www.blinkit.com";
 const originalDocument = document;
@@ -1675,7 +1665,7 @@ async function run(id: string, quantity: number, expected: string) {
     bigbasket &&
     drawn !== undefined &&
     Date.now() - drawn < UNTIMED_MS &&
-    bigbasketUntimed(document);
+    ((refetches && !secondList(LIST_LOOK_MS)) || bigbasketUntimed(document));
   /** Our card's "Add" and price, for how long they stand there, and when we last looked. */
   let held:
     | { button: Element; priceInr: string; ms: number; last: number }
@@ -1701,9 +1691,10 @@ async function run(id: string, quantity: number, expected: string) {
       else {
         if (found.count) return found;
         // Without the second list the first one counts, as late as a card in hours is given up.
-        if (refetches && !refetched()) {
+        // Its first list has a store of its own, so a card is pressed only once the second one is there.
+        if (refetches && !bigbasketListed()) {
           drawn ??= Date.now();
-          if (Date.now() - drawn < REFRESH_MS || untimed()) {
+          if (Date.now() - drawn < REFRESH_MS) {
             held = undefined;
             return;
           }
