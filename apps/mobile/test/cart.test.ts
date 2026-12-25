@@ -3500,6 +3500,40 @@ test("Zepto's recorded card is added alone, as a second advert, with a struck pr
     );
 });
 
+test("Zepto's recorded card with a struck price is added, by the sign that its search knows for the higher one", async () => {
+  // Price and old price in one box, the saving outside it in two parts, as recorded on 25 December 2026.
+  const rest = (saving: string) =>
+    `<div><div><span>${saving}</span><span>OFF</span></div></div><div data-slot-id="Attributes"><div>A2 milk</div></div><div data-slot-id="EtaInformation">9 mins</div>`;
+  const twice = (struck: string, saving = "₹3") =>
+    zeptoTwice({
+      cards: [
+        { ad: true, struck, words: rest(saving) },
+        { struck, words: rest(saving) },
+      ],
+    });
+  for (const struck of [
+    "<s>₹ 36</s>",
+    '<span class="text-sm line-through">₹ 36</span>',
+    '<span style="text-decoration:line-through">₹ 36</span>',
+    '<span class="card-mrp">₹ 36</span>',
+  ])
+    assert.partialDeepStrictEqual(
+      await twice(struck),
+      { pressed: ["1 ADD"], status: "added", added: 1 },
+      struck,
+    );
+  // Two prices without a sign, or an amount that is not the saving: which one is paid isn't known.
+  for (const [struck, saving] of [
+    ["<span>₹ 36</span>", "₹3"],
+    ['<span class="line-through">₹ 36</span>', "₹4"],
+  ] as const)
+    assert.partialDeepStrictEqual(
+      await twice(struck, saving),
+      { pressed: [], status: "failed", reason: "price_unreadable" },
+      `${struck} ${saving}`,
+    );
+});
+
 test("further pieces of a product that stands twice at Zepto are pressed on the first one's card, or where the counter stands", async () => {
   const plus = "Increase quantity";
   for (const [counts, pressed] of [
