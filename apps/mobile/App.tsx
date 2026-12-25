@@ -757,13 +757,19 @@ function Compare({
   const [cartWorking, setCartWorking] = useState(false);
   /** A refresh in the open cart waits for the places of `waking`. */
   const [cartWaits, setCartWaits] = useState(false);
+  /** The stores of `rechecks` whose page is open. */
+  const looking = useRef<readonly Provider[]>([]);
+  const goesOn = (store: Provider) => looking.current.includes(store);
   // Never a look on its own at a store that refused, wanted a check or asked for a sign-in.
-  const rechecks = doubted.filter(
-    (provider) =>
-      connected.includes(provider) &&
-      !queue.includes(provider) &&
-      !stops[provider],
-  );
+  const rechecks = doubted
+    .filter(
+      (provider) =>
+        connected.includes(provider) &&
+        !queue.includes(provider) &&
+        !stops[provider],
+    )
+    // One that goes on comes first: cut off, it would be loaded once more.
+    .sort((a, b) => Number(goesOn(b)) - Number(goesOn(a)));
   const shopVisit = tab?.visit;
   // Read now, it could be the place from before the user changes it on the shop's page.
   const held = shopVisit?.inFront ? shopVisit.provider : undefined;
@@ -779,7 +785,8 @@ function Compare({
    * The stores it was busy with start again after that.
    * A place that is only read again, or lost and set again, also goes on behind the cart, where its prices count,
    * and so does one that the cart's refresh waits for.
-   * After a trip to Shop it is also read beside a search, where that leaves a page free.
+   * After a trip to Shop it is also read beside a search, where that leaves a page free, and so is, after a start,
+   * the place of a store that has answered: its prices wait only for that.
    */
   const wanted = [
     ...rechecks,
@@ -795,18 +802,28 @@ function Compare({
       store !== held &&
       (!lateStore || (store !== lateStore && store !== "jiomart")),
   );
+  /** A look since the start may go on beside the search. None begins while a store that Shop left out comes first. */
+  const besideSearch = (store: Provider) =>
+    rechecks.includes(store) &&
+    replied(storeResults[store]) &&
+    (goesOn(store) ||
+      (waking.includes(store) && !Object.values(storeResults).some(leftOut)));
   const activeSync =
     listSearching || (cartOpen && cartWorking) || page
       ? []
       : working
-        ? wanted.filter(
-            (store) =>
-              store === reread &&
-              pages < PRODUCTION_PARALLEL &&
-              // After a sign-in stop the search on screen asks the store itself.
-              ![...jobs, ...extraJobs].some((job) => job.provider === store),
-          )
+        ? wanted
+            .filter(
+              (store) =>
+                (store === reread || besideSearch(store)) &&
+                // After a sign-in stop the search on screen asks the store itself.
+                ![...jobs, ...extraJobs].some((job) => job.provider === store),
+            )
+            .slice(0, Math.max(0, PRODUCTION_PARALLEL - pages))
         : activeSyncStores(wanted);
+  useLayoutEffect(() => {
+    looking.current = activeSync.filter((store) => rechecks.includes(store));
+  });
   const { cut, setCut, gone } = useSavedSetup(
     ready && !unread,
     savedArea?.scope,
