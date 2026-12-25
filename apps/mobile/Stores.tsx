@@ -40,9 +40,11 @@ import {
   checkoutDecision,
   checkRedirect,
   ELSEWHERE,
+  leftSearch,
   minutesAddressSwitch,
   minutesLocationGate,
   minutesMapPage,
+  nowDestinations,
   nowListing,
   openSignIn,
   openStoreControl,
@@ -81,6 +83,7 @@ import type { Area, Coordinates } from "./location";
 import {
   logByYou,
   logInstamartBusy,
+  logLeftSearch,
   logLeftSync,
   logLocationTrace,
 } from "./location-trace";
@@ -3281,6 +3284,8 @@ function JobPage({
     !reloaded.current &&
     started.current === job.url &&
     url === job.url;
+  /** Development only: how the page left its search was written down. */
+  const left = useRef(false);
   function reject(url?: string) {
     if (
       job.kind === "search" &&
@@ -3303,18 +3308,33 @@ function JobPage({
       !!url &&
       ((job.provider === "flipkart-minutes" && minutesLocationGate(url)) ||
         (url !== job.url && url === ADDRESS_PAGES[job.provider]));
-    report(job.id, {
-      type: "error",
-      reason:
-        url && checkRedirect(url)
-          ? "captcha"
-          : location
-            ? "location"
-            : job.kind === "search" && url && signInRedirect(job.url, url)
-              ? "login"
-              : "navigation",
-      url: job.url,
-    });
+    const reason =
+      url && checkRedirect(url)
+        ? "captcha"
+        : location
+          ? "location"
+          : job.kind === "search" && url && signInRedirect(job.url, url)
+            ? "login"
+            : "navigation";
+    if (
+      typeof __DEV__ !== "undefined" &&
+      __DEV__ &&
+      job.kind === "search" &&
+      reason === "navigation" &&
+      !left.current
+    ) {
+      left.current = true;
+      const word = job.storefrontQuery;
+      logLeftSearch(
+        job.provider,
+        leftSearch(
+          word ? nowDestinations(word) : searchDestinations(job.url),
+          word ?? URL.parse(job.url)?.searchParams.values().next().value ?? "",
+          url,
+        ),
+      );
+    }
+    report(job.id, { type: "error", reason, url: job.url });
   }
   useEffect(() => () => channel.invalidate(), [channel]);
   useLayoutEffect(
