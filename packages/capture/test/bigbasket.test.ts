@@ -106,6 +106,19 @@ test("bbnow text and an embedded flag mark quick delivery; a header link does no
   assert.doesNotMatch(JSON.stringify(row), /9{10}/);
 });
 
+// The build of the real page: its fixed bar is no <header>, and the product's own time stands beside its name.
+test("the minutes of a product page's bar are not the product's, those beside its name are", () => {
+  const quick = (own: string) => {
+    const { document, url } = page(
+      `${jsonLd(offer)}<div><div><div><div><p>Delivers in 5 mins</p></div></div></div></div><div><div><a href="/pb/sample/">Sample</a>${own}</div><h1>Sample Milk, 500 ml</h1></div>`,
+    );
+    return readBigbasket(document, url).candidates[0]?.quickService;
+  };
+  assert.equal(quick(""), false);
+  assert.equal(quick("<div>5 mins</div>"), true);
+  assert.equal(quick("<div>2 hrs</div>"), false);
+});
+
 test("a selling price above MRP, hidden paise, and unclear stock are skipped", () => {
   const above = `<script id="__NEXT_DATA__" type="application/json">${JSON.stringify(
     {
