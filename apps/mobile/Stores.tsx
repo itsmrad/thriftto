@@ -3296,8 +3296,9 @@ function JobPage({
   const listed =
     (job.kind === "search" || (job.provider === "bigbasket" && job.label)) &&
     ["blinkit", "zepto", "bigbasket", "jiomart"].includes(job.provider);
-  /** An add at BigBasket, too, gets its longer time from the moment its page begins, long before the load has ended. */
-  const begins = job.kind === "search" || job.provider === "bigbasket";
+  /** An add at these stores, too, gets its longer time from the moment its page begins, long before the load has ended. */
+  const begins =
+    job.kind === "search" || ["bigbasket", "jiomart"].includes(job.provider);
   const failed = () => {
     diagnostic?.finish("uncertain", "load_error");
     channel.invalidate();

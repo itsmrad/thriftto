@@ -755,7 +755,8 @@ export function startCheckout(options: {
       if (item)
         options.update(item, {
           status: "failed",
-          reason: "not_confirmed",
+          // Without the script nothing can have been pressed.
+          reason: started ? "not_confirmed" : "too_slow",
           added: confirmed,
         });
       run.cancel();
