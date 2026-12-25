@@ -525,6 +525,66 @@ function headerFacts(el: HTMLElement) {
   };
 }
 
+const romans = "0 i ii iii iv v vi vii viii ix x".split(" ");
+/** The names a place gives its sectors, blocks and phases: "U Block" and "Block U" are both u. */
+function unitsIn(parts: string[]) {
+  const found = new Map<string, Set<string>>();
+  for (const part of parts) {
+    const all = part.split(" ");
+    for (const [at, kind] of all.entries()) {
+      if (!/^(?:sector|block|phase|pocket|stage)$/.test(kind)) continue;
+      // Only a block or a pocket has a letter for its name: "Phase V" is 5.
+      const named = /^(?:block|pocket)$/.test(kind)
+        ? /^(?:\d{1,3}[a-z]?|[a-z]\d{0,3})$/
+        : /^\d{1,3}[a-z]?$/;
+      const counted = /^(?:phase|stage)$/.test(kind);
+      const before = all[at - 1] ?? "";
+      const [next = "", letter = "", then = ""] = all.slice(at + 1);
+      // "Sector 26-A" is 26a and not 26, but "Sector 26 A Block" is 26, and "Phase 3-U Block" is 3.
+      const joined =
+        !counted &&
+        /^\d+$/.test(next) &&
+        /^[a-z]$/.test(letter) &&
+        !/^(?:block|pocket)$/.test(then);
+      const names = found.get(kind) ?? new Set<string>();
+      const add = (name: string, roman: boolean) => {
+        const number = roman ? romans.indexOf(name) : 0;
+        const bare =
+          number > 0
+            ? String(number)
+            : name.replace(/^(\d+)(?:st|nd|rd|th)$/, "$1");
+        if (named.test(bare)) names.add(bare);
+      };
+      add(joined ? next + letter : next, counted);
+      // "II Phase" is 2, but the i of "Block I Phase 2" is the block's.
+      add(before, counted && !names.size);
+      if (names.size) found.set(kind, names);
+    }
+  }
+  return found;
+}
+/**
+ * BigBasket's header names another sector, block or phase than the user's place: one PIN has many, with other
+ * warehouses. A name that only one of the two gives says nothing against the place. Another PIN isn't asked about:
+ * there the place still has to be set.
+ */
+function contradicts(el: HTMLElement) {
+  const pins = shownPins(el);
+  if (
+    target.provider !== "bigbasket" ||
+    !pins.length ||
+    pins.some((pin) => pin !== target.pin)
+  )
+    return false;
+  const shown = unitsIn(shownPlace(el));
+  return [...unitsIn(target.locality.split(",").map(words))].some(
+    ([kind, ours]) => {
+      const theirs = shown.get(kind);
+      return !!theirs && ![...theirs].some((name) => ours.has(name));
+    },
+  );
+}
+
 function matches(el: HTMLElement, saved = false, deliveryChip = false) {
   const text = words(
     [
@@ -549,7 +609,8 @@ function matches(el: HTMLElement, saved = false, deliveryChip = false) {
     const lines = visible('[class*="LocationBar__Subtitle"]', el);
     return lines.length < 2 && blinkitHeader(lines[0] ?? el);
   }
-  if (deliveryChip ? shownPins(el).length : pins) return true;
+  if (deliveryChip && shownPins(el).length) return !contradicts(el);
+  if (!deliveryChip && pins) return true;
   // Without a PIN a header must name the area and its city: "Sector 5" is in more than one.
   if (deliveryChip && target.provider === "flipkart-minutes")
     return provesChosen(el, minutesParts(el));
@@ -2888,6 +2949,8 @@ export function sync() {
   let asked = 0;
   /** In how many looks in a row the header has shown our place. */
   let held = 0;
+  /** BigBasket: in how many it has shown our PIN with another block or sector. */
+  let apart = 0;
   /** Zepto: the parts of our address in the window whose button was pressed. */
   let mapped: string[] | undefined;
   /** Instamart: what stood around the search field before thriftto typed. Zepto and Blinkit: what stood on the page. */
@@ -3630,13 +3693,15 @@ export function sync() {
     };
     if (ticks > 36)
       return give(
-        !pinShown &&
-          !elsewhere &&
-          !changed &&
-          location.pathname !== "/hyperlocal-preview-page" &&
-          // With Zepto's list still open the user can pick there.
-          ((target.provider === "zepto" && closed) ||
-            target.provider === "flipkart-minutes")
+        // BigBasket's other block may show only now, too late for all its looks below.
+        (closed && !phones && chip && contradicts(chip)) ||
+          (!pinShown &&
+            !elsewhere &&
+            !changed &&
+            location.pathname !== "/hyperlocal-preview-page" &&
+            // With Zepto's list still open the user can pick there.
+            ((target.provider === "zepto" && closed) ||
+              target.provider === "flipkart-minutes"))
           ? "unknown"
           : "manual",
       );
@@ -3658,6 +3723,13 @@ export function sync() {
     doubted ||= closed && ours && !matched && !target.check;
     if (doubted && !matched) return setTimeout(step, 300);
     held = matched ? held + 1 : 0;
+    // The user may write their place another way, so they are asked. Nothing is pressed, and no other place is chosen.
+    apart = closed && !phones && chip && contradicts(chip) ? apart + 1 : 0;
+    if (apart)
+      // Our point or our row was just taken: the header may still say the place before.
+      return apart < (detected || selected ? 20 : 8)
+        ? setTimeout(step, 300)
+        : verdict("unknown");
     const suggested = minutes && typed ? minutesRows(stood) : undefined;
     const rows = saved
       ? (suggested?.rows ?? [])
