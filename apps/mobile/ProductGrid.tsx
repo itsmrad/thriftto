@@ -458,14 +458,17 @@ export function ProductTile({
           {marked ? CHECKING : (claim?.short ?? "")}
         </Text>
       )}
-      {/* No line limit, so names wrap and are never cut; two lines are held so the grid stays put. */}
-      {!!missing.length && (
+      {/* Always takes its line, so the grid stays put when the last store answers. Names don't fit: they are read out, and the sheets show them. */}
+      {missing.length ? (
         <Text
           maxFontSizeMultiplier={GRID_TEXT_SCALE}
-          style={[s.meta, { minHeight: fixed(t.caption.lineHeight, 2).height }]}
+          accessibilityLabel={notCompared(missing, true)}
+          style={[s.meta, { minHeight: fixed(t.caption.lineHeight).height }]}
         >
-          {notCompared(missing, true)}
+          {`${missing.length} not compared`}
         </Text>
+      ) : (
+        <View style={fixed(t.caption.lineHeight)} />
       )}
     </View>
   );
