@@ -4,7 +4,7 @@ import { act } from "react-test-renderer";
 import { STORES } from "../capture.ts";
 import { storeTimeout } from "../search.ts";
 import { accountPages } from "../session.ts";
-import { launch } from "./journey.mjs";
+import { launch, withInstamart } from "./journey.mjs";
 import { openStores, webOf } from "./store-pages.mjs";
 
 /** A store page whose load never ends: seen at BigBasket, where one script of its own hung. */
@@ -198,6 +198,7 @@ for (const [provider, what, open, connected = provider] of signIns) {
   };
 
   test(`${provider}: ${what} that never finishes loading says so and offers one new load per tap, never by itself`, async (t) => {
+    if (provider === "instamart") withInstamart(t);
     const ui = await begin(t);
     const access = () => ui.saved.get("thriftto.storeAccess");
     const before = access();
@@ -223,6 +224,7 @@ for (const [provider, what, open, connected = provider] of signIns) {
   });
 
   test(`${provider}: ${what} has no time limit once it has loaded, not even where it changes its address`, async (t) => {
+    if (provider === "instamart") withInstamart(t);
     const ui = await begin(t);
     const first = mounts(ui);
     await ui.tick(limit);
@@ -242,6 +244,7 @@ for (const [provider, what, open, connected = provider] of signIns) {
   });
 
   test(`${provider}: ${what} leaves no time limit behind when it is closed and another store is opened`, async (t) => {
+    if (provider === "instamart") withInstamart(t);
     const ui = await begin(t);
     await ui.tick(limit - 1000);
     await ui.press(`Close ${name}`);

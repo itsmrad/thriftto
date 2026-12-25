@@ -9,7 +9,12 @@ import { PROVIDERS, STORES } from "../capture.ts";
 import { doneReads, setupPage } from "../search.ts";
 import { observeSession } from "../session.ts";
 import { anotherPlace, notInTotal } from "../shopping.ts";
-import { launch, platform, withAutomaticSteps } from "./journey.mjs";
+import {
+  launch,
+  platform,
+  withAutomaticSteps,
+  withInstamart,
+} from "./journey.mjs";
 
 test("onboarding picks a map location and begins store sync", async (t) => {
   const ui = await launch(t, true);
@@ -70,6 +75,7 @@ const answer = (ui, text, dialog = ui.alerts.at(-1)) =>
   act(async () => dialog.buttons.find((b) => b.text === text).onPress?.());
 
 test("Disconnect asks first: Cancel changes nothing, Disconnect takes the store and its prices out", async (t) => {
+  withInstamart(t);
   const ui = await launch(t);
   await ui.search();
   await ui.capture("blinkit", [milk("blinkit", 0, 29)]);
@@ -91,6 +97,7 @@ test("Disconnect asks first: Cancel changes nothing, Disconnect takes the store 
 });
 
 test("Disconnect and open: the store is off before its page opens, and nothing on the page connects it again", async (t) => {
+  withInstamart(t);
   const ui = await launch(t, false, ["blinkit"]);
   await openStores(ui);
   await ui.press("Disconnect Blinkit");
@@ -111,6 +118,7 @@ test("Disconnect and open: the store is off before its page opens, and nothing o
 });
 
 test("Disconnect during a location check stops it and the store stays off", async (t) => {
+  withInstamart(t);
   const ui = await launch(t);
   await openStores(ui);
   await ui.press("Sync location to all stores");
@@ -127,6 +135,7 @@ test("Disconnect during a location check stops it and the store stays off", asyn
 });
 
 test("Instamart's own page opens without Done, sync or search, and not during its pause", async (t) => {
+  withInstamart(t);
   const ui = await launch(t, false, ["instamart"]);
   await openStores(ui);
   await ui.press("Open Instamart’s page");
@@ -176,6 +185,7 @@ test("Instamart's own page opens without Done, sync or search, and not during it
 });
 
 test("Disconnect names the account it leaves behind and never says signed out", async (t) => {
+  withInstamart(t);
   const ui = await launch(t, false, all);
   await openStores(ui);
   const names = {};
@@ -206,6 +216,7 @@ test("Disconnect names the account it leaves behind and never says signed out", 
 test("Forget says what stays, and each button does only its own job", async (t) => {
   for (const choice of ["Cancel", "Forget", "Forget and show stores"]) {
     await t.test(choice, async (t) => {
+      withInstamart(t);
       const ui = await launch(t);
       await ui.press(/^Delivery PIN/);
       await ui.press("Enter address manually");
@@ -243,6 +254,7 @@ test("Forget says what stays, and each button does only its own job", async (t) 
 });
 
 test("Forget opens nothing when the saved details can't be deleted", async (t) => {
+  withInstamart(t);
   const ui = await launch(t);
   ui.storage.removeItem = async () => {
     throw Error("locked");
@@ -301,6 +313,7 @@ test("a Signed in read on Blinkit's page is dropped when the page loads or moves
 });
 
 test("opening Instamart's page drops an earlier Signed in", async (t) => {
+  withInstamart(t);
   const ui = await launch(t, false, ["instamart"]);
   await ui.search();
   await ui.capture("instamart", [], "ok", "signed-in");
@@ -321,6 +334,7 @@ const unproven = JSON.stringify({
 });
 
 test("a possible sign-in wall is unreadable and the store can be opened from there", async (t) => {
+  withInstamart(t);
   const ui = await launch(t);
   await ui.search();
   await ui.capture("blinkit", [milk("blinkit", 0, 29)]);
@@ -344,6 +358,7 @@ test("a possible sign-in wall is unreadable and the store can be opened from the
 });
 
 test("a page behind a sheet did load: its prices are unverified and the store stays", async (t) => {
+  withInstamart(t);
   const ui = await launch(t);
   await ui.search();
   await ui.capture("blinkit", [milk("blinkit", 0, 29)]);
@@ -1005,6 +1020,7 @@ test("no screen claims a lowest cart without its limit, and no plan speaks of a 
   );
 });
 test("the cart counts the stores it compared and gives the reason for each other one", async (t) => {
+  withInstamart(t);
   const five = ["blinkit", "zepto", "bigbasket", "flipkart-minutes", "jiomart"];
   const ui = await launch(t, false, five);
   await ui.search();
@@ -1027,6 +1043,7 @@ test("the cart counts the stores it compared and gives the reason for each other
   );
 });
 test("a store that timed out on one item's search is not compared, whatever it said about another", async (t) => {
+  withInstamart(t);
   const ui = await results(t);
   await ui.press(/^Add Amul/);
   await ui.press(/^Blinkit, ₹29/);
@@ -1081,6 +1098,7 @@ test("with the real settings the cart suggests one store by item prices, and sho
   assert.ok(!ui.labels().some((label) => /^Apply suggestion/.test(label)));
 });
 test("location change invalidates results and session evidence before resync", async (t) => {
+  withInstamart(t);
   const ui = await results(t);
   await ui.press(/^Connect your stores/);
   ui.label(/^Blinkit, Connected. Signed in/);
@@ -1106,6 +1124,7 @@ for (const [name, opener] of [
   ["product", /^Amul Toned Milk, 500 ml/],
 ])
   test(`an open ${name} sheet takes in a store that answers late`, async (t) => {
+    withInstamart(t);
     const ui = await launch(t);
     await ui.search();
     await ui.capture("zepto", [milk("zepto", 0, 30)]);
@@ -1135,6 +1154,7 @@ for (const [name, opener] of [
     }
   });
 test("a late store turns the lowest of two into the lowest of three", async (t) => {
+  withInstamart(t);
   const ui = await launch(t, false, [
     "blinkit",
     "zepto",
@@ -1171,6 +1191,7 @@ test("Minutes stays a known store after it opens again", async (t) => {
   assert.deepEqual(claims(ui), []);
 });
 test("Minutes' sign-in answer keeps it connected in a search, and not in the setup, whose row opens its sign-in", async (t) => {
+  withInstamart(t);
   const ui = await launch(t, false, ["blinkit", "flipkart-minutes"]);
   await ui.search();
   await ui.capture("blinkit", [milk("blinkit", 0, 30)]);
@@ -1333,6 +1354,7 @@ test("leaving a search stops it, and the setup goes on", async (t) => {
 });
 
 test("a new area or a disconnected store still ends the setup that was waiting", async (t) => {
+  withInstamart(t);
   const ui = await launch(t);
   await openStores(ui);
   await ui.press("Sync location to all stores");
@@ -1361,6 +1383,7 @@ test("a new area or a disconnected store still ends the setup that was waiting",
 });
 
 test("Instamart's kept search page closes before its setup goes on", async (t) => {
+  withInstamart(t);
   t.mock.method(globalThis, "fetch", async () =>
     Response.json(null, { status: 404 }),
   );
@@ -1413,12 +1436,14 @@ for (const [name, end] of [
   ["stayed silent", (ui) => ui.tick(61_000)],
 ])
   test(`after a page that ${name}, the setup's second try may still answer the location question`, async (t) => {
+    withInstamart(t);
     assert.deepEqual(await placedTries(t, end), {
       bigbasket: [true, true],
       swiggy: [true, true],
     });
   });
 test("a location question that was answered once is not answered again by the setup's second try", async (t) => {
+  withInstamart(t);
   const tries = await placedTries(t, async (ui, web, token) => {
     await ui.send(web, `thriftto-location:${token}:shared:0`);
     await pageError(ui, web);
@@ -1441,6 +1466,7 @@ for (const [when, ms, may] of [
 ]) {
   const does = may ? "may still answer" : "doesn't answer";
   test(`a store's first try ${when} after the place was chosen ${does} the location question`, async (t) => {
+    withInstamart(t);
     let first = true;
     const tries = await placedTries(
       t,
@@ -1453,6 +1479,7 @@ for (const [when, ms, may] of [
     assert.deepEqual(tries, { bigbasket: [may], swiggy: [may] });
   });
   test(`a store's second try ${when} after the place was chosen ${does} the location question`, async (t) => {
+    withInstamart(t);
     let failed = 0;
     const tries = await placedTries(t, async (ui, web) => {
       await pageError(ui, web);
@@ -1473,6 +1500,7 @@ test("a store whose try was cut off by leaving the app for hours doesn't answer 
   assert.deepEqual(bigbasket, [true, false]);
 });
 test("a store that refuses gets no second try at its location question", async (t) => {
+  withInstamart(t);
   const tries = await placedTries(t, (_, web) =>
     act(async () =>
       web.onHttpError({
@@ -1484,6 +1512,7 @@ test("a store that refuses gets no second try at its location question", async (
 });
 
 test("an Instamart setup cut short after its place was accepted only checks prices again", async (t) => {
+  withInstamart(t);
   t.mock.method(globalThis, "fetch", async () =>
     Response.json(null, { status: 404 }),
   );
@@ -1505,6 +1534,7 @@ test("an Instamart setup cut short after its place was accepted only checks pric
 });
 
 test("an accepted Instamart place is not taken over once its own page was open", async (t) => {
+  withInstamart(t);
   t.mock.method(globalThis, "fetch", async () =>
     Response.json(null, { status: 404 }),
   );
@@ -1578,6 +1608,7 @@ const othersGoOn = async (ui) => {
   assert.equal(count(ui), "Connect your stores. 1 of 7 connected");
 };
 test("signing in to a store from its chip lets the setup of the others go on", async (t) => {
+  withInstamart(t);
   const ui = await signInAsked(t);
   await ui.press("Close store list");
   await ui.search();
@@ -1589,6 +1620,7 @@ test("signing in to a store from its chip lets the setup of the others go on", a
 });
 
 test("signing in to a store from the list lets the setup of the others go on", async (t) => {
+  withInstamart(t);
   const ui = await signInAsked(t);
   await ui.press(/^Blinkit, Sign in/);
   ui.label("Done with Blinkit");
@@ -1618,6 +1650,7 @@ test("a store tapped while it waits for the setup leaves it and never has two pa
 });
 
 test("an address page left open holds the setup, which goes on as soon as it closes", async (t) => {
+  withInstamart(t);
   const ui = await launch(t, false, ["blinkit"]);
   await openStores(ui);
   await ui.press("Sync location to all stores");
@@ -1656,6 +1689,7 @@ test("Done on a store's page during the setup keeps the search on the screen", a
 });
 
 test("a store that connects after a search counts as not compared until the next one", async (t) => {
+  withInstamart(t);
   const ui = await launch(t);
   await openStores(ui);
   await ui.press("Sync location to all stores");
@@ -2031,6 +2065,7 @@ test("a look at a place that doesn't load gets one more try, and the store stays
 });
 
 test("a new area ends the look at the old one's place", async (t) => {
+  withInstamart(t);
   withAutomaticSteps(t);
   const ui = await results(t);
   await visits["its sign-in page"](ui);
@@ -2064,6 +2099,7 @@ test("disconnecting a store ends the look at its place, not at another's", async
 });
 
 test("prices read while the place was in doubt go when the store's page opens again", async (t) => {
+  withInstamart(t);
   const ui = await results(t);
   await visits["its sign-in page"](ui);
   await ui.press("Compare prices");
@@ -2149,6 +2185,7 @@ function sampleMilk(store, priceInr) {
 for (const store of PROVIDERS) {
   for (const [what, fail] of Object.entries(failedChecks))
     test(`${store}: ${what} on its own page keeps the prices already read`, async (t) => {
+      if (store === "instamart") withInstamart(t);
       const { ui, host, name } = await atOwnPage(t, store);
       await fail(ui, host);
       await ui.press(`Close ${name}`);
@@ -2160,6 +2197,7 @@ for (const store of PROVIDERS) {
       ui.label(new RegExp(`^${name}, ₹29`));
     });
   test(`${store}: new prices after a visit to its own page replace the old ones`, async (t) => {
+    if (store === "instamart") withInstamart(t);
     const { ui, host, name, other } = await atOwnPage(t, store);
     // The set-up's own check, then the search on the screen, for this store alone.
     await ui.capture(host, [sampleMilk(store, "27")]);
@@ -2527,6 +2565,7 @@ for (const [name, finish] of [
   ["Close", (ui) => ui.press("Close Instamart")],
 ])
   test(`Instamart tapped before the first area was set holds the setup until ${name}`, async (t) => {
+    withInstamart(t);
     t.mock.method(globalThis, "fetch", async () =>
       Response.json(null, { status: 404 }),
     );
@@ -2970,6 +3009,7 @@ const listed = (ui) =>
     return at < 0 ? [] : [PROVIDERS[at]];
   });
 test("a store that calls the user's place by another name is confirmed from the results, with no page opened", async (t) => {
+  withInstamart(t);
   const ui = await launch(t, false, undefined, undefined, {
     area: { pin: "560038", locality: "Indiranagar, Bengaluru" },
   });
@@ -3631,6 +3671,7 @@ for (const [reason, says] of [
 }
 
 test("no question about Instamart's place while it refuses", async (t) => {
+  withInstamart(t);
   const ui = await launch(t, false, ["blinkit", "instamart"]);
   await openStores(ui);
   await ui.press("Open Instamart’s page");
@@ -3647,6 +3688,7 @@ test("no question about Instamart's place while it refuses", async (t) => {
 });
 
 test("a yes for Instamart stays when it refuses a search, and the refusal is said first", async (t) => {
+  withInstamart(t);
   const ui = await launch(t, false, ["blinkit", "instamart"]);
   await openStores(ui);
   await ui.press("Open Instamart’s page");
@@ -3720,6 +3762,7 @@ const both = () => ({
 });
 
 test("a store never set up is named as not compared, and no price is plainly lowest", async (t) => {
+  withInstamart(t);
   // A fresh install: Instamart was never set up, the other six answer.
   const six = all.filter((store) => store !== "instamart");
   const ui = await launch(t, false, six);
@@ -3734,6 +3777,7 @@ test("a store never set up is named as not compared, and no price is plainly low
 });
 
 test("a price is plainly lowest once all seven stores have answered", async (t) => {
+  withInstamart(t);
   const ui = await launch(t, false, all);
   await ui.search();
   await answerAll(ui, both());
@@ -3743,6 +3787,7 @@ test("a price is plainly lowest once all seven stores have answered", async (t) 
 });
 
 test("someone with two stores is told of both comparisons and the five left out", async (t) => {
+  withInstamart(t);
   const ui = await launch(t);
   await ui.search();
   await answerAll(ui, both(), ["blinkit", "zepto"]);
@@ -3775,6 +3820,7 @@ test("a store whose check finds no products isn't left out of a comparison silen
   assert.deepEqual(claims(ui), []);
 });
 test("one connected store makes no comparison", async (t) => {
+  withInstamart(t);
   const ui = await launch(t, false, ["zepto"]);
   await ui.search();
   await ui.capture("zepto", [milk("zepto", 0, 30)]);
@@ -3784,6 +3830,7 @@ test("one connected store makes no comparison", async (t) => {
   assert.match(ui.text(), /Not compared: 6 stores/);
 });
 test("a pack that only one of the seven stores has is said to be only there", async (t) => {
+  withInstamart(t);
   const ui = await launch(t, false, all);
   await ui.search();
   await answerAll(ui, {
@@ -3833,6 +3880,7 @@ async function syncPage(ui) {
   return page;
 }
 test("a refused Instamart sync keeps the store connected and says that it doesn’t open here", async (t) => {
+  withInstamart(t);
   const ui = await launch(t, false, ["instamart"]);
   await ui.search();
   await ui.capture("swiggy", [instamartMilk]);
@@ -3891,6 +3939,7 @@ async function retriedInstamart(t, answer = "synced") {
   return { ui, page, refuse, closed };
 }
 test("a later Instamart answer replaces an old refusal", async (t) => {
+  withInstamart(t);
   const { ui, closed } = await retriedInstamart(t);
   await ui.capture("swiggy", [], "login");
   await closed();
@@ -3922,6 +3971,7 @@ for (const [name, answer, finish, row] of [
   ["location set", "synced", undefined, /^Instamart, Connected/],
 ])
   test(`a location step that ends as "${name}" replaces an old refusal`, async (t) => {
+    withInstamart(t);
     const journey = await retriedInstamart(t, answer);
     await finish?.(journey);
     await journey.closed();
@@ -3929,12 +3979,14 @@ for (const [name, answer, finish, row] of [
     journey.ui.label(row);
   });
 test("a second refusal after a location answer shows as busy again", async (t) => {
+  withInstamart(t);
   const { ui, refuse, closed } = await retriedInstamart(t, "login");
   await refuse();
   await closed();
   assert.match(ui.text(), /Instamart doesn’t open/);
 });
 test("closing a retried Instamart page before it answers keeps the refusal", async (t) => {
+  withInstamart(t);
   const { ui, closed } = await retriedInstamart(t, "");
   await closed();
   assert.match(ui.text(), /Instamart doesn’t open/);
@@ -3970,6 +4022,7 @@ const priceChecks = {
 };
 for (const [name, open] of Object.entries(priceChecks))
   test(`an Instamart answer from ${name} replaces an old refusal`, async (t) => {
+    withInstamart(t);
     const { ui, reopen, check, close } = await open(t);
     await reopen();
     await ui.tick(60_000);
@@ -4005,6 +4058,7 @@ for (const [name, answer, row] of [
   ["ends as set address", "address", /^Instamart, Set location/],
 ])
   test(`a sync that ${name} replaces a refusal Ask thriftto got during the one before`, async (t) => {
+    withInstamart(t);
     const ui = await launch(t, false, ["instamart"]);
     await startSync(t, ui);
     await ui.press("Close store list");
@@ -4037,6 +4091,7 @@ async function answerSync(ui, page, answer) {
 }
 const unconfirmed = /^Instamart, Connected.*Location not confirmed/;
 test("an Instamart header with the wrong state cannot win the price comparison", async (t) => {
+  withInstamart(t);
   t.mock.method(globalThis, "fetch", async () =>
     Response.json(null, { status: 404 }),
   );
@@ -4119,6 +4174,7 @@ for (const [name, between, row] of [
   ],
 ])
   test(`an unconfirmed Instamart ${name}`, async (t) => {
+    withInstamart(t);
     const ui = await launch(t, false, ["instamart"]);
     await answerSync(ui, await startSync(t, ui), "unknown");
     await ui.capture("swiggy", [instamartMilk]);
@@ -4142,6 +4198,7 @@ async function firstSetup(t, ...said) {
   return { ui, page, say, count, loads: count() };
 }
 test("Instamart's set-up waits along for a slow header, and a header that comes counts", async (t) => {
+  withInstamart(t);
   const { ui, page, say } = await firstSetup(t);
   await ui.tick(3_000);
   await say("waiting");
@@ -4152,6 +4209,7 @@ test("Instamart's set-up waits along for a slow header, and a header that comes 
   assert.ok(ui.webs().some((w) => /instamart\/search/.test(w.source.uri)));
 });
 test("a set-up whose Instamart page never says it waits still ends in time", async (t) => {
+  withInstamart(t);
   const { ui, page } = await firstSetup(t);
   await ui.tick(60_000);
   assert.equal(page(), undefined);
@@ -4161,6 +4219,7 @@ for (const [name, end] of [
   ["falls silent", ({ ui }) => ui.tick(120_000)],
 ])
   test(`an Instamart page that shows no header and ${name} is one clear row, not loaded again`, async (t) => {
+    withInstamart(t);
     const run = await firstSetup(t, "waiting");
     const { ui } = run;
     await end(run);
@@ -4216,6 +4275,7 @@ const maps = (t, known = true) =>
   );
 for (const restarted of [false, true])
   test(`after "tap-share" a tap by hand gives Instamart the chosen point, also when its page is opened later${restarted ? ", after the app was started again" : ""}`, async (t) => {
+    withInstamart(t);
     t.mock.timers.enable({
       apis: ["setTimeout", "setInterval", "Date"],
       now: Date.parse("2026-01-01T09:00:00Z"),
@@ -4264,6 +4324,7 @@ for (const restarted of [false, true])
     assert.deepEqual(await told(open()), ["12.5,77.5"]);
   });
 test("without a known point a tap by hand on Share location is refused", async (t) => {
+  withInstamart(t);
   maps(t, false);
   const ui = await launch(t, false, ["instamart"]);
   await ui.press(/^Connect your stores/);
@@ -4275,6 +4336,7 @@ test("without a known point a tap by hand on Share location is refused", async (
   assert.deepEqual(await told(web), ["denied 1"]);
 });
 test("an open Instamart page without a header says it didn't load", async (t) => {
+  withInstamart(t);
   const ui = await launch(t, false, ["instamart"]);
   await ui.press(/^Connect your stores/);
   await ui.press(/^Instamart, Connected/);
@@ -4283,6 +4345,7 @@ test("an open Instamart page without a header says it didn't load", async (t) =>
   assert.doesNotMatch(ui.text(), /Finish location/);
 });
 test("a set-up that needs the user's Share location says so in the row, and loads nothing again", async (t) => {
+  withInstamart(t);
   const run = await firstSetup(t, "tap-share");
   const { ui } = run;
   ui.label(/^Instamart, Set location/);
@@ -4292,6 +4355,7 @@ test("a set-up that needs the user's Share location says so in the row, and load
   assert.equal(run.count(), run.loads);
 });
 test("an unconfirmed Instamart does not outlive its delivery area", async (t) => {
+  withInstamart(t);
   const ui = await launch(t, false, ["instamart"]);
   await answerSync(ui, await startSync(t, ui), "unknown");
   await ui.capture("swiggy", [instamartMilk]);
@@ -4308,6 +4372,7 @@ test("an unconfirmed Instamart does not outlive its delivery area", async (t) =>
 });
 for (const answer of ["unknown", "synced"])
   test(`a retry after a "${answer}" location step only checks prices`, async (t) => {
+    withInstamart(t);
     const ui = await launch(t, false, ["instamart"]);
     await answerSync(ui, await startSync(t, ui), answer);
     await act(async () =>
@@ -4330,6 +4395,7 @@ for (const answer of ["unknown", "synced"])
     );
   });
 test("a refused Instamart page stops the price check it was running", async (t) => {
+  withInstamart(t);
   const { ui, refuse, closed } = await retriedInstamart(t);
   await refuse();
   await ui.tick(59_000);
@@ -4338,6 +4404,7 @@ test("a refused Instamart page stops the price check it was running", async (t) 
   ui.label(/^Instamart, Didn’t load/);
 });
 test("a page that shows both sign-in and account clears only its own store's label", async (t) => {
+  withInstamart(t);
   const ui = await launch(t, false, ["instamart", "zepto"]);
   await ui.search();
   await ui.capture("zepto", [milk("zepto", 0, 30)], "ok", "guest");
@@ -4371,6 +4438,7 @@ test("a guest who signs in is not left as Guest by an account button", async (t)
   assert.ok(!ui.labels().some((l) => /^Zepto, .*Guest/.test(l)));
 });
 test("timeouts show retry", async (t) => {
+  withInstamart(t);
   const ui = await results(t);
   await ui.press("Compare prices");
   await ui.tick(90000);
@@ -4583,6 +4651,7 @@ for (const [problem, response] of [
 }
 
 test("stores saved in the old form start as not confirmed where the area's name alone confirmed them", async (t) => {
+  withInstamart(t);
   // The helper saves today's form: read it as it was before the place rule.
   const get = Map.prototype.get;
   const old = t.mock.method(Map.prototype, "get", function (key) {
@@ -4731,17 +4800,20 @@ const refused = (ui) => {
 };
 
 test("a check page met by the price check ends that store's setup", async (t) => {
+  withInstamart(t);
   const ui = await syncEvery(t, placed, redirect("/challenge"));
   assert.deepEqual(loadsByStore(ui), each(2));
   rows(ui, check);
 });
 test("a check page met by the place step ends that store's setup", async (t) => {
+  withInstamart(t);
   const ui = await syncEvery(t, redirect("/challenge"));
   assert.deepEqual(loadsByStore(ui), each(1));
   rows(ui, check);
 });
 for (const state of ["captcha", "blocked"])
   test(`a place step that reads "${state}" ends that store's setup`, async (t) => {
+    withInstamart(t);
     const ui = await syncEvery(t, (ui, web) => placed(ui, web, state));
     assert.deepEqual(loadsByStore(ui), each(1));
     if (state === "captcha") rows(ui, check);
@@ -4749,6 +4821,7 @@ for (const state of ["captcha", "blocked"])
   });
 for (const status of [401, 405, 429])
   test(`a ${status} in the place step is not followed by a price check`, async (t) => {
+    withInstamart(t);
     const ui = await syncEvery(t, (ui, web) => limited(ui, web, status));
     assert.deepEqual(loadsByStore(ui), each(1));
     if (status === 405) rows(ui, check);
@@ -4756,6 +4829,7 @@ for (const status of [401, 405, 429])
   });
 for (const status of [401, 405])
   test(`a ${status} in the price check is not tried again, and a sync right after it leaves the stores alone`, async (t) => {
+    withInstamart(t);
     const ui = await syncEvery(t, placed, async (ui, web) => {
       await ui.load(web);
       await limited(ui, web, status);
@@ -4768,6 +4842,7 @@ for (const status of [401, 405])
     assert.deepEqual(loadsByStore(ui), each(2));
   });
 test("Instamart's check page with its 405 stays open for the user, who can solve it", async (t) => {
+  withInstamart(t);
   t.mock.method(globalThis, "fetch", async () =>
     Response.json(null, { status: 404 }),
   );
@@ -4788,6 +4863,7 @@ test("Instamart's check page with its 405 stays open for the user, who can solve
 });
 for (const page of ["captcha", "blocked"])
   test(`a price page read as "${page}" is not tried again`, async (t) => {
+    withInstamart(t);
     const ui = await syncEvery(t, placed, priced(page));
     assert.deepEqual(loadsByStore(ui), each(2));
     if (page === "captcha") rows(ui, check);
@@ -4798,6 +4874,7 @@ for (const [name, price] of [
   ["lies behind a sheet nobody could judge", priced("ok", "covered sheet")],
 ])
   test(`a price page that ${name} is not tried again`, async (t) => {
+    withInstamart(t);
     const ui = await syncEvery(t, placed, price);
     assert.deepEqual(loadsByStore(ui), each(2));
     await ui.tick(600_000);
@@ -4805,6 +4882,7 @@ for (const [name, price] of [
     assert.doesNotMatch(ui.labels().join("\n"), /didn’t load/i);
   });
 test("an ordinary load error still gets its one retry", async (t) => {
+  withInstamart(t);
   const ui = await syncEvery(t, placed, failed);
   // Instamart's place is not asked for again.
   assert.deepEqual(loadsByStore(ui), each(4, 3));
@@ -4894,6 +4972,7 @@ async function searchAll(ui, words, page, session) {
 const everyConnected = "Connect your stores. 7 of 7 connected";
 
 test("a sign-in asked for at one product doesn't cost a guest the store: the next search has its price, without a tap", async (t) => {
+  withInstamart(t);
   const ui = await launch(t, false, PROVIDERS);
   await searchAll(ui, "milk", "login");
   assert.equal(count(ui), everyConnected);
@@ -4914,6 +4993,7 @@ test("a sign-in asked for at one product doesn't cost a guest the store: the nex
 });
 
 test("a store that really wants a sign-in is loaded once for each search the user makes, and never by the app itself", async (t) => {
+  withInstamart(t);
   const ui = await launch(t, false, PROVIDERS);
   for (const [i, words] of ["milk", "eggs"].entries()) {
     await searchAll(ui, words, "login");
@@ -5214,6 +5294,7 @@ for (const [name, page] of [
   ["a sheet over the page", [unproven.replace("offers", "covered sheet")]],
 ])
   test(`a cart refresh in two parts leaves the store that met ${name} out of the second, and the next one asks it once more`, async (t) => {
+    withInstamart(t);
     const ui = await launch(t, false, PROVIDERS);
     await ui.search();
     await answerAll(ui, {
@@ -5444,6 +5525,7 @@ for (const [step, place, price, count] of [
   ["price check", placed, overloadedPrice, 2],
 ])
   test(`after a 503 in the ${step} the setup doesn't load the store again`, async (t) => {
+    withInstamart(t);
     const ui = await syncEvery(t, place, price);
     assert.deepEqual(loadsByStore(ui), each(count));
     rows(ui, "Retry");
@@ -5555,6 +5637,7 @@ test("an add to the cart that fails before it starts clears nothing", async (t) 
 });
 for (const early of [false, true])
   test(`Instamart opened during its pause${early ? ", with an early Retry," : ""} clears nothing`, async (t) => {
+    withInstamart(t);
     const ui = await launch(t, false, ["instamart"]);
     await openStores(ui);
     await ui.press(/^Instamart, Connected/);
@@ -6188,6 +6271,7 @@ for (const [name, spoil, marked] of [
 const names7 = PROVIDERS.map((provider) => [provider, STORES[provider].name]);
 for (const [i, [provider, name]] of names7.entries())
   test(`${name} on another place is marked, whatever shows it`, async (t) => {
+    if (name === "Instamart") withInstamart(t);
     const parts = [
       ["Sample Heights 560002"],
       ["Sample Heights, Kerala, India"],
@@ -6390,6 +6474,7 @@ test("the results name a store that is elsewhere as the one to fix, and its rows
 });
 
 test("“Blinkit needs attention” leads to the page where its place is changed", async (t) => {
+  withInstamart(t);
   // Blinkit is the only store in need, as the others are all connected and answer.
   const ui = await inGurugram(t, PROVIDERS);
   await visitBlinkit(ui, bagh);
@@ -7683,6 +7768,7 @@ test("without a place name the connected stores still work, and buying or checko
 });
 
 test("the store's own cart opens without a question, also when the store isn't connected", async (t) => {
+  withInstamart(t);
   const first = await mixedCart(t);
   // An add that the store never confirmed.
   const [line, ...others] = JSON.parse(first.saved.get("thriftto.cart"));
@@ -8004,6 +8090,7 @@ for (const [what, stop, words] of [
   ["refused", limited, refusal],
 ])
   test(`a store that just ${what} isn't loaded by a sync until its pause ends`, async (t) => {
+    withInstamart(t);
     const ui = await syncEvery(t, stop);
     const loads = loadsByStore(ui);
     await syncAgain(ui);
@@ -8061,6 +8148,7 @@ for (const [what, answer] of [
   ["never loads", failed],
 ])
   test(`a store whose place was confirmed counts as synced in its row and above, also if its price check ${what}`, async (t) => {
+    withInstamart(t);
     const ui = await syncEvery(t, placed, zeptoSays(answer));
     ui.label(/^Zepto, (?!Connected)/);
     assert.equal(ui.text().match(/Location synced · /g).length, 7);
@@ -8068,6 +8156,7 @@ for (const [what, answer] of [
     assert.match(headline(ui), /^Location set on 7 of 7 (connected )?stores$/);
   });
 test("a store's place stays confirmed when a later search meets a check, until its page was open again", async (t) => {
+  withInstamart(t);
   const ui = await syncEvery(t, placed, milkPrice);
   assert.equal(headline(ui), "Location set on 7 of 7 connected stores");
   await ui.press("Close store list");
@@ -8083,6 +8172,7 @@ test("a store's place stays confirmed when a later search meets a check, until i
   assert.equal(ui.text().match(/Location synced · /g).length, 6);
 });
 test("a place read again after a visit counts, also when a later search meets a check", async (t) => {
+  withInstamart(t);
   const ui = await syncEvery(t, placed, milkPrice);
   await ownPage(ui, "Zepto");
   await runSetup(ui, placed);
@@ -8104,12 +8194,14 @@ const elsewhereCheck = (ui) =>
     }),
   );
 test("a store whose price check shows another place and a check isn't synced", async (t) => {
+  withInstamart(t);
   const ui = await syncEvery(t, placed, zeptoSays(elsewhereCheck));
   ui.label(new RegExp(`^Zepto, ${check}`));
   assert.equal(headline(ui), "Location set on 6 of 7 stores. Not set: Zepto");
   assert.equal(ui.text().match(/Location synced · /g).length, 6);
 });
 test("a store the user disconnected isn't named as not synced, also if it delivers later only", async (t) => {
+  withInstamart(t);
   const late = await syncEvery(t, placed, (ui, web) =>
     hostOf(web).includes("jiomart")
       ? ui.capture("jiomart", priceCheck("quickServiceUnknown"))
@@ -8137,6 +8229,7 @@ const ownPageEnds = [
 for (const [ends, meet] of ownPageEnds) {
   for (const store of ["Blinkit", "Instamart"])
     test(`${store}, disconnected, isn't named as not synced when its own page ${ends}`, async (t) => {
+      withInstamart(t);
       const ui = await launch(t, false, all);
       await openStores(ui);
       await ui.press(`Disconnect ${store}`);
@@ -8147,6 +8240,7 @@ for (const [ends, meet] of ownPageEnds) {
     });
   for (const store of ["Zepto", "Instamart"])
     test(`${store}, never set up, isn't named as not synced when its own page ${ends}, only after a sync it had to miss`, async (t) => {
+      withInstamart(t);
       const ui = await launch(t, false, ["blinkit"]);
       await openStores(ui);
       await ownPage(ui, store, meet);
@@ -8161,6 +8255,7 @@ for (const [ends, meet] of ownPageEnds) {
     });
 }
 test("a store that changes its address during the price check, and then shows a check, isn't synced", async (t) => {
+  withInstamart(t);
   const ui = await syncEvery(t, placed, async (ui, web) => {
     if (!hostOf(web).includes("flipkart")) return milkPrice(ui, web);
     await moveMinutes(ui, "flipkart.com/search");
@@ -8173,6 +8268,7 @@ test("a store that changes its address during the price check, and then shows a 
   );
 });
 test("Instamart is named as not synced when the set-up page the user opened refuses, also after a restart", async (t) => {
+  withInstamart(t);
   const ui = await launch(t, false, ["blinkit"]);
   await openStores(ui);
   await ui.press(/^Instamart, Set location/);
@@ -8186,6 +8282,7 @@ test("Instamart is named as not synced when the set-up page the user opened refu
   assert.equal(headline(again), named);
 });
 test("a store that shows another place in a later search, and a check, isn't synced", async (t) => {
+  withInstamart(t);
   const ui = await syncEvery(t, placed, milkPrice);
   await ui.press("Close store list");
   await ui.change("Search groceries", "milk");
@@ -8213,6 +8310,7 @@ for (const [ends, synced] of [
   [["unknown", "unknown"], false],
 ])
   test(`a place read as "${ends.join('", then "')}" ${synced ? "counts" : "doesn't count"} as synced when the price check fails both times`, async (t) => {
+    withInstamart(t);
     const later = async (ui, web) => {
       await ui.tick(0);
       await failed(ui, web);
@@ -8250,6 +8348,7 @@ for (const last of ["Done again, which proves nothing", "closing it"])
     assert.equal(headline(ui), "Location set on 1 of 2 stores. Not set: Zepto");
   });
 test("a place that Zepto's map window proved counts as synced", async (t) => {
+  withInstamart(t);
   t.mock.method(globalThis, "fetch", async () =>
     Response.json(null, { status: 404 }),
   );
@@ -8289,6 +8388,7 @@ for (const [denied, deny] of [
   ],
 ])
   test(`a place that Zepto's map window proved isn't synced after ${denied}, nor after a later check`, async (t) => {
+    withInstamart(t);
     t.mock.method(globalThis, "fetch", async () =>
       Response.json(null, { status: 404 }),
     );
@@ -8302,6 +8402,7 @@ for (const [denied, deny] of [
     assert.equal(ui.text().match(/Location synced · /g).length, 6);
   });
 test("a place that Zepto's map window proved stays synced when a later search meets a check", async (t) => {
+  withInstamart(t);
   t.mock.method(globalThis, "fetch", async () =>
     Response.json(null, { status: 404 }),
   );
@@ -8311,6 +8412,7 @@ test("a place that Zepto's map window proved stays synced when a later search me
   assert.equal(headline(ui), "Location set on 7 of 7 stores");
 });
 test("a connected store stays synced when the next sync proves its place and its price check wants a sign-in", async (t) => {
+  withInstamart(t);
   const ui = await syncEvery(t, placed, milkPrice);
   await ui.press("Sync location to all stores");
   await runSetup(ui, placed, zeptoSays(priced("login")));
@@ -8331,6 +8433,7 @@ test("Minutes that changed its address on the open page before Done isn't synced
   assert.equal(headline(ui), named);
 });
 test("Minutes' place from before its closed hours isn't synced when its page doesn't load after them", async (t) => {
+  withInstamart(t);
   const ui = await syncEvery(t, placed, milkPrice);
   await ui.press("Close store list");
   await ui.change("Search groceries", "milk");
@@ -8359,6 +8462,7 @@ for (const [end, fails] of [
 ])
   for (const start of ["change of place", "first set-up"])
     test(`after a ${start}, the synced count names Instamart if it ${end}, also after the next sync`, async (t) => {
+      withInstamart(t);
       t.mock.method(globalThis, "fetch", async () =>
         Response.json(null, { status: 404 }),
       );
@@ -8399,6 +8503,7 @@ for (const [what, words, again, ...answers] of [
   ],
 ])
   test(`the search results say why a store that ${what} shows no prices`, async (t) => {
+    withInstamart(t);
     const ui = await syncEvery(t, ...answers);
     const loads = ui.loads.length;
     await ui.press("Close store list");
@@ -8567,6 +8672,7 @@ test("a silent set-up page gives up its place after 1x when a store waits, and i
   assert.equal(pages.find((p) => p.provider === "bigbasket").from, 20_000);
 });
 test("every second try keeps 3x, also while other stores wait", async (t) => {
+  withInstamart(t);
   const { held } = await timed(t, () => silent, 900_000);
   for (const provider of PROVIDERS)
     assert.equal(
@@ -8580,6 +8686,7 @@ test("every second try keeps 3x, also while other stores wait", async (t) => {
     );
 });
 test("with nobody waiting, a silent page keeps 3x on both tries", async (t) => {
+  withInstamart(t);
   const { held } = await timed(t, (p) => (p === "instamart" ? silent : {}));
   assert.deepEqual(held("instamart"), [60_000, 60_000]);
 });
@@ -8633,6 +8740,7 @@ test("page loads: 2 a store when every page answers, and a silent store gets no 
     [PROVIDERS, 14],
   ])
     await t.test(`${hanging.length} silent`, async (t) => {
+      withInstamart(t);
       const { ui } = await timed(
         t,
         (p) => (hanging.includes(p) ? silent : {}),
@@ -8879,6 +8987,7 @@ for (const [shown, parts] of [
   ["only its own words", ["Select Location"]],
 ])
   test(`a store whose page shows ${shown} is loaded once, not four times, and can still be set`, async (t) => {
+    withInstamart(t);
     const ui = await setUpUnproven(t, parts, unread);
     // Instamart's place is carried over to its price check.
     assert.deepEqual(loadsByStore(ui), each(1, 2));
@@ -8894,6 +9003,7 @@ for (const [shown, parts] of [
   });
 
 test("a price check that answers without prices isn't loaded a second time", async (t) => {
+  withInstamart(t);
   const ui = await setUpUnproven(t, ["Sample Heights"], unread);
   assert.deepEqual(loadsByStore(ui), each(2));
   for (const provider of PROVIDERS)
@@ -8901,6 +9011,7 @@ test("a price check that answers without prices isn't loaded a second time", asy
 });
 
 test("a price check that never loads is tried once more", async (t) => {
+  withInstamart(t);
   let failed = false;
   const ui = await setUpUnproven(t, ["Sample Heights"], async (ui, store) => {
     if (store !== domains.zepto || failed) return unread(ui, store);
@@ -8913,6 +9024,7 @@ test("a price check that never loads is tried once more", async (t) => {
 });
 
 test("Instamart's price check waits long enough once: it isn't started a second time", async (t) => {
+  withInstamart(t);
   const ui = await launch(t, false, ["instamart"]);
   await answerSync(ui, await startSync(t, ui), "synced");
   assert.equal(loadsByStore(ui).instamart, 2);
@@ -9174,6 +9286,7 @@ test("a sign-in asked for on a page opened from the cart leaves the waiting set-
 });
 
 test("an Instamart search for a name with an apostrophe reads its page", async (t) => {
+  withInstamart(t);
   const ui = await launch(t, false, ["instamart"]);
   await ui.change("Search groceries", "lay's");
   await ui.press("Compare prices");

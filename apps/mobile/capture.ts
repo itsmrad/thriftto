@@ -14,6 +14,15 @@ export const PROVIDERS = [
 ] as const;
 
 export type Provider = (typeof PROVIDERS)[number];
+/**
+ * THE SWITCH: stores that only open outside thriftto, in the browser or their own app. Nothing of ours loads, counts
+ * or names them in a search, a list or the cart. Instamart refuses our page (403). Out of this list, it is back.
+ */
+export const OUTSIDE: readonly Provider[] = ["instamart"];
+/** The stores the app sets up, searches and counts. */
+export const COMPARED = PROVIDERS.filter(
+  (provider) => !OUTSIDE.includes(provider),
+);
 export const AMAZON_NOW_ENTRY =
   "https://www.amazon.in/tez/browse?qcbrand=qqfsWw9RkO";
 export function amazonNowEntry(override?: string) {

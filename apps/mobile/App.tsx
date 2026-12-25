@@ -31,7 +31,13 @@ import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { Assistant } from "./Assistant";
 import { useBack } from "./back";
 import { askLocked, CartSheet, checkoutPage, useCart } from "./Cart.tsx";
-import { PROVIDERS, type Provider, type ReviewItem, STORES } from "./capture";
+import {
+  COMPARED,
+  PROVIDERS,
+  type Provider,
+  type ReviewItem,
+  STORES,
+} from "./capture";
 import {
   type CartItem,
   type Drops,
@@ -1806,6 +1812,7 @@ function Compare({
       "instamart" as const,
     ].filter(
       (provider) =>
+        COMPARED.includes(provider) &&
         provider !== first?.provider &&
         !off.includes(provider) &&
         !rests.includes(provider),
@@ -1869,7 +1876,7 @@ function Compare({
     });
     hear(
       item,
-      PROVIDERS.filter((provider) => !missing.includes(provider)),
+      COMPARED.filter((provider) => !missing.includes(provider)),
     );
     recentItems.remember({
       provider: item.provider,

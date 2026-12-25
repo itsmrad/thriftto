@@ -7,6 +7,7 @@ import {
 } from "./bridge.ts";
 import {
   acceptCapture,
+  COMPARED,
   type HoursOnly,
   isHoursOnly,
   mediaUrl,
@@ -214,7 +215,7 @@ export type Connections = Partial<Record<Provider, Connection>>;
 
 export function openStoreCount(states: Connections) {
   return (
-    PROVIDERS.length - Number(typeof states["flipkart-minutes"] === "object")
+    COMPARED.length - Number(typeof states["flipkart-minutes"] === "object")
   );
 }
 
@@ -719,12 +720,12 @@ export const replied = (result: StoreResult | "loading" | undefined) =>
   typeof result === "object" &&
   (result.status === "found" || result.status === "no_results");
 
-/** Every store in the app without an answer in these results; one that isn't connected never counts as answered. */
+/** Every store the app compares without an answer in these results; one that isn't connected never counts as answered. */
 export function missingStores(
   results: Partial<Record<Provider, StoreResult | "loading">>,
   connected: readonly Provider[],
 ) {
-  return PROVIDERS.filter(
+  return COMPARED.filter(
     (provider) => !connected.includes(provider) || !replied(results[provider]),
   );
 }

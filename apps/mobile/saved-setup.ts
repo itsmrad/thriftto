@@ -1,7 +1,7 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { AppState } from "react-native";
-import { PROVIDERS, type Provider } from "./capture";
+import { COMPARED, type Provider } from "./capture";
 
 export const SETUP_KEY = "thriftto.setup";
 /** Away this long, the phone may have stopped a store's page halfway. */
@@ -33,7 +33,7 @@ function parse(raw: string | null, scope?: string): Setup | undefined {
     const saved = JSON.parse(raw ?? "null");
     if (!scope || saved?.scope !== scope) return;
     const stores = (list: Provider[]) =>
-      [...new Set(list)].filter((p) => PROVIDERS.includes(p));
+      [...new Set(list)].filter((p) => COMPARED.includes(p));
     return {
       waiting: stores(saved.waiting),
       cut: stores(saved.cut),
