@@ -1007,6 +1007,52 @@ const itemCard = (id: string) =>
 const UNAVAILABLE =
   /out of stock|sold out|unavailable|not available|notify me/i;
 
+const NAMES = ["aria-label", "aria-labelledby", "title", "alt"];
+
+/**
+ * Blinkit's counter: one number between two buttons with pictures and no name (seen 25 Dec 2026). The plus is the one
+ * right of the number, and only if the page's order and the screen say so. Anything else in the box: no counter.
+ */
+function pictureCounter(box: HTMLElement) {
+  const parts = [...box.querySelectorAll<HTMLElement>("*")];
+  const [number, another] = parts.filter(
+    (el) => stepperCount(el) !== undefined,
+  );
+  const [minus, plus, extra] = parts.filter((el) =>
+    el.matches(`${CONTROLS},a,input,select`),
+  );
+  const count = number && stepperCount(number);
+  if (!count || another || !minus || !plus || extra) return;
+  if (
+    label(box) !== `${count}` ||
+    ![minus, plus].every(
+      (el) =>
+        el.matches("button") &&
+        visible(el) &&
+        !el.textContent?.trim() &&
+        ![el, ...el.querySelectorAll("*")].some((part) =>
+          NAMES.some((name) => part.getAttribute(name)?.trim()),
+        ),
+    ) ||
+    parts.indexOf(minus) > parts.indexOf(number) ||
+    parts.indexOf(plus) < parts.indexOf(number)
+  )
+    return;
+  const [left, middle, right] = [minus, number, plus].map((el) => {
+    const { left, top, width, height } = el.getBoundingClientRect();
+    return { left, top, right: left + width, bottom: top + height };
+  });
+  if (!left || !middle || !right) return;
+  const x = (middle.left + middle.right) / 2;
+  const y = (middle.top + middle.bottom) / 2;
+  const beside = [left, right].every(
+    ({ top, bottom }) => top < y && y < bottom,
+  );
+  return beside && left.right <= x && x <= right.left
+    ? { plus, count }
+    : undefined;
+}
+
 function target(id: string, readback = false) {
   if (!active()) return;
   if (params?.label && !params.searchOnly)
@@ -1026,6 +1072,17 @@ function target(id: string, readback = false) {
         MINUS.test(label(el)),
       ),
     );
+  // One piece needs no plus: it is only read back, below.
+  if (blinkit && !buttons.length && (params?.quantity ?? 1) > 1) {
+    const [box, other] =
+      element.querySelectorAll<HTMLElement>('div[role="button"]');
+    const counter =
+      box && !other && visible(box) ? pictureCounter(box) : undefined;
+    if (counter) {
+      const { plus, count } = counter;
+      return { element, button: plus, count, priceInr, minus: undefined };
+    }
+  }
   if (blinkit && readback && !buttons.length) {
     const steppers =
       element.querySelectorAll<HTMLElement>('div[role="button"]');

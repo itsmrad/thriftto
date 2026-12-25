@@ -719,10 +719,7 @@ test("Blinkit: one piece is added exactly as with named buttons, wherever the pi
     (count: number) =>
       pictures(count, { left: "80 200 30 40", right: "20 200 30 40" }),
   ])
-    assert.deepEqual(
-      await basket({ ...pages.blinkit, stepper }, 0, 0),
-      named,
-    );
+    assert.deepEqual(await basket({ ...pages.blinkit, stepper }, 0, 0), named);
 });
 
 test("Blinkit: a further piece is not pressed on pictures that could be anything else", async () => {
@@ -798,7 +795,7 @@ test("Blinkit: a number that falls, stays or jumps after the picture was pressed
 });
 
 test("Blinkit: the same counter outside our product is never pressed, and one that stands there first is left alone", async () => {
-  const beside = `<div box="0 500 400 60"><a href="/cart">Cart</a>${pictures(4)}</div>`;
+  const beside = `<div box="0 500 400 60"><a href="/cart">Cart</a>${pictures(4).replaceAll(" 200 ", " 510 ")}</div>`;
   const page = blinkitPages["product page"];
   const around = await basket({ ...page, html: page.html + beside }, 0, 0, {
     params: { quantity: 2 },
