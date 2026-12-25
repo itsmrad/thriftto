@@ -809,3 +809,91 @@ test("Blinkit: the same counter outside our product is never pressed, and one th
   assert.deepEqual([held.presses, held.store], [0, 1]);
   assert.equal(held.answer.observed, 1);
 });
+
+/** JioMart's card in its search, before and after a press, as recorded on 25 December 2026 with a made-up name. */
+const jioCounter = (count: number) =>
+  `<button class="productCard__quantityBtn" aria-label="decrease" data-less="" box="20 200 30 40"></button><span class="productCard__quantityValue" box="50 200 30 40">${count}</span><button class="productCard__quantityBtn " aria-label="increase" box="80 200 30 40"></button>`;
+const jioCard = {
+  href: "https://www.jiomart.com/products?q=milk",
+  params: {
+    productId: "7000001",
+    label: "Sample A2 Buffalo Milk 1 L",
+    pack: "1 l",
+    priceInr: "86",
+    quantity: 2,
+  },
+  html: '<div class="product-listing__searchResultGrid"><div data-product-slug="sample-a2-buffalo-milk-1-l-abc123-7000001"><div class="productCard__cardWrapper quickDelivery"><div id="slot" style="z-index:1"></div><span class="productCard__sizeSpan">1 L</span><span class="PriceContainer__currentPrice">₹86</span><h3 class="productCard__productTitle">Sample A2 Buffalo Milk 1 L</h3><span class="productCard__slaTimeText">25 mins</span></div></div></div>',
+  add: '<button class="add-button__addButton" aria-label="Add to cart" box="20 200 80 40"><span class="add-button__addLabel">ADD</span></button>',
+  stepper: jioCounter,
+};
+
+test("JioMart: one, two and three pieces are pressed one by one on the card in its search", async () => {
+  for (const quantity of [1, 2, 3]) {
+    const { presses, store, answer } = await basket(jioCard, 0, 0, {
+      params: { quantity },
+    });
+    assert.deepEqual(
+      [answer.status, answer.added, presses, store],
+      ["added", quantity, quantity, quantity],
+      JSON.stringify(answer),
+    );
+  }
+});
+
+test("JioMart: a second piece that is refused leaves one told, and is not pressed again", async () => {
+  for (const [name, stepper] of Object.entries({
+    stays: () => jioCounter(1),
+    jumps: (count: number) => jioCounter(count > 1 ? count + 1 : count),
+    falls: (count: number) => (count > 1 ? jioCard.add : jioCounter(count)),
+  })) {
+    const { presses, answer } = await basket({ ...jioCard, stepper }, 0, 0, {
+      params: { quantity: 3 },
+    });
+    assert.deepEqual(
+      [presses, answer.status, answer.reason, answer.added],
+      [2, "failed", "not_confirmed", 1],
+      `${name}: ${JSON.stringify(answer)}`,
+    );
+  }
+});
+
+test("JioMart: two pieces of what its basket holds already, or without its quick mark, are not pressed", async () => {
+  const held = await basket(jioCard, 1, 0);
+  assert.deepEqual([held.presses, held.answer.observed], [0, 1]);
+  const later = await basket(
+    { ...jioCard, html: jioCard.html.replace(" quickDelivery", "") },
+    0,
+    0,
+  );
+  assert.deepEqual([later.presses, later.answer.reason], [0, "not_quick"]);
+  // Another product's number is another product, whatever its name says.
+  const other = await basket(
+    { ...jioCard, html: jioCard.html.replace("-7000001", "-7000002") },
+    0,
+    0,
+  );
+  assert.deepEqual(
+    [other.presses, other.answer.status, other.answer.added],
+    [0, "failed", 0],
+  );
+});
+
+test("JioMart: a page that asks for the place still stops the add of one and of two", async () => {
+  for (const quantity of [1, 2])
+    for (const words of [
+      "Enter pincode for delivery",
+      "Select your delivery location",
+    ]) {
+      const { presses, answer } = await basket(
+        { ...jioCard, html: `<p>${words}</p>${jioCard.html}` },
+        0,
+        0,
+        { params: { quantity } },
+      );
+      assert.deepEqual(
+        [presses, answer.status, answer.page],
+        [0, "attention", "location"],
+        `${quantity} ${words}`,
+      );
+    }
+});
