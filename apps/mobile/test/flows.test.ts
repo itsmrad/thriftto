@@ -8522,7 +8522,8 @@ test("a JioMart location gate opens the same product visibly only on request", a
   await act(async () =>
     report(jobs[0].id, {
       type: "message",
-      url: productUrl,
+      // Without the search's offers the add runs in JioMart's search.
+      url: jobs[0].url,
       data: JSON.stringify({
         type: "thriftto-cart",
         status: "attention",
