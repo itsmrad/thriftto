@@ -7475,10 +7475,10 @@ const oneMore = /^Add one Amul .*Blinkit$/;
 const askedPlain =
   "If you may have paid, first check your orders on Blinkit, or your bank. What you added there may still be in its cart, so thriftto won't add it again.";
 const askedChanged = (...rows) =>
-  `${askedPlain}\n\nBlinkit's cart was last opened with:\n${rows.join("\n")}\nChange the number on Blinkit's page.`;
+  `${askedPlain}\n\nBlinkit's cart may have another number:\n${rows.join("\n")}\nCheck the number on Blinkit's page.`;
 const row = ({ label, pack }, then, now) =>
-  `${label} · ${pack}: ${then}, now ${now} here`;
-test("another number than Blinkit's cart was opened with is told before that cart opens", async (t) => {
+  `${label} · ${pack}: ${then} before, now ${now} here`;
+test("a changed number is told before that cart opens", async (t) => {
   const ui = await byHandAtCheckout(t);
   await ui.press("Close Blinkit");
   // The same number: the question as it was.

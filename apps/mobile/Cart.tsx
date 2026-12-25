@@ -1028,13 +1028,13 @@ export function CartSheet({
       .filter((item) => item.opened && item.opened !== item.quantity)
       .map(
         (item) =>
-          `${item.label} · ${item.pack}: ${item.opened}, now ${item.quantity} here`,
+          `${item.label} · ${item.pack}: ${item.opened} before, now ${item.quantity} here`,
       );
     askOrdered(
       provider,
       `If you may have paid, first check your orders on ${name}, or your bank. What you added there may still be in its cart, so thriftto won't add it again.${
         changed.length
-          ? `\n\n${name}'s cart was last opened with:\n${changed.join("\n")}\nChange the number on ${name}'s page.`
+          ? `\n\n${name}'s cart may have another number:\n${changed.join("\n")}\nCheck the number on ${name}'s page.`
           : ""
       }`,
       "Cancel",
