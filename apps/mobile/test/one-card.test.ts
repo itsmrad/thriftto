@@ -325,6 +325,21 @@ test("the brand's own field counts as part of the name, and only if the name lac
     ],
     2,
   );
+  const gold = { brand: "Amul Gold" };
+  same(
+    [
+      ["zepto", "Amul Milk", "500 ml", 27, gold],
+      ["jiomart", "Amul Milk 500 ml", "500 ml"],
+    ],
+    2,
+  );
+  same(
+    [
+      ["zepto", "Amul Milk", "500 ml", 27, gold],
+      ["jiomart", "Amul Milk", "500 ml", 20, { brand: "Amul Taaza" }],
+    ],
+    2,
+  );
 });
 
 test("a container named by one store joins only while there is one choice", () => {
@@ -454,6 +469,34 @@ test("a line is found on the one card, from every store and from an old cart", (
   const tetra = items[1] as ReviewItem;
   const pouch = offer(["bigbasket", "Amul Lactose Free Milk Pouch", "250 ml"]);
   assert.equal(cartLines(inCart(tetra), pouch, pouch.pack).length, 0);
+});
+
+test("a line counts only on the card of its own brand, also one from an old cart", () => {
+  const toned = (provider: Provider, brand: string) =>
+    offer([provider, "Toned Milk", "500 ml", 27, { brand }]);
+  const amul = toned("bigbasket", "Amul");
+  const items = [
+    amul,
+    toned("bigbasket", "Mother Dairy"),
+    toned("blinkit", "Nandini"),
+    toned("zepto", "Amul"),
+  ];
+  const [line] = inCart(amul);
+  assert.ok(line);
+  const { variant: _, ...old } = line;
+  for (const saved of [line, old]) {
+    const having = cards(items).filter(
+      (card) => productLines([saved], card).length,
+    );
+    assert.equal(cards(items).length, 3);
+    assert.equal(having.length, 1);
+    assert.ok(having[0]?.packs[0]?.items.includes(amul));
+    for (const { packs } of cards(items))
+      assert.equal(
+        packLines([saved], packs[0] as (typeof packs)[0]).length,
+        Number(!!packs[0]?.items.includes(amul)),
+      );
+  }
 });
 
 const basket = (cart: CartItem[], offers: ReviewItem[]) =>
