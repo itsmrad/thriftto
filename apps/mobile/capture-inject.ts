@@ -17,7 +17,7 @@ import {
   unpriced,
 } from "./bridge";
 import { type Provider, parseCandidate, storeHost } from "./capture";
-import { bodyMarked, lookPastBody, measurable } from "./cover";
+import { bodyMarked, lookPastBody, lookTall, measurable } from "./cover";
 import { deliveryTrace } from "./delivery-trace";
 import { applyListing, type ListingMap, listingOnly } from "./listing";
 import { closeAdvert, lookAway, SURE_MS } from "./location-inject";
@@ -96,6 +96,7 @@ const blinkit = /^(?:www\.)?blinkit\.com$/.test(new URL(href).hostname);
 if (blinkit) lookPastBody();
 const minutes =
   /^https:\/\/www\.flipkart\.com\/(?:search|hyperlocal\/pr)\/?\?/.test(href);
+if (minutes) lookTall();
 let submit =
   nowStore && typeof view.__thrifttoQuery === "string" && wait
     ? nowSearch(view.__thrifttoQuery)
@@ -297,6 +298,14 @@ function blinkitFacts() {
   ].join(" ");
 }
 
+/** Development only, numbers alone: why Minutes gives few prices. */
+const minutesFacts = () => {
+  const ads = [...document.querySelectorAll("div,span")].filter(
+    (el) => !el.childElementCount && el.textContent?.trim() === "AD",
+  );
+  return `links-${document.querySelectorAll('a[href*="/p/itm"]').length} ads-${ads.length} high-${Math.round(innerHeight)}`;
+};
+
 /** Which sign-in rule spoke, and what stood on the page. The app writes it to the development log only. */
 function facts(rule: string, gate: Page | undefined, more: string[]) {
   const { secret, sheet, field } = signInFacts();
@@ -316,6 +325,7 @@ function facts(rule: string, gate: Page | undefined, more: string[]) {
     // One that leads off the search ends it as "navigation".
     advert?.startsWith("advert-closed") &&
       `page-${location.href === href ? "same" : "changed"}`,
+    __DEV__ && minutes && minutesFacts(),
     blinkit && `${pageFacts()} ${blinkitFacts()}`,
     nowStore &&
       !new URL(location.href).searchParams.has("searchKeyword") &&
@@ -565,6 +575,7 @@ function poll() {
               !seen ||
               over ||
               advert ||
+              (__DEV__ && minutes) ||
               (blinkit && bodyMarked())) && {
               facts: facts(
                 rule,
