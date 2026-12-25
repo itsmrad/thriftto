@@ -149,7 +149,7 @@ async function basket(
     if (!el.closest("#slot")) return;
     presses++;
     pressed ||= now;
-    store += el.closest('[aria-label^="Dec"]') ? -1 : 1;
+    store += el.closest('[aria-label^="Dec"],[data-less]') ? -1 : 1;
     draw();
   });
   const answer = await new Promise<Record<string, unknown>>((resolve) => {
@@ -669,4 +669,146 @@ test("Minutes: a card with pack, price and Add beside its link waits for the sto
     [busy.presses, busy.answer.status, busy.answer.reason],
     [0, "failed", "too_slow"],
   );
+});
+
+/**
+ * Blinkit's counter as seen in the store on 25 Dec 2026: a "button" of a div with a number and two buttons that hold
+ * pictures and no name. That the right one adds is assumed. `data-less` is only for this test's store.
+ */
+const pictures = (
+  count: number,
+  { left = "20 200 30 40", right = "80 200 30 40", more = "" } = {},
+) =>
+  `<div role="button" data-pf="" box="20 200 120 40"><button box="${left}" data-less=""><svg></svg></button><div box="50 200 30 40">${count}</div><button box="${right}"><svg></svg></button>${more}</div>`;
+const milkCard = searchIdentity("blinkit", "Sample Milk", "500 ml");
+assert.ok(milkCard);
+const blinkitPages = {
+  "product page": { ...pages.blinkit, stepper: pictures },
+  search: {
+    href: milkCard.productUrl,
+    params: {
+      productId: milkCard.productId,
+      pack: "500 ml",
+      priceInr: "27",
+      quantity: 1,
+      searchOnly: true,
+    },
+    html: '<div role="button" data-pf="" box="0 60 400 300"><div>Sample Milk</div><div>500 ml</div><div>₹27</div><div id="slot"></div></div>',
+    add: '<div role="button" data-pf="" box="20 200 80 40">ADD</div>',
+    stepper: pictures,
+  },
+};
+
+test("Blinkit: two and three pieces are pressed one by one on the picture right of the number", async () => {
+  for (const [name, page] of Object.entries(blinkitPages))
+    for (const quantity of [2, 3]) {
+      const { presses, store, answer } = await basket(page, 0, 0, {
+        params: { quantity },
+      });
+      const at = `${name}, ${quantity}: ${JSON.stringify(answer)}`;
+      assert.deepEqual([answer.status, answer.added], ["added", quantity], at);
+      assert.deepEqual([presses, store], [quantity, quantity], at);
+    }
+});
+
+test("Blinkit: one piece is added exactly as with named buttons, wherever the pictures stand", async () => {
+  const named = await basket(pages.blinkit, 0, 0);
+  assert.equal(named.answer.status, "added");
+  for (const stepper of [
+    pictures,
+    (count: number) =>
+      pictures(count, { left: "80 200 30 40", right: "20 200 30 40" }),
+  ])
+    assert.deepEqual(
+      await basket({ ...pages.blinkit, stepper }, 0, 0),
+      named,
+    );
+});
+
+test("Blinkit: a further piece is not pressed on pictures that could be anything else", async () => {
+  for (const [name, stepper] of Object.entries({
+    "the other way round on the screen": (count: number) =>
+      pictures(count, { left: "80 200 30 40", right: "20 200 30 40" }),
+    "one above the other": (count: number) =>
+      pictures(count, { left: "50 160 30 40", right: "50 240 30 40" }),
+    "both behind the number": (count: number) =>
+      `<div role="button" box="20 200 120 40"><div box="50 200 30 40">${count}</div><button box="20 200 30 40" data-less=""></button><button box="80 200 30 40"></button></div>`,
+    "a third button": (count: number) =>
+      pictures(count, { more: '<button box="110 200 30 40"></button>' }),
+    "a link": (count: number) =>
+      pictures(count, { more: '<a box="110 200 30 40"></a>' }),
+    "another number": (count: number) =>
+      pictures(count, { more: '<div box="110 200 30 40">5</div>' }),
+    "a button with another name": (count: number) =>
+      pictures(count).replace(
+        '<button box="80 200 30 40">',
+        '<button box="80 200 30 40" aria-label="Share">',
+      ),
+    "a picture with another name": (count: number) =>
+      pictures(count).replace(
+        "<svg></svg></button></div>",
+        "<svg><title>Save</title></svg></button></div>",
+      ),
+    "a second counter": (count: number) => pictures(count) + pictures(count),
+  })) {
+    const { presses, store, answer } = await basket(
+      { ...pages.blinkit, stepper },
+      0,
+      0,
+      { params: { quantity: 2 } },
+    );
+    const at = `${name}: ${JSON.stringify(answer)}`;
+    assert.deepEqual([presses, store], [1, 1], at);
+    assert.deepEqual(
+      [answer.status, answer.reason, answer.added],
+      ["failed", "not_confirmed", 0],
+      at,
+    );
+  }
+});
+
+test("Blinkit: a number that falls, stays or jumps after the picture was pressed ends the add", async () => {
+  // The right one takes away: the number falls and "Add" comes back.
+  const less = (count: number) =>
+    pictures(count)
+      .replace(' data-less=""', "")
+      .replace(
+        '<button box="80 200 30 40">',
+        '<button box="80 200 30 40" data-less="">',
+      );
+  for (const [name, stepper] of Object.entries({
+    falls: less,
+    stays: () => pictures(1),
+    jumps: (count: number) => pictures(count > 1 ? count + 1 : count),
+  })) {
+    const { presses, answer } = await basket(
+      { ...pages.blinkit, stepper },
+      0,
+      0,
+      { params: { quantity: 3 } },
+    );
+    const at = `${name}: ${JSON.stringify(answer)}`;
+    assert.equal(presses, 2, at);
+    assert.deepEqual(
+      [answer.status, answer.reason, answer.added],
+      ["failed", "not_confirmed", 1],
+      at,
+    );
+  }
+});
+
+test("Blinkit: the same counter outside our product is never pressed, and one that stands there first is left alone", async () => {
+  const beside = `<div box="0 500 400 60"><a href="/cart">Cart</a>${pictures(4)}</div>`;
+  const page = blinkitPages["product page"];
+  const around = await basket({ ...page, html: page.html + beside }, 0, 0, {
+    params: { quantity: 2 },
+  });
+  assert.deepEqual(
+    [around.answer.status, around.presses, around.store],
+    ["added", 2, 2],
+    JSON.stringify(around.answer),
+  );
+  const held = await basket(page, 1, 0, { params: { quantity: 2 } });
+  assert.deepEqual([held.presses, held.store], [0, 1]);
+  assert.equal(held.answer.observed, 1);
 });
