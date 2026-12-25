@@ -43,8 +43,9 @@ const app = () => {
 };
 const switched = (code, name) => {
   const changed = code.replace(
-    new RegExp(`var ${name} = \\[.*?\\];`, "s"),
-    `var ${name} = [];`,
+    // At the start of a line: the scripts for the stores' pages are text in this code, and have a copy of their own.
+    new RegExp(`^( *(?:var )?${name} = )\\[.*?\\];`, "ms"),
+    "$1[];",
   );
   assert.notEqual(changed, code, "the switch has moved");
   return changed;

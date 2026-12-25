@@ -242,13 +242,15 @@ test("a cart of three stores is handed over one store after the other", async (t
     assert.match(ui.text(), new RegExp(`Order ${i + 1} of 3: ${name}`));
     await ui.press(`Checkout on ${name}`);
     await ui.press(`Review on ${name}`);
-    const [job] = ui.webs();
+    // Beside it the place of the store before may be read once more.
+    const page = () =>
+      ui.webs().find((web) => web.source.uri?.includes(hosts[store]));
+    const job = page();
     const url = job.source.uri;
     await act(async () => job.onError({ nativeEvent: { url } }));
     await ui.press(`Continue to ${name}`);
-    assert.ok(ui.webs()[0].source.uri.includes(hosts[store]));
-    await ui.press(`Close ${name}`);
-    await ui.press(`Checkout on ${name}`);
+    await ui.load(page());
+    await ui.press(`I checked my cart on ${name}`);
     const { buttons } = ui.alerts.at(-1);
     await act(async () =>
       buttons.find(({ text }) => text === "Order completed").onPress(),
