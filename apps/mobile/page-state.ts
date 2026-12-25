@@ -102,6 +102,28 @@ export function placeComes(page: Page, early = false) {
   return Date.now() - opened < PLACE_MS;
 }
 
+/** How often the answer to BigBasket's own second question for its list was seen to be there. */
+let lists = 0;
+/**
+ * BigBasket's page asks for its list once more by itself, and only that one has the times that count. True once its
+ * answer has been there for 3 s and more of looks: a busy page draws it late, and is looked at later, too.
+ */
+export function secondList(every: number) {
+  if (bigbasketListed()) lists++;
+  return (lists - 1) * every >= 3_000;
+}
+/** Its answer is there. It may not be drawn yet. */
+export const bigbasketListed = () =>
+  typeof performance === "object" &&
+  !!performance
+    .getEntriesByType?.("resource")
+    .some(({ name }) => name.includes("/listing-svc/v4/products"));
+/** A page with many pictures would fill the usual 250 lines before that. */
+export function watchLists() {
+  if (typeof performance === "object")
+    performance.setResourceTimingBufferSize?.(2_000);
+}
+
 /** The set-up's own rule: its header shows the user's area, or surely another place. location-inject.ts puts it here. */
 export const setUp = { knowsHeader: () => false };
 /** JioMart's page has asked for a place, and its header has shown none since. */
