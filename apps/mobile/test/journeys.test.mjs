@@ -7495,9 +7495,9 @@ test("a changed number is told before that cart opens", async (t) => {
     await ui.press("Checkout on Blinkit");
     assert.equal(ui.alerts.length, asked + 1, "one question");
     assert.equal(ui.alerts.at(-1).note, askedChanged(row(line, then, now)));
-    assert.deepEqual(uris(ui), [], "told before the cart opens");
+    assert.ok(!has(ui, "Close Blinkit"), "told before the cart opens");
     await answer(ui, "Not ordered");
-    assert.deepEqual(uris(ui), ["https://blinkit.com/"]);
+    assert.ok(has(ui, "Close Blinkit"));
     assert.equal(blinkitLine(ui).quantity, now);
     await ui.press("Close Blinkit");
   }
