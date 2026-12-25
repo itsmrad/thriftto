@@ -8495,7 +8495,7 @@ test("only the development cart sheet can start the single selected add", async 
   }
 });
 
-test("a JioMart location gate opens the same product visibly only on request", async () => {
+test("a JioMart location gate opens the page that asked, visibly and only on request", async () => {
   const productUrl =
     "https://www.jiomart.com/product/amul-gold-milk-mffn9u-123";
   let current = cart.addToCart([], {
@@ -8519,6 +8519,8 @@ test("a JioMart location gate opens the same product visibly only on request", a
   await act(async () => find("approval").props.onConfirm());
   const { jobs, report } = find("sheet").props.background.props;
   assert.equal(jobs.length, 1);
+  assert.equal(new URL(jobs[0].url).origin, "https://www.jiomart.com");
+  assert.equal(new URL(jobs[0].url).pathname, "/products");
   await act(async () =>
     report(jobs[0].id, {
       type: "message",
@@ -8543,7 +8545,7 @@ test("a JioMart location gate opens the same product visibly only on request", a
     { ...open.mock.calls[0]?.arguments[0] },
     {
       provider: "jiomart",
-      uri: productUrl,
+      uri: jobs[0].url,
       mode: "fix",
     },
   );
