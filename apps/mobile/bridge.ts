@@ -214,8 +214,44 @@ export function checkRedirect(target: string) {
   );
 }
 
+/**
+ * BigBasket's search as its page may write it: the same word in another spelling (%20 or +), and the two other parts in
+ * any order, or both gone. No other word and no other part.
+ */
+export function bigbasketSpellings(href: string) {
+  const url = parseUrl(href);
+  const word = url?.searchParams.get("q");
+  if (
+    url?.origin !== "https://www.bigbasket.com" ||
+    !/^\/ps\/?$/.test(url.pathname) ||
+    !word ||
+    !canInspect(href)
+  )
+    return [];
+  const base = `${url.origin}${url.pathname}?`;
+  const [sort, page] = ["sorted_on=relevance", "page=1"];
+  return [
+    ...new Set([
+      asAddress(encodeURIComponent(word)),
+      encodeURIComponent(word),
+      new URLSearchParams({ q: word }).toString().slice("q=".length),
+    ]),
+  ].flatMap((value) => {
+    const q = `q=${value}`;
+    return [
+      [q],
+      [q, sort, page],
+      [q, page, sort],
+      [sort, q, page],
+      [page, q, sort],
+      [sort, page, q],
+      [page, sort, q],
+    ].map((parts) => base + parts.join("&"));
+  });
+}
+
 export function searchDestinations(href: string) {
-  const urls = [href];
+  const urls = [...new Set([href, ...bigbasketSpellings(href)])];
   const source = parseUrl(href);
   if (
     source?.origin === "https://www.jiomart.com" &&
@@ -382,7 +418,7 @@ export function bridge(
   const destinations = nowSearch
     ? nowDestinations(nowQuery as string)
     : product
-      ? [href]
+      ? [...new Set([href, ...bigbasketSpellings(href)])]
       : searchDestinations(href);
   let committed: string | undefined;
   let closed = false;

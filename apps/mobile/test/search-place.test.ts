@@ -26,7 +26,7 @@ const cards: Record<Provider, string> = {
   instamart:
     '<div><div data-testid="item-collection-card-full"><img alt="Sample Milk"><button data-testid="buttonpair-add" aria-label="Add item to cart"></button></div><div><div>500 ml</div><div><div>₹27</div></div></div></div>',
   bigbasket:
-    '<li><a href="/pd/123/milk/">Sample Milk</a><span>500 ml</span><span>₹27</span><button>Add</button></li>',
+    '<li><a href="/pd/123/milk/">Sample Milk</a><span>10 mins</span><span>500 ml</span><span>₹27</span><button>Add</button></li>',
   jiomart:
     '<div class="product-listing__searchResultGrid"><div data-product-slug="milk-abc123-123"><div class="productCard__cardWrapper quickDelivery"><h3 class="productCard__productTitle">Sample Milk</h3><span class="productCard__sizeSpan">500 ml</span><span class="PriceContainer__currentPrice">₹27</span><button id="add" aria-label="Add to cart">Add</button></div></div></div>',
   "amazon-now":
