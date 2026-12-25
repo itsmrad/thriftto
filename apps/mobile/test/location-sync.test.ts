@@ -1478,6 +1478,7 @@ test("BigBasket: another block or sector beside our PIN is asked about, and a na
         ["thriftto-location:test:synced"],
         `${locality} | ${line}`,
       );
+  // Asked about, with no press on the header.
   for (const [locality, line] of [
     [home, "Block E, Sector 26A, Gurgaon - 122002"],
     [home, "E Block, DLF Phase 3, Gurgaon - 122002"],
@@ -1486,7 +1487,6 @@ test("BigBasket: another block or sector beside our PIN is asked about, and a na
     ["Sector 26, Gurugram", "Sector 26A, Gurgaon - 122002"],
     ["DLF Phase 3, Sector 24, Gurugram", "Sector 26A, Gurgaon - 122002"],
   ] as const)
-    // Asked about, with no press on the header.
     for (const options of [
       { check: true },
       { check: false },
