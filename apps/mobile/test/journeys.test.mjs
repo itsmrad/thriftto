@@ -7472,6 +7472,76 @@ test("an item added after checkout was opened is asked for once with the others,
 });
 
 const oneMore = /^Add one Amul .*Blinkit$/;
+const askedPlain =
+  "If you may have paid, first check your orders on Blinkit, or your bank. What you added there may still be in its cart, so thriftto won't add it again.";
+const askedChanged = (...rows) =>
+  `${askedPlain}\n\nBlinkit's cart may have another number:\n${rows.join("\n")}\nCheck the number on Blinkit's page.`;
+const row = ({ label, pack }, then, now) =>
+  `${label} · ${pack}: ${then} before, now ${now} here`;
+test("a changed number is told before that cart opens", async (t) => {
+  const ui = await byHandAtCheckout(t);
+  await ui.press("Close Blinkit");
+  // The same number: the question as it was.
+  await ui.press("Checkout on Blinkit");
+  assert.equal(ui.alerts.at(-1).note, askedPlain);
+  await answer(ui, "Cancel");
+  const line = blinkitLine(ui);
+  for (const [press, then, now] of [
+    [oneMore, 1, 2],
+    [fewer, 2, 1],
+  ]) {
+    await ui.press(press);
+    const asked = ui.alerts.length;
+    await ui.press("Checkout on Blinkit");
+    assert.equal(ui.alerts.length, asked + 1, "one question");
+    assert.equal(ui.alerts.at(-1).note, askedChanged(row(line, then, now)));
+    assert.ok(!has(ui, "Close Blinkit"), "told before the cart opens");
+    await answer(ui, "Not ordered");
+    assert.ok(has(ui, "Close Blinkit"));
+    assert.equal(blinkitLine(ui).quantity, now);
+    await ui.press("Close Blinkit");
+  }
+});
+
+test("every changed line is named, and a new line is not", async (t) => {
+  const first = await byHandAtCheckout(t);
+  await first.press("Close Blinkit");
+  await first.press("Close cart");
+  const saved = savedLines(first);
+  const [old] = blinkitCart(first);
+  const another = (n, label) => ({
+    ...old,
+    key: `${old.key}${n}`,
+    productId: `${old.productId}${n}`,
+    productUrl: `${old.productUrl}${n}`,
+    label,
+  });
+  const more = { ...old, quantity: 2 };
+  const less = { ...another(8, "Less Milk"), opened: 3 };
+  const { opened: _, ...late } = another(9, "Late Milk");
+  first.saved.set(
+    "thriftto.cart",
+    JSON.stringify([
+      more,
+      less,
+      late,
+      ...saved.filter((item) => item.provider !== "blinkit"),
+    ]),
+  );
+  t.mock.timers.reset();
+  t.mock.timers.enable({
+    apis: ["setTimeout", "setInterval", "Date"],
+    now: Date.parse("2026-01-01T09:01:00Z"),
+  });
+  const ui = await later(t, first, undefined, dlf);
+  await ui.press(/^View cart/);
+  await ui.press("Checkout on Blinkit");
+  assert.equal(
+    ui.alerts.at(-1).note,
+    askedChanged(row(more, 1, 2), row(less, 3, 1)),
+  );
+});
+
 test("what was raised after checkout was opened stays when that order is done, and thriftto adds it at the next checkout", async (t) => {
   for (const restarted of [false, true]) {
     let ui = await byHandAtCheckout(t);
