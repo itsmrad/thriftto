@@ -18,6 +18,7 @@ import {
   type JobEvent,
   listingFor,
   runJobs,
+  searchText,
   searchUrl,
 } from "./search.ts";
 
@@ -660,9 +661,13 @@ export function startCheckout(options: {
         ? undefined
         : ((offer && listingFor(offer)) ??
           (item.provider === "amazon-now"
-            ? nowListing(`${item.label} ${item.pack}`)
+            ? nowListing(`${searchText(item.label)} ${item.pack}`)
             : inSearch
-              ? searchUrl(item.provider, item.label)
+              ? searchUrl(
+                  item.provider,
+                  // JioMart writes the size in the name; Zepto's search leaves it out.
+                  `${searchText(item.label)} ${item.provider === "jiomart" ? item.pack : ""}`,
+                )
               : undefined));
     return {
       id: item.key,
@@ -701,7 +706,12 @@ export function startCheckout(options: {
       options.mount(jobs);
     },
     settle: (job, event) => {
-      if (event.type !== "error") started = true;
+      // A page that has only begun has no script yet.
+      if (
+        event.type === "message" ||
+        (event.type === "loading" && event.switched)
+      )
+        started = true;
       const result = settleAdd(job, event);
       if (result?.status === "progress") {
         const item = byKey.get(job.id);
@@ -750,7 +760,8 @@ export function startCheckout(options: {
       if (item)
         options.update(item, {
           status: "failed",
-          reason: "not_confirmed",
+          // Without the script nothing can have been pressed.
+          reason: started ? "not_confirmed" : "too_slow",
           added: confirmed,
         });
       run.cancel();

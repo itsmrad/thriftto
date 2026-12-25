@@ -12,6 +12,7 @@ import {
 } from "react-native";
 import { feeNote, startRecheck } from "./basket";
 import {
+  OUTSIDE,
   PROVIDERS,
   type Provider,
   type ReviewItem,
@@ -58,6 +59,7 @@ import {
   HiddenPages,
   instamartBusy,
   type ListingAdd,
+  OpenOutside,
   type Visible,
 } from "./Stores";
 import { PinConfirmation } from "./SwitchPin";
@@ -601,22 +603,32 @@ export function CartSheet({
   const { state, from } = summary;
   const note = totalNote(counted, doubtful);
   const without = notInTotal(cart, [...elsewhere, ...doubtful]);
-  const { suggestion, stale, plan } =
+  const rest = cart.filter((item) => !OUTSIDE.includes(item.provider));
+  const advice =
     busy ||
     orders ||
     review ||
     expired ||
-    priced.length < cart.length ||
+    priced.length < rest.length ||
     // Moved to another store, it could be bought twice.
-    cart.some((item) => item.opened)
-      ? { suggestion: undefined, stale: [] as string[], plan: undefined }
+    rest.some((item) => item.opened)
+      ? undefined
       : basketAdvice(
-          cart,
+          rest,
           offers,
           connected.filter((store) => !waking.includes(store)),
           unconfirmed,
           now,
         );
+  // A plan is for the whole cart, so an old line of a store outside thriftto holds it back.
+  const outsideCount = cart
+    .filter((item) => OUTSIDE.includes(item.provider))
+    .reduce((sum, item) => sum + item.quantity, 0);
+  const { suggestion, stale, plan } = (!outsideCount && advice) || {
+    suggestion: undefined,
+    stale: [],
+    plan: undefined,
+  };
   const active = orders?.providers[orders.index];
   const following = orders && nextOrder(orders, cart);
   const orderTitle =
@@ -782,7 +794,7 @@ export function CartSheet({
           if (keys?.includes(item.key))
             hear(
               item,
-              replied(fitting(result, relevance(item.label)))
+              replied(fitting(result, relevance(item.label, true)))
                 ? [job.provider]
                 : [],
               [job.provider],
@@ -860,6 +872,19 @@ export function CartSheet({
     let mounting: Job | undefined;
     let release: (() => void) | undefined;
     let reservation: CartItem | undefined;
+    /** Unlocks the line that this add has locked. `added`: all of it is in the store's cart. */
+    const unreserve = (added: boolean) => {
+      if (!reservation) return;
+      reservation = undefined;
+      void update((current) =>
+        current.map((entry) => {
+          // By key: a late area confirmation replaces the line while the store takes the add.
+          if (entry.key !== first.key || !entry.uncertain) return entry;
+          const { uncertain: _, ...line } = entry;
+          return added ? { ...line, added: entry.quantity } : line;
+        }),
+      );
+    };
     run.current = startCheckout({
       provider,
       offers,
@@ -890,6 +915,7 @@ export function CartSheet({
               setJobs(active);
             }
           } else {
+            reservation = undefined;
             run.current?.cancel();
             run.current = undefined;
             setRunning(undefined);
@@ -901,6 +927,8 @@ export function CartSheet({
         });
       },
       update: (_, result) => {
+        // Also when the user stops it: `done` isn't called then.
+        if (untouched(result)) unreserve(false);
         // A timeout or a page that didn't load is no answer, so it leaves an old refusal alone.
         if (result.status === "attention") {
           if (result.reason !== "error") answered?.(provider, result);
@@ -912,22 +940,13 @@ export function CartSheet({
       done: (outcomes) => {
         const result = outcomes[0]?.result;
         const free = untouched(result);
-        if (
-          reservation &&
-          (free ||
-            (result?.status === "added" &&
-              result.readback &&
-              result.added === first.quantity - first.added))
-        ) {
-          void update((current) =>
-            current.map((entry) => {
-              // By key: a late area confirmation replaces the line while the store takes the add.
-              if (entry.key !== first.key || !entry.uncertain) return entry;
-              const { uncertain: _, ...line } = entry;
-              return free ? line : { ...line, added: entry.quantity };
-            }),
-          );
-        }
+        if (free) unreserve(false);
+        else if (
+          result?.status === "added" &&
+          result.readback &&
+          result.added === first.quantity - first.added
+        )
+          unreserve(true);
         const asking =
           result?.status === "failed" &&
           ["pick_size", "two_alike"].includes(result.reason);
@@ -1147,7 +1166,7 @@ export function CartSheet({
             Adding to your {STORES[running.provider].name} cart…{" "}
             {Math.min(running.done + 1, running.total)} of {running.total}
           </Text>
-          {running.provider === "instamart" && (
+          {["instamart", "bigbasket", "jiomart"].includes(running.provider) && (
             <Text style={s.note}>
               Its page can take up to two minutes to load.
             </Text>
@@ -1327,7 +1346,13 @@ export function CartSheet({
                 {expired ? "—" : fromPrice(from, state)}
               </Text>
             </View>
-            {without && <Text style={s.note}>{without}</Text>}
+            {without && (
+              <Text style={s.note}>
+                {outsideCount && advice?.plan
+                  ? `${without}. Remove ${outsideCount > 1 ? "them" : "it"} to compare the rest.`
+                  : without}
+              </Text>
+            )}
           </View>
           {!expired && <Text style={s.note}>{feesKnown(summary)}</Text>}
           {!expired && note && <Text style={s.note}>{note}</Text>}
@@ -1347,7 +1372,10 @@ export function CartSheet({
           <View style={s.panel}>
             <Text style={s.name}>No total yet</Text>
             <Text style={s.note}>
-              {note ?? "None of these prices are for your area."}
+              {note ??
+                (cart.some((item) => OUTSIDE.includes(item.provider))
+                  ? without
+                  : "None of these prices are for your area.")}
             </Text>
           </View>
         )}
@@ -1479,6 +1507,7 @@ export function CartSheet({
           const read = Object.values(lines).find((fee) => fee.state === "read");
           const name = STORES[provider].name;
           const out = elsewhere.includes(provider);
+          const outside = OUTSIDE.includes(provider);
           const pending = items.filter((item) => !needsReview(item));
           const locked = !pending.length;
           const ready = pending.some((item) => isCurrent(item));
@@ -1503,13 +1532,17 @@ export function CartSheet({
                     <Text style={[s.action, s.warnText]}>Not in the total</Text>
                     <Text style={s.note}>{anotherPlace(provider)}</Text>
                   </View>
-                  <Button
-                    accessibilityLabel={`Change it in ${name}`}
-                    onPress={() => open(setupPage(provider, "address"))}
-                    style={s.left}
-                  >
-                    <Text style={s.action}>Change it in {name}</Text>
-                  </Button>
+                  {outside ? (
+                    <OpenOutside provider={provider} />
+                  ) : (
+                    <Button
+                      accessibilityLabel={`Change it in ${name}`}
+                      onPress={() => open(setupPage(provider, "address"))}
+                      style={s.left}
+                    >
+                      <Text style={s.action}>Change it in {name}</Text>
+                    </Button>
+                  )}
                 </>
               )}
               {items.map((item) => (
@@ -1522,34 +1555,40 @@ export function CartSheet({
                     <Text
                       style={[s.note, !out && !isCurrent(item) && s.warnText]}
                     >
-                      {item.pack} ·{" "}
-                      {out
-                        ? NO_PRICE
-                        : item.observedAt && !waking.includes(provider)
-                          ? price(paise(item.priceInr))
-                          : "Not confirmed"}
+                      {item.pack}
+                      {outside
+                        ? ""
+                        : ` · ${
+                            out
+                              ? NO_PRICE
+                              : item.observedAt && !waking.includes(provider)
+                                ? price(paise(item.priceInr))
+                                : "Not confirmed"
+                          }`}
                       {!out && unsure ? ` · ${UNCONFIRMED}` : ""}
                     </Text>
-                    <Button
-                      accessibilityLabel={
-                        item.pinned
-                          ? `${item.label}, ${item.pack}, pinned to ${name}. Switch to auto-adjust`
-                          : `${item.label}, ${item.pack}, auto-adjust. Pin to ${name}`
-                      }
-                      accessibilityRole="switch"
-                      accessibilityState={{ checked: !!item.pinned }}
-                      disabled={busy || needsReview(item)}
-                      onPress={() =>
-                        update((current) =>
-                          setPinned(current, item.key, !item.pinned),
-                        )
-                      }
-                      style={[s.chip, item.pinned && s.chipPinned]}
-                    >
-                      <Text style={s.chipLabel}>
-                        {item.pinned ? `Pinned · ${name}` : "Auto"}
-                      </Text>
-                    </Button>
+                    {!outside && (
+                      <Button
+                        accessibilityLabel={
+                          item.pinned
+                            ? `${item.label}, ${item.pack}, pinned to ${name}. Switch to auto-adjust`
+                            : `${item.label}, ${item.pack}, auto-adjust. Pin to ${name}`
+                        }
+                        accessibilityRole="switch"
+                        accessibilityState={{ checked: !!item.pinned }}
+                        disabled={busy || needsReview(item)}
+                        onPress={() =>
+                          update((current) =>
+                            setPinned(current, item.key, !item.pinned),
+                          )
+                        }
+                        style={[s.chip, item.pinned && s.chipPinned]}
+                      >
+                        <Text style={s.chipLabel}>
+                          {item.pinned ? `Pinned · ${name}` : "Auto"}
+                        </Text>
+                      </Button>
+                    )}
                   </View>
                   <View style={s.stepper}>
                     <Button
@@ -1601,21 +1640,23 @@ export function CartSheet({
                                 : outcomeText(item, asks[item.key]?.result)}
                             </Text>
                           )}
-                          <Button
-                            accessibilityLabel={`${item.uncertain ? "Fix" : "Add"} ${item.label} on ${name}`}
-                            onPress={() =>
-                              open({
-                                provider: item.provider,
-                                uri: item.productUrl,
-                                mode: "buy",
-                              })
-                            }
-                            style={s.left}
-                          >
-                            <Text style={s.action}>
-                              {item.uncertain ? "Fix" : "Add"} on {name}
-                            </Text>
-                          </Button>
+                          {!outside && (
+                            <Button
+                              accessibilityLabel={`${item.uncertain ? "Fix" : "Add"} ${item.label} on ${name}`}
+                              onPress={() =>
+                                open({
+                                  provider: item.provider,
+                                  uri: item.productUrl,
+                                  mode: "buy",
+                                })
+                              }
+                              style={s.left}
+                            >
+                              <Text style={s.action}>
+                                {item.uncertain ? "Fix" : "Add"} on {name}
+                              </Text>
+                            </Button>
+                          )}
                           <Button
                             accessibilityLabel={`Mark ${item.label}, ${item.pack}, as added on ${name}`}
                             onPress={() => {
@@ -1712,7 +1753,7 @@ export function CartSheet({
                   </Button>
                 </>
               )}
-              {(out || !locked) && items.some(needsReview) && (
+              {!outside && (out || !locked) && items.some(needsReview) && (
                 <Button
                   accessibilityLabel={`Check cart on ${name}`}
                   disabled={busy}

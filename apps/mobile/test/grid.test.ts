@@ -297,6 +297,45 @@ test("a grid card leads with the photo, lowest price, store and an ADD that open
   act(() => renderer.unmount());
 });
 
+test("a marked card shows its price and says so in the line that is held for it, with nothing lowest", () => {
+  const open = test.mock.fn();
+  const props = {
+    product: product([quotes[0] as ReviewItem]),
+    cart: [],
+    connected: ["blinkit", "zepto"],
+    unconfirmed: ["blinkit"],
+    now,
+    width: 120,
+    open,
+    details: open,
+    step: open,
+    refresh: () => assert.fail("fresh prices need no re-check"),
+  };
+  const lines = (marked: boolean, unconfirmed: string[]) => {
+    const { renderer, texts } = render("ProductTile", {
+      ...props,
+      marked,
+      unconfirmed,
+    });
+    const count = texts().length;
+    act(() => renderer.unmount());
+    return count;
+  };
+  const { renderer, label, texts } = render("ProductTile", {
+    ...props,
+    marked: true,
+  });
+  assert.ok(texts().includes("₹29"));
+  assert.ok(texts().includes("Checking your area…"));
+  assert.doesNotMatch(texts().join(" | "), /lowest|not confirmed/i);
+  label(/^Amul Taaza.*₹29, on Blinkit.*, Checking your area…$/);
+  act(() => label(/^Add Amul.*, Checking your area…$/).props.onPress());
+  assert.equal(open.mock.callCount(), 1);
+  act(() => renderer.unmount());
+  // The card keeps its lines once the mark goes.
+  assert.equal(lines(true, ["blinkit"]), lines(false, []));
+});
+
 test("an added card becomes a stepper that repeats the last choice", () => {
   const step = test.mock.fn();
   const line = cart.setPinned(
@@ -500,7 +539,7 @@ test("the add sheet never calls a store cheapest for the whole cart", () => {
   act(() => renderer.unmount());
 });
 
-test("a tile names up to two stores left out and counts more; the sheets name them all, uncut", () => {
+test("a tile counts the stores left out and reads out up to two names; the sheets name them all, uncut", () => {
   // The longest names, so the longest lines.
   const out: Provider[] = [
     "flipkart-minutes",
@@ -516,7 +555,7 @@ test("a tile names up to two stores left out and counts more; the sheets name th
     "Instamart",
     "JioMart",
   ];
-  const short = [
+  const aloud = [
     "Not compared: Flipkart Minutes",
     "Not compared: Flipkart Minutes, Amazon Now",
     "Not compared: 3 stores",
@@ -525,7 +564,7 @@ test("a tile names up to two stores left out and counts more; the sheets name th
   ];
   for (const count of [1, 2, 3, 5]) {
     for (const [component, said] of [
-      ["ProductTile", short[count - 1]],
+      ["ProductTile", `${count} not compared`],
       ["AddSheet", `Not compared: ${names.slice(0, count).join(", ")}.`],
       ["ProductSheet", `Not compared: ${names.slice(0, count).join(", ")}.`],
     ] as const) {
@@ -541,15 +580,18 @@ test("a tile names up to two stores left out and counts more; the sheets name th
       const line = renderer.root.find(
         (node) =>
           String(node.type) === "Text" &&
-          String(node.props.children).startsWith("Not compared"),
+          /not compared/i.test(String(node.props.children)),
       );
       assert.equal(line.props.children, said, component);
-      // Nothing limits or replaces it: it wraps, and the screen reader reads what is shown.
+      assert.equal(
+        line.props.accessibilityLabel,
+        component === "ProductTile" ? aloud[count - 1] : undefined,
+      );
+      // Nothing limits it: it wraps with large text.
       const style = Object.assign({}, ...[line.props.style].flat());
       for (const limit of [
         line.props.numberOfLines,
         line.props.ellipsizeMode,
-        line.props.accessibilityLabel,
         style.height,
         style.maxHeight,
         style.width,
@@ -558,6 +600,63 @@ test("a tile names up to two stores left out and counts more; the sheets name th
       act(() => renderer.unmount());
     }
   }
+});
+
+test("when the last store answers, no card on show changes its height or place", () => {
+  const card = (name: string, provider: Provider, price: string) => ({
+    ...product([quote(provider, price, { label: name })]),
+    key: name,
+  });
+  const before = [
+    card("Milk B", "blinkit", "30"),
+    card("Milk A", "zepto", "31"),
+  ];
+  const after = grid.keepPlaces(
+    [card("Milk C", "jiomart", "20"), ...before.toReversed()],
+    before,
+    "milk",
+    [],
+  );
+  const cards = (
+    products: readonly ReturnType<typeof product>[],
+    missing: Provider[],
+  ) =>
+    products.map((shown) => {
+      const { renderer, texts } = render("ProductTile", {
+        product: shown,
+        cart: [],
+        connected: ["blinkit", "zepto", "jiomart"],
+        missing,
+        now,
+        width: 112,
+      });
+      const [tile] = renderer.root.findAll(
+        (node) => String(node.type) === "View",
+      );
+      assert.ok(tile);
+      // What each row of the card holds for itself: photo, buttons and lines.
+      const rows = tile.children.map((row) => {
+        assert.ok(typeof row !== "string");
+        const style = Object.assign({}, ...[row.props.style].flat());
+        return style.height ?? style.minHeight;
+      });
+      const said = texts().filter((text) => /not compared/i.test(text));
+      act(() => renderer.unmount());
+      return { key: shown.key, rows, said };
+    });
+  const waiting = cards(before, ["jiomart"]);
+  const done = cards(after, []);
+  const places = (list: typeof waiting) =>
+    list.map(({ key, rows }) => ({ key, rows }));
+  assert.deepEqual(places(done).slice(0, before.length), places(waiting));
+  assert.deepEqual(
+    waiting.map(({ said }) => said),
+    [["1 not compared"], ["1 not compared"]],
+  );
+  assert.deepEqual(
+    done.map(({ said }) => said),
+    [[], [], []],
+  );
 });
 
 test("lowest is said plainly, with the number of stores compared, or not at all", () => {

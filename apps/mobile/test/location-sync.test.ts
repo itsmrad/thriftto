@@ -1443,6 +1443,112 @@ test("Blinkit and BigBasket confirm a place without a PIN only by the area with 
     );
 });
 
+test("BigBasket: another block or sector beside our PIN is asked about, and a name that is only missing isn't", () => {
+  const pin = "122002";
+  const home = "DLF Phase 3-U Block, Gurugram";
+  const at = (locality: string, line: string, options = {}) =>
+    look(
+      "bigbasket",
+      locality,
+      `<div>Delivers in 5 mins</div><div>${line}</div>`,
+      {
+        pin,
+        ...options,
+      },
+    );
+  for (const [locality, line] of [
+    // The two lines of BigBasket for one user, 25 Dec 2026: this is the right one.
+    [home, "U Block, Sector 24, Gurgaon, 122002"],
+    [home, "Block U, Sector 24, Gurgaon - 122002"],
+    [home, "U-Block, DLF Phase 3, Gurugram, Haryana 122002"],
+    ["DLF Phase 3-Block U", "U Block, Sector 24, Gurgaon, 122002"],
+    ["DLF Phase 3-U Block", "DLF Phase III, Gurgaon - 122002"],
+    ["Sector 26A, Gurugram", "Block E, Sector 26-A, Gurgaon - 122002"],
+    ["Sector 26A, Gurugram", "Block E, Gurgaon - 122002"],
+    ["5th Block, Bengaluru", "Block 5, Bangalore 122002"],
+    ["Sector 26-A, Gurugram", "Block E, Sector 26A, Gurgaon - 122002"],
+    ["Sector 26 A Block, Gurugram", "A Block, Sector 26, Gurgaon - 122002"],
+    ["A Block, Sector 26, Gurugram", "Sector 26 A Block, Gurgaon - 122002"],
+    ["DLF Phase 5, Gurugram", "DLF Phase V, Gurgaon - 122002"],
+    ["DLF Phase V, Gurugram", "DLF Phase 5, Gurgaon - 122002"],
+    ["2nd Phase, Bengaluru", "II Phase, Bangalore 122002"],
+    ["Block I Phase 2, Gurugram", "Phase II, Gurgaon - 122002"],
+    // Nothing to compare.
+    [home, "Gurgaon - 122002"],
+    [home, "122002"],
+    [home, "Sample Heights, Gurgaon - 122002"],
+    ["Sample Nagar, Gurugram", "Block E, Sector 26A, Gurgaon - 122002"],
+  ] as const)
+    for (const check of [true, false])
+      assert.deepEqual(
+        at(locality, line, { check }),
+        ["thriftto-location:test:synced"],
+        `${locality} | ${line}`,
+      );
+  // Asked about, with no press on the header.
+  for (const [locality, line] of [
+    [home, "Block E, Sector 26A, Gurgaon - 122002"],
+    [home, "E Block, DLF Phase 3, Gurgaon - 122002"],
+    [home, "DLF Phase 2, Gurgaon - 122002"],
+    ["Sector 24, Gurugram", "Block E, Sector 26A, Gurgaon - 122002"],
+    ["Sector 26, Gurugram", "Sector 26A, Gurgaon - 122002"],
+    ["DLF Phase 3, Sector 24, Gurugram", "Sector 26A, Gurgaon - 122002"],
+    ["Sector 26, Gurugram", "Block E, Sector 26-A, Gurgaon - 122002"],
+    ["Sector 26-A, Gurugram", "Block E, Sector 26, Gurgaon - 122002"],
+    ["Sector 26 A Block, Gurugram", "Sector 26A, Gurgaon - 122002"],
+    [home, "U Block, DLF Phase II, Gurgaon - 122002"],
+    ["DLF Phase II-U Block", "U Block, DLF Phase 3, Gurgaon - 122002"],
+    ["DLF Phase 2, Gurugram", "DLF Phase V, Gurgaon - 122002"],
+    ["DLF Phase V, Gurugram", "DLF Phase 2, Gurgaon - 122002"],
+    ["Block I Phase 2, Gurugram", "Phase 1, Gurgaon - 122002"],
+  ] as const)
+    for (const options of [
+      { check: true },
+      { check: false },
+      { check: false, hasPoint: true },
+    ])
+      assert.deepEqual(
+        at(locality, line, options),
+        ["thriftto-location:test:unknown"],
+        `${locality} | ${line}`,
+      );
+  // Another PIN is no question: a look says so, and the set-up opens the store's own control to change it.
+  const before = "Block E, Sector 26A, Gurgaon - 122001";
+  assert.deepEqual(at(home, before), ["thriftto-location:test:manual"]);
+  assert.equal(at(home, before, { check: false })[0], "open");
+});
+
+test("BigBasket: another block that shows only late after our press is still asked about", () => {
+  const late = (line: string, from: number) => {
+    const { pressed, state } = setUp(
+      `<header box="0 0 400 60">${guestAt("bigbasket")}<div ${headers.bigbasket} box="20 10 300 40">Select Location</div></header><div id="ask" role="alertdialog" box="0 250 400 300" style="position:fixed;z-index:10;background-color:rgb(255, 255, 255)">Allow bigbasket to detect the current location of this device for quick browsing and checkout experience.<button type="button" id="allow" box="200 450 100 40">Allow</button></div>`,
+      "bigbasket",
+      "DLF Phase 3-U Block, Gurugram",
+      "/",
+      {
+        target: { pin: "122002", hasPoint: true, placed: true },
+        navigator: standIn(),
+        after: (id, document) => {
+          if (id === "allow") document.querySelector("#ask")?.remove();
+        },
+        before: (look, document) => {
+          const header = document.querySelector(`[${headers.bigbasket}]`);
+          if (look === from && header) header.textContent = line;
+        },
+      },
+    );
+    assert.equal(pressed[0], "allow");
+    return state;
+  };
+  // Before look 17 it is seen often enough by itself; later the step's own end has to say so.
+  for (const from of [5, 20, 28]) {
+    const other = "Block E, Sector 26A, Gurgaon - 122002";
+    assert.equal(late(other, from), "unknown", `from look ${from}`);
+    const ours = "U Block, Sector 24, Gurgaon, 122002";
+    assert.equal(late(ours, from), "synced", `from look ${from}`);
+  }
+});
+
 test("our PIN proves a place only where the user can see it, at every store", () => {
   const own = "122001";
   for (const provider of PROVIDERS) {
@@ -8092,8 +8198,13 @@ test("a moved page's header with our PIN beside a label is our place, beside oth
         blinkit ? "unknown" : "synced",
         `${provider} ${place}`,
       );
+    // Another sector than our Sector 5: BigBasket's line goes to the user as a question, too.
+    assert.equal(
+      moved(provider, "Sector 9, Gurugram 122009"),
+      blinkit || provider === "bigbasket" ? "unknown" : "manual",
+      `${provider} Sector 9`,
+    );
     for (const place of [
-      "Sector 9, Gurugram 122009",
       // A name and another area under our PIN look alike: the user says whether this is the place.
       "Deliver to Rahul - Gurugram 122009",
       "Deliver to Sohna Road - Gurugram 122009",

@@ -10,6 +10,7 @@ export {
 } from "./parsers/amazon-now.js";
 export {
   bigbasketQuickCard,
+  bigbasketUntimed,
   parseBigbasket,
   readBigbasket,
 } from "./parsers/bigbasket.js";
@@ -17,6 +18,7 @@ export { parseBlinkit, readBlinkit } from "./parsers/blinkit.js";
 export {
   availabilityFromSchema,
   availabilityFromText,
+  bigbasketCounter,
   blinkitSearchCards,
   CAPTURE_PROVIDERS,
   type Candidate,

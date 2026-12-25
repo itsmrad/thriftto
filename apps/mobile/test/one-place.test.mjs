@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { STORES } from "../capture.ts";
-import { launch } from "./journey.mjs";
+import { launch, withInstamart } from "./journey.mjs";
 import {
   answer,
   area,
@@ -77,6 +77,7 @@ for (const [name, lookup] of Object.entries(lookups)) {
       });
 
   test(`instamart: asks for the place when the point's lookup ${name}, and never shares the phone's own`, async (t) => {
+    withInstamart(t);
     const { ui, page, state } = await withoutPoint(t, "instamart", lookup);
     assert.equal(state, "manual");
     assert.match(page.header(), /Karol Bagh/);
@@ -104,6 +105,7 @@ for (const provider of ["bigbasket", "jiomart"])
     });
 
 test("instamart: a header with the user's place needs no point", async (t) => {
+  withInstamart(t);
   const { state } = await withoutPoint(t, "instamart", lookups.fails, {
     shown: ours,
   });

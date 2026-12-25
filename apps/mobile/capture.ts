@@ -14,6 +14,15 @@ export const PROVIDERS = [
 ] as const;
 
 export type Provider = (typeof PROVIDERS)[number];
+/**
+ * THE SWITCH: stores that only open outside thriftto, in the browser or their own app. Nothing of ours loads, counts
+ * or names them in a search, a list or the cart. Instamart refuses our page (403). Out of this list, it is back.
+ */
+export const OUTSIDE: readonly Provider[] = ["instamart"];
+/** The stores the app sets up, searches and counts. */
+export const COMPARED = PROVIDERS.filter(
+  (provider) => !OUTSIDE.includes(provider),
+);
 export const AMAZON_NOW_ENTRY =
   "https://www.amazon.in/tez/browse?qcbrand=qqfsWw9RkO";
 export function amazonNowEntry(override?: string) {
@@ -138,7 +147,7 @@ function parserDiagnostic(value: unknown): ParserDiagnostic | undefined {
   const cards = record.cards;
   const facts =
     typeof record.facts === "string" &&
-    /^(?:none|path|field|sheet|words|offers|covered)(?: sheet)?(?: field)?(?: marked)?(?: unread| rupee)?(?: address)?(?: blank)?(?: broken)?(?: window-(?:question|place|advert|other))?(?: advert-(?:closed(?: line-(?:text|link|button))? page-(?:same|changed)|left(?: button\d)?(?: link\d)?(?: box\d)?(?: field\d)?))?(?: ready-\d{1,7} (?:complete|loading) (?:visible|hidden) (?:un)?drawn \d{1,5}x\d{1,5} (?:cards-\d{1,4} skipped-\d{1,4} asked-(?:\d{1,3}|none) came-(?:\d{1,3}|none) rows-(?:\d{1,3}|none) basket-\d{1,4} other-\d{1,4}|now-(?:home|search) fields-\d{1,2} shown-\d{1,2} free-\d{1,2} presses-\d{1,2} (?:un)?typed (?:un)?sent))?$/.test(
+    /^(?:none|path|field|sheet|words|offers|covered)(?: sheet)?(?: field)?(?: marked)?(?: unread| rupee)?(?: address)?(?: blank)?(?: broken)?(?: window-(?:question|place|advert|other))?(?: advert-(?:closed(?: line-(?:text|link|button))? page-(?:same|changed)|left(?: button\d)?(?: link\d)?(?: box\d)?(?: field\d)?))?(?: links-\d{1,4} ads-\d{1,4} high-\d{1,5})?(?: ready-\d{1,7} (?:complete|loading) (?:visible|hidden) (?:un)?drawn \d{1,5}x\d{1,5} (?:cards-\d{1,4} skipped-\d{1,4} asked-(?:\d{1,3}|none) came-(?:\d{1,3}|none) rows-(?:\d{1,3}|none) basket-\d{1,4} other-\d{1,4}|now-(?:home|search) fields-\d{1,2} shown-\d{1,2} free-\d{1,2} presses-\d{1,2} (?:un)?typed (?:un)?sent))?$/.test(
       record.facts,
     )
       ? record.facts

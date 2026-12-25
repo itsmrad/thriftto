@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { locationScript } from "../capture.bundle.ts";
 import { PROVIDERS, STORES } from "../capture.ts";
-import { launch } from "./journey.mjs";
+import { launch, withInstamart } from "./journey.mjs";
 import {
   area,
   box,
@@ -340,6 +340,7 @@ async function counts(ui) {
   };
 }
 test("right after the start a store counts as connected unless its area wasn't confirmed before either", async (t) => {
+  withInstamart(t);
   const ui = await launch(t, false, PROVIDERS);
   const all = "7 of 7";
   assert.deepEqual(await counts(ui), {
@@ -366,6 +367,7 @@ test("right after the start a store counts as connected unless its area wasn't c
   });
 });
 test("a store is counted as connected from the user's yes on, not before, and still after a restart", async (t) => {
+  withInstamart(t);
   const ui = await choosing(t);
   await tapDone(ui, storePage("zepto", { shown }));
   await ui.press("Close store list");

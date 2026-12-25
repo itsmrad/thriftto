@@ -1,11 +1,13 @@
 import {
+  COMPARED,
   PROVIDERS,
   type Provider,
   type ReviewItem,
   STORES,
 } from "../capture.ts";
 import { type CartItem, MAX_QUANTITY, needsReview, paise } from "../cart.ts";
-import { packKey, quoteAge } from "../quotes.ts";
+import { quoteAge } from "../quotes.ts";
+import { asOffer, sameAs } from "../same-product.ts";
 import {
   belowMinimum,
   FEE_CONFIG,
@@ -36,8 +38,6 @@ export type BasketPlan = {
 
 /** A store that is not in the number of stores compared, and why. Unless `sure`, it may just not have answered. */
 export type LeftOut = { provider: Provider; reason: string; sure: boolean };
-
-const normalize = (s: string) => s.toLowerCase().trim().replace(/\s+/g, " ");
 
 export const quoteKey = (offer: ReviewItem) =>
   JSON.stringify([offer.pin, offer.provider, offer.storeId, offer.productId]);
@@ -102,13 +102,6 @@ export function optimizeBasket({
       if (branches.has(o.storeId)) latest.set(`${provider}:${o.productId}`, o);
   }
   const stale: string[] = [];
-  const byLabel = new Map<string, ReviewItem[]>();
-  for (const offer of latest.values()) {
-    const key = normalize(offer.label);
-    const group = byLabel.get(key);
-    if (group) group.push(offer);
-    else byLabel.set(key, [offer]);
-  }
   // What each store lists of the cart, and what of it the cart could be moved to.
   const listed = new Map<Provider, { items: number; paise: number }>();
   const able = new Map<
@@ -130,14 +123,10 @@ export function optimizeBasket({
       item.quantity >= 1 &&
       item.quantity <= MAX_QUANTITY;
     const original = latest.get(item.key);
-    const variant = normalize(item.variant ?? original?.variant ?? item.label);
-    for (const offer of (counts && byLabel.get(normalize(item.label))) || []) {
+    // Every store's offers can make one doubtful, also those that aren't compared.
+    for (const offer of counts ? sameAs(asOffer(item, original), quotes) : []) {
       const { provider } = offer;
-      if (
-        packKey(offer.pack) !== packKey(item.pack) ||
-        normalize(offer.variant) !== variant
-      )
-        continue;
+      if (latest.get(`${provider}:${offer.productId}`) !== offer) continue;
       // An item is never swapped for another listing at its own store.
       const movable =
         original === offer ||
@@ -183,7 +172,7 @@ export function optimizeBasket({
   }
   const compared: Provider[] = [];
   const left: LeftOut[] = [];
-  for (const provider of PROVIDERS) {
+  for (const provider of COMPARED) {
     const { items, paise } = listed.get(provider) ?? { items: 0, paise: 0 };
     const count = `${items} of ${cart.length} ${cart.length === 1 ? "item" : "items"}`;
     const reason = unconfirmed.includes(provider)

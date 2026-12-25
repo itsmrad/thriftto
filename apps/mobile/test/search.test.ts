@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
-import { PROVIDERS, type Provider, type ReviewItem } from "../capture.ts";
+import {
+  COMPARED,
+  PROVIDERS,
+  type Provider,
+  type ReviewItem,
+} from "../capture.ts";
 import { closedMinutes, minutesClosure } from "../minutes-hours.ts";
 import {
   activeSyncStores,
@@ -84,7 +89,7 @@ test("Minutes closure excludes prices and expires at the next opening in India",
   assert.deepEqual(web.finished(), []);
   assert.equal(
     openStoreCount({ [provider]: connectionState(result) }),
-    PROVIDERS.length - 1,
+    COMPARED.length - 1,
   );
   assert.equal(
     minutesClosure("Closed for the day! We'll be back at 16 AM"),

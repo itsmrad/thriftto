@@ -50,9 +50,9 @@ The same milk has a different price in every quick-delivery app, and each app sh
 
 ### What is in the app today
 
-- **Compares stores:** Blinkit, Zepto, BigBasket, Amazon Now, Flipkart Minutes and JioMart. Instamart shows no prices yet: the app says "Sign in required", and the real reason isn't known. Prices appear as each store answers, and one store that fails doesn't take the others with it. [`search.ts`](apps/mobile/search.ts)
-- **Compares equal packs only,** with unit prices, sorting and a brand filter. It says plain "Lowest" only when all seven stores answered for a confirmed area; otherwise it says how many it compared, or nothing. A closed store can still show "In stock". Sponsored results are left out. [`shopping.ts`](apps/mobile/shopping.ts), [`grid.ts`](apps/mobile/grid.ts)
-- **Sets your delivery area in the stores** from one place on a map. Some stores still need a hand or a sign-in, and Instamart isn't working yet. A store whose area can't be confirmed is marked, and its prices never count as the lowest or as a saving, unless you confirm yourself that the place it shows is your area. It is then marked "You confirmed this area". After you open a store's own page, it is marked "Location not confirmed" until the app has read your place there again. Blinkit's area can't be confirmed yet, and Zepto's not always. If you changed the address on one of their pages, change it back there by hand, because "Sync to stores" may not do it. Until then the prices can be for the other area, and they still count in the cart total, with a warning. [`MapPicker.tsx`](apps/mobile/MapPicker.tsx), [`Stores.tsx`](apps/mobile/Stores.tsx)
+- **Compares stores:** Blinkit, Zepto, BigBasket, Amazon Now, Flipkart Minutes and JioMart. Instamart refuses thriftto's page, so it only opens outside the app: the store list ends with a link to it, and nothing loads or counts it. Prices appear as each store answers, and one store that fails doesn't take the others with it. [`search.ts`](apps/mobile/search.ts)
+- **Compares equal packs only,** with unit prices, sorting and a brand filter. It says plain "Lowest" only when all six stores answered for a confirmed area; otherwise it says how many it compared, or nothing. A closed store can still show "In stock". Sponsored results are left out. [`shopping.ts`](apps/mobile/shopping.ts), [`grid.ts`](apps/mobile/grid.ts)
+- **Sets your delivery area in the stores** from one place on a map. Some stores still need a hand or a sign-in. A store whose area can't be confirmed is marked, and its prices never count as the lowest or as a saving, unless you confirm yourself that the place it shows is your area. It is then marked "You confirmed this area". After you open a store's own page, it is marked "Location not confirmed" until the app has read your place there again. Blinkit's area can't be confirmed yet, and Zepto's not always. If you changed the address on one of their pages, change it back there by hand, because "Sync to stores" may not do it. Until then the prices can be for the other area, and they still count in the cart total, with a warning. [`MapPicker.tsx`](apps/mobile/MapPicker.tsx), [`Stores.tsx`](apps/mobile/Stores.tsx)
 - **Reads a pasted list,** with common Hindi words such as "doodh", and says when a store has only some of the items. [`list.ts`](apps/mobile/list.ts)
 - **Adds up a cart per store:** items only. If the whole cart's items cost less at one store, it suggests that store, and never a split. No store's fees are known yet, so there is no total to pay. [`basket/`](apps/mobile/basket/index.ts)
 - **Fills the store's cart,** one item at a time, and says "Quantity not confirmed" when the store doesn't show it. You pay on the store's page. [`cart.ts`](apps/mobile/cart.ts)
@@ -98,7 +98,7 @@ flowchart TB
     app["App<br/>Expo, React Native"] <--> views["Web views<br/>store pages + readers"]
   end
   app --> maps["Map and address search<br/>OpenStreetMap, Photon, Nominatim"]
-  views <--> stores["Seven store websites"]
+  views <--> stores["Six store websites"]
   app -. "optional, off" .-> api
   app -. "planned" .-> share
 
@@ -150,7 +150,7 @@ flowchart TD
   check -- "no answer again" --> you
 ```
 
-BigBasket, Flipkart Minutes and Instamart have area pickers that are kept apart, and JioMart runs alone. Instamart isn't working yet. You can search during the first setup, but wait until "Syncing locations" is gone before relying on every store: in two test runs with an early search, Amazon Now's setup failed.
+BigBasket and Flipkart Minutes have area pickers that are kept apart, and JioMart runs alone. You can search during the first setup, but wait until "Syncing locations" is gone before relying on every store: in two test runs with an early search, Amazon Now's setup failed.
 
 ### Asking several ride companies (planned)
 
@@ -196,8 +196,8 @@ flowchart LR
     items["Cart"]
     secret["Password, code, card<br/>typed on a store's page"]
   end
-  area -- "PIN and area" --> all["All seven stores,<br/>connected or not"]
-  area -- "exact point" --> some["BigBasket, JioMart, Flipkart Minutes,<br/>Instamart (not working yet)"]
+  area -- "PIN and area" --> all["All six stores,<br/>connected or not"]
+  area -- "exact point" --> some["BigBasket, JioMart,<br/>Flipkart Minutes"]
   area -- "typed place, exact point,<br/>map area" --> geo["Map and address services"]
   words --> connected["Stores you connected"]
   items -- "items you add" --> store["That store"]
@@ -217,7 +217,7 @@ Each has a longer [record](docs/adr/README.md).
 
 **["Not confirmed" instead of a guess](docs/adr/0003-not-confirmed-instead-of-a-guess.md).** A wrong price looks like a right one. An unclear price, pack or cart gives a reason, not a number, and a price from an unconfirmed area never counts as the lowest. We turned down showing a best guess with a warning. It means fewer prices. A guess can become a rule once saved pages show how often it is right.
 
-**[Exact packs only](docs/adr/0004-exact-pack-matching.md).** Mixing sizes or similar names invents savings. Offers share a row only with the same name, variant and pack. We turned down matching similar names, and letting an AI decide. The same product can take two rows. Barcodes on store pages would change this.
+**[Exact packs only](docs/adr/0004-exact-pack-matching.md).** Mixing sizes or similar names invents savings. Offers share a row only with the same pack and the same words in their names; just spelling, punctuation and the container may differ. We turned down matching similar names, and letting an AI decide. The same product can take two rows. Barcodes on store pages would change this.
 
 **[Readers are tested on saved pages](docs/adr/0005-readers-tested-on-saved-pages.md).** Tests against real stores fail for reasons that aren't ours and send stores traffic. CI replays saved and made-up pages in two browser engines. The tests stay green when a store changes, until somebody saves the new page. Reports from users would tell us sooner.
 
@@ -246,7 +246,7 @@ Replay means the app's own code against saved or made-up store pages, in Chromiu
 
 ## Privacy and security
 
-- **Your delivery area is sent out.** Stores can't show prices without it. Setting it opens the pages of all seven stores, also those you never connected, and gives them your area and PIN. On the first run Instamart waits until you open it. Some of them also get the map point: BigBasket, JioMart and Flipkart Minutes, and the app tries to give it to Instamart too, which isn't working yet. A store's page that asks for your position gets that map point or a refusal, never your phone's own. Looking up a place sends the words or the exact point to Photon, or to Nominatim if Photon has no answer; your phone's own address lookup may be used too. OpenStreetMap's server sees which part of the map you look at.
+- **Your delivery area is sent out.** Stores can't show prices without it. Setting it opens the pages of the six stores the app compares, also those you never connected, and gives them your area and PIN. Instamart isn't opened. Some of them also get the map point: BigBasket, JioMart and Flipkart Minutes. A store's page that asks for your position gets that map point or a refusal, never your phone's own. Looking up a place sends the words or the exact point to Photon, or to Nominatim if Photon has no answer; your phone's own address lookup may be used too. OpenStreetMap's server sees which part of the map you look at.
 - **On the phone,** the area is saved in secure storage and the cart, saved items, recent searches and recent items in ordinary app storage. A copy of a saved cart that couldn’t be read in full stays there too, until the cart is emptied. A house or flat number, if you type one, is saved with the area and only shown to you. Disconnecting a store in thriftto doesn't sign you out of it, and forgetting the saved location doesn't sign you out of the stores. On an iPhone the saved delivery location can stay in the keychain after you delete the app; if you install thriftto again, it deletes that location when it first starts.
 - **Permissions:** Android asks for approximate location only; iOS starts with reduced accuracy. You can type an address without giving either.
 - **You sign in on the store's page.** A build check refuses page scripts that touch cookies or page storage, or make their own network calls. On Blinkit, Zepto, BigBasket and JioMart one script also reads the store's own answer to the search, inside the page.

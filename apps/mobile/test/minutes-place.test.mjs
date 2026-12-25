@@ -5,7 +5,7 @@ import { createElement, useEffect } from "react";
 import { locationDebugScript, locationScript } from "../capture.bundle.ts";
 import { comparedText, parseHeader } from "../confirm-area.ts";
 import { words } from "../place-words.ts";
-import { launch, platform } from "./journey.mjs";
+import { launch, platform, withAutomaticSteps } from "./journey.mjs";
 import { layout } from "./layout.ts";
 
 /*
@@ -1182,8 +1182,11 @@ async function site(
     /** What stands behind the store's address, once "Confirm" was pressed. */
     home = STORE,
     at: chosen = area,
+    /** Our own steps, which are switched off in confirm-area.ts but still there. */
+    automatic = true,
   } = {},
 ) {
+  if (automatic) withAutomaticSteps(t);
   t.after(() => {
     platform.OS = "ios";
   });
@@ -1523,6 +1526,60 @@ test('Minutes: after the user\'s own "Confirm" and "Done" in the window the stor
       assert.equal(it.seen.prices, proven);
     });
 });
+
+for (const os of ["ios", "android"])
+  for (const loads of [true, false])
+    for (const next of [STORE, WINDOW])
+      test(`Minutes: the user's own pick, then one "Done" in ${next === STORE ? "the store" : "its window"} leads to the question, on ${os}, ${loads ? "each page a load" : "without loads"}`, async (t) => {
+        const it = await site(t, {
+          os,
+          loads,
+          next,
+          stores: [],
+          automatic: false,
+        });
+        await it.ui.press("Flipkart Minutes, Set location");
+        await it.run(8_000);
+        const taps = ["bar", "saved1", "confirm"];
+        for (const id of taps) {
+          it.tap(id);
+          await it.run(8_000);
+        }
+        await it.ui.press("Done with Flipkart Minutes");
+        await it.run(8_000);
+        assert.deepEqual(it.seen.pressed, taps, "only the user's own taps");
+        assert.ok(!it.seen.prices, "no price before the yes");
+        assert.match(it.ui.text(), /Is this your area\?/);
+        assert.ok(!it.web(), "its page is closed");
+      });
+
+for (const [pick, ms] of [
+  ["while that look still runs", 3_000],
+  ["after that look", 15_000],
+])
+  test(`Minutes: a "Done" that led back to its window counts once, and a pick ${pick} waits for its own`, async (t) => {
+    const it = await site(t, {
+      next: WINDOW,
+      home: WINDOW,
+      stores: [],
+      automatic: false,
+    });
+    await it.ui.press("Flipkart Minutes, Set location");
+    await it.run(8_000);
+    for (const id of ["bar", "saved1", "confirm"]) {
+      it.tap(id);
+      await it.run(8_000);
+    }
+    await it.ui.press("Done with Flipkart Minutes");
+    await it.run(ms);
+    assert.doesNotMatch(it.ui.text(), /Is this your area\?/);
+    it.go(STORE);
+    await it.run(8_000);
+    assert.doesNotMatch(it.ui.text(), /Is this your area\?/);
+    await it.ui.press("Done with Flipkart Minutes");
+    await it.run(8_000);
+    assert.match(it.ui.text(), /Is this your area\?/);
+  });
 
 test("Minutes: the trace tells the row, the page after Confirm and the header, and no word of them", () => {
   const steps = (page) =>

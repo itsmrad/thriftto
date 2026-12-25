@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { act } from "react-test-renderer";
 import { PROVIDERS, STORES } from "../capture.ts";
-import { launch, withAutomaticSteps } from "./journey.mjs";
+import { launch, withAutomaticSteps, withInstamart } from "./journey.mjs";
 
 const SETUP = "thriftto.setup";
 const ACCESS = "thriftto.storeAccess";
@@ -100,6 +100,7 @@ const comeBack = {
 
 for (const [name, back] of Object.entries(comeBack)) {
   test(`${name}: the set-up goes on by itself, only for the stores still waiting`, async (t) => {
+    withInstamart(t);
     const first = await begin(t);
     await finish(first, "blinkit");
     const ui = await back(t, first);
@@ -393,6 +394,7 @@ for (const [rule, unshown] of [
   });
 
 test("only store names and the place's code are saved, and nothing once the set-up is over", async (t) => {
+  withInstamart(t);
   const ui = await begin(t);
   const { scope, waiting, ...rest } = setup(ui);
   assert.equal(scope, JSON.parse(ui.saved.get(ACCESS)).scope);
@@ -459,6 +461,7 @@ const calm = (ui, { name }) => {
 };
 
 test("restart: no store has a tick, nothing is alarming, and nothing is loaded without a search", async (t) => {
+  withInstamart(t);
   const ui = await restarted(t, PROVIDERS);
   await ui.tick(600_000);
   assert.deepEqual(ui.loads, []);
@@ -477,7 +480,7 @@ test("restart: a place that is still there is read once, and then the prices of 
   await ui.search();
   await ui.capture("blinkit", [milk(1, "blinkit")]);
   assert.equal(ui.hasPriceTile(), false);
-  ui.label("Blinkit: Searching…");
+  ui.label("Blinkit: Checking your area…");
   calm(ui, STORES.blinkit);
   await ui.tick(1000);
   assert.equal(times(ui, "blinkit"), 2);
@@ -619,6 +622,7 @@ test("restart: a store that was in doubt before is read once more, too, and JioM
 });
 
 test("restart: the stores that answered the first search have their places read before the silent ones, with no more loads", async (t) => {
+  withInstamart(t);
   const stores = ["blinkit", "zepto", "instamart", "bigbasket", "amazon-now"];
   const quick = ["bigbasket", "amazon-now"];
   const item = {
@@ -672,6 +676,156 @@ test("restart: a store's price shows after its own look, while another store is 
   assert.equal(ui.webs().length, 2);
   assert.deepEqual(waitingFor(ui), []);
 });
+
+test("restart: a price shows at once, marked, and nothing can be done with it until its place is read", async (t) => {
+  const ui = await restarted(t, ["blinkit"]);
+  await ui.search();
+  await ui.capture("blinkit", [milk(1, "blinkit")]);
+  await ui.tick(1000);
+  const [tile, ...others] = ui.markedTiles();
+  assert.deepEqual(others, []);
+  assert.ok(tile.includes("₹29"));
+  assert.doesNotMatch(tile.flat().join(" | "), /lowest|not confirmed/i);
+  // A screen reader hears it with the price, and at ADD.
+  ui.label(/^Amul Toned Milk, 500 ml, ₹29, on Blinkit.*, Checking your area…$/);
+  for (const button of [/^Add Amul.*, Checking your area…$/, /^Amul Toned/]) {
+    ui.alerts.length = 0;
+    await ui.press(button);
+    assert.equal(ui.alerts.length, 1);
+    assert.equal(ui.alerts[0].title, "Checking your area…");
+    assert.ok(!ui.labels().some((l) => /^(Close product|Close)$/.test(l)));
+  }
+  assert.ok(!ui.labels().some((l) => l.startsWith("View cart")));
+  const loads = [...ui.loads];
+  await say(ui, "blinkit", "synced");
+  assert.deepEqual(ui.markedTiles(), []);
+  assert.equal(ui.hasPriceTile(), true);
+  // The same answer counts now, with no load more.
+  assert.deepEqual(ui.loads, loads);
+  ui.label("Blinkit: 1 found");
+  await ui.press(/^Add Amul/);
+  await ui.press(/^Add 1 Amul/);
+  ui.label("View cart, 1 items");
+});
+
+test("restart: a marked price is gone once the place is another one", async (t) => {
+  const ui = await reopen(t, await launch(t, false, ["blinkit"]), {
+    pin: "560001",
+    locality: "MG Road, Bengaluru",
+  });
+  await ui.search();
+  await ui.capture("blinkit", [milk(1, "blinkit")]);
+  await ui.tick(1000);
+  assert.equal(ui.markedTiles().length, 1);
+  await shows(ui, "blinkit", ["Connaught Place, New Delhi"]);
+  assert.deepEqual(ui.markedTiles(), []);
+  assert.equal(ui.hasPriceTile(), false);
+  assert.doesNotMatch(ui.text(), /₹29/);
+});
+
+test("restart: a marked price whose place can't be proven says so, as it did without the mark", async (t) => {
+  const ui = await restarted(t, ["blinkit"]);
+  await ui.search();
+  await ui.capture("blinkit", [milk(1, "blinkit")]);
+  await ui.tick(1000);
+  assert.equal(ui.markedTiles().length, 1);
+  await say(ui, "blinkit", "manual");
+  assert.deepEqual(ui.markedTiles(), []);
+  assert.match(ui.text(), /₹29/);
+  assert.match(ui.text(), /Location not confirmed/);
+  assert.doesNotMatch(ui.text(), /lowest/i);
+});
+
+test("restart: a marked price changes nothing in the cart, also not with its tile's plus", async (t) => {
+  const ui = await cartRestarted(t, "blinkit");
+  await ui.search();
+  await ui.capture("blinkit", [milk(1, "blinkit")]);
+  await ui.tick(1000);
+  assert.equal(ui.markedTiles().length, 1);
+  assert.equal(ui.label(/^Add one more Amul/).disabled, true);
+  await ui.press(/^View cart/);
+  assert.equal(total(ui), undefined);
+  assert.match(ui.text(), /Some prices need refreshing/);
+  await ui.press("Close cart");
+  await say(ui, "blinkit", "synced");
+  assert.equal(ui.label(/^Add one more Amul/).disabled, false);
+});
+
+test("restart: a mark ends with a look that gets no answer", async (t) => {
+  const ui = await restarted(t, ["blinkit"]);
+  await ui.search();
+  await ui.capture("blinkit", [milk(1, "blinkit")]);
+  assert.equal(ui.markedTiles().length, 1);
+  await ui.tick(600_000);
+  assert.deepEqual(ui.markedTiles(), []);
+  assert.match(ui.text(), /Location not confirmed/);
+});
+
+test("restart: a confirmed price stands without the marked one of the same product, whose store still says so", async (t) => {
+  const ui = await restarted(t, ["blinkit", "zepto"]);
+  await ui.search();
+  await ui.capture("blinkit", [milk(1, "blinkit")]);
+  await say(ui, "blinkit", "synced");
+  await ui.capture("zepto", [
+    {
+      ...milk(2, "blinkit"),
+      productUrl:
+        "https://www.zepto.com/pn/milk/pvid/2a231315-2b07-4de0-af4a-3a4f9c48a101",
+      productId: "2a231315-2b07-4de0-af4a-3a4f9c48a101",
+      priceInr: "19",
+    },
+  ]);
+  assert.deepEqual(ui.markedTiles(), []);
+  ui.label("Zepto: Checking your area…");
+  assert.doesNotMatch(ui.text(), /₹19/);
+  assert.match(ui.text(), /₹29/);
+  await say(ui, "zepto", "synced");
+  assert.match(ui.text(), /₹19/);
+});
+
+test("restart: another store's sold-out offer doesn't hide a marked price of the same product", async (t) => {
+  const ui = await restarted(t, ["blinkit", "zepto"]);
+  await ui.search();
+  await ui.capture("blinkit", [{ ...milk(1, "blinkit"), available: false }]);
+  await say(ui, "blinkit", "synced");
+  assert.match(ui.text(), /Out of stock/);
+  await ui.capture("zepto", [
+    {
+      ...milk(2, "blinkit"),
+      productUrl:
+        "https://www.zepto.com/pn/milk/pvid/2a231315-2b07-4de0-af4a-3a4f9c48a101",
+      productId: "2a231315-2b07-4de0-af4a-3a4f9c48a101",
+      priceInr: "19",
+    },
+  ]);
+  const [tile, ...others] = ui.markedTiles();
+  assert.deepEqual(others, []);
+  assert.ok(tile.includes("₹19"));
+  assert.equal(ui.hasPriceTile(), false);
+  assert.doesNotMatch(ui.text(), /Out of stock|lowest/i);
+  await say(ui, "zepto", "synced");
+  assert.deepEqual(ui.markedTiles(), []);
+  assert.equal(ui.hasPriceTile(), true);
+  assert.match(ui.text(), /₹19/);
+});
+
+for (const [what, change] of [
+  ["in doubt", { unshown: ["blinkit"] }],
+  ["at another place", { elsewhere: ["blinkit"], unshown: ["blinkit"] }],
+])
+  test(`restart: a store that was ${what} before shows no marked price`, async (t) => {
+    const first = await launch(t, false, ["blinkit"]);
+    const list = JSON.parse(first.saved.get(ACCESS));
+    first.saved.set(ACCESS, JSON.stringify({ ...list, ...change }));
+    const ui = await reopen(t, first);
+    await ui.search();
+    await ui.capture("blinkit", [milk(1, "blinkit")]);
+    await ui.tick(1000);
+    assert.equal(times(ui, "blinkit"), 2);
+    assert.deepEqual(ui.markedTiles(), []);
+    assert.equal(ui.hasPriceTile(), false);
+    ui.label(/^Blinkit: Searching….*Location not confirmed/);
+  });
 
 test("restart: a look takes no page from a store that still waits for its search", async (t) => {
   const stores = ["blinkit", "zepto", "bigbasket", "amazon-now"];
@@ -829,6 +983,7 @@ test("restart: closed while JioMart's place is set, nothing goes on before the n
 });
 
 test("a JioMart that loses its place later gives no price and loses its tick, though products stand behind the question", async (t) => {
+  withInstamart(t);
   const ui = await restarted(t, ["jiomart"]);
   await ui.search();
   await ui.tick(1000);
@@ -1141,6 +1296,7 @@ test("restart: a pasted list waits for JioMart's place too, and shows no price b
 });
 
 test("restart: the search of a repaired store ends no other store's, nor the next search", async (t) => {
+  withInstamart(t);
   withAutomaticSteps(t);
   const ui = await restarted(t, ["blinkit", "zepto", "instamart"]);
   await ui.search();
@@ -1286,6 +1442,55 @@ for (const [what, parts, set] of [
     assert.match(ui.text(), /Location not confirmed|can’t read/);
   });
 
+const nowMilk = {
+  ...milk("SAMPLE1234"),
+  productUrl: "https://www.amazon.in/dp/SAMPLE1234",
+};
+for (const who of ["guest", "signed-in", "unclear"])
+  test(`restart: Amazon Now's header with our PIN is no lost place (${who}): the user is asked, and only their yes searches again`, async (t) => {
+    const ui = await restarted(t, ["amazon-now"]);
+    await ui.search();
+    await ui.capture("amazon", [nowMilk]);
+    await ui.tick(1000);
+    assert.ok(await looks(ui, "amazon-now"));
+    await say(ui, "amazon-now", `session:${who}`);
+    await shows(ui, "amazon-now", ["Deliver to Asha", "Test City 560001"]);
+    await ui.tick(600_000);
+    // The search and the look: no set-up, no check of its own, no search after that.
+    assert.equal(times(ui, "amazon-now"), 2);
+    await openStores(ui);
+    assert.ok(ui.list().connected.includes("amazon-now"));
+    assert.ok(ui.list().unshown.includes("amazon-now"));
+    await ui.press("Check Amazon Now’s place");
+    await ui.press(/^Yes, .*560001 is my area for Amazon Now$/);
+    await ui.tick(1000);
+    assert.equal(times(ui, "amazon-now"), 3);
+    await ui.capture("amazon", [nowMilk]);
+    assert.ok(!ui.list().unshown.includes("amazon-now"));
+    assert.equal(ui.hasPriceTile(), true);
+    await ui.tick(600_000);
+    assert.equal(times(ui, "amazon-now"), 3);
+  });
+
+for (const [what, parts] of [
+  ["another PIN", ["Deliver to Asha", "Test City 560002"]],
+  ["another PIN beside ours", ["Test City 560001", "Deliver to 560002"]],
+  ["no PIN", ["Deliver to Asha", "Test City"]],
+  ["nothing that can be read", undefined],
+])
+  test(`restart: Amazon Now's header with ${what} is still a lost place, and is set again once`, async (t) => {
+    const ui = await restarted(t, ["amazon-now"]);
+    await ui.search();
+    await ui.capture("amazon", [nowMilk]);
+    await ui.tick(1000);
+    if (parts) await shows(ui, "amazon-now", parts);
+    else await say(ui, "amazon-now", "unknown");
+    await ui.tick(1000);
+    assert.equal(times(ui, "amazon-now"), 3);
+    assert.ok(!(await looks(ui, "amazon-now")));
+    assert.equal(ui.hasPriceTile(), false);
+  });
+
 test("restart: a screen reader hears no count of prices while the places are being read", async (t) => {
   const ui = await restarted(t, ["blinkit"]);
   const before = ui.announced.length;
@@ -1299,6 +1504,7 @@ for (const [name, answer] of [
   ["too many requests", { statusCode: 429 }],
 ])
   test(`closed: Instamart's pause after ${name} outlasts the app, and nothing loads it within the minute`, async (t) => {
+    withInstamart(t);
     const first = await launch(t, false, ["instamart"]);
     await next(first, "milk");
     await act(async () => {
@@ -1322,6 +1528,7 @@ for (const [name, answer] of [
   });
 
 test("closed: a clock that was set back doesn't make Instamart's pause longer", async (t) => {
+  withInstamart(t);
   const first = await launch(t, false, ["instamart"]);
   first.saved.set("thriftto.instamartPause", `${Date.now() + 3_600_000}`);
   const ui = await reopen(t, first);

@@ -9,6 +9,7 @@ import {
   useEffect,
 } from "react";
 import { act, create } from "react-test-renderer";
+import { CHECKING } from "../shopping.ts";
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 const require = createRequire(import.meta.url);
@@ -36,24 +37,38 @@ const app = () => {
     "var RIDES_SOON = true;",
     "var RIDES_SOON = false;",
   );
-  if (byHand) return bundles.app;
-  bundles.automatic ??= bundles.app.replace(
-    /var BY_HAND = \[.*?\];/s,
-    "var BY_HAND = [];",
+  let code = bundles.app;
+  if (!byHand) code = switched(code, "BY_HAND");
+  if (inside) code = switched(code, "OUTSIDE");
+  return code;
+};
+const switched = (code, name) => {
+  const changed = code.replace(
+    // At the start of a line: the scripts for the stores' pages are text in this code, and have a copy of their own.
+    new RegExp(`^( *(?:var )?${name} = )\\[.*?\\];`, "ms"),
+    "$1[];",
   );
-  assert.notEqual(bundles.automatic, bundles.app, "the switch has moved");
-  return bundles.automatic;
+  assert.notEqual(changed, code, "the switch has moved");
+  return changed;
 };
 const bundles = {};
 let byHand = true;
+let inside = false;
 /**
- * The automatic steps on Zepto and Blinkit, which are switched off in confirm-area.ts but still there:
+ * The automatic steps on Zepto, Blinkit and Flipkart Minutes, which are switched off in confirm-area.ts but still there:
  * for the rest of a test file, or of the test that is given.
  */
 export function withAutomaticSteps(t) {
   byHand = false;
   t?.after(() => {
     byHand = true;
+  });
+}
+/** Instamart as one of the compared stores, with OUTSIDE in capture.ts empty: for a file, or for the test that is given. */
+export function withInstamart(t) {
+  inside = true;
+  t?.after(() => {
+    inside = false;
   });
 }
 /** With the Shop and Rides tabs of `modes`, and the real tab and screen libraries. */
@@ -409,6 +424,12 @@ export async function launch(
   });
   t.after(async () => act(async () => root.unmount()));
   const hosts = () => root.root.findAll((n) => typeof n.type === "string");
+  /** The texts of each card with a price. */
+  const tiles = () =>
+    root.root
+      .findAllByType("Row")
+      .map((row) => row.findAllByType("Text").map((n) => n.props.children))
+      .filter((tile) => tile.some((text) => /^₹\d/.test(text)));
   const texts = (nodes) =>
     nodes
       .filter((n) => n.type === "Text")
@@ -543,14 +564,10 @@ export async function launch(
     load,
     send,
     capture,
-    hasPriceTile: () =>
-      root.root
-        .findAllByType("Row")
-        .some((row) =>
-          row
-            .findAllByType("Text")
-            .some((text) => /^₹\d/.test(text.props.children)),
-        ),
+    /** A price that counts: one that is marked while its store's place is read doesn't. */
+    hasPriceTile: () => tiles().some((tile) => !tile.includes(CHECKING)),
+    /** The texts of each card whose price is marked so. */
+    markedTiles: () => tiles().filter((tile) => tile.includes(CHECKING)),
     /** What is on show, and the longer words a screen reader hears for some of it. */
     text: () =>
       [

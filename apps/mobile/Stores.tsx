@@ -40,9 +40,11 @@ import {
   checkoutDecision,
   checkRedirect,
   ELSEWHERE,
+  leftSearch,
   minutesAddressSwitch,
   minutesLocationGate,
   minutesMapPage,
+  nowDestinations,
   nowListing,
   openSignIn,
   openStoreControl,
@@ -56,7 +58,14 @@ import {
   visibleDecision,
 } from "./bridge";
 import { ConfirmArea } from "./ConfirmArea";
-import { acceptCapture, PROVIDERS, type Provider, STORES } from "./capture";
+import {
+  acceptCapture,
+  COMPARED,
+  OUTSIDE,
+  PROVIDERS,
+  type Provider,
+  STORES,
+} from "./capture";
 import {
   captureDebugScript,
   captureScript,
@@ -81,6 +90,7 @@ import type { Area, Coordinates } from "./location";
 import {
   logByYou,
   logInstamartBusy,
+  logLeftSearch,
   logLeftSync,
   logLocationTrace,
 } from "./location-trace";
@@ -96,6 +106,7 @@ import {
   connectionState,
   doneReads,
   emptyText,
+  foundText,
   INSTAMART_BUSY,
   initialConnection,
   instamartRefused,
@@ -123,6 +134,7 @@ import {
   anotherPlace,
   BY_YOU,
   byMapText,
+  CHECKING,
   NONE_CONFIRMED,
   noneConfirmed,
   notCompared,
@@ -234,14 +246,19 @@ function LocalWeb({ ref, ...props }: WebProps) {
     onError: (e) => props.onError?.(event(e)),
   });
 }
-/** The way out after a refusal: the store in the user's own browser or its app, once they say yes. */
-function OpenOutside() {
+/** The store in the user's own browser or its app, once they say yes. */
+export function OpenOutside({
+  provider = "instamart",
+}: {
+  provider?: Provider;
+}) {
+  const { name, start } = STORES[provider];
   return (
     <Button
-      accessibilityLabel="Open Instamart outside thriftto"
-      onPress={() => confirmExternal(STORES.instamart.start)}
+      accessibilityLabel={`Open ${name} outside thriftto`}
+      onPress={() => confirmExternal(start)}
     >
-      <Text style={s.action}>Open Instamart in your browser or app</Text>
+      <Text style={s.action}>Open {name} in your browser or app</Text>
     </Button>
   );
 }
@@ -476,14 +493,17 @@ export function useConnected(ready: boolean, area: Area | undefined) {
   );
   const notCounted = useMemo(
     () =>
-      PROVIDERS.filter(
+      COMPARED.filter(
         (p) =>
           waking.includes(p) || (unshown.includes(p) && !byYou.includes(p)),
       ),
     [unshown, byYou, waking],
   );
   const awayNow = useMemo(
-    () => elsewhere.filter((p) => !waking.includes(p)),
+    () => [
+      ...elsewhere.filter((p) => !waking.includes(p) && !OUTSIDE.includes(p)),
+      ...OUTSIDE,
+    ],
     [elsewhere, waking],
   );
   function markElsewhere(provider: Provider, on: boolean) {
@@ -607,7 +627,7 @@ export function useConnected(ready: boolean, area: Area | undefined) {
         }
         // Also a store that was in doubt or showed another place: it is read again before anything is said against it.
         // Without a place name there is nothing to compare with.
-        const counted = PROVIDERS.filter(
+        const counted = COMPARED.filter(
           (p) =>
             !!area?.locality &&
             saved[p] === "connected" &&
@@ -638,7 +658,8 @@ export function useConnected(ready: boolean, area: Area | undefined) {
       ).catch(() => undefined);
   }, [ready, list, states, scope, unshown, yes, elsewhere, off]);
   const connected = useMemo(
-    () => PROVIDERS.filter((provider) => states?.[provider] === "connected"),
+    // The saved state of a store of OUTSIDE stays as it is, for the day it is back.
+    () => COMPARED.filter((provider) => states?.[provider] === "connected"),
     [states],
   );
   function record(provider: Provider, state: Connection) {
@@ -675,6 +696,12 @@ export function useConnected(ready: boolean, area: Area | undefined) {
     inDoubt: waking.filter(
       (p) => unshown.includes(p) && (!yes[p] || yes[p].held),
     ),
+    /** Those of `waking` that counted before, with nothing against them since. */
+    trusted: waking.filter(
+      (p) =>
+        !elsewhere.includes(p) &&
+        (!unshown.includes(p) || (yes[p] && !yes[p].held)),
+    ),
     /** The user said yes to their header, so the store itself can't prove it. */
     saidYes: PROVIDERS.filter((p) => yes[p]),
     /** The other place that the user has said yes to: there it is no other place. */
@@ -687,7 +714,7 @@ export function useConnected(ready: boolean, area: Area | undefined) {
         stores.includes(provider) ? stores : [...stores, provider],
       );
     },
-    /** Those of `unshown` whose prices count nowhere at all, as their page showed another place. */
+    /** Their prices count nowhere at all: their page showed another place, or they only open outside thriftto. */
     elsewhere: awayNow,
     differs,
     /** The user says yes to this header. `still` is asked last, as the digest takes a moment. */
@@ -783,6 +810,18 @@ export function useConnected(ready: boolean, area: Area | undefined) {
       }
       return same;
     },
+    /** The user's own yes was given for exactly this header. It is only compared: nothing is kept or changed. */
+    isYes: async (provider: Provider, header: Header) => {
+      const old = yesNow.current[provider];
+      return (
+        !!old &&
+        !old.mapped &&
+        old.pin === area?.pin &&
+        placeOf(provider, header, area).says !== "nothing" &&
+        (await digestOf(provider, header, old.salt)) === old.digest &&
+        yesNow.current[provider]?.digest === old.digest
+      );
+    },
     unread: list === "unread",
     readAgain: () => setList((now) => (now === "unread" ? undefined : now)),
     /** `forget` drops the stores too; otherwise each stays known but has to be set up for the new area. */
@@ -849,6 +888,8 @@ export type Visible = {
   optional?: true;
   /** The set-up that follows the user's own choice of a place: when that was. */
   placed?: number;
+  /** The user's "Done" on the store's page before this one led here. */
+  afterDone?: true;
 };
 /** This long after the choice a store's location question may be answered. Then the tap is the user's. */
 const PLACED_MS = 5 * 60_000;
@@ -911,6 +952,7 @@ export function StorePage({
   movedAway,
   read,
   saidYes,
+  isYes,
   hasPrices,
   limited,
   tried,
@@ -949,6 +991,8 @@ export function StorePage({
   read?: (header: Header | null, mapped?: boolean) => void;
   /** The user has said yes to what this store shows. The header of this visit still decides whether that counts. */
   saidYes?: boolean;
+  /** Whether the user has said yes to exactly this header. */
+  isYes?: (header: Header) => Promise<boolean>;
   /** The store is connected and its prices were read before. */
   hasPrices?: () => boolean;
   /** A page that checks no store met a refusal or a check. */
@@ -959,8 +1003,16 @@ export function StorePage({
   locality?: string | undefined;
   page: Visible;
   reconcile: (() => void) | undefined;
-  /** `moved`: the place was confirmed, but the store changed its address after that. `late`: its answer without quick delivery. */
-  done: (pinNotShown?: boolean, moved?: boolean, late?: StoreResult) => void;
+  /**
+   * `moved`: the place was confirmed, but the store changed its address after that. `late`: its answer without quick
+   * delivery. `known`: the header is the one the user said yes to, so there is nothing to ask.
+   */
+  done: (
+    pinNotShown?: boolean,
+    moved?: boolean,
+    late?: StoreResult,
+    known?: boolean,
+  ) => void;
   unverified: (
     state: Connection,
     outcome: StoreResult,
@@ -1025,7 +1077,14 @@ export function StorePage({
     }),
     [watch],
   );
-  useEffect(() => () => verification.current?.cancel(), []);
+  useEffect(
+    () => () => {
+      verification.current?.cancel();
+      // A header still being compared finds its page closed.
+      channel.current = "";
+    },
+    [],
+  );
   const name = STORES[page.provider].name;
   const signIn =
     page.mode === "buy" || page.mode === "checkout" ? undefined : page.provider;
@@ -1377,6 +1436,10 @@ export function StorePage({
   }
   /** `done`: the user says the place is set, so prices may follow without proof of it. */
   const saidDone = useRef(false);
+  /** After a "Done" on the page before: whether this page's header is the one of the user's yes. Only its first look tells. */
+  const known = useRef<boolean>(undefined);
+  /** The same for the header as it stood at the end of that look. It counts once it still stands a little later. */
+  const first = useRef<Promise<boolean>>(undefined);
   /** The user picks on the store's own page: from here its header is read, slowly and without a press. */
   function watchPick() {
     const address = URL.parse(addressUrl);
@@ -1427,6 +1490,7 @@ export function StorePage({
     guestHeader.current = guestSaid.current = false;
     byMap.current = false;
     saidDone.current = done;
+    if (done) known.current = false;
     watching.current = "";
     channel.current = randomUUID();
     const map =
@@ -1472,6 +1536,9 @@ export function StorePage({
           ...(leg.current !== "start" && { byHand: true }),
           ...(card.current && { card: card.current }),
           ...(done && { done: true }),
+          ...(page.afterDone &&
+            isYes &&
+            known.current === undefined && { stands: true }),
         };
     if (!accountOnly) {
       setBlank(false);
@@ -1547,6 +1614,13 @@ export function StorePage({
     );
     return () => clearTimeout(timer);
   }, [syncing, blank, name, page.provider, moves]);
+  // However the first look ended, the "Done" on the page before is used up. Only a look that a reload cut off starts again.
+  useEffect(() => {
+    if (!syncing) return;
+    return () => {
+      if (opened.current) known.current ??= false;
+    };
+  }, [syncing]);
   const [checkoutLogin, setCheckoutLogin] = useState(false);
   const [shownHost, setShownHost] = useState("");
   /** At checkout: the store's cart is the page there, and not a later step, where a payment may be on its way. */
@@ -1722,7 +1796,7 @@ export function StorePage({
     ) {
       settled.current = true;
       read?.(header.current, byMap.current);
-      return done(true);
+      return known.current ? done(true, false, undefined, true) : done(true);
     }
     pricesAway.current = false;
     setRetry(false);
@@ -1817,7 +1891,12 @@ export function StorePage({
           // On an open page the user may change the place until now.
           if (!background && pinNotShown)
             read?.(moved ? null : header.current, byMap.current);
-          done(pinNotShown || moved, moved && !pinNotShown, late);
+          done(
+            pinNotShown || moved,
+            moved && !pinNotShown,
+            late,
+            ...(known.current && !moved ? ([true] as const) : []),
+          );
         } else if (background) fallback("retry");
       },
     });
@@ -1899,6 +1978,8 @@ export function StorePage({
       doneThere.current,
       moved,
     );
+    // Back in Minutes' window that "Done" is used up: the user may pick before this look ends.
+    if (minutesLocationGate(url)) doneThere.current = false;
     opened.current = true;
   }
   const verificationPages = (
@@ -2061,9 +2142,9 @@ export function StorePage({
                     );
                 },
               }),
-            onMessage: ({
+            onMessage: function hear({
               nativeEvent,
-            }: NativeEvent<{ data: string; url: string }>) => {
+            }: NativeEvent<{ data: string; url: string }>) {
               if (identity.heard(nativeEvent.url, nativeEvent.data)) return;
               if (
                 background &&
@@ -2197,6 +2278,39 @@ export function StorePage({
                   logLocationTrace(page.provider, state.slice(6));
                 return;
               }
+              // The user's "Done" was on the page before. Where they said yes to this very header, and it still stands
+              // there a little later, it goes for this page. Anything else goes on as without it, at once.
+              const still = state.startsWith("still:");
+              if (page.afterDone && known.current === undefined && isYes) {
+                const token = channel.current;
+                const tell = (same: boolean) => {
+                  if (channel.current !== token || known.current !== undefined)
+                    return;
+                  known.current = saidDone.current = same;
+                  hear({
+                    nativeEvent: { ...nativeEvent, data: `${prefix}unknown` },
+                  });
+                };
+                if (state === "unknown" && header.current) {
+                  first.current = isYes(header.current);
+                  void first.current.then((same) => {
+                    if (!same) tell(false);
+                  });
+                  return;
+                }
+                if (still) {
+                  const now = parseHeader(state.slice(6));
+                  void Promise.all([first.current, now && isYes(now)]).then(
+                    ([was, is]) => {
+                      if (now && channel.current === token)
+                        header.current = now;
+                      tell(!!was && !!is);
+                    },
+                  );
+                  return;
+                }
+              }
+              if (still) return;
               channel.current = "";
               setSyncing(false);
               if (state === "no-control" && goToAmazon()) return;
@@ -2206,6 +2320,8 @@ export function StorePage({
                 minutesLocationGate(activeUrl.current)
               )
                 observe?.(page.provider, "guest");
+              // One "Done" is for one look: what the user picks after it waits for the next.
+              if (byUser) doneThere.current = false;
               const closed =
                 page.provider === "flipkart-minutes" &&
                 closedMinutes(state, new Date());
@@ -2327,13 +2443,18 @@ export function StorePage({
                           : page.provider === "flipkart-minutes" &&
                               minutesMapPage(activeUrl.current)
                             ? onMap
-                            : {
-                                text:
-                                  page.provider === "instamart"
-                                    ? `Finish location on ${name}. Search for ${locality} by name in ${name}’s location search, pick it and tap Done.`
-                                    : `Finish location on ${name}. Choose ${locality} and tap Done.`,
-                                short: pick,
-                              },
+                            : page.provider === "flipkart-minutes"
+                              ? {
+                                  text: `Set your area or pick a saved address on ${name}, then tap Done. It should be in ${locality}.`,
+                                  short: "Set your area, then tap Done",
+                                }
+                              : {
+                                  text:
+                                    page.provider === "instamart"
+                                      ? `Finish location on ${name}. Search for ${locality} by name in ${name}’s location search, pick it and tap Done.`
+                                      : `Finish location on ${name}. Choose ${locality} and tap Done.`,
+                                  short: pick,
+                                },
                 );
             },
           }),
@@ -2890,7 +3011,10 @@ export function StorePage({
                 // Minutes' window has no header. Its own page is only read, as after our own "Confirm".
                 if (minutesLocationGate(url)) {
                   confirmed.current = wentHome.current = true;
-                  return reload();
+                  reload();
+                  // One "Done" is enough: the header there is what the user is asked about.
+                  doneThere.current = byUser;
+                  return;
                 }
                 // Another site, or a sign-in, payment or cart page: the address page comes back.
                 if (
@@ -3177,6 +3301,8 @@ function JobPage({
     !reloaded.current &&
     started.current === job.url &&
     url === job.url;
+  /** Development only: how the page left its search was written down. */
+  const left = useRef(false);
   function reject(url?: string) {
     if (
       job.kind === "search" &&
@@ -3199,18 +3325,33 @@ function JobPage({
       !!url &&
       ((job.provider === "flipkart-minutes" && minutesLocationGate(url)) ||
         (url !== job.url && url === ADDRESS_PAGES[job.provider]));
-    report(job.id, {
-      type: "error",
-      reason:
-        url && checkRedirect(url)
-          ? "captcha"
-          : location
-            ? "location"
-            : job.kind === "search" && url && signInRedirect(job.url, url)
-              ? "login"
-              : "navigation",
-      url: job.url,
-    });
+    const reason =
+      url && checkRedirect(url)
+        ? "captcha"
+        : location
+          ? "location"
+          : job.kind === "search" && url && signInRedirect(job.url, url)
+            ? "login"
+            : "navigation";
+    if (
+      typeof __DEV__ !== "undefined" &&
+      __DEV__ &&
+      job.kind === "search" &&
+      reason === "navigation" &&
+      !left.current
+    ) {
+      left.current = true;
+      const word = job.storefrontQuery;
+      logLeftSearch(
+        job.provider,
+        leftSearch(
+          word ? nowDestinations(word) : searchDestinations(job.url),
+          word ?? URL.parse(job.url)?.searchParams.values().next().value ?? "",
+          url,
+        ),
+      );
+    }
+    report(job.id, { type: "error", reason, url: job.url });
   }
   useEffect(() => () => channel.invalidate(), [channel]);
   useLayoutEffect(
@@ -3221,7 +3362,12 @@ function JobPage({
   );
   function inject(url: string) {
     if (identity.wait(() => inject(url))) return;
-    if (atDocumentEnd || (injectedCart.current && url === job.url)) return;
+    // An add runs once, also where the page writes its address in another way.
+    if (
+      atDocumentEnd ||
+      (injectedCart.current && (url === job.url || channel.allows(url)))
+    )
+      return;
     // Android: this document already has the script.
     if (!design.ios && injected.current === channel) return;
     // Android: a page was left for this search's next one before its load had ended.
@@ -3291,6 +3437,9 @@ function JobPage({
   const listed =
     (job.kind === "search" || (job.provider === "bigbasket" && job.label)) &&
     ["blinkit", "zepto", "bigbasket", "jiomart"].includes(job.provider);
+  /** An add at these stores, too, gets its longer time from the moment its page begins, long before the load has ended. */
+  const begins =
+    job.kind === "search" || ["bigbasket", "jiomart"].includes(job.provider);
   const failed = () => {
     diagnostic?.finish("uncertain", "load_error");
     channel.invalidate();
@@ -3301,12 +3450,10 @@ function JobPage({
     ...shared,
     ...position,
     ref: web,
-    ...((job.kind === "search" || listed) && {
+    ...(begins && {
       injectedJavaScriptBeforeContentLoaded:
         position.injectedJavaScriptBeforeContentLoaded +
-        (job.kind === "search"
-          ? `if(window===top)window.ReactNativeWebView?.postMessage(${JSON.stringify(ALIVE)});`
-          : "") +
+        `if(window===top)window.ReactNativeWebView?.postMessage(${JSON.stringify(ALIVE)});` +
         (listed
           ? `(()=>{if(window!==top||!${JSON.stringify(searchDestinations(job.url))}.includes(location.href))return;const store=${JSON.stringify(job.provider)};${listingScript}})();`
           : "") +
@@ -3319,7 +3466,7 @@ function JobPage({
     source: { uri: guestSearch ?? initial.url },
     containerStyle:
       initial.kind === "search" &&
-      (job.provider === "blinkit" || job.provider === "instamart")
+      ["blinkit", "instamart", "flipkart-minutes"].includes(job.provider)
         ? s.lazyListing
         : StyleSheet.absoluteFill,
     style: StyleSheet.absoluteFill,
@@ -3371,7 +3518,9 @@ function JobPage({
         channel.allows(request.url) &&
         (!started.current ||
           canReload(request.url) ||
-          (started.current === job.url && request.url !== job.url) ||
+          (job.kind === "search" &&
+            started.current === job.url &&
+            request.url !== job.url) ||
           (job.kind === "search" &&
             job.provider === "amazon-now" &&
             request.url !== started.current &&
@@ -3392,10 +3541,7 @@ function JobPage({
       if (!started.current) return;
       if (nativeEvent.data === ALIVE) {
         const origin = URL.parse(job.url)?.origin;
-        if (
-          job.kind === "search" &&
-          URL.parse(nativeEvent.url)?.origin === origin
-        )
+        if (begins && URL.parse(nativeEvent.url)?.origin === origin)
           report(job.id, { type: "loading", url: job.url, alive: true });
         return;
       }
@@ -3670,7 +3816,7 @@ export function ConnectStores({
 }) {
   // Beside the mark and the actions, large text leaves a column narrower than a word.
   const large = useWindowDimensions().fontScale > 1.4;
-  const remaining = PROVIDERS.filter(
+  const remaining = COMPARED.filter(
     (provider) =>
       !connected.includes(provider) && typeof states[provider] !== "object",
   );
@@ -3683,9 +3829,9 @@ export function ConnectStores({
   /** The store itself proved it. */
   const isSynced = (provider: Provider) =>
     isSet(provider) && (!byYou.includes(provider) || byMap.includes(provider));
-  const placed = PROVIDERS.filter(isSet);
+  const placed = COMPARED.filter(isSet);
   // Every set-up leaves a state. What a store's own page said is no set-up.
-  const unplaced = PROVIDERS.filter(
+  const unplaced = COMPARED.filter(
     (provider) =>
       states[provider] &&
       typeof states[provider] !== "object" &&
@@ -3785,7 +3931,7 @@ export function ConnectStores({
       </Text>
       <Text style={s.note} accessibilityLiveRegion="polite">
         {pending.length
-          ? `Syncing locations · ${PROVIDERS.length - pending.length} of ${PROVIDERS.length}`
+          ? `Syncing locations · ${COMPARED.length - pending.length} of ${COMPARED.length}`
           : area?.locality && !waking.length
             ? `Location set on ${placed.length} of ${tried} ${unplaced.length || tried > connected.length ? "stores" : "connected stores"}${unplaced.length ? `. Not set: ${unplaced.map((provider) => STORES[provider].name).join(", ")}` : ""}`
             : `${count} of ${openStoreCount(states)} connected`}
@@ -3831,7 +3977,7 @@ export function ConnectStores({
             : "Start comparing"}
         </Text>
       </Button>
-      {[...new Set([...(ask ? [ask] : []), ...PROVIDERS])].map((provider) => {
+      {[...new Set([...(ask ? [ask] : []), ...COMPARED])].map((provider) => {
         const on = connected.includes(provider);
         const result = results[provider];
         const attention =
@@ -3993,6 +4139,11 @@ export function ConnectStores({
           </View>
         );
       })}
+      {OUTSIDE.map((provider) => (
+        <View key={provider} style={s.row}>
+          <OpenOutside provider={provider} />
+        </View>
+      ))}
       {typeof __DEV__ !== "undefined" && __DEV__ && (
         <View style={s.row}>
           <Text style={[s.note, s.grow]}>Manual capture (debug)</Text>
@@ -4015,6 +4166,7 @@ export function Results({
   pending = [],
   unshown = [],
   elsewhere = [],
+  checking = [],
   states,
   results,
   setUps = {},
@@ -4032,6 +4184,8 @@ export function Results({
   pending?: readonly Provider[];
   unshown?: readonly Provider[];
   elsewhere?: readonly Provider[];
+  /** They answered, and only their place is still read. */
+  checking?: readonly Provider[];
   states: Connections;
   results: Partial<Record<Provider, StoreResult | "loading">>;
   /** What a set-up's price check said of a store that this search didn't ask. */
@@ -4043,7 +4197,7 @@ export function Results({
 }) {
   const providers = [
     ...connected,
-    ...PROVIDERS.filter((provider) => !connected.includes(provider)),
+    ...COMPARED.filter((provider) => !connected.includes(provider)),
   ];
   const away = connected.filter((provider) => elsewhere.includes(provider));
   const others = connected.filter((provider) => !away.includes(provider));
@@ -4063,7 +4217,8 @@ export function Results({
       !unshown.includes(provider) &&
       typeof result === "object" &&
       result.status === "no_results" &&
-      !result.says
+      !result.says &&
+      !result.others
     );
   });
   const skipped = providers.filter(
@@ -4086,6 +4241,8 @@ export function Results({
       {
         provider,
         address,
+        /** Nothing to do at the store: the search needs other words. */
+        otherWords: result.status === "attention" && result.reason === "noList",
         url: blocked
           ? STORES[provider].start
           : address
@@ -4130,7 +4287,9 @@ export function Results({
     if (!connected.includes(provider) && pending.includes(provider))
       return false;
     return (
-      issues.some((entry) => entry.provider === provider) ||
+      issues.some(
+        (entry) => entry.provider === provider && !entry.otherWords,
+      ) ||
       away.includes(provider) ||
       !connected.includes(provider)
     );
@@ -4223,9 +4382,11 @@ export function Results({
             result.reason === "unreadable";
           const state =
             result === "loading"
-              ? provider === late
-                ? "Loading prices"
-                : STATUS_TEXT.loading
+              ? checking.includes(provider)
+                ? CHECKING
+                : provider === late
+                  ? "Loading prices"
+                  : STATUS_TEXT.loading
               : moved
                 ? anotherPlace(provider)
                 : issue && (on || stopped(result))
@@ -4236,7 +4397,7 @@ export function Results({
                         ? `${name}: ${narrow ? "Couldn’t read" : "Couldn’t read results"}`
                         : `${name}: ${issue.hint}`))
                   : on && result?.status === "found"
-                    ? `${result.items.length} found`
+                    ? foundText(result)
                     : on && result?.status === "no_results"
                       ? emptyText(result)
                       : retrySetup
@@ -4257,10 +4418,12 @@ export function Results({
             ? "Sign in to Flipkart for Minutes prices"
             : unreadable
               ? `${name}: couldn’t read this store’s results. Opens ${name}.`
-              : (issue?.address ??
-                (access === "retry" && !retrySetup
-                  ? `Retry ${name}${issue && stopped(result) ? `. ${issue.hint}` : ""}`
-                  : state));
+              : issue?.otherWords
+                ? `${name} showed no list for these words. Try other words, or open ${name}.`
+                : (issue?.address ??
+                  (access === "retry" && !retrySetup
+                    ? `Retry ${name}${issue && stopped(result) ? `. ${issue.hint}` : ""}`
+                    : state));
           const check = away.includes(provider)
             ? `${moved ? "Change it" : "Check"} in ${name}`
             : `Check ${name}’s place`;
@@ -4387,7 +4550,7 @@ export function Results({
               </Text>
             )}
             <Text style={s.note}>
-              {issues.length
+              {issues.some(({ otherWords }) => !otherWords)
                 ? "Open a highlighted store above, then search again."
                 : connected.length
                   ? "Try a shorter name or leave out the pack size."

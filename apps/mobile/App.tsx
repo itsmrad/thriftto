@@ -31,7 +31,13 @@ import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { Assistant } from "./Assistant";
 import { useBack } from "./back";
 import { askLocked, CartSheet, checkoutPage, useCart } from "./Cart.tsx";
-import { PROVIDERS, type Provider, type ReviewItem, STORES } from "./capture";
+import {
+  COMPARED,
+  PROVIDERS,
+  type Provider,
+  type ReviewItem,
+  STORES,
+} from "./capture";
 import {
   type CartItem,
   type Drops,
@@ -56,6 +62,7 @@ import type { TestAdd } from "./dev-e2e";
 import {
   brands,
   byBrand,
+  current as isCurrent,
   keepPlaces,
   type Sort,
   sortProducts,
@@ -106,6 +113,7 @@ import {
   type Visible,
 } from "./Stores";
 import { SwitchPin } from "./SwitchPin";
+import { asOffer, maybeSame } from "./same-product";
 import { useSavedSetup } from "./saved-setup";
 import {
   ADDRESS_PAGES,
@@ -125,6 +133,7 @@ import {
   PRODUCTION_PARALLEL,
   replied,
   type StoreResult,
+  saysNoList,
   setupPage,
   startSearch,
   stopped,
@@ -134,10 +143,13 @@ import { type GroceryTab, Tabs, tabbed } from "./shell/Tabs";
 import {
   addError,
   addSelection,
+  CHECKING,
   type Hear,
   heardKey,
+  matching,
   nextOrder,
   type OrderSession,
+  onlyClose,
   type ProductPacks,
   relevance,
 } from "./shopping";
@@ -617,6 +629,8 @@ function Compare({
   const [synced, setSynced] = useState<Provider[]>([]);
   /** Confirmed stores whose place may have changed since, on their own page or by themselves. It is read again. */
   const [doubted, setDoubted] = useState<Provider[]>([]);
+  /** Their place may have changed since the app was opened, so no price of theirs shows before it is read. */
+  const [touched, setTouched] = useState<Provider[]>([]);
   /** The store whose place a trip to Shop put in doubt, until it is read. */
   const [afterShop, setAfterShop] = useState<Provider>();
   useEffect(() => {
@@ -703,6 +717,7 @@ function Compare({
     elsewhere = [],
     waking = [],
     inDoubt = [],
+    trusted = [],
     saidYes = [],
     unproven,
     yesTo,
@@ -713,6 +728,7 @@ function Compare({
     visited,
     away,
     heard,
+    isYes,
     unread: storesUnread,
     readAgain,
   } = useConnected(ready && !unread, savedArea);
@@ -923,6 +939,28 @@ function Compare({
       ),
     [found, elsewhere, waking],
   );
+  /** They answered, and their place, confirmed before the app was closed, is only read once more. */
+  const rereading = trusted.filter(
+    (store) =>
+      doubted.includes(store) &&
+      !queue.includes(store) &&
+      !stops[store] &&
+      !touched.includes(store) &&
+      replied(storeResults[store]),
+  );
+  const rereadKey = rereading.join();
+  /** For the results' grid alone, where the prices of `rereading` are marked. They count nowhere. */
+  const onShow = useMemo(
+    () =>
+      rereadKey
+        ? found.filter(
+            (item) =>
+              counted.includes(item) ||
+              rereadKey.split(",").includes(item.provider),
+          )
+        : counted,
+    [found, counted, rereadKey],
+  );
   /** A store that a trip to Shop left out of the search on screen, once its place is confirmed again. */
   const backIn = counting.find(
     (store) =>
@@ -956,14 +994,71 @@ function Compare({
 
   const now = useQuoteTime();
   const matches = useProducts(
-    counted,
+    onShow,
     connected,
     unshown,
     working ? undefined : ask,
     query,
   );
+  /** Every price of it waits for its store's place. */
+  const isMarked = (product: ProductPacks) =>
+    product.packs.every((pack) =>
+      pack.items.every((item) => rereading.includes(item.provider)),
+    );
+  const isClose = onlyClose(query);
+  // Close matches stand below what has every searched word, so they wait for the stores that may still have it. One
+  // slow store holds nothing back, and what is on show stays.
+  const awaited = Object.entries(answers).some(
+    ([provider, answer]) => answer === "loading" && provider !== lateStore,
+  );
+  const keyOf = (item: ReviewItem) => `${item.provider}:${item.productId}`;
+  const onScreen = new Set(
+    awaited
+      ? placed.current.cards.flatMap(({ packs }) =>
+          packs.flatMap((pack) => pack.items.map(keyOf)),
+        )
+      : [],
+  );
+  const listed = matches.products
+    .map((product) => ({ ...product, close: isClose(product) }))
+    .filter(
+      ({ packs, close }) =>
+        !close ||
+        !awaited ||
+        packs.some((pack) =>
+          pack.items.some((item) => onScreen.has(keyOf(item))),
+        ),
+    );
+  // A card shows marked prices alone, and only while no other store's price of the product counts.
+  const offered = listed.map((product) => {
+    if (!rereading.length || isMarked(product)) return product;
+    const fresh = product.packs
+      .flatMap((pack) => pack.items)
+      .filter((item) => isCurrent(item, now));
+    const onlyMarked =
+      fresh.some((item) => rereading.includes(item.provider)) &&
+      fresh.every(
+        (item) =>
+          rereading.includes(item.provider) || unshown.includes(item.provider),
+      );
+    return {
+      ...product,
+      packs: product.packs
+        .map((pack) => ({
+          ...pack,
+          items: pack.items.filter(
+            (item) => rereading.includes(item.provider) === onlyMarked,
+          ),
+        }))
+        .filter((pack) => pack.items.length),
+    };
+  });
   const cards = keepPlaces(
-    sortProducts(matches.products, sort.by, now, unshown),
+    sortProducts(offered, sort.by, now, unshown).sort(
+      (a, b) =>
+        Number(a.close) - Number(b.close) ||
+        Number(isMarked(a)) - Number(isMarked(b)),
+    ),
     placed.current.sort === sort ? placed.current.cards : [],
     query,
     cart,
@@ -974,7 +1069,8 @@ function Compare({
   const products = showing && searched ? cards : [];
   /** An open sheet shows the current offers, so a store that answers late counts. */
   const latest = (opened: ProductPacks) =>
-    cards.find((product) => product.key === opened.key) ?? opened;
+    cards.find((product) => product.key === opened.key && !isMarked(product)) ??
+    opened;
   /** For the product's page: once a store has answered, its offers from before are gone. */
   const latestOffers = (opened: ProductPacks) => {
     const product = latest(opened);
@@ -1124,6 +1220,9 @@ function Compare({
    * that didn't count before either.
    */
   function doubt(provider: Provider) {
+    setTouched((stores) =>
+      stores.includes(provider) ? stores : [...stores, provider],
+    );
     keepPlace(provider);
     setProven(provider, false);
     // Its place changes a second time, so what was read after the first change can't be confirmed any more.
@@ -1182,12 +1281,19 @@ function Compare({
       (provider === "amazon-now" && sessions?.[provider] === "signed-in")
     )
       return false;
-    if (!saidYes.includes(provider)) return true;
-    const same = await sameAsYes.current[provider];
     const header = latestPlaces.current[provider];
-    return (
-      !same && placeOf(provider, header, area ?? { pin: "" }).says !== "nothing"
-    );
+    const { says } = placeOf(provider, header, area ?? { pin: "" });
+    // Now's page can't prove the place of an account. With our PIN and no other place in its header a set-up has
+    // nothing to set either: only the user's yes is missing.
+    if (
+      provider === "amazon-now" &&
+      says === "place" &&
+      !!area &&
+      header?.text.match(/\d+/g)?.includes(area.pin)
+    )
+      return false;
+    if (!saidYes.includes(provider)) return true;
+    return !(await sameAsYes.current[provider]) && says !== "nothing";
   }
   /** A yes stands only for exactly the header it was given for. `mapped`: the store's map proved it, so it needs no user. */
   async function readPlace(
@@ -1309,7 +1415,6 @@ function Compare({
       asked || report || provider === forStore ? undefined : stops[provider];
     for (const provider of providers)
       searchedUnder.current[provider] = latestPlaces.current[provider];
-    const score = relevance(next);
     if (providers.includes("instamart") && !before("instamart"))
       setRefusal(undefined);
     setStoreResults((all) => ({
@@ -1363,7 +1468,13 @@ function Compare({
         // It may be asked for at one product only, so the store stays connected and the next search asks again.
         if (state === "login" && !verify) noteSignIn(provider, outcome);
         else if (verify || !inconclusive) record(provider, state);
-        const result = verify ? outcome : fitting(outcome, score);
+        const read = outcome.status === "found" ? outcome.items : [];
+        const score = matching(next, read);
+        const fits = verify ? outcome : saysNoList(fitting(outcome, score));
+        const result: StoreResult =
+          !verify && fits.status === "found" && !read.some(relevance(next))
+            ? { ...fits, close: true }
+            : fits;
         if (result.status === "found") {
           const { items } = result;
           if (!verify && provider === "zepto")
@@ -1394,6 +1505,7 @@ function Compare({
                 : 2;
         if (!beside)
           setDoubted((stores) => [...stores].sort((a, b) => turn(a) - turn(b)));
+        const score = matching(next, items);
         // Which stores are elsewhere may have changed since the search began.
         const count = items.filter(
           (item) =>
@@ -1806,6 +1918,7 @@ function Compare({
       "instamart" as const,
     ].filter(
       (provider) =>
+        COMPARED.includes(provider) &&
         provider !== first?.provider &&
         !off.includes(provider) &&
         !rests.includes(provider),
@@ -1858,10 +1971,18 @@ function Compare({
   function addItem(item: ReviewItem, quantity: number, pinned = false) {
     setBasketOffers((previous) => {
       const offers = new Map<string, ReviewItem>();
-      for (const offer of [...previous, ...found]) {
+      const known = [...previous, ...found];
+      const lines = cart.map((line) =>
+        asOffer(
+          line,
+          known.find((o) => `${o.provider}:${o.productId}` === line.key),
+        ),
+      );
+      for (const offer of known) {
         if (
-          offer.label === item.label ||
-          cart.some((entry) => entry.label === offer.label)
+          [item, ...lines].some(
+            (entry) => entry.label === offer.label || maybeSame(offer, entry),
+          )
         )
           offers.set(`${offer.provider}:${offer.productId}`, offer);
       }
@@ -1869,7 +1990,7 @@ function Compare({
     });
     hear(
       item,
-      PROVIDERS.filter((provider) => !missing.includes(provider)),
+      COMPARED.filter((provider) => !missing.includes(provider)),
     );
     recentItems.remember({
       provider: item.provider,
@@ -1891,9 +2012,15 @@ function Compare({
     );
     return saved;
   }
+  function sayChecking() {
+    Alert.alert(
+      CHECKING,
+      "You can add this once its store’s area is confirmed.",
+    );
+  }
   function addFound(item: ReviewItem, quantity: number, pinned = false) {
     // A sheet can outlive its prices: they leave `found` once the store's area is confirmed.
-    const error = found.includes(item)
+    const error = counted.includes(item)
       ? addError(cart, item, area?.pin, new Date())
       : "That price has expired. Search again to add this item.";
     if (error) {
@@ -2126,13 +2253,23 @@ function Compare({
     connect(provider, pinNotShown);
   }
 
-  function finishPage(pinNotShown = false, moved = false, late?: StoreResult) {
+  function finishPage(
+    pinNotShown = false,
+    moved = false,
+    late?: StoreResult,
+    known = false,
+  ) {
     if (page?.mode === "connect" || page?.mode === "fix") {
       const uri =
         ADDRESS_PAGES[page.provider] ??
         (area?.locality ? STORES[page.provider].start : undefined);
       if (uri) {
-        setPage({ provider: page.provider, uri, mode: "address" });
+        setPage({
+          provider: page.provider,
+          uri,
+          mode: "address",
+          ...(page.mode === "fix" && { afterDone: true }),
+        });
         return;
       }
     }
@@ -2147,7 +2284,8 @@ function Compare({
       // What the store showed is the user's to judge, right away.
       const asks =
         pinNotShown && page.mode === "address" && asksUser(page.provider);
-      if (asks) setStoresOpen(page.provider);
+      // A place they have said yes to is no question.
+      if (asks && !known) setStoresOpen(page.provider);
       const place = placeOf(
         page.provider,
         latestPlaces.current[page.provider],
@@ -2283,6 +2421,7 @@ function Compare({
         windowSize={5}
         renderItem={({ item: product }) => (
           <ProductTile
+            marked={isMarked(product)}
             product={product}
             cart={cart}
             connected={connected}
@@ -2292,9 +2431,12 @@ function Compare({
             width={tileWidth}
             open={() => {
               Keyboard.dismiss();
-              setAddFor(product);
+              if (isMarked(product)) sayChecking();
+              else setAddFor(product);
             }}
-            details={() => setDetails(product)}
+            details={() =>
+              isMarked(product) ? sayChecking() : setDetails(product)
+            }
             refresh={() => submit(query)}
             step={stepLine}
           />
@@ -2366,6 +2508,7 @@ function Compare({
                 pending={queue}
                 unshown={unplaced}
                 elsewhere={elsewhere}
+                checking={rereading}
                 states={states}
                 reduced={reduced}
                 connected={connected}
@@ -2981,6 +3124,7 @@ function Compare({
             void readPlace(page.provider, header, mapped)
           }
           saidYes={saidYes.includes(page.provider)}
+          isYes={(header) => isYes(page.provider, header)}
           hasPrices={() =>
             connected.includes(page.provider) &&
             pricesRead.current.has(page.provider)
