@@ -9,6 +9,7 @@ import {
   useEffect,
 } from "react";
 import { act, create } from "react-test-renderer";
+import { CHECKING } from "../shopping.ts";
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 const require = createRequire(import.meta.url);
@@ -409,6 +410,12 @@ export async function launch(
   });
   t.after(async () => act(async () => root.unmount()));
   const hosts = () => root.root.findAll((n) => typeof n.type === "string");
+  /** The texts of each card with a price. */
+  const tiles = () =>
+    root.root
+      .findAllByType("Row")
+      .map((row) => row.findAllByType("Text").map((n) => n.props.children))
+      .filter((tile) => tile.some((text) => /^₹\d/.test(text)));
   const texts = (nodes) =>
     nodes
       .filter((n) => n.type === "Text")
@@ -543,14 +550,10 @@ export async function launch(
     load,
     send,
     capture,
-    hasPriceTile: () =>
-      root.root
-        .findAllByType("Row")
-        .some((row) =>
-          row
-            .findAllByType("Text")
-            .some((text) => /^₹\d/.test(text.props.children)),
-        ),
+    /** A price that counts: one that is marked while its store's place is read doesn't. */
+    hasPriceTile: () => tiles().some((tile) => !tile.includes(CHECKING)),
+    /** The texts of each card whose price is marked so. */
+    markedTiles: () => tiles().filter((tile) => tile.includes(CHECKING)),
     /** What is on show, and the longer words a screen reader hears for some of it. */
     text: () =>
       [

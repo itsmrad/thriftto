@@ -123,6 +123,7 @@ import {
   anotherPlace,
   BY_YOU,
   byMapText,
+  CHECKING,
   NONE_CONFIRMED,
   noneConfirmed,
   notCompared,
@@ -674,6 +675,12 @@ export function useConnected(ready: boolean, area: Area | undefined) {
     /** Those of `waking` that didn't count before either. */
     inDoubt: waking.filter(
       (p) => unshown.includes(p) && (!yes[p] || yes[p].held),
+    ),
+    /** Those of `waking` that counted before, with nothing against them since. */
+    trusted: waking.filter(
+      (p) =>
+        !elsewhere.includes(p) &&
+        (!unshown.includes(p) || (yes[p] && !yes[p].held)),
     ),
     /** The user said yes to their header, so the store itself can't prove it. */
     saidYes: PROVIDERS.filter((p) => yes[p]),
@@ -4116,6 +4123,7 @@ export function Results({
   pending = [],
   unshown = [],
   elsewhere = [],
+  checking = [],
   states,
   results,
   setUps = {},
@@ -4133,6 +4141,8 @@ export function Results({
   pending?: readonly Provider[];
   unshown?: readonly Provider[];
   elsewhere?: readonly Provider[];
+  /** They answered, and only their place is still read. */
+  checking?: readonly Provider[];
   states: Connections;
   results: Partial<Record<Provider, StoreResult | "loading">>;
   /** What a set-up's price check said of a store that this search didn't ask. */
@@ -4324,9 +4334,11 @@ export function Results({
             result.reason === "unreadable";
           const state =
             result === "loading"
-              ? provider === late
-                ? "Loading prices"
-                : STATUS_TEXT.loading
+              ? checking.includes(provider)
+                ? CHECKING
+                : provider === late
+                  ? "Loading prices"
+                  : STATUS_TEXT.loading
               : moved
                 ? anotherPlace(provider)
                 : issue && (on || stopped(result))

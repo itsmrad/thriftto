@@ -297,6 +297,45 @@ test("a grid card leads with the photo, lowest price, store and an ADD that open
   act(() => renderer.unmount());
 });
 
+test("a marked card shows its price and says so in the line that is held for it, with nothing lowest", () => {
+  const open = test.mock.fn();
+  const props = {
+    product: product([quotes[0] as ReviewItem]),
+    cart: [],
+    connected: ["blinkit", "zepto"],
+    unconfirmed: ["blinkit"],
+    now,
+    width: 120,
+    open,
+    details: open,
+    step: open,
+    refresh: () => assert.fail("fresh prices need no re-check"),
+  };
+  const lines = (marked: boolean, unconfirmed: string[]) => {
+    const { renderer, texts } = render("ProductTile", {
+      ...props,
+      marked,
+      unconfirmed,
+    });
+    const count = texts().length;
+    act(() => renderer.unmount());
+    return count;
+  };
+  const { renderer, label, texts } = render("ProductTile", {
+    ...props,
+    marked: true,
+  });
+  assert.ok(texts().includes("₹29"));
+  assert.ok(texts().includes("Checking your area…"));
+  assert.doesNotMatch(texts().join(" | "), /lowest|not confirmed/i);
+  label(/^Amul Taaza.*₹29, on Blinkit.*, Checking your area…$/);
+  act(() => label(/^Add Amul.*, Checking your area…$/).props.onPress());
+  assert.equal(open.mock.callCount(), 1);
+  act(() => renderer.unmount());
+  // The card keeps its lines once the mark goes.
+  assert.equal(lines(true, ["blinkit"]), lines(false, []));
+});
+
 test("an added card becomes a stepper that repeats the last choice", () => {
   const step = test.mock.fn();
   const line = cart.setPinned(
