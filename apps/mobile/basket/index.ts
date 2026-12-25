@@ -1,4 +1,5 @@
 import {
+  COMPARED,
   PROVIDERS,
   type Provider,
   type ReviewItem,
@@ -183,7 +184,7 @@ export function optimizeBasket({
   }
   const compared: Provider[] = [];
   const left: LeftOut[] = [];
-  for (const provider of PROVIDERS) {
+  for (const provider of COMPARED) {
     const { items, paise } = listed.get(provider) ?? { items: 0, paise: 0 };
     const count = `${items} of ${cart.length} ${cart.length === 1 ? "item" : "items"}`;
     const reason = unconfirmed.includes(provider)

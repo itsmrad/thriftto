@@ -13344,3 +13344,142 @@ test("at checkout only a good page's own load makes I checked my cart work again
     act(() => ui.renderer.unmount());
   }
 });
+
+test("the store list counts six stores and ends with Instamart outside thriftto", () => {
+  const open = test.mock.fn();
+  const confirmExternal = test.mock.fn();
+  const { renderer, press } = renderScreen(
+    "Stores",
+    {
+      open,
+      states: { instamart: "connected" },
+      results: {},
+      connected: ["blinkit"],
+      after: "zepto",
+      reduced: true,
+    },
+    {
+      "./ui": {
+        palette: {},
+        design: { target: 44 },
+        Button: "button",
+        Icon: "icon",
+        Sheet: "sheet",
+        StoreMark: "store",
+        confirmExternal,
+      },
+    },
+    "ConnectStores",
+  );
+  const labels = renderer.root
+    .findAll((node) => String(node.type) === "button")
+    .map((node) => node.props.accessibilityLabel);
+  assert.equal(labels.at(-1), "Open Instamart outside thriftto");
+  assert.equal(labels.filter((label) => label.includes("Instamart")).length, 1);
+  assert.ok(labels.includes("Connect next: BigBasket"));
+  press("Open Instamart outside thriftto");
+  assert.equal(
+    confirmExternal.mock.calls[0]?.arguments[0],
+    STORES.instamart.start,
+  );
+  assert.equal(open.mock.callCount(), 0);
+  act(() => renderer.unmount());
+});
+
+test("a saved Instamart is no connected store any more, and stays saved", async () => {
+  const saved = {
+    blinkit: "connected",
+    instamart: "connected",
+    scope: "home",
+    placeRule: 3,
+    unshown: ["instamart"],
+  };
+  let stored = JSON.stringify(saved);
+  const { renderer, find } = renderScreen(
+    "Stores",
+    { area: { scope: "home", locality: "Test City", pin: "560001" } },
+    {
+      "@react-native-async-storage/async-storage": {
+        multiGet: async (keys: string[]) =>
+          keys.map((key, i) => [key, i ? null : stored]),
+        setItem: async (_: string, value: string) => {
+          stored = value;
+        },
+      },
+    },
+    "useConnected",
+  );
+  await act(async () => {});
+  const { connected, waking, unshown, elsewhere } = find("store-state").props;
+  assert.deepEqual(
+    [connected, waking, unshown, elsewhere].map((list) => [...list]),
+    [["blinkit"], ["blinkit"], ["blinkit"], ["instamart"]],
+  );
+  act(() => find("store-state").props.record("zepto", "address"));
+  await act(async () => {});
+  assert.deepEqual(JSON.parse(stored), { ...saved, zepto: "address" });
+  act(() => renderer.unmount());
+});
+
+test("a cart line from Instamart stays, says why it doesn't count and opens nothing inside thriftto", () => {
+  const line = {
+    ...offer,
+    provider: "instamart" as const,
+    productId: "SAMPLE1234",
+    productUrl: "https://www.swiggy.com/instamart/item/SAMPLE1234",
+  };
+  const locked = { ...line, label: "Curd", productId: "SAMPLE5678" };
+  let current = [line, locked]
+    .reduce<cart.CartItem[]>((all, item) => cart.addToCart(all, item), [])
+    .map((item, i) => (i ? { ...item, uncertain: true as const } : item));
+  const opens = test.mock.fn();
+  const { renderer, press } = renderScreen(
+    "Cart",
+    {
+      cart: current,
+      connected: ["blinkit"],
+      elsewhere: ["instamart"],
+      offers: [],
+      open: opens,
+      update: async (change: (items: typeof current) => typeof current) => {
+        current = change(current);
+        return true;
+      },
+    },
+    {
+      "./products": { price: String },
+      "./Stores": {
+        HiddenPages: "jobs",
+        OpenOutside: "outside",
+        instamartBusy: () => false,
+      },
+    },
+  );
+  const texts = renderer.root
+    .findAll((node) => String(node.type) === "Text")
+    .map((node) => [node.props.children].flat().join(""));
+  for (const text of [
+    "Not in the total",
+    "Instamart only opens outside thriftto",
+    "Without Instamart: 2 items not counted",
+  ])
+    assert.ok(texts.includes(text), text);
+  assert.equal(
+    renderer.root.findAll((node) => String(node.type) === "outside").length,
+    1,
+  );
+  for (const { props } of renderer.root.findAll(
+    (node) => String(node.type) === "button",
+  ))
+    assert.doesNotMatch(
+      props.accessibilityLabel,
+      /^(Fix|Check cart|Checkout|Change it|Connect|Refresh)/,
+    );
+  press("Remove one Milk, 500 ml, Instamart");
+  assert.deepEqual(
+    current.map((item) => item.productId),
+    ["SAMPLE5678"],
+  );
+  assert.equal(opens.mock.callCount(), 0);
+  act(() => renderer.unmount());
+});

@@ -56,7 +56,14 @@ import {
   visibleDecision,
 } from "./bridge";
 import { ConfirmArea } from "./ConfirmArea";
-import { acceptCapture, PROVIDERS, type Provider, STORES } from "./capture";
+import {
+  acceptCapture,
+  COMPARED,
+  OUTSIDE,
+  PROVIDERS,
+  type Provider,
+  STORES,
+} from "./capture";
 import {
   captureDebugScript,
   captureScript,
@@ -234,14 +241,19 @@ function LocalWeb({ ref, ...props }: WebProps) {
     onError: (e) => props.onError?.(event(e)),
   });
 }
-/** The way out after a refusal: the store in the user's own browser or its app, once they say yes. */
-function OpenOutside() {
+/** The store in the user's own browser or its app, once they say yes. */
+export function OpenOutside({
+  provider = "instamart",
+}: {
+  provider?: Provider;
+}) {
+  const { name, start } = STORES[provider];
   return (
     <Button
-      accessibilityLabel="Open Instamart outside thriftto"
-      onPress={() => confirmExternal(STORES.instamart.start)}
+      accessibilityLabel={`Open ${name} outside thriftto`}
+      onPress={() => confirmExternal(start)}
     >
-      <Text style={s.action}>Open Instamart in your browser or app</Text>
+      <Text style={s.action}>Open {name} in your browser or app</Text>
     </Button>
   );
 }
@@ -476,14 +488,17 @@ export function useConnected(ready: boolean, area: Area | undefined) {
   );
   const notCounted = useMemo(
     () =>
-      PROVIDERS.filter(
+      COMPARED.filter(
         (p) =>
           waking.includes(p) || (unshown.includes(p) && !byYou.includes(p)),
       ),
     [unshown, byYou, waking],
   );
   const awayNow = useMemo(
-    () => elsewhere.filter((p) => !waking.includes(p)),
+    () => [
+      ...elsewhere.filter((p) => !waking.includes(p) && !OUTSIDE.includes(p)),
+      ...OUTSIDE,
+    ],
     [elsewhere, waking],
   );
   function markElsewhere(provider: Provider, on: boolean) {
@@ -607,7 +622,7 @@ export function useConnected(ready: boolean, area: Area | undefined) {
         }
         // Also a store that was in doubt or showed another place: it is read again before anything is said against it.
         // Without a place name there is nothing to compare with.
-        const counted = PROVIDERS.filter(
+        const counted = COMPARED.filter(
           (p) =>
             !!area?.locality &&
             saved[p] === "connected" &&
@@ -638,7 +653,8 @@ export function useConnected(ready: boolean, area: Area | undefined) {
       ).catch(() => undefined);
   }, [ready, list, states, scope, unshown, yes, elsewhere, off]);
   const connected = useMemo(
-    () => PROVIDERS.filter((provider) => states?.[provider] === "connected"),
+    // The saved state of a store of OUTSIDE stays as it is, for the day it is back.
+    () => COMPARED.filter((provider) => states?.[provider] === "connected"),
     [states],
   );
   function record(provider: Provider, state: Connection) {
@@ -687,7 +703,7 @@ export function useConnected(ready: boolean, area: Area | undefined) {
         stores.includes(provider) ? stores : [...stores, provider],
       );
     },
-    /** Those of `unshown` whose prices count nowhere at all, as their page showed another place. */
+    /** Their prices count nowhere at all: their page showed another place, or they only open outside thriftto. */
     elsewhere: awayNow,
     differs,
     /** The user says yes to this header. `still` is asked last, as the digest takes a moment. */
@@ -3670,7 +3686,7 @@ export function ConnectStores({
 }) {
   // Beside the mark and the actions, large text leaves a column narrower than a word.
   const large = useWindowDimensions().fontScale > 1.4;
-  const remaining = PROVIDERS.filter(
+  const remaining = COMPARED.filter(
     (provider) =>
       !connected.includes(provider) && typeof states[provider] !== "object",
   );
@@ -3683,9 +3699,9 @@ export function ConnectStores({
   /** The store itself proved it. */
   const isSynced = (provider: Provider) =>
     isSet(provider) && (!byYou.includes(provider) || byMap.includes(provider));
-  const placed = PROVIDERS.filter(isSet);
+  const placed = COMPARED.filter(isSet);
   // Every set-up leaves a state. What a store's own page said is no set-up.
-  const unplaced = PROVIDERS.filter(
+  const unplaced = COMPARED.filter(
     (provider) =>
       states[provider] &&
       typeof states[provider] !== "object" &&
@@ -3785,7 +3801,7 @@ export function ConnectStores({
       </Text>
       <Text style={s.note} accessibilityLiveRegion="polite">
         {pending.length
-          ? `Syncing locations · ${PROVIDERS.length - pending.length} of ${PROVIDERS.length}`
+          ? `Syncing locations · ${COMPARED.length - pending.length} of ${COMPARED.length}`
           : area?.locality && !waking.length
             ? `Location set on ${placed.length} of ${tried} ${unplaced.length || tried > connected.length ? "stores" : "connected stores"}${unplaced.length ? `. Not set: ${unplaced.map((provider) => STORES[provider].name).join(", ")}` : ""}`
             : `${count} of ${openStoreCount(states)} connected`}
@@ -3831,7 +3847,7 @@ export function ConnectStores({
             : "Start comparing"}
         </Text>
       </Button>
-      {[...new Set([...(ask ? [ask] : []), ...PROVIDERS])].map((provider) => {
+      {[...new Set([...(ask ? [ask] : []), ...COMPARED])].map((provider) => {
         const on = connected.includes(provider);
         const result = results[provider];
         const attention =
@@ -3993,6 +4009,11 @@ export function ConnectStores({
           </View>
         );
       })}
+      {OUTSIDE.map((provider) => (
+        <View key={provider} style={s.row}>
+          <OpenOutside provider={provider} />
+        </View>
+      ))}
       {typeof __DEV__ !== "undefined" && __DEV__ && (
         <View style={s.row}>
           <Text style={[s.note, s.grow]}>Manual capture (debug)</Text>
@@ -4043,7 +4064,7 @@ export function Results({
 }) {
   const providers = [
     ...connected,
-    ...PROVIDERS.filter((provider) => !connected.includes(provider)),
+    ...COMPARED.filter((provider) => !connected.includes(provider)),
   ];
   const away = connected.filter((provider) => elsewhere.includes(provider));
   const others = connected.filter((provider) => !away.includes(provider));

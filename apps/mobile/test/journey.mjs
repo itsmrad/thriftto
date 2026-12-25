@@ -36,16 +36,22 @@ const app = () => {
     "var RIDES_SOON = true;",
     "var RIDES_SOON = false;",
   );
-  if (byHand) return bundles.app;
-  bundles.automatic ??= bundles.app.replace(
-    /var BY_HAND = \[.*?\];/s,
-    "var BY_HAND = [];",
+  let code = bundles.app;
+  if (!byHand) code = switched(code, "BY_HAND");
+  if (inside) code = switched(code, "OUTSIDE");
+  return code;
+};
+const switched = (code, name) => {
+  const changed = code.replace(
+    new RegExp(`var ${name} = \\[.*?\\];`, "s"),
+    `var ${name} = [];`,
   );
-  assert.notEqual(bundles.automatic, bundles.app, "the switch has moved");
-  return bundles.automatic;
+  assert.notEqual(changed, code, "the switch has moved");
+  return changed;
 };
 const bundles = {};
 let byHand = true;
+let inside = false;
 /**
  * The automatic steps on Zepto and Blinkit, which are switched off in confirm-area.ts but still there:
  * for the rest of a test file, or of the test that is given.
@@ -54,6 +60,13 @@ export function withAutomaticSteps(t) {
   byHand = false;
   t?.after(() => {
     byHand = true;
+  });
+}
+/** Instamart as one of the compared stores, with OUTSIDE in capture.ts empty: for a file, or for the test that is given. */
+export function withInstamart(t) {
+  inside = true;
+  t?.after(() => {
+    inside = false;
   });
 }
 /** With the Shop and Rides tabs of `modes`, and the real tab and screen libraries. */
