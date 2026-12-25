@@ -13556,6 +13556,14 @@ test("a cart line from Instamart stays, says why it doesn't count and opens noth
     .reduce<cart.CartItem[]>((all, item) => cart.addToCart(all, item), [])
     .map((item, i) => (i ? { ...item, uncertain: true as const } : item));
   const opens = test.mock.fn();
+  const parts = {
+    "./products": { price: String },
+    "./Stores": {
+      HiddenPages: "jobs",
+      OpenOutside: "outside",
+      instamartBusy: () => false,
+    },
+  };
   const { renderer, press } = renderScreen(
     "Cart",
     {
@@ -13569,14 +13577,7 @@ test("a cart line from Instamart stays, says why it doesn't count and opens noth
         return true;
       },
     },
-    {
-      "./products": { price: String },
-      "./Stores": {
-        HiddenPages: "jobs",
-        OpenOutside: "outside",
-        instamartBusy: () => false,
-      },
-    },
+    parts,
   );
   const texts = renderer.root
     .findAll((node) => String(node.type) === "Text")
@@ -13585,8 +13586,15 @@ test("a cart line from Instamart stays, says why it doesn't count and opens noth
     "Not in the total",
     "Instamart only opens outside thriftto",
     "Without Instamart: 2 items not counted",
+    "500 ml",
   ])
     assert.ok(texts.includes(text), text);
+  assert.doesNotMatch(texts.join(), /No price for your area|Auto|Pinned/);
+  assert.equal(
+    renderer.root.findAll((node) => node.props.accessibilityRole === "switch")
+      .length,
+    0,
+  );
   assert.equal(
     renderer.root.findAll((node) => String(node.type) === "outside").length,
     1,
@@ -13605,4 +13613,54 @@ test("a cart line from Instamart stays, says why it doesn't count and opens noth
   );
   assert.equal(opens.mock.callCount(), 0);
   act(() => renderer.unmount());
+  // Beside a line that could be compared, the total also says what holds the comparison back.
+  const zepto = {
+    ...offer,
+    provider: "zepto" as const,
+    productId: "12345678-abcd-4123-8abc-123456789abc",
+    productUrl:
+      "https://www.zepto.com/pn/milk/pvid/12345678-abcd-4123-8abc-123456789abc",
+    priceInr: "20",
+  };
+  const seen = (old: (typeof line)[], offers: ReviewItem[]) => {
+    const { renderer } = renderScreen(
+      "Cart",
+      {
+        cart: [offer, ...old].reduce<cart.CartItem[]>(
+          (all, item) => cart.addToCart(all, item),
+          [],
+        ),
+        connected: ["blinkit", "zepto"],
+        elsewhere: ["instamart"],
+        offers,
+      },
+      parts,
+    );
+    const words = renderer.root
+      .findAll((node) => String(node.type) === "Text")
+      .map((node) => [node.props.children].flat().join(""));
+    act(() => renderer.unmount());
+    return {
+      without: words.filter((text) => text.startsWith("Without")),
+      plan: words.some((text) => text.startsWith("All from")),
+    };
+  };
+  const both = [offer, zepto];
+  assert.deepEqual(seen([], both), { without: [], plan: true });
+  assert.deepEqual(seen([line], both), {
+    without: [
+      "Without Instamart: 1 item not counted. Remove it to compare the rest.",
+    ],
+    plan: false,
+  });
+  assert.deepEqual(seen([line, locked], both), {
+    without: [
+      "Without Instamart: 2 items not counted. Remove them to compare the rest.",
+    ],
+    plan: false,
+  });
+  assert.deepEqual(seen([line], []), {
+    without: ["Without Instamart: 1 item not counted"],
+    plan: false,
+  });
 });

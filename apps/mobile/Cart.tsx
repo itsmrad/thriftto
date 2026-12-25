@@ -603,22 +603,32 @@ export function CartSheet({
   const { state, from } = summary;
   const note = totalNote(counted, doubtful);
   const without = notInTotal(cart, [...elsewhere, ...doubtful]);
-  const { suggestion, stale, plan } =
+  const rest = cart.filter((item) => !OUTSIDE.includes(item.provider));
+  const advice =
     busy ||
     orders ||
     review ||
     expired ||
-    priced.length < cart.length ||
+    priced.length < rest.length ||
     // Moved to another store, it could be bought twice.
-    cart.some((item) => item.opened)
-      ? { suggestion: undefined, stale: [] as string[], plan: undefined }
+    rest.some((item) => item.opened)
+      ? undefined
       : basketAdvice(
-          cart,
+          rest,
           offers,
           connected.filter((store) => !waking.includes(store)),
           unconfirmed,
           now,
         );
+  // A plan is for the whole cart, so an old line of a store outside thriftto holds it back.
+  const outsideCount = cart
+    .filter((item) => OUTSIDE.includes(item.provider))
+    .reduce((sum, item) => sum + item.quantity, 0);
+  const { suggestion, stale, plan } = (!outsideCount && advice) || {
+    suggestion: undefined,
+    stale: [],
+    plan: undefined,
+  };
   const active = orders?.providers[orders.index];
   const following = orders && nextOrder(orders, cart);
   const orderTitle =
@@ -1336,7 +1346,13 @@ export function CartSheet({
                 {expired ? "—" : fromPrice(from, state)}
               </Text>
             </View>
-            {without && <Text style={s.note}>{without}</Text>}
+            {without && (
+              <Text style={s.note}>
+                {outsideCount && advice?.plan
+                  ? `${without}. Remove ${outsideCount > 1 ? "them" : "it"} to compare the rest.`
+                  : without}
+              </Text>
+            )}
           </View>
           {!expired && <Text style={s.note}>{feesKnown(summary)}</Text>}
           {!expired && note && <Text style={s.note}>{note}</Text>}
@@ -1539,34 +1555,40 @@ export function CartSheet({
                     <Text
                       style={[s.note, !out && !isCurrent(item) && s.warnText]}
                     >
-                      {item.pack} ·{" "}
-                      {out
-                        ? NO_PRICE
-                        : item.observedAt && !waking.includes(provider)
-                          ? price(paise(item.priceInr))
-                          : "Not confirmed"}
+                      {item.pack}
+                      {outside
+                        ? ""
+                        : ` · ${
+                            out
+                              ? NO_PRICE
+                              : item.observedAt && !waking.includes(provider)
+                                ? price(paise(item.priceInr))
+                                : "Not confirmed"
+                          }`}
                       {!out && unsure ? ` · ${UNCONFIRMED}` : ""}
                     </Text>
-                    <Button
-                      accessibilityLabel={
-                        item.pinned
-                          ? `${item.label}, ${item.pack}, pinned to ${name}. Switch to auto-adjust`
-                          : `${item.label}, ${item.pack}, auto-adjust. Pin to ${name}`
-                      }
-                      accessibilityRole="switch"
-                      accessibilityState={{ checked: !!item.pinned }}
-                      disabled={busy || needsReview(item)}
-                      onPress={() =>
-                        update((current) =>
-                          setPinned(current, item.key, !item.pinned),
-                        )
-                      }
-                      style={[s.chip, item.pinned && s.chipPinned]}
-                    >
-                      <Text style={s.chipLabel}>
-                        {item.pinned ? `Pinned · ${name}` : "Auto"}
-                      </Text>
-                    </Button>
+                    {!outside && (
+                      <Button
+                        accessibilityLabel={
+                          item.pinned
+                            ? `${item.label}, ${item.pack}, pinned to ${name}. Switch to auto-adjust`
+                            : `${item.label}, ${item.pack}, auto-adjust. Pin to ${name}`
+                        }
+                        accessibilityRole="switch"
+                        accessibilityState={{ checked: !!item.pinned }}
+                        disabled={busy || needsReview(item)}
+                        onPress={() =>
+                          update((current) =>
+                            setPinned(current, item.key, !item.pinned),
+                          )
+                        }
+                        style={[s.chip, item.pinned && s.chipPinned]}
+                      >
+                        <Text style={s.chipLabel}>
+                          {item.pinned ? `Pinned · ${name}` : "Auto"}
+                        </Text>
+                      </Button>
+                    )}
                   </View>
                   <View style={s.stepper}>
                     <Button
