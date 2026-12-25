@@ -202,25 +202,32 @@ const SIZES = new RegExp(
   `\\b(?:\\d+\\s*[x×]\\s*)?${QUERY_SIZE.source.replace("\\b", "")}|\\bpac?k of \\d+\\b`,
   "gi",
 );
-/**
- * A store's own name for a product as a search for it at every store: without brackets, sizes and what it comes in, as
- * others write those differently, and each word once. The brand and every other word stay.
- */
-export function searchText(label: string) {
-  const said = new Set<string>();
-  const kept = label
-    .replace(SIZES, " ")
+const spelled = (word: string) => {
+  const lower = word.toLowerCase();
+  return Object.hasOwn(SPELLINGS, lower) ? (SPELLINGS[lower] ?? lower) : lower;
+};
+const wordsIn = (text: string) =>
+  text
     .split(/[\s()[\]{}|]+/)
     .map((word) => word.replace(/^[^\p{L}\p{N}]+|[,;:.–-]+$/gu, ""))
-    .filter((word) => {
-      const lower = word.toLowerCase();
-      const name = Object.hasOwn(SPELLINGS, lower) ? SPELLINGS[lower] : lower;
-      if (!name || said.has(name) || Object.hasOwn(CONTAINERS, name))
-        return false;
-      said.add(name);
-      return true;
-    });
-  return kept.join(" ") || label.trim();
+    .filter(Boolean);
+const isContainer = (word = "") => Object.hasOwn(CONTAINERS, spelled(word));
+/**
+ * A store's own name for a product as a search for it at every store: without brackets, sizes and what it comes in, as
+ * others write those differently, and each word once. The brand and every other word stay. A container stands at the
+ * end or alone in brackets: a bottle gourd isn't one.
+ */
+export function searchText(label: string) {
+  const words = wordsIn(
+    label
+      .replace(SIZES, " ")
+      .replace(/[([][^()[\]]*[)\]]/g, (part) =>
+        wordsIn(part).every(isContainer) ? " " : part,
+      ),
+  );
+  while (isContainer(words.at(-1))) words.pop();
+  const once = new Map(words.map((word) => [spelled(word), word]));
+  return [...once.values()].join(" ") || label.trim();
 }
 
 export function parseConnected(raw: string | null): Provider[] {

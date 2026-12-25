@@ -277,6 +277,8 @@ test("a store's name is searched without brackets, sizes and containers, each wo
     ],
     ["Raw Almond Milk (Unsweetened)", "Raw Almond Milk Unsweetened"],
     ["Amul Milk, Milk - 1 L (Pack of 2)", "Amul Milk"],
+    ["Bottle Gourd (Lauki) 500 g", "Bottle Gourd Lauki"],
+    ["Amul Taaza Milk (Pouch) Homogenised", "Amul Taaza Milk Homogenised"],
     ["(Pack)", "(Pack)"],
   ] as const)
     assert.equal(searchText(label), text);
