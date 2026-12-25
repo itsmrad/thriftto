@@ -35,7 +35,7 @@ import {
 } from "../cart.ts";
 import { cartDiagnostic, safeNodes } from "../cart-diagnostic.ts";
 import { sensitivePath } from "../paths.ts";
-import { type Job, type JobEvent, settleMs } from "../search.ts";
+import { type Job, type JobEvent, searchUrl, settleMs } from "../search.ts";
 import { layout } from "./layout.ts";
 
 const pvid = "2a231315-2b07-4de0-af4a-3a4f9c48ad0c";
@@ -318,8 +318,13 @@ test("hidden cart pages load their product page once and never checkout pages", 
 
 type Timer = { fn: () => void; ms: number; cleared: boolean };
 
-test("after a restart Amazon Now and Zepto items are added from the store's search, not from a product page", () => {
-  const load = (provider: Provider, productId: string, productUrl: string) => {
+test("after a restart Amazon Now, Zepto and JioMart items are added from the store's search, not from a product page", () => {
+  const load = (
+    provider: Provider,
+    productId: string,
+    productUrl: string,
+    quantity = 1,
+  ) => {
     let job: Job | undefined;
     const [item] = addToCart(
       [],
@@ -332,7 +337,7 @@ test("after a restart Amazon Now and Zepto items are added from the store's sear
     assert.ok(item);
     startCheckout({
       provider,
-      cart: [item],
+      cart: [{ ...item, quantity }],
       connected: [provider],
       mount: ([next]) => {
         job ??= next;
@@ -363,6 +368,21 @@ test("after a restart Amazon Now and Zepto items are added from the store's sear
   );
   assert.equal(zepto.url, new URL(zepto.url).href);
   assert.equal(zepto.kind === "cart" && zepto.label, "Zorblax's Milk");
+  // JioMart's product page always says "Enter pincode for delivery", so no add works there.
+  for (const quantity of [1, 2]) {
+    const jiomart = load(
+      "jiomart",
+      "7000001",
+      "https://www.jiomart.com/product/zorblax-milk-abc123-7000001",
+      quantity,
+    );
+    assert.equal(jiomart?.url, searchUrl("jiomart", "Zorblax's Milk"));
+    assert.ok(jiomart.kind === "cart");
+    assert.deepEqual(
+      [jiomart.label, jiomart.productId, jiomart.quantity],
+      ["Zorblax's Milk", "7000001", quantity],
+    );
+  }
   assert.equal(
     load("blinkit", "231", "https://blinkit.com/prn/x/prid/231")?.url,
     "https://blinkit.com/prn/x/prid/231",
