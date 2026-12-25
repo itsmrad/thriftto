@@ -1086,7 +1086,9 @@ test("listing adds require a unique product, visible label, pack, price and matc
       : "<div><svg></svg><div><div><div>1</div></div></div><svg></svg></div>";
     for (const [html, taps, confirmed] of [
       [card, 1, true],
-      [card + card, 0, false],
+      // Zepto shows a product as an advert and as a normal card, too.
+      [card + card, zepto ? 1 : 0, zepto],
+      [card + card.replace("₹27", "₹28"), 0, false],
       [card.replace("Toned Milk", "Other Milk"), 0, false],
       [card.replace("500 ml", "1 l"), 0, false],
       [card.replace("₹27", "₹28"), 0, false],
@@ -3358,4 +3360,211 @@ test("two or more of a product in Zepto's basket are told at once with their num
     observed: undefined,
   });
   assert.partialDeepStrictEqual(await zeptoAdd(), oneAdded);
+});
+
+/**
+ * Zepto's search as recorded on 25 December 2026, with made-up names: a product stands there twice, as an advert and as
+ * a normal card, and so does its other size. What isn't drawn is `data-off`: the counter with a 0, and the name's words.
+ * `counts` is what each card shows after so many pieces.
+ */
+async function zeptoTwice({
+  cards = [
+    { ad: true },
+    { ad: true, other: true },
+    {},
+    { other: true },
+  ] as ZeptoCard[],
+  held = 0,
+  counts = (count: number) => cards.map(({ other }) => (other ? 0 : count)),
+  params = {},
+}: {
+  cards?: ZeptoCard[];
+  held?: number;
+  counts?: (count: number) => number[];
+  params?: object;
+} = {}) {
+  const label = "Sample Dairy Cow Fresh Milk | Pouch";
+  const { document } = parseHTML(
+    `<html><body>${cards
+      .map(
+        ({ ad, other, bare, name = label, words = "", ...own }) =>
+          `<a data-testid="product-card" href="/pn/sample-milk/pvid/${other ? pvid2 : pvid}"><div><div data-slot-id="ProductImageWrapper"><div><img alt="${name}"><button>ADD</button><div data-off=""><div><button aria-label="Decrease quantity"><svg></svg></button><span>0</span><button aria-label="Increase quantity"><svg></svg></button></div></div>${ad ? '<div data-slot-id="SponsorTag"><img alt="Ad icon.png"></div>' : ""}</div></div>${
+            bare
+              ? ""
+              : `<div data-slot-id="EdlpPrice"><span>₹ ${own.price ?? (other ? 65 : 33)}</span>${own.struck ?? ""}</div>`
+          }<div data-slot-id="ProductName"><span data-off="">${name}</span></div><div data-slot-id="PackSize"><span>${own.pack ?? (other ? "1 ltr" : "500 ml")}</span></div><div data-slot-id="RatingInformation"><span>4.6<svg></svg></span><span>( 314.5k )</span></div>${words}</div></a>`,
+      )
+      .join("")}</body></html>`,
+  );
+  for (const el of document.querySelectorAll("*"))
+    Object.getPrototypeOf(el).getBoundingClientRect = function (this: Element) {
+      return this.closest("[data-off]")
+        ? { width: 0, height: 0 }
+        : { width: 40, height: 20 };
+    };
+  const drawn = [...document.querySelectorAll("a")];
+  let store = held;
+  const draw = () => {
+    for (const [i, card] of drawn.entries()) {
+      const count = counts(store)[i] ?? 0;
+      const box = card.querySelector("button")?.nextElementSibling;
+      card.querySelector("button")?.toggleAttribute("data-off", count > 0);
+      box?.toggleAttribute("data-off", count === 0);
+      const number = box?.querySelector("span");
+      if (number) number.textContent = `${count}`;
+    }
+  };
+  draw();
+  const pressed: string[] = [];
+  let ms = 0;
+  let pressedAt = 0;
+  document.addEventListener("click", (event) => {
+    const el = event.target as HTMLElement;
+    const card = el.closest("a");
+    const button = el.closest("button");
+    pressed.push(
+      `${card ? drawn.indexOf(card) : -1} ${button?.getAttribute("aria-label") ?? button?.textContent}`,
+    );
+    pressedAt ||= ms;
+    store += 1;
+    draw();
+  });
+  const { status, reason, added, observed } = await runCart(
+    document,
+    "https://www.zepto.com/search?query=milk",
+    { ...target, label, priceInr: "33", ...params },
+    [],
+    undefined,
+    (now) => {
+      ms = now;
+    },
+  );
+  return { pressed, status, reason, added, observed, pressedAt, ms };
+}
+type ZeptoCard = {
+  ad?: boolean;
+  other?: boolean;
+  /** Still without its price. */
+  bare?: boolean;
+  name?: string;
+  pack?: string;
+  price?: number;
+  struck?: string;
+  words?: string;
+};
+
+test("a product that stands twice in Zepto's search, as an advert and as a normal card, is added once, on the normal card", async () => {
+  for (const [shown, counts] of Object.entries({
+    "on both cards": undefined,
+    "on the pressed card": (n: number) => [0, 0, n, 0],
+    "on its twin": (n: number) => [n, 0, 0, 0],
+  })) {
+    const result = await zeptoTwice(counts ? { counts } : {});
+    assert.partialDeepStrictEqual(
+      result,
+      { pressed: ["2 ADD"], status: "added", added: 1 },
+      `${shown}: ${JSON.stringify(result)}`,
+    );
+    assert.ok(result.pressedAt <= 2_250, `${result.pressedAt}`);
+    assert.ok(result.ms - result.pressedAt <= 6_500, `${result.ms}`);
+  }
+  // Its other size, by its own number.
+  assert.partialDeepStrictEqual(
+    await zeptoTwice({
+      params: { productId: pvid2, pack: "1 l", priceInr: "65" },
+      counts: (n) => [0, n, 0, n],
+    }),
+    { pressed: ["3 ADD"], status: "added", added: 1 },
+  );
+});
+
+test("Zepto's recorded card is added alone, as a second advert, with a struck price and beside a card that is not drawn yet", async () => {
+  for (const [name, cards, press] of [
+    ["alone", [{}], "0 ADD"],
+    ["an advert alone", [{ ad: true }], "0 ADD"],
+    ["only adverts", [{ ad: true }, { ad: true }], "0 ADD"],
+    [
+      "a struck price and its saving",
+      [
+        { ad: true, struck: "<s>₹ 36</s><span>₹3 OFF</span>" },
+        { struck: "<s>₹ 36</s><span>₹3 OFF</span>" },
+      ],
+      "1 ADD",
+    ],
+    ["without its price yet", [{ bare: true }, {}], "1 ADD"],
+  ] as [string, ZeptoCard[], string][])
+    assert.partialDeepStrictEqual(
+      await zeptoTwice({ cards }),
+      { pressed: [press], status: "added", added: 1 },
+      name,
+    );
+});
+
+test("further pieces of a product that stands twice at Zepto are pressed on the first one's card, or where the counter stands", async () => {
+  const plus = "Increase quantity";
+  for (const [counts, pressed] of [
+    [undefined, ["2 ADD", `2 ${plus}`, `2 ${plus}`]],
+    [(n: number) => [0, 0, n, 0], ["2 ADD", `2 ${plus}`, `2 ${plus}`]],
+    [(n: number) => [n, 0, 0, 0], ["2 ADD", `0 ${plus}`, `0 ${plus}`]],
+  ] as const)
+    assert.partialDeepStrictEqual(
+      await zeptoTwice({
+        ...(counts ? { counts } : {}),
+        params: { quantity: 3 },
+      }),
+      { pressed: [...pressed], status: "added", added: 3 },
+      `${pressed}`,
+    );
+});
+
+test("a counter on any of a product's cards at Zepto means that the basket holds it", async () => {
+  for (const counts of [
+    undefined,
+    (n: number) => [n, 0, 0, 0],
+    (n: number) => [0, 0, n, 0],
+  ])
+    for (const held of [1, 2])
+      assert.partialDeepStrictEqual(
+        await zeptoTwice({ held, ...(counts ? { counts } : {}) }),
+        {
+          pressed: [],
+          status: "failed",
+          reason: "not_confirmed",
+          added: 0,
+          observed: held,
+          ms: 0,
+        },
+      );
+});
+
+test("cards of one Zepto product that don't tell the same are not pressed", async () => {
+  for (const twin of [
+    { price: 34 },
+    { pack: "1 ltr" },
+    { name: "Another Dairy Milk" },
+    { words: "<span>Sold out</span>" },
+  ] as ZeptoCard[])
+    for (const cards of [
+      [{ ad: true, ...twin }, {}],
+      [{ ad: true }, twin],
+    ])
+      assert.partialDeepStrictEqual(
+        await zeptoTwice({ cards }),
+        { pressed: [], status: "failed", reason: "price_unreadable" },
+        JSON.stringify(cards),
+      );
+  // Two numbers for one product, before the press and after it.
+  assert.deepEqual(
+    (await zeptoTwice({ held: 1, counts: () => [1, 0, 2, 0] })).pressed,
+    [],
+  );
+  assert.partialDeepStrictEqual(
+    await zeptoTwice({ counts: (n) => (n ? [3, 0, 1, 0] : [0, 0, 0, 0]) }),
+    {
+      pressed: ["2 ADD"],
+      status: "failed",
+      reason: "not_confirmed",
+      added: 0,
+    },
+  );
 });

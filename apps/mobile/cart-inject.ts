@@ -848,6 +848,14 @@ function minutesCard(link: HTMLElement) {
 const UNWANTED =
   /\b(ad|sponsored|advertisement|unavailable|sold out|out of stock|notify me|checkout|payment|buy now)\b/i;
 
+/** Zepto's sign on a card that is an advert. */
+const ADVERT = '[data-slot-id="SponsorTag"],img[alt="Ad icon.png" i]';
+
+/**
+ * Zepto shows a product twice, as an advert and as a normal card (seen 25 Dec 2026). Every card of it that shows a price
+ * must be read and tell the same name, pack and price, else nothing is pressed. A counter on any of them is the
+ * product's; several must agree, and count once.
+ */
 function listingTarget(id: string, readback: boolean) {
   const provider = hostProvider(url);
   if (
@@ -867,8 +875,44 @@ function listingTarget(id: string, readback: boolean) {
       productIdFromUrl(provider, href.href) === id
     );
   });
-  const link = links[0];
-  if (!link || links.length !== 1) return;
+  if (links.length > 1 && provider !== "zepto") return;
+  const found = [];
+  for (const link of links) {
+    const card = listingCard(link, provider);
+    if (card) found.push({ ...card, advert: !!link.querySelector(ADVERT) });
+    else if (
+      links.length === 1 ||
+      [...link.querySelectorAll("*")].some(
+        (el) =>
+          !el.childElementCount && el.textContent?.includes("₹") && visible(el),
+      )
+    )
+      return;
+  }
+  const [first] = found;
+  if (
+    !first ||
+    found.some((card) => paise(card.priceInr) !== paise(first.priceInr))
+  )
+    return;
+  const counted = found.filter((card) => card.count);
+  const count = counted[0]?.count ?? 0;
+  if (
+    counted.some((card) => card.count !== count) ||
+    // Our one piece leaves a 1 and nothing else; further ones are pressed on the plus beside the number.
+    // Before the press any number but 0 is what the basket holds already.
+    (readback && (!count || (params.quantity === 1 && count !== 1)))
+  )
+    return;
+  const cards = counted.length ? counted : found;
+  return cards.find((card) => !card.advert) ?? cards[0];
+}
+
+function listingCard(
+  link: HTMLAnchorElement,
+  provider: "zepto" | "flipkart-minutes",
+) {
+  if (!params?.label) return;
   const card = provider === "zepto" ? link : minutesCard(link);
   if (
     !card ||
@@ -955,7 +999,6 @@ function listingTarget(id: string, readback: boolean) {
   if (!element || !card.contains(element)) return;
   if (adds.length) {
     if (
-      readback ||
       adds.length !== 1 ||
       counts.length ||
       !button.matches(provider === "zepto" ? "button" : "div")
@@ -964,14 +1007,7 @@ function listingTarget(id: string, readback: boolean) {
     return { element, button, count: 0, priceInr, minus: undefined };
   }
   const count = stepperCount(button);
-  // Our one piece leaves a 1 and nothing else; further ones are pressed on the plus beside the number.
-  // Before the press any number but 0 is what the basket holds already.
-  if (
-    counts.length !== 1 ||
-    !count ||
-    (readback && params.quantity === 1 && count !== 1)
-  )
-    return;
+  if (counts.length !== 1 || !count) return;
   let group = button.parentElement;
   for (
     let depth = 0;
