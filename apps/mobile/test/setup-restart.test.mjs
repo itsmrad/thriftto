@@ -1286,6 +1286,55 @@ for (const [what, parts, set] of [
     assert.match(ui.text(), /Location not confirmed|can’t read/);
   });
 
+const nowMilk = {
+  ...milk("SAMPLE1234"),
+  productUrl: "https://www.amazon.in/dp/SAMPLE1234",
+};
+for (const who of ["guest", "signed-in", "unclear"])
+  test(`restart: Amazon Now's header with our PIN is no lost place (${who}): the user is asked, and only their yes searches again`, async (t) => {
+    const ui = await restarted(t, ["amazon-now"]);
+    await ui.search();
+    await ui.capture("amazon", [nowMilk]);
+    await ui.tick(1000);
+    assert.ok(await looks(ui, "amazon-now"));
+    await say(ui, "amazon-now", `session:${who}`);
+    await shows(ui, "amazon-now", ["Deliver to Asha", "Test City 560001"]);
+    await ui.tick(600_000);
+    // The search and the look: no set-up, no check of its own, no search after that.
+    assert.equal(times(ui, "amazon-now"), 2);
+    await openStores(ui);
+    assert.ok(ui.list().connected.includes("amazon-now"));
+    assert.ok(ui.list().unshown.includes("amazon-now"));
+    await ui.press("Check Amazon Now’s place");
+    await ui.press(/^Yes, .*560001 is my area for Amazon Now$/);
+    await ui.tick(1000);
+    assert.equal(times(ui, "amazon-now"), 3);
+    await ui.capture("amazon", [nowMilk]);
+    assert.ok(!ui.list().unshown.includes("amazon-now"));
+    assert.equal(ui.hasPriceTile(), true);
+    await ui.tick(600_000);
+    assert.equal(times(ui, "amazon-now"), 3);
+  });
+
+for (const [what, parts] of [
+  ["another PIN", ["Deliver to Asha", "Test City 560002"]],
+  ["another PIN beside ours", ["Test City 560001", "Deliver to 560002"]],
+  ["no PIN", ["Deliver to Asha", "Test City"]],
+  ["nothing that can be read", undefined],
+])
+  test(`restart: Amazon Now's header with ${what} is still a lost place, and is set again once`, async (t) => {
+    const ui = await restarted(t, ["amazon-now"]);
+    await ui.search();
+    await ui.capture("amazon", [nowMilk]);
+    await ui.tick(1000);
+    if (parts) await shows(ui, "amazon-now", parts);
+    else await say(ui, "amazon-now", "unknown");
+    await ui.tick(1000);
+    assert.equal(times(ui, "amazon-now"), 3);
+    assert.ok(!(await looks(ui, "amazon-now")));
+    assert.equal(ui.hasPriceTile(), false);
+  });
+
 test("restart: a screen reader hears no count of prices while the places are being read", async (t) => {
   const ui = await restarted(t, ["blinkit"]);
   const before = ui.announced.length;

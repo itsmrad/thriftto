@@ -1182,12 +1182,19 @@ function Compare({
       (provider === "amazon-now" && sessions?.[provider] === "signed-in")
     )
       return false;
-    if (!saidYes.includes(provider)) return true;
-    const same = await sameAsYes.current[provider];
     const header = latestPlaces.current[provider];
-    return (
-      !same && placeOf(provider, header, area ?? { pin: "" }).says !== "nothing"
-    );
+    const { says } = placeOf(provider, header, area ?? { pin: "" });
+    // Now's page can't prove the place of an account. With our PIN and no other place in its header a set-up has
+    // nothing to set either: only the user's yes is missing.
+    if (
+      provider === "amazon-now" &&
+      says === "place" &&
+      !!area &&
+      header?.text.match(/\d+/g)?.includes(area.pin)
+    )
+      return false;
+    if (!saidYes.includes(provider)) return true;
+    return !(await sameAsYes.current[provider]) && says !== "nothing";
   }
   /** A yes stands only for exactly the header it was given for. `mapped`: the store's map proved it, so it needs no user. */
   async function readPlace(
