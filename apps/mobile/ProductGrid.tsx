@@ -26,6 +26,7 @@ import { packKey, quoteAge } from "./quotes";
 import type { StoreResult } from "./search";
 import {
   availableQuantity,
+  CHECKING,
   NO_PRICE,
   notCompared,
   type ProductPacks,
@@ -242,6 +243,7 @@ export function ProductTile({
   missing,
   now,
   width,
+  marked = false,
   open,
   details,
   step,
@@ -254,6 +256,8 @@ export function ProductTile({
   missing: readonly Provider[];
   now: Date;
   width: number;
+  /** Its stores' places are still being read: the price is on show, and nothing can be added. */
+  marked?: boolean;
   open: () => void;
   details: () => void;
   step: (line: CartItem, quantity: number) => void;
@@ -290,8 +294,9 @@ export function ProductTile({
   const others = low?.others
     ? `, ${low.others} more store${low.others === 1 ? "" : "s"}`
     : "";
+  const sure = marked ? `, ${CHECKING}` : "";
   const summary = low
-    ? `${price(low.pricePaise)}, ${claim ? `${claim.label.toLowerCase()} ` : ""}on ${store}${unsure ? `, ${UNCONFIRMED}` : others}${low.mrpPaise ? `, MRP ${price(low.mrpPaise)}` : ""}${unit ? `, ${unit}` : ""}`
+    ? `${price(low.pricePaise)}, ${claim ? `${claim.label.toLowerCase()} ` : ""}on ${store}${marked ? "" : unsure ? `, ${UNCONFIRMED}` : others}${low.mrpPaise ? `, MRP ${price(low.mrpPaise)}` : ""}${unit ? `, ${unit}` : ""}`
     : stale
       ? "price outdated"
       : "out of stock";
@@ -302,8 +307,12 @@ export function ProductTile({
     <View style={{ width }}>
       <View style={s.card}>
         <Button
-          accessibilityLabel={`${shown.label}, ${pack.pack}, ${summary}${count ? `, ${count} in cart` : inCart && `, ${inCart}`}`}
-          accessibilityHint="Shows prices at every store"
+          accessibilityLabel={`${shown.label}, ${pack.pack}, ${summary}${sure}${count ? `, ${count} in cart` : inCart && `, ${inCart}`}`}
+          accessibilityHint={
+            marked
+              ? "Opens once its store’s area is confirmed"
+              : "Shows prices at every store"
+          }
           onPress={details}
           style={s.tilePress}
         >
@@ -346,7 +355,9 @@ export function ProductTile({
             </Text>
             <Button
               accessibilityLabel={`Add one more ${last.label}, ${last.pack}, ${last.pinned ? STORES[last.provider].name : "auto-adjust"}`}
-              disabled={needsReview(last) || last.quantity >= MAX_QUANTITY}
+              disabled={
+                marked || needsReview(last) || last.quantity >= MAX_QUANTITY
+              }
               hitSlop={{ top: space.s, bottom: space.s }}
               onPress={() => step(last, last.quantity + 1)}
               style={s.stepButton}
@@ -359,11 +370,11 @@ export function ProductTile({
             accessibilityLabel={
               stale
                 ? `Check prices for ${shown.label}`
-                : `Add ${shown.label}, ${pack.pack}${options ? `, ${options}` : ""}${inCart && `, ${inCart}`}`
+                : `Add ${shown.label}, ${pack.pack}${options ? `, ${options}` : ""}${inCart && `, ${inCart}`}${sure}`
             }
             disabled={!low && !stale}
             onPress={stale ? refresh : open}
-            style={[s.control, s.add, !low && !stale && s.addOff]}
+            style={[s.control, s.add, (marked || !low) && !stale && s.addOff]}
           >
             <View style={s.addInner}>
               <Text
@@ -371,7 +382,7 @@ export function ProductTile({
                 style={[
                   s.addText,
                   stale && s.checkText,
-                  !low && !stale && s.addTextOff,
+                  (marked || !low) && !stale && s.addTextOff,
                 ]}
               >
                 {stale ? "CHECK" : "ADD"}
@@ -432,19 +443,19 @@ export function ProductTile({
           {store ?? ""}
         </Text>
       </View>
-      {unsure ? (
+      {unsure && !marked ? (
         <Text maxFontSizeMultiplier={GRID_TEXT_SCALE} style={s.meta}>
           {UNCONFIRMED}
         </Text>
       ) : (
-        // Always takes its line, so the grid stays put while stores answer.
+        // Always takes its line, so the grid stays put while stores answer and once their places are read.
         <Text
           numberOfLines={1}
           maxFontSizeMultiplier={GRID_TEXT_SCALE}
           accessibilityLabel={claim?.label}
-          style={[s.meta, s.lowest, fixed(t.caption.lineHeight)]}
+          style={[s.meta, !marked && s.lowest, fixed(t.caption.lineHeight)]}
         >
-          {claim?.short ?? ""}
+          {marked ? CHECKING : (claim?.short ?? "")}
         </Text>
       )}
       {/* No line limit, so names wrap and are never cut; two lines are held so the grid stays put. */}

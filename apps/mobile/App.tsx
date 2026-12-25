@@ -134,6 +134,7 @@ import { type GroceryTab, Tabs, tabbed } from "./shell/Tabs";
 import {
   addError,
   addSelection,
+  CHECKING,
   type Hear,
   heardKey,
   nextOrder,
@@ -617,6 +618,8 @@ function Compare({
   const [synced, setSynced] = useState<Provider[]>([]);
   /** Confirmed stores whose place may have changed since, on their own page or by themselves. It is read again. */
   const [doubted, setDoubted] = useState<Provider[]>([]);
+  /** Their place may have changed since the app was opened, so no price of theirs shows before it is read. */
+  const [touched, setTouched] = useState<Provider[]>([]);
   /** The store whose place a trip to Shop put in doubt, until it is read. */
   const [afterShop, setAfterShop] = useState<Provider>();
   useEffect(() => {
@@ -703,6 +706,7 @@ function Compare({
     elsewhere = [],
     waking = [],
     inDoubt = [],
+    trusted = [],
     saidYes = [],
     unproven,
     yesTo,
@@ -923,6 +927,28 @@ function Compare({
       ),
     [found, elsewhere, waking],
   );
+  /** They answered, and their place, confirmed before the app was closed, is only read once more. */
+  const checking = trusted.filter(
+    (store) =>
+      doubted.includes(store) &&
+      !queue.includes(store) &&
+      !stops[store] &&
+      !touched.includes(store) &&
+      replied(storeResults[store]),
+  );
+  const checkingKey = checking.join();
+  /** For the results' grid alone, where the prices of `checking` are marked. They count nowhere. */
+  const onShow = useMemo(
+    () =>
+      checkingKey
+        ? found.filter(
+            (item) =>
+              counted.includes(item) ||
+              checkingKey.split(",").includes(item.provider),
+          )
+        : counted,
+    [found, counted, checkingKey],
+  );
   /** A store that a trip to Shop left out of the search on screen, once its place is confirmed again. */
   const backIn = counting.find(
     (store) =>
@@ -956,14 +982,37 @@ function Compare({
 
   const now = useQuoteTime();
   const matches = useProducts(
-    counted,
+    onShow,
     connected,
     unshown,
     working ? undefined : ask,
     query,
   );
+  /** Every price of it waits for its store's place. */
+  const isMarked = (product: ProductPacks) =>
+    product.packs.every((pack) =>
+      pack.items.every((item) => checking.includes(item.provider)),
+    );
+  // A price that counts is never beside or below one that doesn't.
+  const offered = matches.products.map((product) =>
+    !checking.length || isMarked(product)
+      ? product
+      : {
+          ...product,
+          packs: product.packs
+            .map((pack) => ({
+              ...pack,
+              items: pack.items.filter(
+                (item) => !checking.includes(item.provider),
+              ),
+            }))
+            .filter((pack) => pack.items.length),
+        },
+  );
   const cards = keepPlaces(
-    sortProducts(matches.products, sort.by, now, unshown),
+    sortProducts(offered, sort.by, now, unshown).sort(
+      (a, b) => Number(isMarked(a)) - Number(isMarked(b)),
+    ),
     placed.current.sort === sort ? placed.current.cards : [],
     query,
     cart,
@@ -974,7 +1023,8 @@ function Compare({
   const products = showing && searched ? cards : [];
   /** An open sheet shows the current offers, so a store that answers late counts. */
   const latest = (opened: ProductPacks) =>
-    cards.find((product) => product.key === opened.key) ?? opened;
+    cards.find((product) => product.key === opened.key && !isMarked(product)) ??
+    opened;
   /** For the product's page: once a store has answered, its offers from before are gone. */
   const latestOffers = (opened: ProductPacks) => {
     const product = latest(opened);
@@ -1124,6 +1174,9 @@ function Compare({
    * that didn't count before either.
    */
   function doubt(provider: Provider) {
+    setTouched((stores) =>
+      stores.includes(provider) ? stores : [...stores, provider],
+    );
     keepPlace(provider);
     setProven(provider, false);
     // Its place changes a second time, so what was read after the first change can't be confirmed any more.
@@ -1891,9 +1944,15 @@ function Compare({
     );
     return saved;
   }
+  function sayChecking() {
+    Alert.alert(
+      CHECKING,
+      "You can add this once its store’s area is confirmed.",
+    );
+  }
   function addFound(item: ReviewItem, quantity: number, pinned = false) {
     // A sheet can outlive its prices: they leave `found` once the store's area is confirmed.
-    const error = found.includes(item)
+    const error = counted.includes(item)
       ? addError(cart, item, area?.pin, new Date())
       : "That price has expired. Search again to add this item.";
     if (error) {
@@ -2283,6 +2342,7 @@ function Compare({
         windowSize={5}
         renderItem={({ item: product }) => (
           <ProductTile
+            marked={false}
             product={product}
             cart={cart}
             connected={connected}
@@ -2292,9 +2352,12 @@ function Compare({
             width={tileWidth}
             open={() => {
               Keyboard.dismiss();
-              setAddFor(product);
+              if (isMarked(product)) sayChecking();
+              else setAddFor(product);
             }}
-            details={() => setDetails(product)}
+            details={() =>
+              isMarked(product) ? sayChecking() : setDetails(product)
+            }
             refresh={() => submit(query)}
             step={stepLine}
           />
@@ -2366,6 +2429,7 @@ function Compare({
                 pending={queue}
                 unshown={unplaced}
                 elsewhere={elsewhere}
+                checking={checking}
                 states={states}
                 reduced={reduced}
                 connected={connected}
