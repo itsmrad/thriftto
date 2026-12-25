@@ -817,10 +817,10 @@ function otherBar(most = 6) {
   if (minutesWindow()) return;
   const bars = visible("body *").filter((el) => {
     const box = el.getBoundingClientRect();
+    // First what costs little: a results page looks here again and again.
+    if (box.top < 0 || box.top + box.height > 230) return false;
     const parts = shownPlace(el);
     return (
-      box.top >= 0 &&
-      box.top + box.height <= 230 &&
       label(el).length < 150 &&
       parts.length > 1 &&
       parts.length <= most &&
@@ -1288,21 +1288,24 @@ const besideTime = (bar: HTMLElement) => {
     );
   });
 };
+const minutesTimed = (el: HTMLElement) => leads(el) || besideTime(el);
+/** Minutes' header without a mark of its own, as plain text with its time. */
+function minutesLine() {
+  const bar = otherBar(12);
+  // Two words with a comma can be goods as well: a place has our city, a state or a PIN.
+  return bar &&
+    (hasOurCity(partsBare(bar)) || addressLine(bar) || shownPins(bar).length) &&
+    minutesTimed(bar)
+    ? bar
+    : undefined;
+}
 /** The one line that the user is asked about at Minutes, and that each later look compares. Never a hint. */
 function minutesHeader() {
   if (minutesAsksNothing()) return;
   const chip = onlyChip(deliveryChips(headerOf(target.provider)));
-  const bar = otherBar(12);
-  // Two words with a comma can be goods as well: a place has our city, a state or a PIN.
-  const line =
-    bar &&
-    (hasOurCity(partsBare(bar)) || addressLine(bar) || shownPins(bar).length)
-      ? bar
-      : undefined;
-  return [chip, line].find(
+  return [chip && minutesTimed(chip) ? chip : undefined, minutesLine()].find(
     (el) =>
       el &&
-      (leads(el) || besideTime(el)) &&
       placeOf(target.provider, parseHeader(wholeHeader(el)), target).says !==
         "nothing",
   );
@@ -1955,7 +1958,12 @@ const headerOf = (provider: Provider) =>
 function headerPlace() {
   // Pages opened for no area have none to compare with.
   if (typeof target === "undefined") return;
-  const chips = deliveryChips(headerOf(target.provider));
+  let chips = deliveryChips(headerOf(target.provider));
+  if (target.provider === "flipkart-minutes" && chips.length !== 1) {
+    // The line that the user's yes was asked about. Here it only takes prices back.
+    const line = minutesLine();
+    if (line) chips = [line];
+  }
   const [chip, second] =
     !chips.length && target.provider === "blinkit" && bodyMarked()
       ? // Under its open window the header still says where the prices behind it are for.

@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import { runInNewContext } from "node:vm";
-import { parseHTML } from "linkedom";
+import { DOMParser, parseHTML } from "linkedom";
 import { ELSEWHERE, nowListing, STILL_LOADING, unpriced } from "../bridge.ts";
 import { captureScript, cartScript } from "../capture.bundle.ts";
 import { PROVIDERS, type Provider } from "../capture.ts";
 import { type ListingMap, listingRows } from "../listing.ts";
 import { searchUrl } from "../search.ts";
+import { layout } from "./layout.ts";
 import { blinkit as blinkitAnswer } from "./listing-fixtures.ts";
 
 const headers: Record<Provider, string> = {
@@ -218,6 +219,84 @@ test("a page whose header shows the other PIN the user said yes to gives its pri
     const wrong = await read(t, { provider, area, header: third });
     assert.equal(wrong.away, true, provider);
     assert.doesNotMatch(wrong.text, /Example|110005|500001/);
+  }
+});
+
+/** Minutes' results under the header of a real page: no mark of its own, tabs on top, the time beside the place. */
+async function minutesResults(
+  t: TestContext,
+  header: (ms: number) => string,
+  yes?: string,
+) {
+  t.mock.timers.reset();
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1_000_000 });
+  const made = layout(
+    `<div box="0 0 400 120"><div box="0 6 400 50"><div box="16 30 84 14">Flipkart</div><div box="111 30 84 14">Minutes</div></div><div box="16 70 370 42"><div box="16 80 280 22"><svg box="18 84 12 14"></svg><div id="place" box="38 82 250 18"></div></div><div box="320 70 66 42"><span box="333 78 14 24">6</span><span box="352 82 24 16"> min</span></div></div></div><main box="0 240 400 500"><article data-id="SAMPLE1234567890" box="10 250 180 200"><a href="/sample/p/itm0123456789abc?marketplace=HYPERLOCAL&pid=SAMPLE1234567890" aria-label="Sample Milk">Milk</a><span>500 ml</span><span>₹27</span><button>Add</button></article></main>`,
+  );
+  const posted: string[] = [];
+  const window = {
+    __thrifttoSettle: 8_000,
+    ReactNativeWebView: {
+      postMessage: (text: string) => {
+        if (!text.startsWith(STILL_LOADING)) posted.push(text);
+      },
+    },
+  };
+  const start = Date.now();
+  const draw = () => {
+    const el = made.document.getElementById("place");
+    if (el) el.textContent = header(Date.now() - start);
+  };
+  draw();
+  runInNewContext(
+    `(()=>{const target=${JSON.stringify({ provider: "flipkart-minutes", ...place, yes })};${captureScript}})();`,
+    {
+      ...made,
+      DOMParser,
+      getComputedStyle: (el: Element) => ({
+        ...made.getComputedStyle(el),
+        textDecorationLine: "none",
+      }),
+      location: new URL(searchUrl("flipkart-minutes", "milk")),
+      window,
+      top: window,
+      URL,
+      URLSearchParams,
+      Date,
+      setTimeout,
+    },
+  );
+  for (let ms = 0; ms < 25_000 && !posted.length; ms += 50) {
+    t.mock.timers.tick(50);
+    draw();
+    for (let i = 0; i < 5; i++) await Promise.resolve();
+  }
+  const [text = ""] = posted;
+  const away = text.startsWith(ELSEWHERE);
+  const { candidates } = JSON.parse(away ? text.slice(ELSEWHERE.length) : text);
+  return { away, text, prices: candidates.length };
+}
+test("Minutes' results give no price once their header, with the time beside it, shows another address", async (t) => {
+  const mine = "Home, Sample Nagar, Bengaluru, Karnataka 560001";
+  const theirs = "Work, Example Park, Hyderabad, Telangana 500001";
+  for (const header of [
+    () => theirs,
+    () => "Example Park, Hyderabad, Telangana",
+    (ms: number) => (ms < 700 ? mine : theirs),
+  ]) {
+    const { away, text, prices } = await minutesResults(t, header);
+    assert.deepEqual([away, prices], [true, 0]);
+    assert.doesNotMatch(text, /Example|Hyderabad|500001/);
+  }
+  // The user's own, one they said yes to, a default that goes, and none at all: the prices count.
+  for (const [header, yes] of [
+    [() => mine],
+    [() => theirs, "500001"],
+    [(ms: number) => (ms < 700 ? theirs : mine)],
+    [() => ""],
+  ] as [(ms: number) => string, string?][]) {
+    const { away, prices } = await minutesResults(t, header, yes);
+    assert.deepEqual([away, prices], [false, 1], header(0));
   }
 });
 

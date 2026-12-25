@@ -2386,7 +2386,7 @@ test("Minutes that moved for a search that was then left is still in doubt", asy
   await moveMinutes(ui);
   await ui.change("Search groceries", "mil");
   await openStores(ui);
-  ui.label(/^Flipkart Minutes, Connected.*Location not confirmed/);
+  ui.label(/^Flipkart Minutes, Check your area.*Location not confirmed/);
   assert.deepEqual(syncing(ui), ["www.flipkart.com"]);
 });
 
@@ -2424,10 +2424,10 @@ test("the setup doesn't confirm Minutes either when it moved during the price ch
   await answerSync(ui, () => pageOf(ui, "flipkart"), "synced");
   await moveMinutes(ui, "flipkart.com/search");
   await ui.capture("flipkart.com/search", [minutesMilk]);
-  ui.label(/^Flipkart Minutes, Connected.*Location not confirmed/);
+  ui.label(/^Flipkart Minutes, Check your area.*Location not confirmed/);
   await reread(ui, "flipkart", "manual");
   assert.deepEqual(uris(ui), [], "no loop");
-  ui.label(/^Flipkart Minutes, Connected.*Location not confirmed/);
+  ui.label(/^Flipkart Minutes, Check your area.*Location not confirmed/);
 });
 
 for (const end of ["silent", "unreadable"])
@@ -2476,7 +2476,7 @@ test("Minutes that moved in a setup which was then stopped is in doubt too", asy
   await moveMinutes(ui, "flipkart.com/search");
   await ui.press("Disconnect Blinkit");
   await answer(ui, "Disconnect");
-  ui.label(/^Flipkart Minutes, Connected.*Location not confirmed/);
+  ui.label(/^Flipkart Minutes, Check your area.*Location not confirmed/);
   await reread(ui, "flipkart");
   ui.label(/^Flipkart Minutes, Connected$/);
 });
@@ -3293,11 +3293,36 @@ for (const [name, parts, stands] of [
     await shows(ui, "flipkart", parts);
     await ui.capture("flipkart", [minutesMilk]);
     await ui.tick(0);
-    ui.label(/^Flipkart Minutes, Connected/);
+    ui.label(
+      stands
+        ? /^Flipkart Minutes, Connected/
+        : /^Flipkart Minutes, Check your area.*Location not confirmed/,
+    );
     assert.equal(
       ui.labels().some((text) => label.test(text)),
       stands,
     );
+  });
+
+for (const [name, parts, stands] of [
+  ["comes back with the same place", zeptoPlace, true],
+  ["ends with another place", ["Other Heights"], false],
+])
+  test(`a yes for Minutes that changed the address by itself in a search counts for nothing, and ${name}`, async (t) => {
+    const ui = await yesToMinutes(t);
+    const held = () =>
+      JSON.parse(ui.saved.get(access)).byYou?.["flipkart-minutes"]?.held;
+    assert.equal(held(), false);
+    await ui.press("Close store list");
+    await ui.search();
+    await ui.capture("blinkit", [milk("blinkit", 0, 29)]);
+    await moveMinutes(ui);
+    await ui.capture("flipkart", [minutesMilk]);
+    ui.label(/^Flipkart Minutes: 1 found. Location not confirmed/);
+    assert.equal(held(), true);
+    await shows(ui, "flipkart", parts);
+    await ui.tick(0);
+    assert.equal(held(), stands ? false : undefined);
   });
 
 test("the store's own proof replaces a yes", async (t) => {
@@ -4601,7 +4626,7 @@ test("stores saved in the old form start as not confirmed where the area's name 
   await openStores(ui);
   for (const store of doubted) {
     const { name } = STORES[store];
-    const says = ["zepto", "blinkit"].includes(store)
+    const says = store !== "bigbasket"
       ? "Check your area"
       : "Connected";
     ui.label(new RegExp(`^${name}, ${says}.*Location not confirmed`));

@@ -1116,6 +1116,23 @@ test("Minutes: the yes ends when its header names another place", async (t) => {
   assert.equal(saved(again).byYou, undefined);
   assert.equal(again.hasPriceTile(), false);
 });
+test("Minutes: results that show another address after the yes give no price, and the user is asked again", async (t) => {
+  const { ui, made } = await set(t, MINUTES, OURS);
+  if (has(ui, "Close store list")) await ui.press("Close store list");
+  await ui.search();
+  // The page's own reader raises this alarm: search-place.test.ts.
+  await searchPage(ui, MINUTES, OTHER_PIN);
+  assert.equal(ui.hasPriceTile(), false);
+  assert.equal(saved(ui).byYou, undefined, "the yes was to another place");
+  assert.ok(saved(ui).elsewhere.includes(MINUTES));
+  made.show(OTHER_PIN);
+  await openStores(ui);
+  await ui.press(new RegExp(`^${nameOf(MINUTES)}, `));
+  await answer(ui, MINUTES, made);
+  await done(ui, MINUTES, made);
+  assert.ok(yesOf(ui), ui.text());
+  assert.equal(ui.hasPriceTile(), false);
+});
 test("Minutes: the yes ends when the user changes the area in thriftto", async (t) => {
   const { ui } = await set(t, MINUTES, OURS);
   await ui.press(/^Edit default delivery location/);
