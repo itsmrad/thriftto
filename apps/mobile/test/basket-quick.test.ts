@@ -801,6 +801,46 @@ test("JioMart: a button that says it has options is never pressed, and the line 
   assert.deepEqual(mild.pressed, [first.jiomart]);
 });
 
+test("BigBasket: what its basket holds already is told at once with its number, and nothing is pressed", async () => {
+  const counted = (card: string, id: string, count: string) =>
+    card.replace(
+      "<button><p>Add</p></button>",
+      `<button data-testid="decrement_qty_${id}">-</button><button><p data-testid="sku_deck_stepper_count_${id}">${count}</p></button><button data-testid="increment_qty_${id}">+</button>`,
+    );
+  for (const count of [1, 2, 12]) {
+    const { result, pressed, elapsed, coded } = await add("bigbasket", {
+      html: counted(gold(), GOLD, `${count}`) + taaza,
+    });
+    assert.deepEqual(pressed, []);
+    assert.deepEqual(result, {
+      type: "thriftto-cart",
+      status: "failed",
+      reason: "not_confirmed",
+      added: 0,
+      observed: count,
+    });
+    // So the line is locked.
+    assert.ok(!coded);
+    assert.ok(elapsed < 3_000, `${elapsed}`);
+  }
+  // Another product's counter on our card, or a 0, is no number of ours.
+  for (const html of [
+    counted(gold(), TAAZA, "1"),
+    counted(gold(), GOLD, "0"),
+  ]) {
+    const { result, pressed } = await add("bigbasket", { html });
+    assert.deepEqual(pressed, []);
+    assert.equal(result.observed, undefined);
+    assert.notEqual(result.status, "added");
+  }
+  // The neighbour's counter doesn't stop our own add.
+  const own = await add("bigbasket", {
+    html: gold() + counted(taaza, TAAZA, "1"),
+  });
+  assert.equal(own.result.status, "added", JSON.stringify(own.result));
+  assert.deepEqual(own.pressed, [first.bigbasket]);
+});
+
 test("JioMart: a piece that is on our card already is told at once, and nothing is pressed", async () => {
   const counter = (html: string) =>
     html.replace(
