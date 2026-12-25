@@ -453,12 +453,27 @@ for (const [provider, prefix] of [
   ["jiomart", "https://www.jiomart.com/products?q="],
 ] as const)
   test(`${provider}: a page may write the same words in another way, but no other words and no other part`, () => {
-    for (const words of odd) {
-      const allows = (at: string) =>
-        (provider === "amazon-now"
-          ? bridge("job", ADDRESS_PAGES[provider] as string, undefined, words)
-          : bridge("job", searchUrl(provider, words))
-        ).commit(at);
+    const search = (words: string) =>
+      provider === "amazon-now"
+        ? bridge("job", ADDRESS_PAGES[provider] as string, undefined, words)
+        : bridge("job", searchUrl(provider, words));
+    // An add's page is that search, opened at its address.
+    const add = (words: string) =>
+      bridge(
+        "job",
+        provider === "amazon-now"
+          ? nowListing(words)
+          : searchUrl(provider, words),
+        "product",
+      );
+    for (const [words, open] of odd.flatMap(
+      (words) =>
+        [
+          [words, search],
+          [words, add],
+        ] as const,
+    )) {
+      const allows = (at: string) => open(words).commit(at);
       const encoded = encodeURIComponent(words);
       const form = new URLSearchParams({ q: words }).toString().slice(2);
       for (const same of [
@@ -469,7 +484,14 @@ for (const [provider, prefix] of [
         encodeURIComponent(words.toLowerCase()),
         encoded.replaceAll("%2C", ",").replaceAll("%2F", "/"),
       ])
-        assert.equal(allows(prefix + same), true, prefix + same);
+        assert.equal(
+          allows(prefix + same),
+          // For an add at Amazon Now `canInspect` wants these signs encoded, as before.
+          open === search ||
+            provider === "jiomart" ||
+            !/[~,/]/.test(words.includes("~") ? words : same),
+          prefix + same,
+        );
       for (const other of [
         `${encoded}s`,
         `${encoded}%20tea`,
