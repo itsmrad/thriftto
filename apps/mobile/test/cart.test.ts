@@ -376,7 +376,7 @@ test("after a restart Amazon Now, Zepto and JioMart items are added from the sto
       "https://www.jiomart.com/product/zorblax-milk-abc123-7000001",
       quantity,
     );
-    assert.equal(jiomart?.url, searchUrl("jiomart", "Zorblax's Milk"));
+    assert.equal(jiomart?.url, searchUrl("jiomart", "Zorblax's Milk 500 ml"));
     assert.ok(jiomart.kind === "cart");
     assert.deepEqual(
       [jiomart.label, jiomart.productId, jiomart.quantity],

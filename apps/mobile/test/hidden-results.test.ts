@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { recheckQueue } from "../basket/recheck.ts";
+import { bridge } from "../bridge.ts";
 import type { Provider, ReviewItem } from "../capture.ts";
 import { type CartItem, startCheckout } from "../cart.ts";
 import { lowestClaim, suggest } from "../grid.ts";
@@ -12,6 +13,7 @@ import {
   saysNoList,
   searchText,
   settleSearch,
+  startSearch,
 } from "../search.ts";
 import { matching, onlyClose, productsByName, relevance } from "../shopping.ts";
 
@@ -236,7 +238,7 @@ test("a store whose products were read never says no matches", () => {
   };
   const none = fitting(found, () => 0);
   assert.ok(none.status === "no_results");
-  assert.equal(emptyText(none), "Only other products");
+  assert.equal(emptyText(none), "Nothing with these words");
   assert.equal(emptyText({}), "No matches");
   assert.equal(foundText(found), "1 found");
   assert.equal(foundText({ ...found, close: true }), "1 close match");
@@ -278,6 +280,11 @@ test("a store's name is searched without brackets, sizes and containers, each wo
     ["Raw Almond Milk (Unsweetened)", "Raw Almond Milk Unsweetened"],
     ["Amul Milk, Milk - 1 L (Pack of 2)", "Amul Milk"],
     ["Bottle Gourd (Lauki) 500 g", "Bottle Gourd Lauki"],
+    ["Milton Water Bottle 1 L", "Milton Water Bottle"],
+    ["Tupperware Lunch Box", "Tupperware Lunch Box"],
+    ["Himalaya Neem Face Pack 100 g", "Himalaya Neem Face Pack"],
+    ["Tissue Box", "Tissue Box"],
+    ["Amul Cow Milk 500 ml Pouch", "Amul Cow Milk"],
     ["Amul Taaza Milk (Pouch) Homogenised", "Amul Taaza Milk Homogenised"],
     ["(Pack)", "(Pack)"],
   ] as const)
@@ -362,4 +369,99 @@ test("a card is a full match by any of its stores' names, and keeps them all", (
   assert.ok(card && close);
   assert.equal(rest.length, 0);
   assert.deepEqual([card, close].map(onlyClose(query)), [false, true]);
+});
+
+test("an add of a name with brackets stays on its page where the store encodes the brackets, and wants the same product", () => {
+  // As a store may write an address: the add's page may be at its one address only.
+  const rewritten = (url: string) =>
+    url.replaceAll("(", "%28").replaceAll(")", "%29");
+  const stays = (url: string) =>
+    bridge("operation", url, "product").commit(rewritten(url));
+  assert.equal(stays(`https://www.jiomart.com/products?q=${LABEL}`), false);
+  for (const provider of ["amazon-now", "jiomart"] as const) {
+    const sent: string[] = [];
+    // What the user typed is sent without brackets as well: an add uses that search's address again.
+    startSearch({
+      query: LABEL,
+      connected: [provider],
+      mount: (jobs) => {
+        for (const job of jobs)
+          if (job.kind === "search") sent.push(job.storefrontQuery ?? job.url);
+      },
+      update: () => {},
+      done: () => {},
+    }).cancel();
+    assert.equal(sent.length, 1);
+    assert.doesNotMatch(sent[0] ?? "", /[()]|%28/);
+    assert.match(sent[0] ?? "", /Tetra/);
+    const added: { url: string; label: unknown; pack: unknown }[] = [];
+    startCheckout({
+      cart: [
+        {
+          ...offer(provider, [LABEL, "250 ml", "27"], 1),
+          key: `${provider}:1`,
+          quantity: 1,
+          added: 0,
+        },
+      ],
+      provider,
+      connected: [provider],
+      mount: (jobs) => {
+        for (const job of jobs)
+          if (job.kind === "cart")
+            added.push({ url: job.url, label: job.label, pack: job.pack });
+      },
+      update: () => {},
+      done: () => {},
+    })?.cancel();
+    const [add] = added;
+    assert.ok(add && stays(add.url), provider);
+    // Both write the size in their search's words, so it is asked for.
+    assert.match(add.url, /Milk%20250%20ml$/);
+    assert.deepEqual([add.label, add.pack], [LABEL, "250 ml"]);
+  }
+});
+
+test("a product that only shares the word is no close match", () => {
+  for (const [query, close, others] of [
+    [
+      "lactofree milk",
+      "Amul Slim Milk",
+      ["Cadbury Dairy Milk Silk", "Dairy Milk Silk", "Amul Milk Powder"],
+    ],
+    ["amul gold milk", "Nandini Milk", ["Cadbury Dairy Milk Silk"]],
+    [
+      "dhara mustard oil",
+      "Fortune Sunflower Oil",
+      ["Johnsons Baby Oil", "Parachute Coconut Hair Oil"],
+    ],
+    ["harvest gold bread", "Britannia Brown Bread", ["Bread Knife"]],
+    ["green tea", "Tata Tea Premium", ["Tea Tree Face Wash"]],
+    ["president butter", "Amul Butter", ["Nivea Cocoa Butter Lotion"]],
+    [
+      "himalayan water",
+      "Bisleri Water",
+      ["Dabur Rose Water", "Milton Water Bottle"],
+    ],
+    [
+      "nestle milk powder",
+      undefined,
+      ["Everest Chilli Powder", "Amul Slim Milk"],
+    ],
+  ] as const) {
+    const names = [...others, ...(close ? [close] : [])];
+    const list = names.map((name, id) =>
+      offer("blinkit", [name, "100 g", "50"], id),
+    );
+    assert.deepEqual(at("blinkit", query, list), close ? [close] : [], query);
+  }
+});
+
+test("tomatoes and potatoes are found by one of them", () => {
+  const list = [
+    offer("blinkit", ["Fresh Tomato", "500 g", "20"], 1),
+    offer("blinkit", ["Potatoes", "1 kg", "30"], 2),
+  ];
+  assert.deepEqual(at("blinkit", "tomatoes", list), ["Fresh Tomato"]);
+  assert.deepEqual(at("blinkit", "potato", list), ["Potatoes"]);
 });
