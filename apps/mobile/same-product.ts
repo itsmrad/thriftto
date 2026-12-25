@@ -84,7 +84,7 @@ function nameOf(item: Named): Name {
   if (!` ${label.join(" ")} `.includes(` ${variant.join(" ")} `))
     words.push(...variant);
   const brand = split((item.brand ?? "").normalize("NFKC").toLowerCase());
-  if (words.length && brand[0] && !words.includes(brand[0]))
+  if (words.length)
     words.unshift(...brand.filter((word) => !words.includes(word)));
   const name = {
     text,
@@ -232,13 +232,15 @@ export function sameName(a: Named, b: Named) {
   );
 }
 
-/** A cart line keeps no brand, and an old one no variant: both are its store's own offer's. */
+/** A cart line keeps no brand, and an old one no variant. The brand is only ever its store's own offer's. */
 export const asOffer = <T extends Named>(
   line: T,
-  own: Named | undefined,
+  offer: Named | undefined,
 ): T => {
-  const variant = line.variant ?? own?.variant;
-  const brand = line.brand ?? own?.brand;
+  const own =
+    line.provider === offer?.provider && line.productId === offer.productId;
+  const variant = line.variant ?? offer?.variant;
+  const brand = line.brand ?? (own ? offer.brand : undefined);
   return variant === line.variant && brand === line.brand
     ? line
     : {
