@@ -1466,6 +1466,13 @@ test("BigBasket: another block or sector beside our PIN is asked about, and a na
     ["Sector 26A, Gurugram", "Block E, Sector 26-A, Gurgaon - 122002"],
     ["Sector 26A, Gurugram", "Block E, Gurgaon - 122002"],
     ["5th Block, Bengaluru", "Block 5, Bangalore 122002"],
+    ["Sector 26-A, Gurugram", "Block E, Sector 26A, Gurgaon - 122002"],
+    ["Sector 26 A Block, Gurugram", "A Block, Sector 26, Gurgaon - 122002"],
+    ["A Block, Sector 26, Gurugram", "Sector 26 A Block, Gurgaon - 122002"],
+    ["DLF Phase 5, Gurugram", "DLF Phase V, Gurgaon - 122002"],
+    ["DLF Phase V, Gurugram", "DLF Phase 5, Gurgaon - 122002"],
+    ["2nd Phase, Bengaluru", "II Phase, Bangalore 122002"],
+    ["Block I Phase 2, Gurugram", "Phase II, Gurgaon - 122002"],
     // Nothing to compare.
     [home, "Gurgaon - 122002"],
     [home, "122002"],
@@ -1486,6 +1493,14 @@ test("BigBasket: another block or sector beside our PIN is asked about, and a na
     ["Sector 24, Gurugram", "Block E, Sector 26A, Gurgaon - 122002"],
     ["Sector 26, Gurugram", "Sector 26A, Gurgaon - 122002"],
     ["DLF Phase 3, Sector 24, Gurugram", "Sector 26A, Gurgaon - 122002"],
+    ["Sector 26, Gurugram", "Block E, Sector 26-A, Gurgaon - 122002"],
+    ["Sector 26-A, Gurugram", "Block E, Sector 26, Gurgaon - 122002"],
+    ["Sector 26 A Block, Gurugram", "Sector 26A, Gurgaon - 122002"],
+    [home, "U Block, DLF Phase II, Gurgaon - 122002"],
+    ["DLF Phase II-U Block", "U Block, DLF Phase 3, Gurgaon - 122002"],
+    ["DLF Phase 2, Gurugram", "DLF Phase V, Gurgaon - 122002"],
+    ["DLF Phase V, Gurugram", "DLF Phase 2, Gurgaon - 122002"],
+    ["Block I Phase 2, Gurugram", "Phase 1, Gurgaon - 122002"],
   ] as const)
     for (const options of [
       { check: true },
@@ -1501,6 +1516,37 @@ test("BigBasket: another block or sector beside our PIN is asked about, and a na
   const before = "Block E, Sector 26A, Gurgaon - 122001";
   assert.deepEqual(at(home, before), ["thriftto-location:test:manual"]);
   assert.equal(at(home, before, { check: false })[0], "open");
+});
+
+test("BigBasket: another block that shows only late after our press is still asked about", () => {
+  const late = (line: string, from: number) => {
+    const { pressed, state } = setUp(
+      `<header box="0 0 400 60">${guestAt("bigbasket")}<div ${headers.bigbasket} box="20 10 300 40">Select Location</div></header><div id="ask" role="alertdialog" box="0 250 400 300" style="position:fixed;z-index:10;background-color:rgb(255, 255, 255)">Allow bigbasket to detect the current location of this device for quick browsing and checkout experience.<button type="button" id="allow" box="200 450 100 40">Allow</button></div>`,
+      "bigbasket",
+      "DLF Phase 3-U Block, Gurugram",
+      "/",
+      {
+        target: { pin: "122002", hasPoint: true, placed: true },
+        navigator: standIn(),
+        after: (id, document) => {
+          if (id === "allow") document.querySelector("#ask")?.remove();
+        },
+        before: (look, document) => {
+          const header = document.querySelector(`[${headers.bigbasket}]`);
+          if (look === from && header) header.textContent = line;
+        },
+      },
+    );
+    assert.equal(pressed[0], "allow");
+    return state;
+  };
+  // Before look 17 it is seen often enough by itself; later the step's own end has to say so.
+  for (const from of [5, 20, 28]) {
+    const other = "Block E, Sector 26A, Gurgaon - 122002";
+    assert.equal(late(other, from), "unknown", `from look ${from}`);
+    const ours = "U Block, Sector 24, Gurgaon, 122002";
+    assert.equal(late(ours, from), "synced", `from look ${from}`);
+  }
 });
 
 test("our PIN proves a place only where the user can see it, at every store", () => {

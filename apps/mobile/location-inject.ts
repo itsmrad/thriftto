@@ -525,6 +525,7 @@ function headerFacts(el: HTMLElement) {
   };
 }
 
+const romans = "0 i ii iii iv v vi vii viii ix x".split(" ");
 /** The names a place gives its sectors, blocks and phases: "U Block" and "Block U" are both u. */
 function unitsIn(parts: string[]) {
   const found = new Map<string, Set<string>>();
@@ -532,25 +533,31 @@ function unitsIn(parts: string[]) {
     const all = part.split(" ");
     for (const [at, kind] of all.entries()) {
       if (!/^(?:sector|block|phase|pocket|stage)$/.test(kind)) continue;
-      // "Phase V" may be 5, so only a block or a pocket has a letter for its name.
+      // Only a block or a pocket has a letter for its name: "Phase V" is 5.
       const named = /^(?:block|pocket)$/.test(kind)
         ? /^(?:\d{1,3}[a-z]?|[a-z]\d{0,3})$/
         : /^\d{1,3}[a-z]?$/;
-      const [before = "", next = "", letter = ""] = [
-        all[at - 1],
-        all[at + 1],
-        all[at + 2],
-      ];
+      const counted = /^(?:phase|stage)$/.test(kind);
+      const before = all[at - 1] ?? "";
+      const [next = "", letter = "", then = ""] = all.slice(at + 1);
+      // "Sector 26-A" is 26a and not 26, but "Sector 26 A Block" is 26, and "Phase 3-U Block" is 3.
+      const joined =
+        !counted &&
+        /^\d+$/.test(next) &&
+        /^[a-z]$/.test(letter) &&
+        !/^(?:block|pocket)$/.test(then);
       const names = found.get(kind) ?? new Set<string>();
-      for (const name of [
-        before,
-        next,
-        // "Sector 26-A"
-        /^\d+$/.test(next) && /^[a-z]$/.test(letter) ? next + letter : "",
-      ]) {
-        const bare = name.replace(/^(\d+)(?:st|nd|rd|th)$/, "$1");
+      const add = (name: string, roman: boolean) => {
+        const number = roman ? romans.indexOf(name) : 0;
+        const bare =
+          number > 0
+            ? String(number)
+            : name.replace(/^(\d+)(?:st|nd|rd|th)$/, "$1");
         if (named.test(bare)) names.add(bare);
-      }
+      };
+      add(joined ? next + letter : next, counted);
+      // "II Phase" is 2, but the i of "Block I Phase 2" is the block's.
+      add(before, counted && !names.size);
       if (names.size) found.set(kind, names);
     }
   }
@@ -3686,13 +3693,15 @@ export function sync() {
     };
     if (ticks > 36)
       return give(
-        !pinShown &&
-          !elsewhere &&
-          !changed &&
-          location.pathname !== "/hyperlocal-preview-page" &&
-          // With Zepto's list still open the user can pick there.
-          ((target.provider === "zepto" && closed) ||
-            target.provider === "flipkart-minutes")
+        // BigBasket's other block may show only now, too late for all its looks below.
+        (closed && !phones && chip && contradicts(chip)) ||
+          (!pinShown &&
+            !elsewhere &&
+            !changed &&
+            location.pathname !== "/hyperlocal-preview-page" &&
+            // With Zepto's list still open the user can pick there.
+            ((target.provider === "zepto" && closed) ||
+              target.provider === "flipkart-minutes"))
           ? "unknown"
           : "manual",
       );
