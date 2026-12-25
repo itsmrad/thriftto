@@ -784,9 +784,14 @@ function scopedListing(id: string, readback: boolean, kept = false) {
   }
 }
 
+/** At Zepto also by the words that its search goes by: it tells the two prices apart where no line may be computed. */
 const struck = (el: Element) =>
   !!el.closest("del,s,strike") ||
-  !!getComputedStyle(el).textDecorationLine?.includes("line-through");
+  !!getComputedStyle(el).textDecorationLine?.includes("line-through") ||
+  (hostProvider(url) === "zepto" &&
+    /mrp|line-through/i.test(
+      `${el.id} ${el.getAttribute("class")} ${el.getAttribute("style")}`,
+    ));
 
 /** A price to pay on a listing card: not struck out, and not what only Flipkart's "XtraSaver" offers it for. */
 function payable(el: Element) {
