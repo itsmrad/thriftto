@@ -3450,7 +3450,7 @@ function JobPage({
     source: { uri: guestSearch ?? initial.url },
     containerStyle:
       initial.kind === "search" &&
-      (job.provider === "blinkit" || job.provider === "instamart")
+      ["blinkit", "instamart", "flipkart-minutes"].includes(job.provider)
         ? s.lazyListing
         : StyleSheet.absoluteFill,
     style: StyleSheet.absoluteFill,

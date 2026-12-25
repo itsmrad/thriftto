@@ -6707,6 +6707,10 @@ test("parallel lazy listings each have space to render offscreen product photos"
       provider: "instamart",
       url: "https://www.swiggy.com/instamart/search?query=milk",
     },
+    {
+      provider: "flipkart-minutes",
+      url: "https://www.flipkart.com/search?q=milk&marketplace=HYPERLOCAL",
+    },
   ].map((job) => ({ ...job, id: job.provider, kind: "search" }));
   const { renderer } = renderScreen(
     "Stores",
@@ -6715,7 +6719,7 @@ test("parallel lazy listings each have space to render offscreen product photos"
     "HiddenPages",
   );
   const pages = renderer.root.findAll((node) => String(node.type) === "web");
-  assert.equal(pages.length, 2);
+  assert.equal(pages.length, 3);
   for (const page of pages) {
     assert.equal(page.props.containerStyle.position, "absolute");
     assert.ok(page.props.containerStyle.height > 720);
