@@ -970,6 +970,13 @@ test("Amazon Now adds the size its search read, whatever the card says of protei
   for (const [label, lines, pack] of [
     [milk, "<p>25 g PROTEIN</p><p>450 ml</p>", "450 ml"],
     [milk, "<p>450 ml</p><p>25 g PROTEIN</p>", "450 ml"],
+    // A card's lines as seen on 25 December 2026, without its advert's word.
+    [
+      milk,
+      `<p>4.0</p><p>( 696 )</p><p>${milk}</p><p>Fresh Milk Pouch</p><p>With 25g Protein</p><span>450 ml</span>`,
+      "450 ml",
+    ],
+    [milk, "<p>25g High Protein</p><span>450 ml</span>", "450 ml"],
     [milk, "<p><b>25 g</b> <b>PROTEIN</b></p><p>450 ml</p>", "450 ml"],
     [`${milk} 450 ml`, "<p>25 g PROTEIN</p>", "450 ml"],
     [`${milk} 450 ml`, "", "450 ml"],
@@ -3335,6 +3342,148 @@ test("a product that already stands in Amazon Now's basket is told at once, and 
   }
 });
 
+type NowCard = {
+  ad?: boolean;
+  price?: number;
+  pack?: string;
+  words?: string;
+  /** What the basket holds before the press. */
+  held?: number;
+};
+/**
+ * Amazon Now's search with one product as an advert and as a normal card, its lines as seen on 25 December 2026.
+ * `shown` is what each card's counter says after our press, 0 for Add.
+ */
+async function nowTwice(
+  cards: NowCard[],
+  shown: (index: number, pressed: number) => number = () => 1,
+) {
+  const id = "B0ZORBLAX1";
+  const name = "Zorblax Natural Cow Milk";
+  const control = (count: number) =>
+    count
+      ? `<button data-csa-c-content-id="AsinFaceout-Decrease-${id}" aria-label="Remove one ${name} from cart"></button><span>${count}</span><button data-csa-c-content-id="AsinFaceout-Increase-${id}" aria-label="Add one more ${name} to cart"></button>`
+      : `<button data-csa-c-content-id="AsinFaceout-AddToCart-${id}" aria-label="Add ${name} to cart"></button>`;
+  const html = `<html><body><div data-csa-c-search-result-count="2">${cards
+    .map(
+      ({ ad, price = 54, pack = "450 ml", words = "", held = 0 }) =>
+        `<div role="button"><img alt="${name}">${ad ? "<p>Sponsored</p>" : ""}<p>4.0</p><p>( 696 )</p><span aria-label="Current price: ₹${price}">₹${price}</span><span aria-label="Original price: ₹60">₹60</span><span aria-label="Discount: 10% OFF">10% OFF</span><p>${name}</p><p>Fresh Milk Pouch</p><p>With 25g Protein</p><span>${pack}</span>${words}<div class="slot">${control(held)}</div></div>`,
+    )
+    .join("")}</div></body></html>`;
+  const { document } = parseHTML(html);
+  for (const tag of ["div", "p", "span", "img", "button"])
+    Object.getPrototypeOf(document.createElement(tag)).getBoundingClientRect =
+      () => ({ width: 40, height: 20 });
+  const slots = [...document.querySelectorAll(".slot")];
+  const pressed: number[] = [];
+  for (const [i, slot] of slots.entries())
+    slot.addEventListener("click", () => {
+      pressed.push(i);
+      for (const [n, other] of slots.entries())
+        other.innerHTML = control(shown(n, i));
+    });
+  const { status, reason, added, observed } = await runCart(
+    document,
+    nowListing("milk"),
+    { ...target, productId: id, label: name, pack: "450 ml", priceInr: "54" },
+  );
+  const [offer] = parseAmazonNow(
+    parseHTML(html).document,
+    new URL(nowListing("milk")),
+  );
+  return { pressed, status, reason, added, observed, offer };
+}
+
+test("Amazon Now's advert is added as its search shows it, and left aside for the normal card", async () => {
+  const added = { status: "added", added: 1 };
+  const alone = await nowTwice([{ ad: true }]);
+  assert.partialDeepStrictEqual(alone, { ...added, pressed: [0] });
+  assert.partialDeepStrictEqual(alone.offer, {
+    pack: "450 ml",
+    priceInr: "54",
+  });
+  // The counter may come on both cards or on either one, and counts once.
+  for (const shown of [
+    () => 1,
+    (n: number, pressed: number) => (n === pressed ? 1 : 0),
+    (n: number, pressed: number) => (n === pressed ? 0 : 1),
+  ]) {
+    assert.partialDeepStrictEqual(
+      await nowTwice([{ ad: true }, {}], shown),
+      { ...added, pressed: [1] },
+      `${shown}`,
+    );
+    assert.partialDeepStrictEqual(
+      await nowTwice([{}, { ad: true }], shown),
+      { ...added, pressed: [0] },
+      `${shown}`,
+    );
+  }
+  assert.partialDeepStrictEqual(
+    await nowTwice([{ ad: true }, {}], (n) => n + 1),
+    { pressed: [1], status: "failed", reason: "not_confirmed", added: 0 },
+  );
+});
+
+test("Amazon Now's advert is not pressed when it says no, or when it and the normal card differ", async () => {
+  const nothing = {
+    pressed: [],
+    status: "failed",
+    reason: "price_unreadable",
+  };
+  for (const words of [
+    "<p>Sold out</p>",
+    "<p>Currently unavailable</p>",
+    "<p>Notify me</p>",
+    "<p>Sponsored by Zorblax</p>",
+  ]) {
+    assert.partialDeepStrictEqual(
+      await nowTwice([{ ad: true, words }]),
+      nothing,
+      words,
+    );
+    assert.partialDeepStrictEqual(
+      await nowTwice([{ ad: true, words }, {}]),
+      nothing,
+      words,
+    );
+  }
+  for (const cards of [
+    [{ ad: true, price: 50 }, {}],
+    [{ ad: true }, { price: 50 }],
+    [{ ad: true, pack: "1 l" }, {}],
+    // Two normal cards are as unclear as ever.
+    [{}, {}],
+  ] as NowCard[][])
+    assert.partialDeepStrictEqual(
+      await nowTwice(cards),
+      nothing,
+      JSON.stringify(cards),
+    );
+});
+
+test("a counter on Amazon Now's advert or on its normal card means that the basket holds the product", async () => {
+  for (const cards of [
+    [{ ad: true, held: 2 }],
+    [{ ad: true, held: 2 }, {}],
+    [{ ad: true }, { held: 2 }],
+    [{ ad: true, held: 2 }, { held: 2 }],
+  ] as NowCard[][])
+    assert.partialDeepStrictEqual(
+      await nowTwice(cards),
+      {
+        pressed: [],
+        status: "failed",
+        reason: "not_confirmed",
+        added: 0,
+        observed: 2,
+      },
+      JSON.stringify(cards),
+    );
+  const unclear = await nowTwice([{ ad: true, held: 1 }, { held: 2 }]);
+  assert.deepEqual([unclear.pressed, unclear.observed], [[], undefined]);
+});
+
 test("two or more of a product in Zepto's basket are told at once with their number, also when one is chosen", async () => {
   const card = (count: string) =>
     asIs(
@@ -3497,6 +3646,40 @@ test("Zepto's recorded card is added alone, as a second advert, with a struck pr
       await zeptoTwice({ cards }),
       { pressed: [press], status: "added", added: 1 },
       name,
+    );
+});
+
+test("Zepto's recorded card with a struck price is added, by the sign that its search knows for the higher one", async () => {
+  // Price and old price in one box, the saving outside it in two parts, as recorded on 25 December 2026.
+  const rest = (saving: string) =>
+    `<div><div><span>${saving}</span><span>OFF</span></div></div><div data-slot-id="Attributes"><div>A2 milk</div></div><div data-slot-id="EtaInformation">9 mins</div>`;
+  const twice = (struck: string, saving = "₹3") =>
+    zeptoTwice({
+      cards: [
+        { ad: true, struck, words: rest(saving) },
+        { struck, words: rest(saving) },
+      ],
+    });
+  for (const struck of [
+    "<s>₹ 36</s>",
+    '<span class="text-sm line-through">₹ 36</span>',
+    '<span style="text-decoration:line-through">₹ 36</span>',
+    '<span class="card-mrp">₹ 36</span>',
+  ])
+    assert.partialDeepStrictEqual(
+      await twice(struck),
+      { pressed: ["1 ADD"], status: "added", added: 1 },
+      struck,
+    );
+  // Two prices without a sign, or an amount that is not the saving: which one is paid isn't known.
+  for (const [struck, saving] of [
+    ["<span>₹ 36</span>", "₹3"],
+    ['<span class="line-through">₹ 36</span>', "₹4"],
+  ] as const)
+    assert.partialDeepStrictEqual(
+      await twice(struck, saving),
+      { pressed: [], status: "failed", reason: "price_unreadable" },
+      `${struck} ${saving}`,
     );
 });
 

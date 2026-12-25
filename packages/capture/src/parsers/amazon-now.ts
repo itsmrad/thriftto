@@ -372,7 +372,7 @@ const NUTRIENT =
 // Two digits at most: "Sugar 500 g" is a pack.
 const GRAMS = String.raw`\d{1,2}(?:\.\d+)?\s*(?:g|gms?|grams?)`;
 const NUTRITION = new RegExp(
-  String.raw`^(?:${GRAMS}\s*(?:of\s+)?${NUTRIENT}|${NUTRIENT}\s*:?\s*${GRAMS})$`,
+  String.raw`^(?:(?:with\s+)?${GRAMS}\s*(?:(?:of|high)\s+)?${NUTRIENT}|${NUTRIENT}\s*:?\s*${GRAMS})$`,
   "i",
 );
 
@@ -381,7 +381,7 @@ const PER_AMOUNT =
 
 /**
  * Reads the text of a card's elements without the lines whose amount is not the pack's:
- * nutrition, "25 g PROTEIN", and a price per amount, "₹9/100 ml".
+ * nutrition, "25 g PROTEIN" or "With 25g Protein", and a price per amount, "₹9/100 ml".
  * Only a line with nothing else in it counts, and never the product's own name: "50 g Sugar" is a size.
  * A line for one piece, "500 ml", reads as the name does when that tells the pack: "500 ml (Pack of 2)".
  */
