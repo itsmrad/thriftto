@@ -652,15 +652,17 @@ export function startCheckout(options: {
         row.pack === item.pack &&
         row.pin === item.pin,
     );
-    // After a restart the offer is gone. Amazon's own product page is not Amazon Now's, and Zepto's has no card to press, so their search is asked again.
+    // Zepto's product page has no card to press, and JioMart's always says "Enter pincode for delivery": any number is added in their search.
+    const inSearch = item.provider === "zepto" || item.provider === "jiomart";
+    // After a restart the offer is gone. Amazon's own product page is not Amazon Now's, so its search is asked again, too.
     const listing =
-      item.quantity !== 1 && item.provider !== "zepto"
+      item.quantity !== 1 && !inSearch
         ? undefined
         : ((offer && listingFor(offer)) ??
           (item.provider === "amazon-now"
             ? nowListing(`${item.label} ${item.pack}`)
-            : item.provider === "zepto"
-              ? searchUrl("zepto", item.label)
+            : inSearch
+              ? searchUrl(item.provider, item.label)
               : undefined));
     return {
       id: item.key,

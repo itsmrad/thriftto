@@ -511,8 +511,9 @@ const adverts = (card: Element) =>
 /** `kept`: only a product that Amazon Now's basket already holds. */
 function scopedListing(id: string, readback: boolean, kept = false) {
   unmarked = false;
-  if (!params?.label || params.quantity !== 1) return;
+  if (!params?.label) return;
   const provider = hostProvider(url);
+  if (params.quantity !== 1 && provider !== "jiomart") return;
   let cards: HTMLElement[];
   if (provider === "bigbasket" && /^\/ps\/?$/.test(url.pathname)) {
     cards = [
@@ -792,10 +793,12 @@ function scopedCard(
           : "no_number",
     );
   }
-  // Our press leaves a 1. Before it any number but 0 is what the basket holds already.
+  // Our one piece leaves a 1; further ones, at JioMart, are pressed on the plus beside the number.
+  // Before the press any number but 0 is what the basket holds already.
   for (const count of fields) {
     const number = stepperCount(count);
-    if (!number || (readback && number !== 1)) continue;
+    if (!number || (readback && params.quantity === 1 && number !== 1))
+      continue;
     let box = count.parentElement;
     for (
       let i = 0;
@@ -833,7 +836,10 @@ function scopedCard(
       )
         return {
           element,
-          button: count,
+          button:
+            (params.quantity !== 1 &&
+              controls.find((el) => PLUS.test(label(el)))) ||
+            count,
           count: number,
           priceInr,
           minus: undefined,
