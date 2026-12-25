@@ -174,7 +174,7 @@ function layers(holds: (element: Element) => boolean) {
       if (/fixed|absolute/.test(position)) root = el;
       fixed ||= position === "fixed";
     }
-    if (root && (fixed || height >= innerHeight * 0.8) && paints(paint))
+    if (root && (fixed || height >= phoneHeight() * 0.8) && paints(paint))
       found.push({ root, paint });
   }
   return found;

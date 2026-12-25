@@ -90,6 +90,16 @@ for (const high of [PHONE, HIGH]) {
         "waits",
       ],
       [
+        "a sign-in window that isn't fixed",
+        `<div box="0 0 400 700" style="position:absolute;${white}"><input type="tel">Log in</div>`,
+        "login",
+      ],
+      [
+        "one at the page's end",
+        low(700, '<input type="tel">Log in').replace("fixed", "absolute"),
+        "login",
+      ],
+      [
         "a marked sheet in the middle",
         `<div role="dialog" box="0 ${high / 2 - 150} 400 300" style="position:fixed;${white}">${words}</div>`,
         "waits",
