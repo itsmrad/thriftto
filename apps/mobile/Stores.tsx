@@ -1409,8 +1409,10 @@ export function StorePage({
   }
   /** `done`: the user says the place is set, so prices may follow without proof of it. */
   const saidDone = useRef(false);
-  /** After a "Done" on the page before: whether this page's header is the one of the user's yes. Looked at once. */
+  /** After a "Done" on the page before: whether this page's header is the one of the user's yes. Only its first look tells. */
   const known = useRef<boolean>(undefined);
+  /** The same for the header as it stood at the end of that look. It counts once it still stands a little later. */
+  const first = useRef<Promise<boolean>>(undefined);
   /** The user picks on the store's own page: from here its header is read, slowly and without a press. */
   function watchPick() {
     const address = URL.parse(addressUrl);
@@ -1507,6 +1509,9 @@ export function StorePage({
           ...(leg.current !== "start" && { byHand: true }),
           ...(card.current && { card: card.current }),
           ...(done && { done: true }),
+          ...(page.afterDone &&
+            isYes &&
+            known.current === undefined && { stands: true }),
         };
     if (!accountOnly) {
       setBlank(false);
@@ -1582,6 +1587,13 @@ export function StorePage({
     );
     return () => clearTimeout(timer);
   }, [syncing, blank, name, page.provider, moves]);
+  // However the first look ended, the "Done" on the page before is used up. Only a look that a reload cut off starts again.
+  useEffect(() => {
+    if (!syncing) return;
+    return () => {
+      if (opened.current) known.current ??= false;
+    };
+  }, [syncing]);
   const [checkoutLogin, setCheckoutLogin] = useState(false);
   const [shownHost, setShownHost] = useState("");
   /** At checkout: the store's cart is the page there, and not a later step, where a payment may be on its way. */
@@ -2237,23 +2249,39 @@ export function StorePage({
                   logLocationTrace(page.provider, state.slice(6));
                 return;
               }
-              const seen = header.current;
-              // The user's "Done" was on the page before. Where they said yes to this very header, it goes for this page.
-              if (
-                state === "unknown" &&
-                page.afterDone &&
-                known.current === undefined &&
-                seen &&
-                isYes
-              ) {
+              // The user's "Done" was on the page before. Where they said yes to this very header, and it still stands
+              // there a little later, it goes for this page. Anything else goes on as without it, at once.
+              const still = state.startsWith("still:");
+              if (page.afterDone && known.current === undefined && isYes) {
                 const token = channel.current;
-                void isYes(seen).then((same) => {
-                  if (channel.current !== token) return;
+                const tell = (same: boolean) => {
+                  if (channel.current !== token || known.current !== undefined)
+                    return;
                   known.current = saidDone.current = same;
-                  hear({ nativeEvent });
-                });
-                return;
+                  hear({
+                    nativeEvent: { ...nativeEvent, data: `${prefix}unknown` },
+                  });
+                };
+                if (state === "unknown" && header.current) {
+                  first.current = isYes(header.current);
+                  void first.current.then((same) => {
+                    if (!same) tell(false);
+                  });
+                  return;
+                }
+                if (still) {
+                  const now = parseHeader(state.slice(6));
+                  void Promise.all([first.current, now && isYes(now)]).then(
+                    ([was, is]) => {
+                      if (now && channel.current === token)
+                        header.current = now;
+                      tell(!!was && !!is);
+                    },
+                  );
+                  return;
+                }
               }
+              if (still) return;
               channel.current = "";
               setSyncing(false);
               if (state === "no-control" && goToAmazon()) return;

@@ -35,8 +35,8 @@ const saved = (ui) => JSON.parse(ui.saved.get("thriftto.storeAccess"));
 const isYes = (label) => /^Yes, .* is my area for /.test(label);
 const isJob = (script) => /const context=/.test(script ?? "");
 
-/** The store's home as it stands there now. A press on it would be seen. */
-function home(provider, place) {
+/** The store's home as it stands there now. A press on it would be seen. `later`: its header changes `at` ms after the load. */
+function home(provider, place, { at = Infinity, later } = {}) {
   const made = layout(
     `<header>${provider === "amazon-now" ? '<a id="nav-link-accountList" box="300 0 90 20">Hello, Zorblax</a>' : ""}${place === null ? "" : heads[provider](place)}</header><main box="0 60 400 640"><p box="10 300 300 20">Milk ₹30</p></main>`,
   );
@@ -44,6 +44,14 @@ function home(provider, place) {
   made.document.addEventListener("click", ({ target }) =>
     presses.push(target.id || target.textContent),
   );
+  let now = 0;
+  const pass = (ms) => {
+    const before = now;
+    now += ms;
+    if (before < at && now >= at)
+      made.document.querySelector("header").innerHTML =
+        `${provider === "amazon-now" ? '<a id="nav-link-accountList" box="300 0 90 20">Hello, Zorblax</a>' : ""}${heads[provider](later)}`;
+  };
   return {
     presses,
     run(script, href) {
@@ -61,7 +69,8 @@ function home(provider, place) {
         location: { href, origin, pathname },
         Event: made.document.defaultView?.Event ?? Event,
         HTMLInputElement: made.document.createElement("input").constructor,
-        setTimeout: (fn) => {
+        setTimeout: (fn, ms = 0) => {
+          pass(ms);
           if (++looks < 400) fn();
         },
       });
@@ -186,6 +195,37 @@ for (const provider of ["zepto", "blinkit", "amazon-now"]) {
       else ui.label(`Done with ${nameOf(provider)}`);
     });
 }
+
+for (const provider of ["zepto", "blinkit", "amazon-now"])
+  for (const at of [1000, 2000])
+    test(`${provider}: a home that first draws the old block and the new one after ${at} ms still wants a Done there`, async (t) => {
+      const ui = await unloaded(t, provider);
+      const page = home(provider, HERE, { at, later: OTHER_BLOCK });
+      await tapDone(ui, provider);
+      await follow(ui, provider, page);
+      assert.ok(!ui.label(`Done with ${nameOf(provider)}`).disabled);
+      assert.match(ui.text(), /tap Done/);
+      assert.deepEqual(page.presses, []);
+      await tapDone(ui, provider);
+      await read(ui, provider, page);
+      assert.ok(ui.labels().some(isYes), "asked about the new block");
+    });
+
+test("a Done is used up by the first look: a later load doesn't close the page under the user", async (t) => {
+  const ui = await unloaded(t, "zepto");
+  await tapDone(ui, "zepto");
+  // The first look finds no header.
+  await ui.load(webOf(ui, "zepto"));
+  await read(ui, "zepto", home("zepto", null));
+  await ui.tick(60_000);
+  assert.ok(!ui.label("Done with Zepto").disabled);
+  // Minutes later the page loads once more, now with the header of the yes.
+  await ui.load(webOf(ui, "zepto"));
+  await read(ui, "zepto", home("zepto", HERE));
+  await ui.tick(5000);
+  assert.ok(!ui.label("Done with Zepto").disabled, "the page stays open");
+  assert.ok(!ui.labels().some(isYes));
+});
 
 for (const provider of ["jiomart", "bigbasket"])
   test(`${provider}: one Done is enough there, too, where a yes was given`, async (t) => {
