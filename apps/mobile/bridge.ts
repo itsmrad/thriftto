@@ -45,11 +45,15 @@ export function wordSpellings(word: string) {
     ...new Set(
       [word, word.toLowerCase()].flatMap((text) => {
         const encoded = encodeURIComponent(text);
-        const form = new URLSearchParams({ q: text }).toString().slice(2);
+        // As a form writes it. The page's own script runs this too, so it uses the language alone.
+        const form = encoded.replace(
+          /[!'()~]/g,
+          (sign) => `%${sign.charCodeAt(0).toString(16).toUpperCase()}`,
+        );
         return [
           asAddress(encoded),
           encoded,
-          form.replaceAll("+", "%20"),
+          form,
           // An address may hold these as they are. "&", "#", "%" and "+" would change the word.
           asAddress(encoded).replace(
             /%(?:2C|2F|3A|3B|3D|3F|40|24)/g,
