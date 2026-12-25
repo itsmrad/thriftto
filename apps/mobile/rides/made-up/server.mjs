@@ -3,8 +3,12 @@
  * nothing about a trip. Each page counts every touch, key and scroll that reaches it. Alder's page
  * is drawn the way Rapido's is and says nothing itself: the app's own reader reads it.
  *
+ * Its own button books the way a real page may: it opens a sheet, then signs in and moves on to
+ * another address without a load, and there one tap on the same spot sends a made-up booking
+ * BOOK_MS after the last tap, without a question.
+ *
  *   node apps/mobile/rides/made-up/server.mjs [port]     (CERT and KEY serve it sealed)
- *   /ctl?company=birch&mode=refused    /ctl shows modes, loads and what reached the pages
+ *   /ctl?company=birch&mode=refused    /ctl shows modes, loads, bookings and what reached the pages
  *   /reset
  */
 import { readFileSync } from "node:fs";
@@ -16,6 +20,10 @@ import {
   NO_SERVICE_PAGE,
   WAITING,
 } from "../../../../packages/capture/test/ride-page.ts";
+
+/** The page signs in this long after "Verify", and books this long after the last tap on "Book". */
+export const SIGN_IN_MS = 300;
+export const BOOK_MS = 5000;
 
 export const MODES = [
   "normal",
@@ -175,7 +183,8 @@ img{display:none}
 <h1>${name}</h1>
 <p>Made-up company. Nothing here is real and no ride can be booked.</p>
 <p id="count">Reached this page: 0</p>
-<button type="button" id="book">Book a made-up ride</button>
+<div id="sheet"></div>
+<button type="button" id="book">Continue to a made-up booking</button>
 <input aria-label="A field on the page" placeholder="A field on the page">
 <p id="booked"></p>
 <div id="own"></div>
@@ -201,8 +210,30 @@ function note(event) {
 for (const type of ["touchstart","mousedown","click","keydown","wheel","input"])
   addEventListener(type, note, { capture: true, passive: true });
 addEventListener("scroll", note, { passive: true });
-document.getElementById("book").addEventListener("click", () => {
-  document.getElementById("booked").textContent = "The page's own button was pressed. Nothing was booked.";
+const button = document.getElementById("book");
+const sheet = document.getElementById("sheet");
+let step = "fares";
+let sending;
+button.addEventListener("click", () => {
+  if (step === "fares") {
+    step = "sheet";
+    sheet.textContent = "A made-up sign-in. Type nothing.";
+    button.textContent = "Verify";
+  } else if (step === "sheet") {
+    step = "checking";
+    setTimeout(() => {
+      step = "home";
+      history.pushState(null, "", "/c/${company}/home");
+      sheet.textContent = "Signed in, made up. Your trip is filled in.";
+      button.textContent = "Book";
+    }, ${SIGN_IN_MS});
+  } else if (step === "home") {
+    clearTimeout(sending);
+    sending = setTimeout(() => {
+      navigator.sendBeacon("/booked?c=${company}");
+      document.getElementById("booked").textContent = "A made-up ride was requested.";
+    }, ${BOOK_MS});
+  }
 });
 setTimeout(() => { ${post} }, ${after});
 </script></html>`;
@@ -212,6 +243,7 @@ export function madeUpServer(options = {}) {
   let modes = {};
   let loads = {};
   let reached = [];
+  let booked = {};
   const handle = (request, response) => {
     const url = new URL(request.url, "http://made-up.invalid");
     const send = (status, type, body) => {
@@ -233,6 +265,12 @@ export function madeUpServer(options = {}) {
       );
       return send(204, "text/plain", "");
     }
+    if (url.pathname === "/booked") {
+      const company = url.searchParams.get("c");
+      if (Object.hasOwn(COMPANIES, company))
+        booked[company] = (booked[company] ?? 0) + 1;
+      return send(204, "text/plain", "");
+    }
     if (url.pathname === "/ctl") {
       const company = url.searchParams.get("company");
       const mode = url.searchParams.get("mode");
@@ -241,12 +279,13 @@ export function madeUpServer(options = {}) {
           return send(400, "text/plain", `modes: ${MODES.join(" ")}`);
         modes[company] = mode;
       }
-      return json({ modes, loads, reached });
+      return json({ modes, loads, reached, booked });
     }
     if (url.pathname === "/reset") {
       modes = {};
       loads = {};
       reached = [];
+      booked = {};
       return json({ ok: true });
     }
     const company = url.pathname.match(/^\/c\/([a-z]+)$/)?.[1];

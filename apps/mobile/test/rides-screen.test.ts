@@ -748,6 +748,12 @@ test("leaving the page or changing the trip covers it again", async (t) => {
   await app.press(/^Alder, Bike/);
   await app.covered();
   await lift(app);
+  // From an open page Back covers it, and the next one leaves it.
+  await app.press(/^Back to the covered page/);
+  assert.equal(app.all("WebView").length, 1);
+  await app.covered();
+  assertCovered(app, "Back");
+  await app.wait(ARM_MS);
   await app.press(/^Back to fares/);
   assert.equal(app.all("WebView").length, 0);
   await app.press(/^Alder, Bike/);
@@ -762,6 +768,35 @@ test("leaving the page or changing the trip covers it again", async (t) => {
   await app.press(/^Alder/);
   await app.covered();
   assertCovered(app, "another trip");
+});
+
+test("the question shows the tapped fare, and none for a company without one", async (t) => {
+  const app = phone(t);
+  await app.compare();
+  await app.say("alder", fares([ride("Bike", 62, 71), ride("Cab", 190)]));
+  await app.say("birch", fares([ride("Auto"), ride("Cab", 210)]));
+  await app.say("cedar", { state: "empty" });
+  const question = async (tapped: RegExp) => {
+    assert.ok(await app.press(tapped));
+    await app.covered();
+    await app.press(/^Book on/);
+    const words = app.words();
+    await app.wait(ARM_MS);
+    await app.press(/^Close the question/);
+    await app.wait(ARM_MS);
+    assert.ok(await app.press(/^Back to fares/));
+    assert.match(words, /This can call a real driver\./);
+    return words.split("\n").filter((line) => /₹|Read |not read/.test(line));
+  };
+  const [bike, ...more] = await question(/^Alder, Bike/);
+  assert.match(bike ?? "", /^Bike · ₹62–71 · Read \d+:\d\d/);
+  assert.equal(more.length, 0);
+  assert.deepEqual(await question(/^Cedar\. .* Open its page/), []);
+  const [cab] = await question(/^Alder, Cab/);
+  assert.match(cab ?? "", /^Cab · ₹190 · Read \d+:\d\d/);
+  const [auto] = await question(/^Birch, Auto/);
+  assert.match(auto ?? "", /^Auto · Fare not read · Read \d+:\d\d/);
+  assert.deepEqual(await question(/^Cedar\. .* Open its page/), []);
 });
 
 test("a refusal on the covered page is remembered: no load from its row or by a refresh", async (t) => {
@@ -786,6 +821,8 @@ test("a refusal on the covered page is remembered: no load from its row or by a 
     assert.equal(app.all("WebView").length, 0, "closed");
     assertCovered(app, state);
     assert.ok(app.words().includes(WORDS[state]));
+    // The cover came by itself, so Back counts only a moment later.
+    await app.wait(ARM_MS);
     await app.press(/^Back to fares/);
     await app.press(/^Alder, Bike/);
     await app.covered();
@@ -1081,7 +1118,7 @@ test("a company's page not yet loaded when another tab is chosen isn't loaded th
   assert.ok(slow.page("unup-home"));
 });
 
-test("Android's Back leaves an open page for the fares, and is not ours on another tab", async (t) => {
+test("Android's Back covers an open page, then leaves it for the fares, and is not ours on another tab", async (t) => {
   const app = phone(t);
   await app.compare();
   for (const company of ["alder", "birch", "cedar"])
@@ -1097,6 +1134,13 @@ test("Android's Back leaves an open page for the fares, and is not ours on anoth
   await app.covered();
   await lift(app);
   await app.back();
+  // The second half of a double Back, before our window is there to take it.
+  await app.back();
+  assert.equal(app.all("WebView").length, 1);
+  await app.covered();
+  assertCovered(app, "Back");
+  await app.wait(ARM_MS);
+  await act(async () => app.all("Modal")[0]?.props.onRequestClose());
   assert.equal(app.all("WebView").length, 0);
   assert.equal(rows(app).length, 3);
 });
