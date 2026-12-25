@@ -101,7 +101,10 @@ export const SEARCH_PAGES: Record<
     verified: false,
   },
   bigbasket: {
-    url: (q) => `https://www.bigbasket.com/ps/?q=${q}`,
+    // With an order and a page named, the page asks for its list once more by itself: the document's first cards can
+    // belong to a store hours away, the second ones to the nearest (seen 25 Dec 2026).
+    url: (q) =>
+      `https://www.bigbasket.com/ps/?q=${q}&sorted_on=relevance&page=1`,
     source:
       "Commonly linked BigBasket /ps/?q= search path; no first-party link found",
     verified: false,

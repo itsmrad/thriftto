@@ -69,6 +69,26 @@ test("mobile capture reads only supported provider search and product routes", (
   }
 });
 
+test("BigBasket's search is read as thriftto opens it, and with no other part in its address", () => {
+  const url = searchUrl("bigbasket", "farm eggs");
+  assert.equal(
+    url,
+    "https://www.bigbasket.com/ps/?q=farm%20eggs&sorted_on=relevance&page=1",
+  );
+  assert.ok(inject(url).reads());
+  assert.ok(inject("https://www.bigbasket.com/ps/?q=farm%20eggs").reads());
+  for (const other of [
+    url.replace("page=1", "page=2"),
+    url.replace("relevance", "price"),
+    url.replace("&page=1", ""),
+    url.replace("&page=1", "&page=1&page=1"),
+    `${url}&nc=as`,
+    `${url}&q=milk`,
+    url.replace("q=farm%20eggs&", ""),
+  ])
+    assert.equal(inject(other).reads(), 0, other);
+});
+
 test("settling capture stops before reads after URL or document replacement", () => {
   for (const change of ["url", "document"]) {
     const run = inject("https://blinkit.com/s/?q=milk");

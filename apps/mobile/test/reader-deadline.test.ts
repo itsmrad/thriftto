@@ -387,7 +387,7 @@ test("an error inside the reader is an answer, not silence", (t) => {
   );
 });
 
-test("BigBasket's slow page gets the time it needs, and goods that only come later are told as soon as before", (t) => {
+test("BigBasket's slow page gets the time it needs, and goods that only come later are told within 15 s", (t) => {
   const provider = "bigbasket";
   const late = play(t, {
     provider,
@@ -410,7 +410,7 @@ test("BigBasket's slow page gets the time it needs, and goods that only come lat
     ends: [1_000],
     page: () => listing(provider, 2).replaceAll("10 mins", ""),
   });
-  assert.ok(slots.ms < 11_000, `${slots.ms}`);
+  assert.ok(slots.ms < 15_000, `${slots.ms}`);
 });
 
 test("cards that keep changing are read just before the limit", (t) => {
@@ -2132,10 +2132,10 @@ test("BigBasket's cards that come late get time for their minutes too", (t) => {
 
 test("BigBasket's cards that are only for later give no price, early or late, and wait little longer", (t) => {
   const provider = "bigbasket";
-  // Cards that come early are answered 8 s after the script starts, as before; late ones get 3 s for their minutes.
+  // Cards that come early are answered 12 s after the script starts, late ones get 3 s for their minutes.
   for (const [cardsAt, answered] of [
-    [2_000, 10_250],
-    [9_000, 13_750],
+    [2_000, 14_250],
+    [9_000, 14_250],
     [22_000, 26_750],
   ] as const) {
     const run = play(t, {
@@ -2150,6 +2150,94 @@ test("BigBasket's cards that are only for later give no price, early or late, an
     assert.ok(run.ms <= answered, `cards after ${cardsAt} ms: ${run.ms}`);
     t.diagnostic(`${cardsAt} -> ${run.ms}`);
   }
+});
+
+/** BigBasket's cards of one list: what stands where the minutes do, and what each price begins with. */
+const bigbasketList = (badge: string, price: string, count = 5) =>
+  listing("bigbasket", count)
+    .replaceAll("10 mins", badge)
+    .replaceAll("₹2", `₹${price}`);
+const pricesOf = ({ result }: { result: StoreResult }) =>
+  result.status === "found" ? result.items.map((item) => item.priceInr) : [];
+
+test("BigBasket's page asks for its cards again: the minutes that replace the hours count, with their own prices", (t) => {
+  // The page's own second list comes about 6.5 s after its document, on a slow phone later.
+  for (const fresh of [7_500, 9_500, 12_000])
+    for (const between of ["", "none"]) {
+      const run = play(t, {
+        provider: "bigbasket",
+        ends: [1_000],
+        page: (ms) =>
+          ms < 1_700
+            ? bigbasketList("", "2")
+            : ms < fresh - 500
+              ? bigbasketList("2 hrs", "2")
+              : ms < fresh
+                ? between
+                  ? ""
+                  : bigbasketList("2 hrs", "2")
+                : bigbasketList("5 mins", "3"),
+      });
+      const at = `minutes after ${fresh} ms, ${between || "hours"} before`;
+      assert.equal(run.outcome, "found", at);
+      assert.deepEqual(pricesOf(run), ["31", "32", "33", "34", "35"], at);
+      assert.ok(run.ms <= fresh + 2_250, `${at}: ${run.ms}`);
+    }
+});
+
+test("BigBasket's cards that are in minutes at once are not waited for", (t) => {
+  const run = play(t, {
+    provider: "bigbasket",
+    ends: [1_000],
+    page: () => bigbasketList("5 mins", "3"),
+  });
+  assert.equal(run.count, 5);
+  assert.ok(run.ms < 3_000, `${run.ms}`);
+});
+
+test("BigBasket's hours stay hours when no second list comes", (t) => {
+  const run = play(t, {
+    provider: "bigbasket",
+    ends: [1_000],
+    page: (ms) => bigbasketList(ms < 1_700 ? "" : "2 hrs", "2"),
+  });
+  assert.deepEqual(
+    [run.outcome, run.result.status === "no_results" && run.result.says],
+    ["no_results", "hoursOnly:2-2"],
+  );
+  assert.ok(run.ms <= 14_250, `${run.ms}`);
+});
+
+test("BigBasket's list that changes card by card is read once it stands still, each card for itself", (t) => {
+  const run = play(t, {
+    provider: "bigbasket",
+    ends: [1_000],
+    page: (ms) => {
+      // One second per card, always five of them.
+      const done = Math.max(0, Math.floor((ms - 6_500) / 1_000));
+      return Array.from({ length: 5 }, (_, i) =>
+        (cards.bigbasket?.(i + 1) ?? "")
+          .replace("10 mins", i < done ? "5 mins" : "2 hrs")
+          .replace("₹2", i < done ? "₹3" : "₹2"),
+      ).join("");
+    },
+  });
+  assert.deepEqual(pricesOf(run), ["31", "32", "33", "34", "35"]);
+  // Two of them stay with the slow store: their old price is no hit.
+  const part = play(t, {
+    provider: "bigbasket",
+    ends: [1_000],
+    page: (ms) =>
+      ms < 7_500
+        ? bigbasketList("2 hrs", "2")
+        : bigbasketList("5 mins", "3", 3) +
+          [4, 5]
+            .map((n) =>
+              (cards.bigbasket?.(n) ?? "").replace("10 mins", "2 hrs"),
+            )
+            .join(""),
+  });
+  assert.deepEqual(pricesOf(part), ["31", "32", "33"]);
 });
 
 const unbadged = (html: string) => html.replaceAll("10 mins", "");

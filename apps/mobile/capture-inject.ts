@@ -76,6 +76,11 @@ const REST_MS = early ? 3_000 : STABLE_MS;
 const unplaced = () => early && !setUp.knowsHeader();
 /** A window over JioMart's results that speaks of a place may go by itself: it gets this long. */
 const WINDOW_MS = 5_000;
+/**
+ * BigBasket's first cards may say hours, or no time. Its page asks for them again about 5 s after its document and has
+ * the answer 1.5 s later (seen 25 Dec 2026). A slow phone gets some seconds more.
+ */
+const REFRESH_MS = 12_000;
 const left =
   typeof view.__thrifttoEnds === "number"
     ? view.__thrifttoEnds - started
@@ -500,7 +505,7 @@ function poll() {
     // Its long wait is for a page without products: goods that only come later are told as soon as before.
     (url.hostname === "www.bigbasket.com" &&
       // Their minutes can follow the products, however late those came.
-      (elapsed < 8_000 || Date.now() - (cardsAt ?? 0) < 3_000) &&
+      (elapsed < REFRESH_MS || Date.now() - (cardsAt ?? 0) < 3_000) &&
       !rows.some((row) => row.quickService === true));
   if (waitingForCards) steady = undefined;
   // Cut short by the limit: neither "no matches" nor a prompt that may pass is proven.
@@ -592,9 +597,11 @@ function poll() {
   // A check seen once is the answer: cards read after it don't take it back.
   if (page === "captcha" || !rows.length || !wait) return post(message);
   // What stood there without a place must hold still again under one.
-  const cards = early
-    ? message
-    : `${page} ${rows.length}/${report?.cardsSeen ?? 0}`;
+  // BigBasket's page changes its cards in place: as many cards may still be old and new ones.
+  const cards =
+    early || provider === "bigbasket"
+      ? message
+      : `${page} ${rows.length}/${report?.cardsSeen ?? 0}`;
   if (steady?.cards === cards) steady.message = message;
   else {
     if (told && !steady) until = Date.now() + full;

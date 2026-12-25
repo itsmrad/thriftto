@@ -58,6 +58,11 @@ const CONFIRM_MS = 6000;
 const HOLD_MS = 1500;
 /** Instamart shows placeholders for up to a minute and more. The app gives the page 120 s, so a tap still has time. */
 const SLOW_MS = 90_000;
+/**
+ * BigBasket's first cards may say hours. Its search page asks for them again about 5 s after its document, and has the
+ * minutes 1.5 s later: our card is waited for until then, as in the search.
+ */
+const REFRESH_MS = 12_000;
 /** BigBasket's products came up to 26 s after its page. The app gives these pages 120 s as well. */
 const LATE_MS = 30_000;
 /**
@@ -1672,7 +1677,11 @@ async function run(id: string, quantity: number, expected: string) {
       if (cards ? document.querySelector(cards) : late && listed())
         drawn ??= Date.now();
       return Date.now() - began >= limit ||
-        (drawn !== undefined && Date.now() - drawn >= SETTLE_MS)
+        (drawn !== undefined &&
+          Date.now() - drawn >=
+            (unmarked && hostProvider(url) === "bigbasket"
+              ? REFRESH_MS
+              : SETTLE_MS))
         ? "missing"
         : undefined;
     },

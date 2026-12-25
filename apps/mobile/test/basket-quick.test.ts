@@ -280,6 +280,30 @@ test("a page without our product ends 8 s after its other products, or after 30 
   }
 });
 
+test("BigBasket: a card in hours that the page's second list turns to minutes is added, and one that stays in hours is not", async () => {
+  const change = (at: number) => (elapsed: number, document: Document) => {
+    if (elapsed < at) return;
+    for (const el of document.querySelectorAll("li div"))
+      if (el.textContent === "2 hrs") el.textContent = "5 mins";
+  };
+  const html = gold({ eta: "2 hrs" }) + taaza.replace("10 mins", "2 hrs");
+  for (const at of [6_500, 9_000, 11_000]) {
+    const { result, pressed } = await add("bigbasket", {
+      html,
+      tick: change(at),
+    });
+    assert.equal(result.status, "added", `${at}: ${JSON.stringify(result)}`);
+    assert.deepEqual(pressed, [first.bigbasket]);
+  }
+  const stays = await add("bigbasket", { html });
+  assert.equal(stays.result.reason, "not_quick");
+  assert.deepEqual(stays.pressed, []);
+  assert.ok(
+    stays.elapsed >= 12_000 && stays.elapsed < 13_000,
+    `${stays.elapsed}`,
+  );
+});
+
 /** One line at the store's checkout, with timers that only run when told to. */
 function checkout(provider: Provider) {
   const { href } = stores[provider as Store] ?? {
