@@ -7,7 +7,7 @@ import {
   useState,
 } from "react";
 import { Keyboard, StyleSheet, Text, TextInput, View } from "react-native";
-import { PROVIDERS, type Provider, STORES } from "./capture";
+import { OUTSIDE, PROVIDERS, type Provider, STORES } from "./capture";
 import { type CartItem, type Drops, paise } from "./cart";
 import {
   compareList,
@@ -400,7 +400,7 @@ export function Assistant({
                   <Text style={s.note}>
                     {!store
                       ? "Auto-adjust"
-                      : elsewhere.includes(store)
+                      : [...elsewhere, ...OUTSIDE].includes(store)
                         ? anotherPlace(store)
                         : `${targets.length ? "Pinned to" : "Connect"} ${STORES[store].name}`}
                   </Text>

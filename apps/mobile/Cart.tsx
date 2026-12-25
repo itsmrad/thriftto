@@ -12,6 +12,7 @@ import {
 } from "react-native";
 import { feeNote, startRecheck } from "./basket";
 import {
+  OUTSIDE,
   PROVIDERS,
   type Provider,
   type ReviewItem,
@@ -58,6 +59,7 @@ import {
   HiddenPages,
   instamartBusy,
   type ListingAdd,
+  OpenOutside,
   type Visible,
 } from "./Stores";
 import { PinConfirmation } from "./SwitchPin";
@@ -1354,7 +1356,10 @@ export function CartSheet({
           <View style={s.panel}>
             <Text style={s.name}>No total yet</Text>
             <Text style={s.note}>
-              {note ?? "None of these prices are for your area."}
+              {note ??
+                (cart.some((item) => OUTSIDE.includes(item.provider))
+                  ? without
+                  : "None of these prices are for your area.")}
             </Text>
           </View>
         )}
@@ -1486,6 +1491,7 @@ export function CartSheet({
           const read = Object.values(lines).find((fee) => fee.state === "read");
           const name = STORES[provider].name;
           const out = elsewhere.includes(provider);
+          const outside = OUTSIDE.includes(provider);
           const pending = items.filter((item) => !needsReview(item));
           const locked = !pending.length;
           const ready = pending.some((item) => isCurrent(item));
@@ -1510,13 +1516,17 @@ export function CartSheet({
                     <Text style={[s.action, s.warnText]}>Not in the total</Text>
                     <Text style={s.note}>{anotherPlace(provider)}</Text>
                   </View>
-                  <Button
-                    accessibilityLabel={`Change it in ${name}`}
-                    onPress={() => open(setupPage(provider, "address"))}
-                    style={s.left}
-                  >
-                    <Text style={s.action}>Change it in {name}</Text>
-                  </Button>
+                  {outside ? (
+                    <OpenOutside provider={provider} />
+                  ) : (
+                    <Button
+                      accessibilityLabel={`Change it in ${name}`}
+                      onPress={() => open(setupPage(provider, "address"))}
+                      style={s.left}
+                    >
+                      <Text style={s.action}>Change it in {name}</Text>
+                    </Button>
+                  )}
                 </>
               )}
               {items.map((item) => (
@@ -1608,21 +1618,23 @@ export function CartSheet({
                                 : outcomeText(item, asks[item.key]?.result)}
                             </Text>
                           )}
-                          <Button
-                            accessibilityLabel={`${item.uncertain ? "Fix" : "Add"} ${item.label} on ${name}`}
-                            onPress={() =>
-                              open({
-                                provider: item.provider,
-                                uri: item.productUrl,
-                                mode: "buy",
-                              })
-                            }
-                            style={s.left}
-                          >
-                            <Text style={s.action}>
-                              {item.uncertain ? "Fix" : "Add"} on {name}
-                            </Text>
-                          </Button>
+                          {!outside && (
+                            <Button
+                              accessibilityLabel={`${item.uncertain ? "Fix" : "Add"} ${item.label} on ${name}`}
+                              onPress={() =>
+                                open({
+                                  provider: item.provider,
+                                  uri: item.productUrl,
+                                  mode: "buy",
+                                })
+                              }
+                              style={s.left}
+                            >
+                              <Text style={s.action}>
+                                {item.uncertain ? "Fix" : "Add"} on {name}
+                              </Text>
+                            </Button>
+                          )}
                           <Button
                             accessibilityLabel={`Mark ${item.label}, ${item.pack}, as added on ${name}`}
                             onPress={() => {
@@ -1719,7 +1731,7 @@ export function CartSheet({
                   </Button>
                 </>
               )}
-              {(out || !locked) && items.some(needsReview) && (
+              {!outside && (out || !locked) && items.some(needsReview) && (
                 <Button
                   accessibilityLabel={`Check cart on ${name}`}
                   disabled={busy}

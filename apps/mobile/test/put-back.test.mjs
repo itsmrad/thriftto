@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { PROVIDERS, STORES } from "../capture.ts";
-import { launch, withAutomaticSteps } from "./journey.mjs";
+import { launch, withAutomaticSteps, withInstamart } from "./journey.mjs";
 import {
   area,
   box,
@@ -65,6 +65,7 @@ for (const [name, top] of [
   });
 
 test("instamart: sharing the location is left to the user, and the old place stays till then", async (t) => {
+  withInstamart(t);
   const { page, said } = await putBack(t, "instamart");
   assert.match(page.header(), /Karol Bagh/);
   assert.ok(!page.presses.includes("picker"), page.presses.join());
@@ -103,6 +104,7 @@ for (const provider of PROVIDERS.filter(
 
 for (const provider of PROVIDERS)
   test(`${provider}: "Sync to stores" that can't open the picker names the next step`, async (t) => {
+    if (provider === "instamart") withInstamart(t);
     const { ui, page } = await putBack(t, provider, { events: ["touchstart"] });
     assert.match(page.header(), /Karol Bagh|110005/);
     // Now's home goes on to amazon.in, where a guest can type the PIN.

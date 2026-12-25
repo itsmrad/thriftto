@@ -5,7 +5,7 @@ import test, { type TestContext } from "node:test";
 import { runInNewContext } from "node:vm";
 import { bridge, NOW_SEARCH, STILL_LOADING } from "../bridge.ts";
 import { captureDebugScript, captureScript } from "../capture.bundle.ts";
-import { PROVIDERS, type Provider } from "../capture.ts";
+import { COMPARED, PROVIDERS, type Provider } from "../capture.ts";
 import { deliveryTrace, safeDelivery } from "../delivery-trace.ts";
 import {
   closeLatePage,
@@ -786,7 +786,7 @@ test("a page without a readable product is never no matches, at any store", (t) 
       const { result } = run;
       assert.equal(run.outcome, "unreadable", `${provider}, ${name}`);
       assert.deepEqual(missingStores({ [provider]: result }, [provider]), [
-        ...PROVIDERS,
+        ...COMPARED,
       ]);
       assert.equal(connectionState(result), "retry");
     }
@@ -820,7 +820,7 @@ test("a page of placeholders is never no matches and never counted, at any store
       assert.equal(replied(run.result), false, name);
       assert.deepEqual(
         missingStores({ [provider]: run.result }, [provider]),
-        [...PROVIDERS],
+        [...COMPARED],
         name,
       );
     }
@@ -861,7 +861,7 @@ test('BigBasket\'s "0 Items" is never no matches, and cards beside it still coun
     assert.equal(replied(run.result), false, name);
     assert.deepEqual(
       missingStores({ bigbasket: run.result }, ["bigbasket"]),
-      [...PROVIDERS],
+      [...COMPARED],
       name,
     );
   }

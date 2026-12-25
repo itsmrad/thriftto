@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { act } from "react-test-renderer";
 import { PROVIDERS, STORES } from "../capture.ts";
-import { launch, withAutomaticSteps } from "./journey.mjs";
+import { launch, withAutomaticSteps, withInstamart } from "./journey.mjs";
 
 const SETUP = "thriftto.setup";
 const ACCESS = "thriftto.storeAccess";
@@ -100,6 +100,7 @@ const comeBack = {
 
 for (const [name, back] of Object.entries(comeBack)) {
   test(`${name}: the set-up goes on by itself, only for the stores still waiting`, async (t) => {
+    withInstamart(t);
     const first = await begin(t);
     await finish(first, "blinkit");
     const ui = await back(t, first);
@@ -393,6 +394,7 @@ for (const [rule, unshown] of [
   });
 
 test("only store names and the place's code are saved, and nothing once the set-up is over", async (t) => {
+  withInstamart(t);
   const ui = await begin(t);
   const { scope, waiting, ...rest } = setup(ui);
   assert.equal(scope, JSON.parse(ui.saved.get(ACCESS)).scope);
@@ -459,6 +461,7 @@ const calm = (ui, { name }) => {
 };
 
 test("restart: no store has a tick, nothing is alarming, and nothing is loaded without a search", async (t) => {
+  withInstamart(t);
   const ui = await restarted(t, PROVIDERS);
   await ui.tick(600_000);
   assert.deepEqual(ui.loads, []);
@@ -619,6 +622,7 @@ test("restart: a store that was in doubt before is read once more, too, and JioM
 });
 
 test("restart: the stores that answered the first search have their places read before the silent ones, with no more loads", async (t) => {
+  withInstamart(t);
   const stores = ["blinkit", "zepto", "instamart", "bigbasket", "amazon-now"];
   const quick = ["bigbasket", "amazon-now"];
   const item = {
@@ -979,6 +983,7 @@ test("restart: closed while JioMart's place is set, nothing goes on before the n
 });
 
 test("a JioMart that loses its place later gives no price and loses its tick, though products stand behind the question", async (t) => {
+  withInstamart(t);
   const ui = await restarted(t, ["jiomart"]);
   await ui.search();
   await ui.tick(1000);
@@ -1291,6 +1296,7 @@ test("restart: a pasted list waits for JioMart's place too, and shows no price b
 });
 
 test("restart: the search of a repaired store ends no other store's, nor the next search", async (t) => {
+  withInstamart(t);
   withAutomaticSteps(t);
   const ui = await restarted(t, ["blinkit", "zepto", "instamart"]);
   await ui.search();
@@ -1498,6 +1504,7 @@ for (const [name, answer] of [
   ["too many requests", { statusCode: 429 }],
 ])
   test(`closed: Instamart's pause after ${name} outlasts the app, and nothing loads it within the minute`, async (t) => {
+    withInstamart(t);
     const first = await launch(t, false, ["instamart"]);
     await next(first, "milk");
     await act(async () => {
@@ -1521,6 +1528,7 @@ for (const [name, answer] of [
   });
 
 test("closed: a clock that was set back doesn't make Instamart's pause longer", async (t) => {
+  withInstamart(t);
   const first = await launch(t, false, ["instamart"]);
   first.saved.set("thriftto.instamartPause", `${Date.now() + 3_600_000}`);
   const ui = await reopen(t, first);

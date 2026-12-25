@@ -3,7 +3,7 @@ import test from "node:test";
 import { searchIdentity } from "@thriftto/capture";
 import { act } from "react-test-renderer";
 import { PROVIDERS } from "../capture.ts";
-import { launch } from "./journey.mjs";
+import { launch, withInstamart } from "./journey.mjs";
 
 const milk = (store, priceInr) => {
   const identity = {
@@ -54,6 +54,7 @@ async function lateInstamart(t) {
 }
 
 test("Instamart's prices are added when they come after a minute", async (t) => {
+  withInstamart(t);
   const ui = await lateInstamart(t);
   assert.ok(ui.hasPriceTile(), "the other stores' prices are there meanwhile");
   await ui.tick(70_000);
@@ -66,6 +67,7 @@ test("Instamart's prices are added when they come after a minute", async (t) => 
 
 for (const alive of [true, false])
   test(`a page that ${alive ? "has only begun is slow" : "never began ends after twice its limit"}`, async (t) => {
+    withInstamart(t);
     const ui = await launch(t, false, ["instamart"]);
     await ui.search();
     const [web] = pages(ui, "swiggy");
@@ -112,6 +114,7 @@ test("two late stores' prices both come onto the screen, from one load each", as
 });
 
 test("a late page ends after two minutes, and nothing loads it again", async (t) => {
+  withInstamart(t);
   const ui = await lateInstamart(t);
   await ui.tick(100_000);
   ui.label(/^Instamart didn’t load/);
@@ -152,6 +155,7 @@ for (const [what, end, shown] of [
   ],
 ])
   test(`${what} closes a late page at once`, async (t) => {
+    withInstamart(t);
     const ui = await lateInstamart(t);
     await end(ui);
     ui.label(shown);
@@ -162,6 +166,7 @@ for (const [what, end, shown] of [
   });
 
 test("a new search and the store's own page replace a late page", async (t) => {
+  withInstamart(t);
   const ui = await lateInstamart(t);
   await ui.change("Search groceries", "curd");
   assert.equal(pages(ui, "swiggy").length, 0);
@@ -179,6 +184,7 @@ test("a new search and the store's own page replace a late page", async (t) => {
 });
 
 test("another store's late page leaves its place to Instamart's", async (t) => {
+  withInstamart(t);
   const ui = await launch(t, false, ["blinkit", "zepto", "instamart"]);
   await ui.search();
   await ui.capture("blinkit", [milk("blinkit", 31)]);
@@ -203,6 +209,7 @@ test("another store's late page leaves its place to Instamart's", async (t) => {
 });
 
 test("the price check on Instamart's own page waits as long", async (t) => {
+  withInstamart(t);
   const ui = await launch(t, false, ["instamart"]);
   await ui.press(/^Connect your stores\./);
   await ui.press(/^Instamart, Connected/);
@@ -236,6 +243,7 @@ test("the price check on Amazon Now's own page waits 28 s for prices, with one l
 });
 
 test("Instamart's kept page makes room for another store's late page", async (t) => {
+  withInstamart(t);
   const ui = await launch(t, false, ["blinkit", "zepto", "instamart"]);
   await ui.search();
   await ui.capture("blinkit", [milk("blinkit", 31)]);
@@ -252,6 +260,7 @@ test("Instamart's kept page makes room for another store's late page", async (t)
 });
 
 test("JioMart's look, held back by a late page, cuts no other store's look off when that page ends", async (t) => {
+  withInstamart(t);
   const ui = await launch(t, false, [
     "blinkit",
     "zepto",
@@ -359,6 +368,7 @@ async function staysAt(ui, row, times) {
 }
 
 test("the first setup connects a slow Instamart by itself, last in line", async (t) => {
+  withInstamart(t);
   const ui = await firstSetup(t);
   await place(ui, "swiggy", "synced");
   await ui.capture("swiggy", nothingYet);
@@ -416,12 +426,14 @@ for (const [what, end, row, times] of [
   ],
 ])
   test(`an Instamart that ${what} in the first setup isn't loaded again`, async (t) => {
+    withInstamart(t);
     const ui = await firstSetup(t);
     await end(ui);
     await staysAt(ui, row, times);
   });
 
 test("a setup page keeps its whole time when the only other store waits for the late page", async (t) => {
+  withInstamart(t);
   const ui = await launch(t, false, ["blinkit"]);
   await ui.press(/^Connect your stores\./);
   await ui.press("Sync location to all stores");
