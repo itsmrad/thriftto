@@ -507,7 +507,7 @@ export function runJobs<T>(options: {
     const all =
       run.alive && (run.release || options.patient)
         ? LATE_PAGE_MS
-        : 2 * limitMs(job);
+        : Math.min(LATE_PAGE_MS, 2 * limitMs(job));
     timers.clear(run.timer);
     run.timer = timers.set(
       () => {
@@ -553,8 +553,8 @@ export function runJobs<T>(options: {
         return finish(job.id, run.last ?? options.timeout(job));
     } else if (
       !options.patient ||
-      // BigBasket's page may begin only after that. Until it does it gets twice the limit, then the longer time.
-      (!run.alive && job.provider !== "bigbasket")
+      // These pages may begin only after that. Until they do they get twice the limit, then the longer time.
+      (!run.alive && !["bigbasket", "jiomart"].includes(job.provider))
     )
       return finish(job.id, run.last ?? options.timeout(job));
     run.extended = true;

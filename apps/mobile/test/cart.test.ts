@@ -593,9 +593,23 @@ test("timeout retains confirmed progress and blocks automatic retries after rest
   assert.equal(fakeCheckout(restored).loads.length, 0);
 });
 
-test("stopping before confirmation quarantines only the active item", () => {
+test("stopping before confirmation quarantines only the active item, and not before its page has the script", () => {
   const cart = threeItems();
+  const early = fakeCheckout(cart);
+  const [job] = early.loads;
+  assert.ok(job);
+  early.run?.event(job.id, { type: "loading", url: job.url, alive: true });
+  early.run?.cancel();
+  assert.equal(early.updates.length, 1);
+  assert.ok(untouched(early.updates[0]?.[1]), "nothing can have been pressed");
+
   const web = fakeCheckout(cart);
+  web.run?.event(job.id, {
+    type: "loading",
+    url: job.url,
+    switched: true,
+    alive: true,
+  });
   web.run?.cancel();
   assert.deepEqual(web.updates, [
     [`zepto:${pvid}`, { status: "failed", added: 0, reason: "not_confirmed" }],

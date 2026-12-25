@@ -421,7 +421,7 @@ test("BigBasket: an add goes on where the page writes the same search in another
 });
 
 /** One line at the store's checkout, with timers that only run when told to. */
-function checkout(provider: Provider) {
+function checkout(provider: Provider, quantity = 1) {
   const { href } = stores[provider as Store] ?? {
     href: "https://www.zepto.com/search?query=milk",
   };
@@ -437,6 +437,7 @@ function checkout(provider: Provider) {
     cart: [
       {
         ...saved(provider as Store),
+        quantity,
         key: "line",
         provider,
         productUrl,
@@ -491,47 +492,66 @@ test("the app keeps the page open until the script has waited, pressed and read 
     const dead = checkout(store);
     assert.equal(dead.timers[0]?.ms, 30_000);
     dead.timers[0]?.fn();
-    if (store === "bigbasket") {
-      // Its page may only be about to begin: once more as long.
-      assert.equal(dead.outcome(), undefined);
-      assert.equal(dead.timers[1]?.ms, 30_000);
-      dead.timers[1]?.fn();
-    }
+    // Its page may only be about to begin: once more as long.
+    assert.equal(dead.outcome(), undefined);
+    assert.equal(dead.timers[1]?.ms, 30_000);
+    dead.timers[1]?.fn();
     assert.ok(untouched(dead.outcome()));
+    // More pieces have a longer limit, but no page is waited for longer than 120 s.
+    const many = checkout(store, 10);
+    assert.equal(many.timers[0]?.ms, 84_000);
+    many.timers[0]?.fn();
+    assert.equal(many.timers[1]?.ms, 36_000);
+    many.timers[1]?.fn();
+    assert.ok(untouched(many.outcome()));
+    // It begins after the first 30 s, and has the longer time from then on.
+    const tardy = checkout(store);
+    tardy.timers[0]?.fn();
+    tardy.begun();
+    assert.equal(tardy.timers[1]?.ms, 0, "the short time is over");
+    assert.ok((tardy.timers[2]?.ms ?? 0) >= 60_000);
+    tardy.started();
+    tardy.says({
+      status: "added",
+      added: 1,
+      priceInr: saved(store).priceInr,
+    });
+    assert.equal(tardy.outcome()?.status, "added");
   }
 });
 
-test("BigBasket: a page that has begun keeps its 120 s though its load ends late, and the line stays free without a press", () => {
-  const slow = () => {
-    const page = checkout("bigbasket");
-    page.begun();
-    page.timers[0]?.fn();
-    assert.equal(page.outcome(), undefined, "30 s are not its end");
-    assert.equal(page.timers[1]?.ms, 90_000);
-    return page;
-  };
-  // Its load never ends: nothing can have been pressed.
-  const never = slow();
-  never.timers[1]?.fn();
-  const outcome = never.outcome();
-  assert.equal(outcome?.status === "failed" && outcome.reason, "too_slow");
-  assert.ok(untouched(outcome));
-  // Its load ends after 35 s, and the script says how it went.
-  const late = slow();
-  late.started();
-  late.says({
-    status: "added",
-    added: 1,
-    priceInr: saved("bigbasket").priceInr,
+for (const store of names)
+  test(`${store}: a page that has begun keeps its 120 s though its load ends late, and the line stays free without a press`, () => {
+    const slow = () => {
+      const page = checkout(store);
+      page.begun();
+      page.timers[0]?.fn();
+      assert.equal(page.outcome(), undefined, "30 s are not its end");
+      assert.equal(page.timers[1]?.ms, 90_000);
+      return page;
+    };
+    // Its load never ends: nothing can have been pressed.
+    const never = slow();
+    never.timers[1]?.fn();
+    const outcome = never.outcome();
+    assert.equal(outcome?.status === "failed" && outcome.reason, "too_slow");
+    assert.ok(untouched(outcome));
+    // Its load ends after 35 s, and the script says how it went.
+    const late = slow();
+    late.started();
+    late.says({
+      status: "added",
+      added: 1,
+      priceInr: saved(store).priceInr,
+    });
+    assert.equal(late.outcome()?.status, "added");
+    // From the script on a press is possible, so without an answer the line isn't free.
+    const silent = slow();
+    silent.started();
+    for (const { fn, ms } of [...silent.timers]) if (ms) fn();
+    assert.ok(silent.outcome());
+    assert.ok(!untouched(silent.outcome()));
   });
-  assert.equal(late.outcome()?.status, "added");
-  // From the script on a press is possible, so without an answer the line isn't free.
-  const silent = slow();
-  silent.started();
-  for (const { fn, ms } of [...silent.timers]) if (ms) fn();
-  assert.ok(silent.outcome());
-  assert.ok(!untouched(silent.outcome()));
-});
 
 test("BigBasket: a document after 12 s, cards after 20 s and minutes after 33 s are one press; without minutes none", async () => {
   const [comes, minutes] = [8_000, 21_000];

@@ -2816,6 +2816,27 @@ test("a line whose price changed is added at the new price once the user takes i
   ui.label("Check cart on Blinkit");
 });
 
+test("Stop frees the line while its page has no script yet, and keeps it locked after that", async (t) => {
+  for (const loaded of [false, true]) {
+    const ui = await mixedCart(t);
+    await ui.press(/^View cart/);
+    if (loaded) await adding(ui);
+    else {
+      await ui.press("Checkout on Blinkit");
+      await ui.press(/^Review on/);
+      assert.ok(ui.webs().length, "its page is open");
+    }
+    assert.equal(blinkitLine(ui).uncertain, true, "locked while it is open");
+    await ui.press("Stop adding items");
+    await ui.tick(0);
+    assert.equal(ui.webs().length, 0);
+    assert.equal(blinkitLine(ui).uncertain, loaded || undefined);
+    assert.equal(blinkitLine(ui).added, 0);
+    assert.equal(has(ui, "Checkout on Blinkit"), !loaded);
+    t.mock.timers.reset();
+  }
+});
+
 test("a restart between two checkouts of a line whose price changed adds it no more than once", async (t) => {
   let ui = await mixedCart(t);
   await ui.press(/^View cart/);
