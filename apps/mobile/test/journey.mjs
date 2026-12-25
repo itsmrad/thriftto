@@ -353,6 +353,13 @@ export async function launch(
       NotificationFeedbackType: { Success: "success" },
     },
     "expo-location": {},
+    // Our own native views. Only the tabs have one, and only with a switch on.
+    expo: {
+      requireNativeView: (name) => {
+        assert.ok(tabs, `${name} without tabs`);
+        return name;
+      },
+    },
     "expo-system-ui": { setBackgroundColorAsync: async () => {} },
     "expo/fetch": {
       fetch: async (url, options) => {
