@@ -33,8 +33,8 @@ const SERVICE_VALUES = new Set([
   "quick delivery",
 ]);
 const TEXT = /\bbbnow\b|\bbb now\b|\bbigbasket now\b|\bquick delivery\b/i;
-// The bbnow card badge and location bar read "10 mins" / "Delivers in 8 mins".
-const MINUTES = /^(?:delivers in )?\d{1,2} mins?$/i;
+// The badge of a card or product. The page's bar says "Delivers in 8 mins" of the place, not of a product, and is no <header>.
+const MINUTES = /^\d{1,2} mins?$/i;
 // The badge of a card that comes later: "5 hrs". It never proves quick delivery.
 const HOURS = /^\W*(?:delivers in )?(\d{1,2}) ?(?:hrs?|hours?)$/i;
 const SCHEDULED = /\b(?:scheduled?|tomorrow|next[ -]day|delivery slot)\b/i;
