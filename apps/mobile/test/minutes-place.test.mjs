@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createContext, runInContext } from "node:vm";
 import { createElement, useEffect } from "react";
+import { act } from "react-test-renderer";
 import { locationDebugScript, locationScript } from "../capture.bundle.ts";
 import { comparedText, parseHeader } from "../confirm-area.ts";
 import { words } from "../place-words.ts";
@@ -404,6 +405,8 @@ const READ = {
 };
 const LINE = `5th Main Road, Indira Nagar 1st Stage, Indiranagar, Stage 1, ${SHOP}, Bengaluru, Karnataka, 560038`;
 const AWAY = "You are 1.2 km away from this location";
+/** The same on an Android phone: the number is an element of its own in the line. */
+const TWO = "<div><span>116 m</span> away from your current location</div>";
 const seenMap = ({
   field = SEARCH,
   title = "Binnamangala",
@@ -572,6 +575,37 @@ test('Minutes: anything else beside the card in the box of "Confirm" keeps it fo
     assert.deepEqual(onMap(body, STAGE).pressed, [], name);
 });
 
+test("Minutes: the bubble on the map may repeat the card's own title, and no other name", () => {
+  // The map page as it was read on an Android phone: the bubble stands beside Google's map, which hides an empty frame.
+  const page = seenMap({ ...READ, more: TWO });
+  const map = '<div class="gm-style" box="0 110 400 440">Terms</div>';
+  assert.ok(page.includes(map));
+  const bubble = (...texts) =>
+    page.replace(
+      map,
+      `<div box="0 110 360 149">${map.replace("Terms", 'Terms<div aria-hidden="true"><iframe box="0 110 360 149"></iframe></div>')}<div box="130 135 100 28">${texts.map((text) => `<div box="139 140 82 18">${text}</div>`).join("")}</div></div>`,
+    );
+  assert.deepEqual(onMap(bubble(READ.title), STAGE).pressed, ["confirm"]);
+  for (const texts of [
+    ["Domlur"],
+    ["Indiranagar"],
+    ["Binnamangala 2nd Stage"],
+    ["Binnamangala, Domlur"],
+    ["Binnamangala", "Binnamangala"],
+    ["Binnamangala", "Domlur"],
+    ["We don't deliver here"],
+  ])
+    assert.deepEqual(onMap(bubble(...texts), STAGE).pressed, [], texts.join());
+  // The title twice proves nothing: the address line still has to be ours.
+  const wrong = bubble(READ.title);
+  for (const [from, to] of [
+    ["Stage 1", "Stage 2"],
+    ["560038", "560008"],
+    ["Bengaluru", "Mysuru"],
+  ])
+    assert.deepEqual(onMap(wrong.replace(from, to), STAGE).pressed, [], to);
+});
+
 test('Minutes: a high card beside "Confirm" is no layer that hides it', () => {
   const high = seenMap(READ).replace(
     'box="0 560 400 150"',
@@ -586,7 +620,7 @@ test("Minutes: an area without a stage is confirmed on the card with its distanc
     onMap(seenMap({ title, line, more }), where).pressed;
   const rest = "Bengaluru, Karnataka, 560038";
   for (const line of [`Indiranagar, ${rest}`, rest, `9th Main Road, ${rest}`])
-    for (const more of [READ.more, `<div>${AWAY}</div>`, ""])
+    for (const more of [READ.more, `<div>${AWAY}</div>`, TWO, ""])
       assert.deepEqual(pressed("Indiranagar", line, more), ["confirm"], line);
   const PHASE_1 = { locality: "DLF Phase 1, Gurugram", pin: "122002" };
   assert.deepEqual(
@@ -602,6 +636,13 @@ test("Minutes: an area without a stage is confirmed on the card with its distanc
     // The distance says so, and nothing else may.
     ["Indiranagar", rest, "<div>1.2 kms away from Domlur</div>"],
     ["Indiranagar", rest, "<div>12</div>"],
+    // Its second text only as it was seen, and only right behind the distance.
+    ["Indiranagar", rest, "<div>away from your current location</div>"],
+    ["Indiranagar", rest, TWO.replace("your current", "this")],
+    ["Indiranagar", rest, TWO.replace("your current location", "Domlur")],
+    ["Indiranagar", rest, TWO.replace("116 m", "116")],
+    ["Indiranagar", rest, TWO.replace("</span>", "</span><b>Domlur</b>")],
+    ["Domlur", rest, TWO],
     ["Indiranagar", rest, "<div>560071</div>"],
     ["Indiranagar", rest, "<div>Domlur</div>"],
     ["Domlur", rest],
@@ -1181,6 +1222,10 @@ async function site(
     next = STORE,
     /** What stands behind the store's address, once "Confirm" was pressed. */
     home = STORE,
+    /** Each window that is opened afresh has the place of before. */
+    forgets = false,
+    /** Minutes was connected before the app was opened. */
+    restarted,
     at: chosen = area,
   } = {},
 ) {
@@ -1198,6 +1243,7 @@ async function site(
     if (uri !== STORE || !page) return;
     page.context.setTimeout = () => {};
     page = undefined;
+    if (forgets) place = before;
   };
   const web = () => ui.webs().find(({ source }) => source.uri === STORE);
   const native = (href, loading) => ({ nativeEvent: { url: href, loading } });
@@ -1292,12 +1338,13 @@ async function site(
   }
   ui = await launch(t, false, stores, undefined, {
     area: chosen,
+    restarted,
     WebView: StoreWeb,
     injected: (script, uri) => {
       if (uri === STORE && page) runInContext(script, page.context);
     },
   });
-  await ui.press(/^Connect your stores\./);
+  if (!restarted) await ui.press(/^Connect your stores\./);
   return {
     ui,
     seen,
@@ -1407,6 +1454,89 @@ const paths = (...hrefs) => hrefs.map((href) => new URL(href).pathname);
 const stageList = [OTHERS[0], ["Stage 1", `Indiranagar ${END}`], OTHERS[1]]
   .map(([name, line], i) => row(i, name, line))
   .join("");
+
+const shownUris = (it) => it.ui.webs().map(({ source }) => source.uri ?? "");
+for (const os of ["ios", "android"])
+  for (const [name, forgets] of [
+    ["the place is gone", true],
+    ["the place is there, under the card's title", false],
+  ])
+    test(`Minutes: a silent price check gets a second try without a second Confirm, on ${os}, ${name}`, async (t) => {
+      const it = await site(t, {
+        os,
+        at: { ...area, ...STAGE },
+        list: stageList,
+        map: seenMap({ ...READ, more: TWO }),
+        after: `${READ.title}, ${READ.line.replace(", 560038", "")}`,
+        forgets,
+      });
+      await it.ui.press("Sync location to all stores");
+      let checks = 0;
+      let open = false;
+      // The other stores come first, and each waits out its own time.
+      for (let i = 0; i < 200; i++) {
+        await it.run(2_000);
+        const now = shownUris(it).some((uri) => /flipkart.*search/.test(uri));
+        if (now && !open) checks++;
+        open = now;
+      }
+      assert.deepEqual(it.seen.pressed, ["bar", "row1", "confirm"]);
+      // Its own page was read again. Prices are asked for only where it proves the place.
+      assert.ok(it.seen.loads.length > 4, it.seen.loads.join());
+      assert.equal(checks, forgets ? 1 : 2);
+    });
+
+test('Minutes: a place lost since the app was opened gets one Confirm, also when the phone cuts that off, and "Set location" is the user\'s', async (t) => {
+  const it = await site(t, { restarted: true, forgets: true });
+  const confirms = () =>
+    it.seen.pressed.filter((id) => id === "confirm").length;
+  await it.ui.search();
+  for (let i = 0; i < 60 && !confirms(); i++) await it.run(1_000);
+  assert.equal(confirms(), 1);
+  await it.ui.appState("background");
+  await it.ui.tick(60_000);
+  await it.ui.appState("active");
+  await it.run(200_000);
+  await it.ui.search();
+  await it.run(200_000);
+  assert.equal(confirms(), 1);
+  await it.ui.press(/^Connect your stores\./);
+  await it.ui.press(/^Flipkart Minutes, (?:Set|Location|Retry)/);
+  await it.run(30_000);
+  assert.equal(confirms(), 2);
+});
+
+test("Minutes: a connected store that is only read again gets its second look after a failed load, also after our Confirm", async (t) => {
+  const it = await site(t, {
+    at: { ...area, ...STAGE },
+    list: stageList,
+    map: seenMap(READ),
+    after: `${READ.title}, ${READ.line.replace(", 560038", "")}`,
+  });
+  await it.ui.press("Sync location to all stores");
+  for (let i = 0; i < 100 && !it.seen.prices; i++) await it.run(1_000);
+  await it.ui.capture("flipkart.com/search", [
+    {
+      productId: "SAMPLE1234567890",
+      productUrl:
+        "https://www.flipkart.com/sample/p/itm0123456789abc?marketplace=HYPERLOCAL&pid=SAMPLE1234567890",
+      storeId: "web",
+      label: "Sample Milk",
+      variant: "Sample Milk",
+      pack: "500 ml",
+      priceInr: "25",
+      available: true,
+    },
+  ]);
+  await it.run(5_000);
+  it.ui.label("Flipkart Minutes, connected");
+  await act(async () => it.ui.list().look("flipkart-minutes"));
+  for (let i = 0; i < 40 && !it.web(); i++) await it.ui.tick(250);
+  await act(async () => it.web().onError({ nativeEvent: {} }));
+  await it.run(60_000);
+  it.ui.label("Flipkart Minutes, connected");
+  assert.deepEqual(it.seen.pressed, ["bar", "row1", "confirm"]);
+});
 
 for (const os of ["ios", "android"])
   for (const loads of [true, false])
