@@ -79,6 +79,8 @@ async function add(
     rewritten?: { at: number; href: string };
     /** When BigBasket's page has the answer to its own second question for the list. */
     refetched?: number;
+    /** How long the page was open when the script came. */
+    opened?: number;
     /** Called at every step of the clock. */
     tick?: (elapsed: number, document: Document) => void;
     /** Called once the script has found the card, before its last look and the press. */
@@ -151,7 +153,7 @@ async function add(
         pathname: new URL(href).pathname,
       },
       performance: {
-        now: () => elapsed,
+        now: () => (options.opened ?? 0) + elapsed,
         getEntriesByType: () =>
           elapsed >= (options.refetched ?? Infinity)
             ? [
@@ -459,6 +461,7 @@ function checkout(provider: Provider) {
   return {
     timers,
     outcome: () => outcome,
+    begun: () => run?.event("line", { type: "loading", alive: true, url }),
     started: () =>
       run?.event("line", { type: "loading", switched: true, alive: true, url }),
     says: (message: object) =>
@@ -488,8 +491,85 @@ test("the app keeps the page open until the script has waited, pressed and read 
     const dead = checkout(store);
     assert.equal(dead.timers[0]?.ms, 30_000);
     dead.timers[0]?.fn();
+    if (store === "bigbasket") {
+      // Its page may only be about to begin: once more as long.
+      assert.equal(dead.outcome(), undefined);
+      assert.equal(dead.timers[1]?.ms, 30_000);
+      dead.timers[1]?.fn();
+    }
     assert.ok(untouched(dead.outcome()));
   }
+});
+
+test("BigBasket: a page that has begun keeps its 120 s though its load ends late, and the line stays free without a press", () => {
+  const slow = () => {
+    const page = checkout("bigbasket");
+    page.begun();
+    page.timers[0]?.fn();
+    assert.equal(page.outcome(), undefined, "30 s are not its end");
+    assert.equal(page.timers[1]?.ms, 90_000);
+    return page;
+  };
+  // Its load never ends: nothing can have been pressed.
+  const never = slow();
+  never.timers[1]?.fn();
+  const outcome = never.outcome();
+  assert.equal(outcome?.status === "failed" && outcome.reason, "too_slow");
+  assert.ok(untouched(outcome));
+  // Its load ends after 35 s, and the script says how it went.
+  const late = slow();
+  late.started();
+  late.says({
+    status: "added",
+    added: 1,
+    priceInr: saved("bigbasket").priceInr,
+  });
+  assert.equal(late.outcome()?.status, "added");
+  // From the script on a press is possible, so without an answer the line isn't free.
+  const silent = slow();
+  silent.started();
+  for (const { fn, ms } of [...silent.timers]) if (ms) fn();
+  assert.ok(silent.outcome());
+  assert.ok(!untouched(silent.outcome()));
+});
+
+test("BigBasket: a document after 12 s, cards after 20 s and minutes after 33 s are one press; without minutes none", async () => {
+  const [comes, minutes] = [8_000, 21_000];
+  const { result, pressed } = await add("bigbasket", {
+    href: opened,
+    comes,
+    opened: 12_000,
+    refetched: minutes - 500,
+    html: gold({ eta: "2 hrs" }),
+    tick: (now, document) => {
+      if (now < minutes) return;
+      for (const el of document.querySelectorAll("li div"))
+        if (el.textContent === "2 hrs") el.textContent = "5 mins";
+    },
+  });
+  assert.equal(result.status, "added", JSON.stringify(result));
+  assert.deepEqual(pressed, [first.bigbasket]);
+  for (const eta of ["", "2 hrs"]) {
+    const never = await add("bigbasket", {
+      href: opened,
+      comes,
+      opened: 12_000,
+      html: gold({ eta }),
+    });
+    assert.equal(never.result.reason, "not_quick");
+    assert.deepEqual(never.pressed, []);
+    assert.ok(never.coded);
+    assert.ok(never.elapsed >= 33_000 && never.elapsed < 34_000);
+  }
+  // Its load ended so late that no time is left to prove a press.
+  const late = await add("bigbasket", {
+    href: opened,
+    opened: 95_000,
+    html: gold({ eta: "2 hrs" }),
+  });
+  assert.equal(late.result.reason, "too_slow");
+  assert.deepEqual(late.pressed, []);
+  assert.ok(late.elapsed <= 5_250, `${late.elapsed}`);
 });
 
 for (const store of names)

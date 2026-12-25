@@ -551,7 +551,11 @@ export function runJobs<T>(options: {
         takeOver(run, other, !!other.alive && stays);
       if (!run.release && !stays)
         return finish(job.id, run.last ?? options.timeout(job));
-    } else if (!options.patient || !run.alive)
+    } else if (
+      !options.patient ||
+      // BigBasket's page may begin only after that. Until it does it gets twice the limit, then the longer time.
+      (!run.alive && job.provider !== "bigbasket")
+    )
       return finish(job.id, run.last ?? options.timeout(job));
     run.extended = true;
     extend(run, ms);

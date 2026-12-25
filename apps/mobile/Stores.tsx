@@ -3296,6 +3296,8 @@ function JobPage({
   const listed =
     (job.kind === "search" || (job.provider === "bigbasket" && job.label)) &&
     ["blinkit", "zepto", "bigbasket", "jiomart"].includes(job.provider);
+  /** An add at BigBasket, too, gets its longer time from the moment its page begins, long before the load has ended. */
+  const begins = job.kind === "search" || job.provider === "bigbasket";
   const failed = () => {
     diagnostic?.finish("uncertain", "load_error");
     channel.invalidate();
@@ -3306,12 +3308,10 @@ function JobPage({
     ...shared,
     ...position,
     ref: web,
-    ...((job.kind === "search" || listed) && {
+    ...(begins && {
       injectedJavaScriptBeforeContentLoaded:
         position.injectedJavaScriptBeforeContentLoaded +
-        (job.kind === "search"
-          ? `if(window===top)window.ReactNativeWebView?.postMessage(${JSON.stringify(ALIVE)});`
-          : "") +
+        `if(window===top)window.ReactNativeWebView?.postMessage(${JSON.stringify(ALIVE)});` +
         (listed
           ? `(()=>{if(window!==top||!${JSON.stringify(searchDestinations(job.url))}.includes(location.href))return;const store=${JSON.stringify(job.provider)};${listingScript}})();`
           : "") +
@@ -3399,10 +3399,7 @@ function JobPage({
       if (!started.current) return;
       if (nativeEvent.data === ALIVE) {
         const origin = URL.parse(job.url)?.origin;
-        if (
-          job.kind === "search" &&
-          URL.parse(nativeEvent.url)?.origin === origin
-        )
+        if (begins && URL.parse(nativeEvent.url)?.origin === origin)
           report(job.id, { type: "loading", url: job.url, alive: true });
         return;
       }

@@ -110,6 +110,8 @@ type Play = {
   debug?: () => void;
   /** A slow phone: every timer of a second or more comes this much later. */
   slow?: number;
+  /** When BigBasket's page has the answer to its own second question for its list, in ms from the job's start. */
+  refetched?: number;
   /** Android: when the page is drawn, before its only load ends. The early reader starts then. */
   drawn?: number;
 };
@@ -275,6 +277,13 @@ function play(t: TestContext, options: Play) {
         ...(options.debug && { scrollTo: options.debug }),
         URL,
         URLSearchParams,
+        performance: {
+          now: () => 0,
+          getEntriesByType: () =>
+            Date.now() - start >= (options.refetched ?? Infinity)
+              ? [{ name: "https://www.bigbasket.com/listing-svc/v4/products" }]
+              : [],
+        },
         DOMParser,
         ...(on && {
           innerWidth: 400,
@@ -408,6 +417,7 @@ test("BigBasket's slow page gets the time it needs, and goods that only come lat
   const slots = play(t, {
     provider,
     ends: [1_000],
+    refetched: 6_500,
     page: () => listing(provider, 2).replaceAll("10 mins", "Tomorrow"),
   });
   assert.ok(slots.ms < 15_000, `${slots.ms}`);
@@ -2137,11 +2147,11 @@ test("BigBasket's cards that come late get time for their minutes too", (t) => {
 
 test("BigBasket's cards that are only for later give no price, early or late, and wait little longer", (t) => {
   const provider = "bigbasket";
-  // Their minutes get 12 s from the first cards. Without a place to stay open, the app's limit ends a page before that.
+  // Their minutes may come until the page's second list stands there. Without a place to stay open, the app's limit ends a page before that.
   for (const [cardsAt, answered, late, outcome] of [
-    [2_000, 16_000, false, "quickService"],
-    [9_000, 23_000, false, "quickService"],
-    [22_000, 36_500, true, "quickService"],
+    [2_000, 12_000, false, "quickService"],
+    [9_000, 19_000, false, "quickService"],
+    [22_000, 32_000, true, "quickService"],
     [22_000, 30_000, false, "quickService"],
   ] as const) {
     const run = play(t, {
@@ -2149,6 +2159,7 @@ test("BigBasket's cards that are only for later give no price, early or late, an
       late,
       begins: 1_000,
       ends: [1_000],
+      refetched: cardsAt + 4_500,
       page: (ms) =>
         ms < cardsAt
           ? "<main></main>"
@@ -2273,14 +2284,15 @@ test("BigBasket's cards that never say a time are unconfirmed only 25 s after th
   }
 });
 
-test("BigBasket's header that has no number yet keeps hours waiting, and a card without a time is never quick", (t) => {
+test("BigBasket's hours wait for its page's second list, and a card without a time is never quick", (t) => {
+  // Hours first, as in the page's own data, and minutes long after them.
   const waiting = play(t, {
     provider: "bigbasket",
     late: true,
     begins: 500,
     ends: [1_000],
-    page: (ms) =>
-      `<header>Delivers in ${ms < 20_000 ? "..." : "5 mins"}</header>${bigbasketList(ms < 20_000 ? "2 hrs" : "5 mins", "3")}`,
+    refetched: 19_000,
+    page: (ms) => bigbasketList(ms < 20_500 ? "2 hrs" : "5 mins", "3"),
   });
   assert.equal(waiting.count, 5, waiting.outcome);
   // Three cards in minutes count at once, two without a time never.
@@ -2288,6 +2300,7 @@ test("BigBasket's header that has no number yet keeps hours waiting, and a card 
     play(t, {
       provider: "bigbasket",
       ends: [1_000],
+      refetched: 6_500,
       page: () =>
         [1, 2, 3, 4, 5]
           .map((n) =>
@@ -2298,10 +2311,10 @@ test("BigBasket's header that has no number yet keeps hours waiting, and a card 
   const quick = mixed("5 mins");
   assert.equal(quick.count, 3);
   assert.ok(quick.ms < 3_000, `${quick.ms}`);
-  // Some cards say hours, so the page has its times: the usual 12 s are enough.
+  // Some cards say hours, so the second list has its times.
   const hours = mixed("2 hrs");
   assert.equal(hours.outcome, "quickService");
-  assert.ok(hours.ms <= 15_000, `${hours.ms}`);
+  assert.ok(hours.ms <= 12_000, `${hours.ms}`);
 });
 
 test("BigBasket's fast page answers as soon as its minutes stand still", (t) => {
@@ -2321,8 +2334,8 @@ test("BigBasket's fast page answers as soon as its minutes stand still", (t) => 
 
 test("BigBasket's hours for good are told as hours after a late document, too, and at once where the page can't stay", (t) => {
   for (const [end, late, latest] of [
-    [25_000, true, 39_500],
-    [35_000, true, 49_500],
+    [25_000, true, 36_500],
+    [35_000, true, 46_500],
     [25_000, false, 30_000],
   ] as const) {
     const run = play(t, {
@@ -2330,6 +2343,7 @@ test("BigBasket's hours for good are told as hours after a late document, too, a
       late,
       begins: 1_000,
       ends: [end],
+      refetched: end + 6_500,
       page: () => bigbasketList("2 hrs", "2"),
     });
     const at = `document at ${end} ms, late place ${late}: ${run.ms}`;
@@ -2352,17 +2366,23 @@ test("BigBasket's cards that are in minutes at once are not waited for", (t) => 
   assert.ok(run.ms < 3_000, `${run.ms}`);
 });
 
-test("BigBasket's hours stay hours when no second list comes", (t) => {
-  const run = play(t, {
-    provider: "bigbasket",
-    ends: [1_000],
-    page: (ms) => bigbasketList(ms < 1_700 ? "" : "2 hrs", "2"),
-  });
-  assert.deepEqual(
-    [run.outcome, run.result.status === "no_results" && run.result.says],
-    ["no_results", "hoursOnly:2-2"],
-  );
-  assert.ok(run.ms <= 14_250, `${run.ms}`);
+test("BigBasket's hours stay hours: soon after the second list, or 25 s after the cards if none is seen", (t) => {
+  for (const [refetched, latest] of [
+    [6_500, 11_500],
+    [Infinity, 28_500],
+  ] as const) {
+    const run = play(t, {
+      provider: "bigbasket",
+      ends: [1_000],
+      refetched,
+      page: (ms) => bigbasketList(ms < 1_700 ? "" : "2 hrs", "2"),
+    });
+    assert.deepEqual(
+      [run.outcome, run.result.status === "no_results" && run.result.says],
+      ["no_results", "hoursOnly:2-2"],
+    );
+    assert.ok(run.ms <= latest, `${run.ms}`);
+  }
 });
 
 test("BigBasket's photos, minutes and header that change all the time keep no price back", (t) => {

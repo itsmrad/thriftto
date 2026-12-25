@@ -28,7 +28,13 @@ import {
 } from "./cover";
 import type { ListingMap } from "./listing";
 import { lookAway, SURE_MS } from "./location-inject";
-import { pageState, placeComes } from "./page-state";
+import {
+  bigbasketListed,
+  pageState,
+  placeComes,
+  secondList,
+  watchLists,
+} from "./page-state";
 import { sensitivePath } from "./paths";
 import { refuses, saying } from "./press";
 import { parserFor } from "./store-parser";
@@ -76,6 +82,7 @@ const LATE_MS = 30_000;
  */
 const STEADY_MS = 2000;
 const LOOK_MS = 500;
+const LOOK_EVERY_MS = 250;
 const STALL_MS = 1500;
 /** A bar with a value says how far something is, such as free delivery, not that the page loads. */
 const BUSY =
@@ -152,7 +159,7 @@ async function until<T>(
     const now = Date.now();
     const value = check();
     if (value !== undefined || now - started - paused() >= ms) return value;
-    await sleep(250);
+    await sleep(LOOK_EVERY_MS);
   }
 }
 
@@ -1648,14 +1655,12 @@ async function run(id: string, quantity: number, expected: string) {
   const limit = slow ? SLOW_MS : late ? LATE_MS : zepto ? ZEPTO_MS : SETTLE_MS;
   const bigbasket = late && hostProvider(url) === "bigbasket";
   const usual = limit + STEADY_MS + 500;
-  // A slow device: the time counts from the first products, and the press must still be confirmed within the app's 120 s.
+  // A slow device: the time counts from the first products. No press comes later than 100 s after the page's opening,
+  // so that the store's answer still gets its time within the app's 120 s.
   const patience = bigbasket
-    ? Math.max(
-        usual,
-        Math.min(
-          usual + UNTIMED_MS,
-          100_000 - (typeof performance === "object" ? performance.now() : 0),
-        ),
+    ? Math.min(
+        usual + UNTIMED_MS,
+        100_000 - (typeof performance === "object" ? performance.now() : 0),
       )
     : usual;
   const began = Date.now();
@@ -1665,7 +1670,7 @@ async function run(id: string, quantity: number, expected: string) {
     bigbasket &&
     drawn !== undefined &&
     Date.now() - drawn < UNTIMED_MS &&
-    ((refetches && !secondList(LIST_LOOK_MS)) || bigbasketUntimed(document));
+    ((refetches && !secondList(LOOK_EVERY_MS)) || bigbasketUntimed(document));
   /** Our card's "Add" and price, for how long they stand there, and when we last looked. */
   let held:
     | { button: Element; priceInr: string; ms: number; last: number }
@@ -1744,11 +1749,15 @@ async function run(id: string, quantity: number, expected: string) {
         lookAway() === undefined &&
         unclear(id)) || {
         status: "failed",
-        reason: unmarked
-          ? "not_quick"
-          : unsettled
+        // Cut short, it says nothing about quick delivery yet.
+        reason:
+          bigbasket && !ready
             ? "too_slow"
-            : "price_unreadable",
+            : unmarked
+              ? "not_quick"
+              : unsettled
+                ? "too_slow"
+                : "price_unreadable",
         added: 0,
       },
       untapped,
