@@ -630,7 +630,7 @@ test("restart: the stores that answered the first search have their places read 
   let shown;
   for (let second = 1; second <= 600; second++) {
     await ui.tick(1000);
-    assert.ok(ui.webs().length <= 2, "a third page");
+    assert.ok(ui.webs().length <= 3, "two that work, and the late one");
     for (const store of quick) {
       if (!pageOf(ui, store)) continue;
       if (setUps(ui).includes(pageOf(ui, store))) {

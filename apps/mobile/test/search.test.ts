@@ -4,6 +4,7 @@ import { PROVIDERS, type Provider, type ReviewItem } from "../capture.ts";
 import { closedMinutes, minutesClosure } from "../minutes-hours.ts";
 import {
   activeSyncStores,
+  closeLatePage,
   connectionState,
   deliver,
   groupByPack,
@@ -813,8 +814,8 @@ test("a slow page that lives gives its place to the next store and still counts 
   for (const id of state.open) alive(id as Provider);
   t.mock.timers.tick(20_000);
   assert.equal(state.late, second);
-  // Blinkit's 30 s and then BigBasket's.
-  t.mock.timers.tick(40_000);
+  // Blinkit's page keeps its place for 60 s, BigBasket's ends after its 30, then JioMart's never begins.
+  for (let s = 0; s < 70; s++) t.mock.timers.tick(1_000);
   assert.deepEqual(state.open, [second]);
   assert.equal(state.done, 1, "the search is done without the late store");
   run.event(second, {
@@ -937,12 +938,185 @@ test("ending one store's page leaves the others' pages, answers and time limits 
   );
 });
 
-test("with the late place taken a slow page ends at its limit", (t) => {
+const milkAt = (id: Provider) =>
+  ({ type: "error", url: searchUrl(id, "milk"), statusCode: 500 }) as const;
+
+test("two stores past their limits both count when they answer later, and one that never begins ends", (t) => {
+  const { state, updates, alive, run } = lateSearch(t, [
+    "blinkit",
+    "zepto",
+    "amazon-now",
+  ]);
+  const opened = new Map<string, number>();
+  let most = 0;
+  const until = (seconds: number) => {
+    while (Date.now() < 1_000_000 + seconds * 1_000) {
+      t.mock.timers.tick(500);
+      most = Math.max(most, state.open.length);
+      for (const id of state.open)
+        if (!opened.has(id)) opened.set(id, (Date.now() - 1_000_000) / 1_000);
+    }
+  };
+  // Neither Blinkit nor Zepto has begun: Zepto gets the late place, and the next store starts as before.
+  until(20);
+  assert.equal(state.late, "zepto");
+  assert.equal(opened.get("amazon-now"), 20);
+  alive("amazon-now");
+  // Blinkit never begins, and holds up nobody.
+  until(30);
+  assert.deepEqual(updates, [["blinkit", "timed_out", false]]);
+  until(35);
+  alive("zepto");
+  until(55);
+  assert.deepEqual(state.open.toSorted(), ["amazon-now", "zepto"]);
+  run.event("amazon-now", milkAt("amazon-now"));
+  assert.equal(state.done, 1);
+  until(100);
+  run.event("zepto", milkAt("zepto"));
+  assert.deepEqual(updates.slice(1), [
+    ["amazon-now", "attention", false],
+    ["zepto", "attention", true],
+  ]);
+  assert.equal(most, 3);
+  assert.deepEqual([state.open, state.done], [[], 1]);
+});
+
+test("a page that hasn't begun waits twice its limit in the late place, not longer", (t) => {
+  const { state, updates } = lateSearch(t, ["zepto"]);
+  t.mock.timers.tick(20_000);
+  t.mock.timers.tick(19_999);
+  assert.deepEqual([state.open, state.late], [["zepto"], "zepto"]);
+  t.mock.timers.tick(1);
+  assert.deepEqual(updates, [["zepto", "timed_out", true]]);
+  assert.deepEqual([state.open, state.done], [[], 1]);
+});
+
+test("a slow page keeps its working place until the late one is free, and the stores in line go on beside it", (t) => {
+  const { state, updates, alive, run } = lateSearch(t, [
+    "blinkit",
+    "zepto",
+    "bigbasket",
+    "amazon-now",
+    "jiomart",
+  ]);
+  alive("blinkit");
+  alive("zepto");
+  t.mock.timers.tick(20_000);
+  assert.deepEqual(state.open, ["blinkit", "zepto", "bigbasket"]);
+  alive("bigbasket");
+  t.mock.timers.tick(10_000);
+  assert.deepEqual(state.open, ["blinkit", "zepto", "bigbasket"]);
+  assert.equal(updates.length, 0);
+  // One is kept already: a third slow page leaves its place, so the line moves.
+  t.mock.timers.tick(20_000);
+  assert.deepEqual(updates, [["bigbasket", "timed_out", false]]);
+  assert.deepEqual(state.open, ["blinkit", "zepto", "amazon-now"]);
+  // The late place is free: Blinkit's page moves there, with its longer time, and the last store starts.
+  run.event("zepto", milkAt("zepto"));
+  assert.equal(state.late, "blinkit");
+  assert.deepEqual(state.open, ["blinkit", "amazon-now", "jiomart"]);
+  t.mock.timers.tick(LATE_PAGE_MS - 50_001);
+  assert.ok(state.open.includes("blinkit"));
+  t.mock.timers.tick(1);
+  assert.deepEqual(updates.at(-1), ["blinkit", "timed_out", true]);
+});
+
+test("with the late place taken a slow page ends at its limit if it hasn't begun, else at twice its limit", (t) => {
   const release = takeLatePlace(() => {});
   t.after(() => release?.());
-  const { state, updates, alive } = lateSearch(t, ["instamart"]);
+  const { state, updates, alive } = lateSearch(t, ["zepto", "instamart"]);
   alive("instamart");
   t.mock.timers.tick(20_000);
-  assert.deepEqual(updates, [["instamart", "timed_out", false]]);
+  assert.deepEqual(updates, [["zepto", "timed_out", false]]);
+  assert.deepEqual([state.open, state.late], [["instamart"], ""]);
+  t.mock.timers.tick(20_000);
+  assert.deepEqual(updates.at(-1), ["instamart", "timed_out", false]);
   assert.deepEqual(state.open, []);
+});
+
+/** Seconds from the start of the search: the clock goes on in steps, as each timer counts from the moment it is set. */
+const clock = (t: TestContext) => (seconds: number) => {
+  while (Date.now() < 1_000_000 + seconds * 1_000) t.mock.timers.tick(500);
+};
+
+test("a page that hadn't begun at its limit costs no price of one that had", (t) => {
+  const { state, updates, alive, run } = lateSearch(t, ["blinkit", "zepto"]);
+  const until = clock(t);
+  alive("blinkit");
+  until(20);
+  assert.equal(state.late, "zepto");
+  until(35);
+  alive("zepto");
+  until(59);
+  assert.deepEqual(state.open, ["blinkit", "zepto"], "both go on");
+  // Blinkit needs the longer time now.
+  until(61);
+  assert.deepEqual([state.open, state.late], [["blinkit"], "blinkit"]);
+  assert.deepEqual(updates, [["zepto", "timed_out", false]]);
+  until(75);
+  run.event("blinkit", milkAt("blinkit"));
+  assert.deepEqual(updates.at(-1), ["blinkit", "attention", true]);
+});
+
+for (const begins of [undefined, 35])
+  test(`four slow stores as seen on 25 Dec 2026: only Zepto is lost, which ${begins ? `begins at ${begins} s and stays silent` : "never begins"}`, (t) => {
+    const { state, updates, alive, run } = lateSearch(t, [
+      "blinkit",
+      "zepto",
+      "bigbasket",
+      "amazon-now",
+    ]);
+    const until = clock(t);
+    const answers = (id: Provider) => {
+      assert.ok(state.open.includes(id), `${id} is still open`);
+      run.event(id, milkAt(id));
+      assert.deepEqual(updates.at(-1)?.slice(0, 2), [id, "attention"]);
+    };
+    alive("blinkit");
+    until(20.5);
+    alive("bigbasket");
+    until(begins ?? 38);
+    if (begins) alive("zepto");
+    until(39);
+    // Zepto's page and the two that work: the last store had to wait.
+    assert.deepEqual(state.open, ["blinkit", "zepto", "bigbasket"]);
+    answers("blinkit");
+    assert.deepEqual(state.open, ["zepto", "bigbasket", "amazon-now"]);
+    alive("amazon-now");
+    until(68.5);
+    assert.equal(state.open.includes("zepto"), !!begins);
+    // Amazon Now is at its limit now, and gets the late place.
+    until(69.5);
+    assert.deepEqual(state.open, ["bigbasket", "amazon-now"]);
+    until(70);
+    answers("bigbasket");
+    until(150);
+    answers("amazon-now");
+    assert.deepEqual(
+      updates.filter(([, status]) => status === "timed_out").map(([id]) => id),
+      ["zepto"],
+    );
+    assert.deepEqual([state.open, state.done], [[], 1]);
+  });
+
+test("a late page that the app closes, as in the background, moves no other page and opens none", (t) => {
+  const { state, updates, alive } = lateSearch(t, [
+    "blinkit",
+    "zepto",
+    "bigbasket",
+    "amazon-now",
+  ]);
+  const until = clock(t);
+  alive("blinkit");
+  alive("zepto");
+  until(31);
+  assert.deepEqual(
+    [state.open, state.late],
+    [["blinkit", "zepto", "bigbasket"], "zepto"],
+  );
+  closeLatePage();
+  assert.deepEqual(updates, [["zepto", "timed_out", true]]);
+  assert.deepEqual([state.open, state.late], [["blinkit", "bigbasket"], ""]);
+  until(45);
+  assert.deepEqual([state.open, state.late], [["blinkit", "bigbasket"], ""]);
 });

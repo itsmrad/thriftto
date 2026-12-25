@@ -65,7 +65,7 @@ test("Instamart's prices are added when they come after a minute", async (t) => 
 });
 
 for (const alive of [true, false])
-  test(`a page that ${alive ? "has only begun is slow" : "never began didn't load"}`, async (t) => {
+  test(`a page that ${alive ? "has only begun is slow" : "never began ends after twice its limit"}`, async (t) => {
     const ui = await launch(t, false, ["instamart"]);
     await ui.search();
     const [web] = pages(ui, "swiggy");
@@ -76,9 +76,40 @@ for (const alive of [true, false])
     await ui.load(web);
     if (alive) await ui.send(web, "thriftto-alive");
     await ui.tick(20_000);
+    assert.equal(pages(ui, "swiggy").length, 1);
+    ui.label("Instamart: Loading prices");
+    await ui.tick(20_000);
     assert.equal(pages(ui, "swiggy").length, alive ? 1 : 0);
     ui.label(alive ? "Instamart: Loading prices" : /^Instamart didn’t load/);
   });
+
+test("two late stores' prices both come onto the screen, from one load each", async (t) => {
+  const ui = await launch(t, false, ["blinkit", "zepto", "amazon-now"]);
+  await ui.search();
+  await ui.capture("blinkit", [milk("blinkit", 31)]);
+  // Zepto's page hasn't begun at its 20 s. Amazon Now's has, but its reader has waited in vain.
+  await ui.tick(20_000);
+  await ui.capture("amazon", nothingYet);
+  await ui.tick(10_000);
+  ui.label("Zepto: Loading prices");
+  ui.label(/^Amazon Now: /);
+  assert.equal(ui.webs().length, 2);
+  // Amazon Now's page has the script already: a second load would be another page.
+  const [amazon] = pages(ui, "amazon");
+  const context = JSON.parse(
+    /const context=(.*?);/.exec(amazon.injectedJavaScript)[1],
+  );
+  const data = JSON.stringify({
+    type: "thriftto-capture",
+    page: "ok",
+    candidates: [milk("amazon-now", 27)],
+  });
+  await ui.send(amazon, JSON.stringify({ ...context, data }));
+  await ui.capture("zepto", [milk("zepto", 25)]);
+  for (const name of ["Blinkit", "Zepto", "Amazon Now"])
+    ui.label(`${name}: 1 found`);
+  for (const host of ["zepto", "amazon"]) assert.equal(loads(ui, host), 1);
+});
 
 test("a late page ends after two minutes, and nothing loads it again", async (t) => {
   const ui = await lateInstamart(t);
@@ -157,10 +188,13 @@ test("another store's late page leaves its place to Instamart's", async (t) => {
   await ui.capture("swiggy", nothingYet);
   await ui.tick(20_000);
   ui.label("Instamart: Loading prices");
+  // Zepto's page goes on in Instamart's old place, up to twice its limit.
+  assert.equal(pages(ui, "zepto").length, 1);
+  assert.equal(pages(ui, "swiggy").length, 1);
+  await ui.tick(20_000);
   ui.label(/^Zepto didn’t load/);
   assert.equal(pages(ui, "zepto").length, 0);
-  assert.equal(pages(ui, "swiggy").length, 1);
-  await ui.tick(40_000);
+  await ui.tick(20_000);
   await ui.capture("swiggy", [milk("instamart", 25)]);
   ui.label("Instamart: 1 found");
   await ui.tick(200_000);
