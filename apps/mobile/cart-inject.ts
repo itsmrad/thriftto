@@ -17,7 +17,7 @@ import {
   SAYS_NO,
 } from "@thriftto/capture";
 import { askingSheets, overlaid, xtraSaver } from "./address-search";
-import { bigbasketSpellings, ELSEWHERE } from "./bridge";
+import { addDestinations, ELSEWHERE } from "./bridge";
 import { type Look, MAX_STEPS, safeNodes } from "./cart-diagnostic";
 import {
   dialogs,
@@ -109,13 +109,14 @@ const params = view.__thrifttoCart as
 const paise = (inr: string) => Math.round(Number(inr) * 100);
 let added = 0;
 const url = new URL(location.href);
-/** BigBasket's page may write its search's address in another way meanwhile. It is still the same search. */
-const spellings = bigbasketSpellings(url.href);
-const sameAddress = () =>
-  location.href === url.href || spellings.includes(location.href);
+/** The page may write its search's address in another way meanwhile. It is still the same search. */
+const spellings = addDestinations(url.href);
+const sameAddress = () => spellings.includes(location.href);
 /** Opened like this, BigBasket's page asks for its cards once more and then draws them anew. */
 const refetches =
-  spellings.length > 0 && url.searchParams.get("sorted_on") === "relevance";
+  url.origin === "https://www.bigbasket.com" &&
+  spellings.length > 1 &&
+  url.searchParams.get("sorted_on") === "relevance";
 if (refetches) watchLists();
 const blinkit =
   url.hostname === "blinkit.com" || url.hostname === "www.blinkit.com";
