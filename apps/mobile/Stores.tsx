@@ -3221,7 +3221,8 @@ function JobPage({
   );
   function inject(url: string) {
     if (identity.wait(() => inject(url))) return;
-    if (atDocumentEnd || (injectedCart.current && url === job.url)) return;
+    // An add runs once, also where the page writes its address in another way.
+    if (atDocumentEnd || injectedCart.current) return;
     // Android: this document already has the script.
     if (!design.ios && injected.current === channel) return;
     // Android: a page was left for this search's next one before its load had ended.
@@ -3371,7 +3372,9 @@ function JobPage({
         channel.allows(request.url) &&
         (!started.current ||
           canReload(request.url) ||
-          (started.current === job.url && request.url !== job.url) ||
+          (job.kind === "search" &&
+            started.current === job.url &&
+            request.url !== job.url) ||
           (job.kind === "search" &&
             job.provider === "amazon-now" &&
             request.url !== started.current &&

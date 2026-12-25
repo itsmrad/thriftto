@@ -15,7 +15,7 @@ import {
   SAYS_NO,
 } from "@thriftto/capture";
 import { askingSheets, overlaid } from "./address-search";
-import { ELSEWHERE } from "./bridge";
+import { bigbasketSpellings, ELSEWHERE } from "./bridge";
 import { type Look, MAX_STEPS, safeNodes } from "./cart-diagnostic";
 import {
   dialogs,
@@ -98,13 +98,31 @@ const params = view.__thrifttoCart as
 const paise = (inr: string) => Math.round(Number(inr) * 100);
 let added = 0;
 const url = new URL(location.href);
+/** BigBasket's page may write its search's address in another way meanwhile. It is still the same search. */
+const spellings = bigbasketSpellings(url.href);
+const sameAddress = () =>
+  location.href === url.href || spellings.includes(location.href);
+/** Opened like this, BigBasket's page asks for its cards once more and then draws them anew. */
+const refetches =
+  spellings.length > 0 && url.searchParams.get("sorted_on") === "relevance";
+/** Its first list has a store of its own, so a card is pressed only once the second one is there. */
+const refetched = () =>
+  typeof performance === "object" &&
+  performance
+    .getEntriesByType("resource")
+    .some(
+      ({ name }) => parseUrl(name)?.pathname === "/listing-svc/v4/products",
+    );
+if (refetches && typeof performance === "object")
+  // A page with many pictures would fill the usual 250 lines before that.
+  performance.setResourceTimingBufferSize?.(2_000);
 const blinkit =
   url.hostname === "blinkit.com" || url.hostname === "www.blinkit.com";
 const originalDocument = document;
 function active() {
   return (
     document === originalDocument &&
-    location.href === url.href &&
+    sameAddress() &&
     !sensitivePath(location.href)
   );
 }
@@ -1661,6 +1679,15 @@ async function run(id: string, quantity: number, expected: string) {
       if (!unsettled || !found || basketUnknown(found.button)) held = undefined;
       else {
         if (found.count) return found;
+        // Without the second list the first one counts, as late as a card in hours is given up.
+        if (
+          refetches &&
+          Date.now() - (drawn ??= Date.now()) < REFRESH_MS &&
+          !refetched()
+        ) {
+          held = undefined;
+          return;
+        }
         const { button, priceInr } = found;
         const last = Date.now();
         const gap = held ? last - held.last : 0;
@@ -1681,7 +1708,9 @@ async function run(id: string, quantity: number, expected: string) {
           Date.now() - drawn >=
             (unmarked && hostProvider(url) === "bigbasket"
               ? REFRESH_MS
-              : SETTLE_MS))
+              : refetches && unsettled
+                ? REFRESH_MS + SETTLE_MS
+                : SETTLE_MS))
         ? "missing"
         : undefined;
     },

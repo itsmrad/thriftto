@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
 import { parseHTML } from "linkedom";
+import { searchDestinations } from "../bridge.ts";
 import { captureScript } from "../capture.bundle.ts";
 import { sensitivePath } from "../paths.ts";
 import { SEARCH_PAGES, searchUrl } from "../search.ts";
@@ -87,6 +88,32 @@ test("BigBasket's search is read as thriftto opens it, and with no other part in
     url.replace("q=farm%20eggs&", ""),
   ])
     assert.equal(inject(other).reads(), 0, other);
+});
+
+test("BigBasket's page may write the same search in another way, but no other word and no other part", () => {
+  for (const words of ["farm eggs", "lay's chips", "अंडे", "50% milk & tea"]) {
+    const url = searchUrl("bigbasket", words);
+    const known = searchDestinations(url);
+    const q = new URLSearchParams({ q: words }).toString();
+    const base = "https://www.bigbasket.com/ps/?";
+    for (const same of [
+      url,
+      `${base}${q}`,
+      `${base}${q}&sorted_on=relevance&page=1`,
+      `${base}page=1&${q}&sorted_on=relevance`,
+      `${base}sorted_on=relevance&page=1&q=${encodeURIComponent(words)}`,
+    ])
+      assert.ok(known.includes(same), same);
+    for (const href of known) {
+      const { pathname, searchParams } = new URL(href);
+      assert.equal(pathname, "/ps/");
+      assert.deepEqual(searchParams.getAll("q"), [words]);
+      assert.ok(inject(href).reads(), href);
+    }
+    assert.ok(!known.includes(searchUrl("bigbasket", `${words} x`)));
+    assert.ok(!known.includes(`${url}&nc=as`));
+    assert.ok(!known.includes(url.replace("page=1", "page=2")));
+  }
 });
 
 test("settling capture stops before reads after URL or document replacement", () => {

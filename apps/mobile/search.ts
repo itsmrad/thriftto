@@ -922,6 +922,8 @@ export function settleSearch(
       job.provider === "amazon-now" && job.storefrontQuery
         ? nowListing(job.storefrontQuery)
         : event.listingUrl &&
+            // Only as we open it does BigBasket's page ask for its cards once more, and an add needs that, too.
+            job.provider !== "bigbasket" &&
             searchDestinations(job.url).includes(event.listingUrl)
           ? event.listingUrl
           : job.url;

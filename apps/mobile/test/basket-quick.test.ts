@@ -74,13 +74,19 @@ async function add(
     before?: string;
     params?: object;
     listing?: ListingMap;
+    /** The page's address, and the one it gives itself after `at` ms. */
+    href?: string;
+    rewritten?: { at: number; href: string };
+    /** When BigBasket's page has the answer to its own second question for the list. */
+    refetched?: number;
     /** Called at every step of the clock. */
     tick?: (elapsed: number, document: Document) => void;
     /** Called once the script has found the card, before its last look and the press. */
     found?: (document: Document) => void;
   } = {},
 ) {
-  const { href, html } = stores[store];
+  const { html } = stores[store];
+  const href = options.href ?? stores[store].href;
   const { document } = parseHTML(
     `<html><body><main>${options.before ?? ""}</main></body></html>`,
   );
@@ -137,7 +143,24 @@ async function add(
         queueMicrotask(fn);
       },
       document,
-      location: { href, pathname: new URL(href).pathname },
+      location: {
+        get href() {
+          const { rewritten } = options;
+          return rewritten && elapsed >= rewritten.at ? rewritten.href : href;
+        },
+        pathname: new URL(href).pathname,
+      },
+      performance: {
+        now: () => elapsed,
+        getEntriesByType: () =>
+          elapsed >= (options.refetched ?? Infinity)
+            ? [
+                {
+                  name: "https://www.bigbasket.com/listing-svc/v4/products?type=ps",
+                },
+              ]
+            : [],
+      },
       getComputedStyle: () => ({ visibility: "visible", display: "block" }),
       addEventListener: (_: string, fn: () => void) => queueMicrotask(fn),
       __thrifttoListing: options.listing,
@@ -302,6 +325,66 @@ test("BigBasket: a card in hours that the page's second list turns to minutes is
     stays.elapsed >= 12_000 && stays.elapsed < 13_000,
     `${stays.elapsed}`,
   );
+});
+
+const opened =
+  "https://www.bigbasket.com/ps/?q=farm%20eggs&sorted_on=relevance&page=1";
+test("BigBasket: Add is pressed once, on the card of the page's second list, though the first one is in minutes, too", async () => {
+  for (const refetched of [0, 3_000, 6_500, 9_000]) {
+    let drawn = 0;
+    const { result, pressed, elapsed } = await add("bigbasket", {
+      href: opened,
+      refetched,
+      // The new list is drawn half a second after its answer: other elements for the same product.
+      tick: (now, document) => {
+        const main = document.querySelector("main");
+        if (!main || drawn || now < refetched + 500) return;
+        drawn = now;
+        const old = main.querySelector("li") as HTMLElement;
+        const button = old.querySelector('[role="group"] button');
+        const card = old.cloneNode(true) as HTMLElement;
+        const fresh = card.querySelector(
+          '[role="group"] button',
+        ) as HTMLButtonElement;
+        const press = (button as HTMLButtonElement).onclick;
+        assert.ok(press);
+        (button as HTMLButtonElement).onclick = () =>
+          assert.fail("the old card was pressed");
+        fresh.onclick = press.bind(fresh);
+        old.replaceWith(card);
+      },
+    });
+    assert.ok(drawn, `${refetched}: pressed before the second list`);
+    assert.ok(elapsed >= drawn + 2_000, `${refetched}: ${elapsed}`);
+    // The card counts its press on the old button's element, so only the number of presses is read here.
+    assert.equal(pressed.length, 1, `${refetched}: ${JSON.stringify(result)}`);
+  }
+});
+
+test("BigBasket: without a second list the first one counts after 12 s, and hours still end the add", async () => {
+  const { result, pressed, elapsed } = await add("bigbasket", { href: opened });
+  assert.equal(result.status, "added", JSON.stringify(result));
+  assert.deepEqual(pressed, [first.bigbasket]);
+  assert.ok(elapsed >= 14_000 && elapsed < 24_000, `${elapsed}`);
+  const hours = await add("bigbasket", {
+    href: opened,
+    html: gold({ eta: "2 hrs" }),
+  });
+  assert.equal(hours.result.reason, "not_quick");
+  assert.deepEqual(hours.pressed, []);
+});
+
+test("BigBasket: an add goes on where the page writes the same search in another way", async () => {
+  const same = await add("bigbasket", {
+    href: opened,
+    refetched: 3_000,
+    rewritten: {
+      at: 2_000,
+      href: "https://www.bigbasket.com/ps/?page=1&q=farm+eggs&sorted_on=relevance",
+    },
+  });
+  assert.equal(same.result.status, "added", JSON.stringify(same.result));
+  assert.deepEqual(same.pressed, [first.bigbasket]);
 });
 
 /** One line at the store's checkout, with timers that only run when told to. */

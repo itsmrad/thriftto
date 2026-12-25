@@ -597,11 +597,17 @@ function poll() {
   // A check seen once is the answer: cards read after it don't take it back.
   if (page === "captcha" || !rows.length || !wait) return post(message);
   // What stood there without a place must hold still again under one.
-  // BigBasket's page changes its cards in place: as many cards may still be old and new ones.
-  const cards =
-    early || provider === "bigbasket"
-      ? message
-      : `${page} ${rows.length}/${report?.cardsSeen ?? 0}`;
+  // BigBasket's page changes its cards in place: as many cards may still be old and new ones. Its photos, the number of
+  // minutes and what stands in the header may change on: they make no other hit.
+  const cards = early
+    ? message
+    : `${page} ${rows.length}/${report?.cardsSeen ?? 0}${
+        provider === "bigbasket"
+          ? JSON.stringify(
+              rows.map(({ imageUrl: _, etaMinutes: __, ...row }) => row),
+            )
+          : ""
+      }`;
   if (steady?.cards === cards) steady.message = message;
   else {
     if (told && !steady) until = Date.now() + full;

@@ -2208,6 +2208,20 @@ test("BigBasket's hours stay hours when no second list comes", (t) => {
   assert.ok(run.ms <= 14_250, `${run.ms}`);
 });
 
+test("BigBasket's photos, minutes and header that change all the time keep no price back", (t) => {
+  const run = play(t, {
+    provider: "bigbasket",
+    ends: [1_000],
+    page: (ms) => {
+      const n = Math.floor(ms / 500);
+      const list = bigbasketList(`${5 + (n % 4)} mins`, "3");
+      return `<header><button>${n % 2 ? "Login" : "Account"}</button></header>${list.replaceAll("_8-", `_${n}-`)}`;
+    },
+  });
+  assert.equal(run.count, 5);
+  assert.ok(run.ms < 4_000, `${run.ms}`);
+});
+
 test("BigBasket's list that changes card by card is read once it stands still, each card for itself", (t) => {
   const run = play(t, {
     provider: "bigbasket",
