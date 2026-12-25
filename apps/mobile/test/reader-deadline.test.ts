@@ -2190,12 +2190,12 @@ test("BigBasket's document that comes just before the app's limit, or after it, 
     for (const badge of ["2 hrs", ""]) {
       const at = `document at ${end} ms, first cards: ${badge || "no time"}`;
       const first = bigbasketList(badge, "2");
-      const page = {
+      const page: Omit<Play, "page"> = {
         provider: "bigbasket",
         late: true,
         begins: 1_000,
         ends: [end],
-      } as const;
+      };
       const run = play(t, {
         ...page,
         page: (ms) => (ms < end + 6_500 ? first : bigbasketList("5 mins", "3")),
