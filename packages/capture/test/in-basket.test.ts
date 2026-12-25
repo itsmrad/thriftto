@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { parseHTML } from "linkedom";
-import { readBlinkit, readZepto } from "../dist/index.js";
+import { readBigbasket, readBlinkit, readZepto } from "../dist/index.js";
 
 // Hand-written cards: what a store draws for a product in its basket is assumed, none was recorded.
 const page = (html: string) =>
@@ -96,4 +96,77 @@ test('Blinkit: "ADD / 2 options" in one button is in stock', () => {
   assert.deepEqual(read(card("<button>See 2 options</button>")), []);
   assert.deepEqual(read(card("<button disabled>ADD 2 options</button>")), []);
   assert.deepEqual(read(`${card("")}${OPTIONS}`), []);
+});
+
+// The marks and their order were recorded on a results card; which box holds which is assumed, so both ways are read.
+const stepper = (id: string, count = "1", inside = true) => {
+  const number = `<p data-testid="sku_deck_stepper_count_${id}">${count}</p>`;
+  const middle = inside
+    ? `<button>${number}</button>`
+    : `<button></button>${number}`;
+  return `<div><button data-testid="decrement_qty_${id}">-</button>${middle}<button data-testid="increment_qty_${id}">+</button></div>`;
+};
+const bigbasketCard = (
+  id: string,
+  control: string,
+  { eta = "5 mins", words = "" } = {},
+) =>
+  `<li><a href="/pd/${id}/sample-milk/"><img alt="Sample Milk"></a><h3><a href="/pd/${id}/sample-milk/"><div>${eta}</div><div>Sample Milk</div></a></h3><div>500 ml</div><div><span>₹38</span></div><div>${words}</div>${control}</li>`;
+const bigbasket = (html: string) =>
+  readBigbasket(
+    page(`<ul>${html}</ul>`),
+    new URL("https://www.bigbasket.com/ps/?q=milk"),
+  ).candidates.map((c) => [
+    c.productId,
+    c.pack,
+    c.priceInr,
+    c.available,
+    c.quickService,
+  ]);
+const MILK = "40090893";
+const OTHER = "40090894";
+
+test("BigBasket: a card with its own counter in place of Add is in stock, with what it showed before", () => {
+  const kept = bigbasket(bigbasketCard(MILK, "<button><p>Add</p></button>"));
+  assert.deepEqual(kept, [[MILK, "500 ml", "38", true, true]]);
+  for (const counter of [
+    stepper(MILK),
+    stepper(MILK, "1", false),
+    stepper(MILK, "12"),
+  ])
+    assert.deepEqual(bigbasket(bigbasketCard(MILK, counter)), kept);
+});
+
+test("BigBasket: a counter makes no card quick or in stock against its own words", () => {
+  for (const words of ["Sold out", "Out of stock", "Notify me"])
+    assert.notEqual(
+      bigbasket(bigbasketCard(MILK, stepper(MILK), { words }))[0]?.[3],
+      true,
+      words,
+    );
+  assert.notEqual(
+    bigbasket(bigbasketCard(MILK, stepper(MILK), { eta: "2 hrs" }))[0]?.[4],
+    true,
+  );
+});
+
+test("BigBasket: only the product's own whole counter is believed", () => {
+  for (const other of [
+    "",
+    // Another product's, two of them, none in the basket, half a counter, a hidden one, and one without the marks.
+    stepper(OTHER),
+    stepper(MILK) + stepper(OTHER),
+    stepper(MILK, "0"),
+    stepper(MILK, ""),
+    stepper(MILK).replace(`increment_qty_${MILK}`, ""),
+    `<div hidden>${stepper(MILK)}</div>`,
+    "<div><button>-</button><span>1</span><button>+</button></div>",
+  ])
+    assert.deepEqual(bigbasket(bigbasketCard(MILK, other)), [], other);
+  // The neighbour's counter says nothing about this card.
+  const both = bigbasketCard(MILK, "") + bigbasketCard(OTHER, stepper(OTHER));
+  assert.deepEqual(
+    bigbasket(both).map(([id]) => id),
+    [OTHER],
+  );
 });
