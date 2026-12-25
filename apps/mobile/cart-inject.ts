@@ -1648,21 +1648,23 @@ const listed = () =>
 
 async function run(id: string, quantity: number, expected: string) {
   const slow = url.origin === "https://www.swiggy.com";
-  const late =
-    !!params?.label &&
-    ["bigbasket", "jiomart"].includes(hostProvider(url) ?? "");
+  /** The app opens these pages for up to 120 s, also a product's own page. */
+  const patient = ["bigbasket", "jiomart"].includes(hostProvider(url) ?? "");
+  const late = !!params?.label && patient;
   const zepto = !!params?.label && hostProvider(url) === "zepto";
   const limit = slow ? SLOW_MS : late ? LATE_MS : zepto ? ZEPTO_MS : SETTLE_MS;
   const bigbasket = late && hostProvider(url) === "bigbasket";
   const usual = limit + STEADY_MS + 500;
-  // A slow device: the time counts from the first products. No press comes later than 100 s after the page's opening,
-  // so that the store's answer still gets its time within the app's 120 s.
-  const patience = bigbasket
-    ? Math.min(
-        usual + UNTIMED_MS,
-        100_000 - (typeof performance === "object" ? performance.now() : 0),
-      )
-    : usual;
+  // A slow device: BigBasket's time counts from the first products.
+  const whole = bigbasket ? usual + UNTIMED_MS : usual;
+  const open = typeof performance === "object" ? performance.now() : 0;
+  // A page whose load ended within the app's own limit (timeoutMs in cart.ts) gets the 120 s anew, a later one doesn't.
+  // There no first press comes later than 100 s after the page's opening, and 9 s earlier for each further piece, so
+  // that the store's answers still get their time. 2 s: the app's clock starts a little earlier.
+  const patience =
+    patient && open > Math.max(30_000, 24_000 + 6000 * quantity) - 2000
+      ? Math.min(whole, 109_000 - 9000 * quantity - open)
+      : whole;
   const began = Date.now();
   let drawn: number | undefined;
   /** BigBasket's page isn't finished: its first products stand there, and it may still draw them anew. */
@@ -1751,7 +1753,7 @@ async function run(id: string, quantity: number, expected: string) {
         status: "failed",
         // Cut short, it says nothing about quick delivery yet.
         reason:
-          bigbasket && !ready
+          patient && !ready
             ? "too_slow"
             : unmarked
               ? "not_quick"
