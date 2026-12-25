@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { recheckQueue } from "../basket/recheck.ts";
+import { bridge } from "../bridge.ts";
 import type { Provider, ReviewItem } from "../capture.ts";
 import { type CartItem, startCheckout } from "../cart.ts";
 import { lowestClaim, suggest } from "../grid.ts";
@@ -12,6 +13,7 @@ import {
   saysNoList,
   searchText,
   settleSearch,
+  startSearch,
 } from "../search.ts";
 import { matching, onlyClose, productsByName, relevance } from "../shopping.ts";
 
@@ -362,4 +364,53 @@ test("a card is a full match by any of its stores' names, and keeps them all", (
   assert.ok(card && close);
   assert.equal(rest.length, 0);
   assert.deepEqual([card, close].map(onlyClose(query)), [false, true]);
+});
+
+test("an add of a name with brackets stays on its page where the store encodes the brackets, and wants the same product", () => {
+  // As a store may write an address: the add's page may be at its one address only.
+  const rewritten = (url: string) =>
+    url.replaceAll("(", "%28").replaceAll(")", "%29");
+  const stays = (url: string) =>
+    bridge("operation", url, "product").commit(rewritten(url));
+  assert.equal(stays(`https://www.jiomart.com/products?q=${LABEL}`), false);
+  for (const provider of ["amazon-now", "jiomart"] as const) {
+    const sent: string[] = [];
+    // What the user typed is sent without brackets as well: an add uses that search's address again.
+    startSearch({
+      query: LABEL,
+      connected: [provider],
+      mount: (jobs) => {
+        for (const job of jobs)
+          if (job.kind === "search") sent.push(job.storefrontQuery ?? job.url);
+      },
+      update: () => {},
+      done: () => {},
+    }).cancel();
+    assert.equal(sent.length, 1);
+    assert.doesNotMatch(sent[0] ?? "", /[()]|%28/);
+    assert.match(sent[0] ?? "", /Tetra/);
+    const added: { url: string; label: unknown; pack: unknown }[] = [];
+    startCheckout({
+      cart: [
+        {
+          ...offer(provider, [LABEL, "250 ml", "27"], 1),
+          key: `${provider}:1`,
+          quantity: 1,
+          added: 0,
+        },
+      ],
+      provider,
+      connected: [provider],
+      mount: (jobs) => {
+        for (const job of jobs)
+          if (job.kind === "cart")
+            added.push({ url: job.url, label: job.label, pack: job.pack });
+      },
+      update: () => {},
+      done: () => {},
+    })?.cancel();
+    const [add] = added;
+    assert.ok(add && stays(add.url), provider);
+    assert.deepEqual([add.label, add.pack], [LABEL, "250 ml"]);
+  }
 });

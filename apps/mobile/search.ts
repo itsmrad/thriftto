@@ -212,6 +212,12 @@ const wordsIn = (text: string) =>
     .map((word) => word.replace(/^[^\p{L}\p{N}]+|[,;:.–-]+$/gu, ""))
     .filter(Boolean);
 const isContainer = (word = "") => Object.hasOwn(CONTAINERS, spelled(word));
+/** The user's words as they are sent: no store needs brackets, and an address with them may be written in another way. */
+const withoutBrackets = (query: string) =>
+  query
+    .replace(/[()[\]{}]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim() || query;
 /**
  * A store's own name for a product as a search for it at every store: without brackets, sizes and what it comes in, as
  * others write those differently, and each word once. The brand and every other word stay. A container stands at the
@@ -1094,6 +1100,8 @@ export function startSearch(options: {
   now?: () => Date;
   timers?: Timers;
 }) {
+  // An add asks the store at this same address again.
+  const query = withoutBrackets(options.query);
   const jobs = PROVIDERS.filter((provider) =>
     options.connected.includes(provider),
   ).map(
@@ -1101,7 +1109,7 @@ export function startSearch(options: {
       id: provider,
       kind: "search",
       provider,
-      ...searchTarget(provider, options.query),
+      ...searchTarget(provider, query),
     }),
   );
   const now = options.now ?? (() => new Date());
