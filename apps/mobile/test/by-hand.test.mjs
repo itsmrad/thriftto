@@ -995,7 +995,7 @@ test("Minutes: the map page and a window over the store's page lead to no questi
 
 /** Minutes' window as a signed-in user has it: its search field, a suggestion in our area, a saved address there. */
 const WINDOW = `<div box="0 0 400 800" style="position:fixed;z-index:9;background-color:rgb(255, 255, 255)"><div box="10 20 380 20">Select delivery address</div><input id="field" type="text" placeholder="Search by area, street name, pin code" box="10 60 380 40"><div id="row" box="10 150 380 46"><div box="10 150 380 20">DLF Phase 1</div><div box="10 174 380 20">Gurugram, Haryana, India</div></div><div box="10 420 380 20">Saved addresses</div><div id="own" box="10 450 380 50"><div box="10 450 380 20">Home</div><div box="10 472 380 20">9 Quibble Street, DLF Phase 1, Gurugram 122002</div></div></div>`;
-test("Minutes: thriftto types and presses nothing in its window, and asks for a saved address in few words", async (t) => {
+test("Minutes: thriftto types and presses nothing in its window, and asks for the area or a saved address in few words", async (t) => {
   const own = { ...area, locality: "DLF Phase 1, Gurugram" };
   const made = page(MINUTES, null, { over: WINDOW });
   const ui = await open(t, MINUTES, made, own);
@@ -1003,7 +1003,9 @@ test("Minutes: thriftto types and presses nothing in its window, and asks for a 
   assert.ok(
     ui
       .text()
-      .includes("Pick your saved address on Flipkart Minutes, then tap Done"),
+      .includes(
+        "Set your area or pick a saved address on Flipkart Minutes, then tap Done",
+      ),
     ui.text(),
   );
   await ui.quit();
@@ -1132,6 +1134,33 @@ test("Minutes: results that show another address after the yes give no price, an
   await done(ui, MINUTES, made);
   assert.ok(yesOf(ui), ui.text());
   assert.equal(ui.hasPriceTile(), false);
+});
+test("Minutes: connected by the last version, it is asked about once after the update and gives no price before", async (t) => {
+  const { ui, made } = await set(t, MINUTES, OURS);
+  const { byYou: _, ...list } = saved(ui);
+  ui.saved.set(ACCESS, JSON.stringify({ ...list, unshown: [], placeRule: 3 }));
+  await ui.quit();
+  ui.saved.set(PLACE, JSON.stringify({ scope: list.scope, ...area }));
+  const again = await launch(t, false, undefined, undefined, {
+    kept: ui.saved,
+  });
+  await again.search();
+  await searchPage(again, MINUTES, HERE);
+  await answer(again, MINUTES, made);
+  await again.tick(1000);
+  assert.equal(again.hasPriceTile(), false);
+  await openStores(again);
+  again.label(/^Flipkart Minutes, Check your area/);
+  if (!yesOf(again)) await again.press("Check Flipkart Minutes’s place");
+  await again.press(yesOf(again));
+  await again.tick(0);
+  assert.equal(saved(again).byYou[MINUTES].held, false);
+  const third = await restart(t, again);
+  await third.search();
+  await searchPage(third, MINUTES, HERE);
+  await answer(third, MINUTES, made);
+  await third.tick(1000);
+  assert.equal(saved(third).byYou[MINUTES].held, false, "only once");
 });
 test("Minutes: the yes ends when the user changes the area in thriftto", async (t) => {
   const { ui } = await set(t, MINUTES, OURS);

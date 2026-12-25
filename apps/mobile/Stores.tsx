@@ -2206,6 +2206,8 @@ export function StorePage({
                 minutesLocationGate(activeUrl.current)
               )
                 observe?.(page.provider, "guest");
+              // One "Done" is for one look: what the user picks after it waits for the next.
+              if (byUser) doneThere.current = false;
               const closed =
                 page.provider === "flipkart-minutes" &&
                 closedMinutes(state, new Date());
@@ -2329,8 +2331,8 @@ export function StorePage({
                             ? onMap
                             : page.provider === "flipkart-minutes"
                               ? {
-                                  text: `Pick your saved address on ${name}, then tap Done. It should be in ${locality}.`,
-                                  short: "Pick your saved address, tap Done",
+                                  text: `Set your area or pick a saved address on ${name}, then tap Done. It should be in ${locality}.`,
+                                  short: "Set your area, then tap Done",
                                 }
                               : {
                                   text:
