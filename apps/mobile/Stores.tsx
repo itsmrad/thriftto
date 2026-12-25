@@ -14,6 +14,7 @@ import {
   useEffect,
   useEffectEvent,
   useImperativeHandle,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -256,6 +257,18 @@ function noteRefusal(provider: Provider, refused: boolean) {
     () => undefined,
   );
   return true;
+}
+/** When the last page of ours that asked JioMart for the cart went. */
+let jiomartEnded = Number.NEGATIVE_INFINITY;
+/**
+ * How long JioMart's cart still has to wait. In the logs JioMart's page mostly didn't ask for the cart when another one
+ * had been answered less than about 30 s before, and both carts opened that soon stayed empty.
+ */
+function jiomartCartWait() {
+  const wait = 33_000;
+  const left = jiomartEnded + wait - Date.now();
+  // More than all of it is left only if the phone's clock was set back. Nobody knows the rest then, so nothing waits.
+  return left > wait ? 0 : left;
 }
 const EMPTY = "about:blank";
 /**
@@ -1290,8 +1303,26 @@ export function StorePage({
   }, [loaded, loading, sync, signsIn, attempt, page.provider]);
   /** The page itself was refused or showed a check. */
   const halted = useRef(false);
+  const waits = page.mode === "checkout" && page.provider === "jiomart";
+  /** JioMart's cart isn't loaded yet, as that would be too soon. */
+  const [waiting, setWaiting] = useState(waits);
+  // A page dropped as the cart opens notes its time only after the cart's first render, so this decides, before anything
+  // shows. Layout effects, as React runs every dropped one's clean-up before any new one.
+  useLayoutEffect(() => {
+    if (!waiting) return;
+    let timer: ReturnType<typeof setTimeout>;
+    // Another hidden page may have ended meanwhile.
+    const look = () => {
+      const left = jiomartCartWait();
+      if (left > 0) timer = setTimeout(look, left);
+      else setWaiting(false);
+    };
+    look();
+    return () => clearTimeout(timer);
+  }, [waiting]);
   /** Loads the store's page once more, from the start. */
   function reload() {
+    setWaiting(waits && jiomartCartWait() > 0);
     halted.current = false;
     askAccount.current = guestHeader.current = false;
     homeAgain.current = ownChoice.current = doneThere.current = false;
@@ -2543,14 +2574,25 @@ export function StorePage({
     </>
   );
   const locating = lookup && point === undefined;
+  // A set-up, an add page and the cart itself ask for it, too. One closed while it waits or looks up its point never did.
+  const unasked = useRef(waiting);
+  unasked.current = waiting || !!locating;
+  useLayoutEffect(
+    () => () => {
+      if (page.provider === "jiomart" && !unasked.current)
+        jiomartEnded = Date.now();
+    },
+    [page.provider],
+  );
   // The page the user asked for starts to load, which a pause or a lookup holds back.
-  const starts = !background && !busy && !locating;
+  const starts = !background && !busy && !locating && !waiting;
   const started = useEffectEvent(() => tried?.());
   // biome-ignore lint/correctness/useExhaustiveDependencies: a new attempt is a new load.
   useEffect(() => {
     if (starts) started();
   }, [starts, attempt]);
-  // JioMart's cart was seen to stay empty at its first opening and to be right when opened anew. Why isn't known.
+  // JioMart's cart was seen to stay empty at its first opening and to be right when opened anew: see
+  // `jiomartCartWait` for the likely reason. That isn't proven, so this way out stays.
   // Only the user can tell: at checkout thriftto reads nothing, so nothing is opened anew by itself.
   const again =
     paying &&
@@ -2559,9 +2601,10 @@ export function StorePage({
     !paid &&
     !checkoutLogin &&
     !notice.failed &&
-    !busy;
+    !busy &&
+    !waiting;
   const hint: Notice =
-    page.mode === "session" || page.mode === "buy" || paid
+    page.mode === "session" || page.mode === "buy" || paid || waiting
       ? QUIET
       : page.mode === "checkout"
         ? checkoutLogin
@@ -2874,10 +2917,12 @@ export function StorePage({
             </Text>
             <OpenOutside />
           </View>
-        ) : locating ? (
+        ) : locating || waiting ? (
           <View style={[s.grow, s.instructions]}>
             <Text accessibilityLiveRegion="polite" style={s.note}>
-              Checking…
+              {waiting
+                ? "JioMart’s cart opens by itself in up to half a minute."
+                : "Checking…"}
             </Text>
           </View>
         ) : (
@@ -3168,6 +3213,12 @@ function JobPage({
     });
   }
   useEffect(() => () => channel.invalidate(), [channel]);
+  useLayoutEffect(
+    () => () => {
+      if (job.provider === "jiomart") jiomartEnded = Date.now();
+    },
+    [job.provider],
+  );
   function inject(url: string) {
     if (identity.wait(() => inject(url))) return;
     if (atDocumentEnd || (injectedCart.current && url === job.url)) return;
