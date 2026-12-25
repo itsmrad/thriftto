@@ -590,7 +590,15 @@ function poll() {
         }
       : {}),
   });
-  if (unfinished && wait) {
+  // Its document came so late that the app's limit is before the page's second list: the app is told that this is all
+  // so far, as of a page that still loads. Without a place for it to stay open, this is the answer.
+  const refreshes =
+    provider === "bigbasket" &&
+    page === "ok" &&
+    seen > 0 &&
+    elapsed < REFRESH_MS &&
+    !rows.some((row) => row.quickService === true);
+  if ((unfinished || refreshes) && wait) {
     tell(message);
     return later(500);
   }

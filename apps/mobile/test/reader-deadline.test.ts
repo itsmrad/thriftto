@@ -2161,8 +2161,8 @@ const pricesOf = ({ result }: { result: StoreResult }) =>
   result.status === "found" ? result.items.map((item) => item.priceInr) : [];
 
 test("BigBasket's page asks for its cards again: the minutes that replace the hours count, with their own prices", (t) => {
-  // The page's own second list comes about 6.5 s after its document, on a slow phone later.
-  for (const fresh of [7_500, 9_500, 12_000])
+  // The page's own second list comes about 6.5 s after its document, on a slow phone later: here 10 s and more.
+  for (const fresh of [11_000, 11_700, 12_500])
     for (const between of ["", "none"]) {
       const run = play(t, {
         provider: "bigbasket",
@@ -2183,6 +2183,57 @@ test("BigBasket's page asks for its cards again: the minutes that replace the ho
       assert.deepEqual(pricesOf(run), ["31", "32", "33", "34", "35"], at);
       assert.ok(run.ms <= fresh + 2_250, `${at}: ${run.ms}`);
     }
+});
+
+test("BigBasket's document that comes just before the app's limit, or after it, still gets its second list", (t) => {
+  for (const end of [25_000, 35_000])
+    for (const badge of ["2 hrs", ""]) {
+      const at = `document at ${end} ms, first cards: ${badge || "no time"}`;
+      const first = bigbasketList(badge, "2");
+      const page = {
+        provider: "bigbasket",
+        late: true,
+        begins: 1_000,
+        ends: [end],
+      } as const;
+      const run = play(t, {
+        ...page,
+        page: (ms) => (ms < end + 6_500 ? first : bigbasketList("5 mins", "3")),
+      });
+      assert.equal(run.outcome, "found", at);
+      assert.deepEqual(pricesOf(run), ["31", "32", "33", "34", "35"], at);
+      assert.ok(run.ms <= end + 9_000, `${at}: ${run.ms}`);
+      // Minutes at once are told at once, also then.
+      const quick = play(t, {
+        ...page,
+        page: () => bigbasketList("5 mins", "3"),
+      });
+      assert.equal(quick.count, 5, at);
+      assert.ok(quick.ms <= end + 3_000, `${at}: ${quick.ms}`);
+    }
+});
+
+test("BigBasket's hours for good are told as hours after a late document, too, and at once where the page can't stay", (t) => {
+  for (const [end, late, latest] of [
+    [25_000, true, 39_500],
+    [35_000, true, 49_500],
+    [25_000, false, 30_000],
+  ] as const) {
+    const run = play(t, {
+      provider: "bigbasket",
+      late,
+      begins: 1_000,
+      ends: [end],
+      page: () => bigbasketList("2 hrs", "2"),
+    });
+    const at = `document at ${end} ms, late place ${late}: ${run.ms}`;
+    assert.deepEqual(
+      [run.outcome, run.result.status === "no_results" && run.result.says],
+      ["no_results", "hoursOnly:2-2"],
+      at,
+    );
+    assert.ok(run.ms <= latest, at);
+  }
 });
 
 test("BigBasket's cards that are in minutes at once are not waited for", (t) => {
