@@ -11,9 +11,9 @@ import {
 import { mediaUrl, type Provider, type ReviewItem, STORES } from "./capture";
 import { type CartItem, MAX_QUANTITY, needsReview, paise } from "./cart";
 import {
-  cartLines,
   lowest,
   lowestClaim,
+  packLines,
   productLines,
   SORTS,
   type Sort,
@@ -26,6 +26,7 @@ import { packKey, quoteAge } from "./quotes";
 import type { StoreResult } from "./search";
 import {
   availableQuantity,
+  CHECKING,
   NO_PRICE,
   notCompared,
   type ProductPacks,
@@ -242,6 +243,7 @@ export function ProductTile({
   missing,
   now,
   width,
+  marked = false,
   open,
   details,
   step,
@@ -254,6 +256,8 @@ export function ProductTile({
   missing: readonly Provider[];
   now: Date;
   width: number;
+  /** Its stores' places are still being read: the price is on show, and nothing can be added. */
+  marked?: boolean;
   open: () => void;
   details: () => void;
   step: (line: CartItem, quantity: number) => void;
@@ -267,10 +271,17 @@ export function ProductTile({
   const best = lowest(pack, now, unconfirmed);
   const low = best ?? lowest(pack, now, []);
   const unsure = !!low && !best;
-  const claim = lowestClaim(pack, now, connected, missing, unconfirmed);
+  const claim = lowestClaim(
+    pack,
+    now,
+    connected,
+    missing,
+    unconfirmed,
+    product.close,
+  );
   const shown = low?.item ?? first;
   // Only the shown pack's, so + and − never change another pack. They repeat the most recent choice.
-  const lines = cartLines(cart, first, pack.pack);
+  const lines = packLines(cart, pack);
   const last = lines.at(-1);
   const count = lines.reduce((sum, line) => sum + line.quantity, 0);
   // With ADD, the card says so if another pack of it is in the cart.
@@ -290,8 +301,9 @@ export function ProductTile({
   const others = low?.others
     ? `, ${low.others} more store${low.others === 1 ? "" : "s"}`
     : "";
+  const sure = `${product.close ? ", close match" : ""}${marked ? `, ${CHECKING}` : ""}`;
   const summary = low
-    ? `${price(low.pricePaise)}, ${claim ? `${claim.label.toLowerCase()} ` : ""}on ${store}${unsure ? `, ${UNCONFIRMED}` : others}${low.mrpPaise ? `, MRP ${price(low.mrpPaise)}` : ""}${unit ? `, ${unit}` : ""}`
+    ? `${price(low.pricePaise)}, ${claim ? `${claim.label.toLowerCase()} ` : ""}on ${store}${marked ? "" : unsure ? `, ${UNCONFIRMED}` : others}${low.mrpPaise ? `, MRP ${price(low.mrpPaise)}` : ""}${unit ? `, ${unit}` : ""}`
     : stale
       ? "price outdated"
       : "out of stock";
@@ -302,8 +314,12 @@ export function ProductTile({
     <View style={{ width }}>
       <View style={s.card}>
         <Button
-          accessibilityLabel={`${shown.label}, ${pack.pack}, ${summary}${count ? `, ${count} in cart` : inCart && `, ${inCart}`}`}
-          accessibilityHint="Shows prices at every store"
+          accessibilityLabel={`${shown.label}, ${pack.pack}, ${summary}${sure}${count ? `, ${count} in cart` : inCart && `, ${inCart}`}`}
+          accessibilityHint={
+            marked
+              ? "Opens once its store’s area is confirmed"
+              : "Shows prices at every store"
+          }
           onPress={details}
           style={s.tilePress}
         >
@@ -346,7 +362,9 @@ export function ProductTile({
             </Text>
             <Button
               accessibilityLabel={`Add one more ${last.label}, ${last.pack}, ${last.pinned ? STORES[last.provider].name : "auto-adjust"}`}
-              disabled={needsReview(last) || last.quantity >= MAX_QUANTITY}
+              disabled={
+                marked || needsReview(last) || last.quantity >= MAX_QUANTITY
+              }
               hitSlop={{ top: space.s, bottom: space.s }}
               onPress={() => step(last, last.quantity + 1)}
               style={s.stepButton}
@@ -359,11 +377,11 @@ export function ProductTile({
             accessibilityLabel={
               stale
                 ? `Check prices for ${shown.label}`
-                : `Add ${shown.label}, ${pack.pack}${options ? `, ${options}` : ""}${inCart && `, ${inCart}`}`
+                : `Add ${shown.label}, ${pack.pack}${options ? `, ${options}` : ""}${inCart && `, ${inCart}`}${sure}`
             }
             disabled={!low && !stale}
             onPress={stale ? refresh : open}
-            style={[s.control, s.add, !low && !stale && s.addOff]}
+            style={[s.control, s.add, (marked || !low) && !stale && s.addOff]}
           >
             <View style={s.addInner}>
               <Text
@@ -371,7 +389,7 @@ export function ProductTile({
                 style={[
                   s.addText,
                   stale && s.checkText,
-                  !low && !stale && s.addTextOff,
+                  (marked || !low) && !stale && s.addTextOff,
                 ]}
               >
                 {stale ? "CHECK" : "ADD"}
@@ -432,29 +450,40 @@ export function ProductTile({
           {store ?? ""}
         </Text>
       </View>
-      {unsure ? (
+      {unsure && !marked ? (
         <Text maxFontSizeMultiplier={GRID_TEXT_SCALE} style={s.meta}>
           {UNCONFIRMED}
         </Text>
       ) : (
-        // Always takes its line, so the grid stays put while stores answer.
+        // Always takes its line, so the grid stays put while stores answer and once their places are read.
         <Text
           numberOfLines={1}
           maxFontSizeMultiplier={GRID_TEXT_SCALE}
           accessibilityLabel={claim?.label}
-          style={[s.meta, s.lowest, fixed(t.caption.lineHeight)]}
+          style={[
+            s.meta,
+            !marked && !product.close && s.lowest,
+            fixed(t.caption.lineHeight),
+          ]}
         >
-          {claim?.short ?? ""}
+          {marked
+            ? CHECKING
+            : product.close
+              ? "Close match"
+              : (claim?.short ?? "")}
         </Text>
       )}
-      {/* No line limit, so names wrap and are never cut; two lines are held so the grid stays put. */}
-      {!!missing.length && (
+      {/* Always takes its line, so the grid stays put when the last store answers. Names don't fit: they are read out, and the sheets show them. */}
+      {missing.length ? (
         <Text
           maxFontSizeMultiplier={GRID_TEXT_SCALE}
-          style={[s.meta, { minHeight: fixed(t.caption.lineHeight, 2).height }]}
+          accessibilityLabel={notCompared(missing, true)}
+          style={[s.meta, { minHeight: fixed(t.caption.lineHeight).height }]}
         >
-          {notCompared(missing, true)}
+          {`${missing.length} not compared`}
         </Text>
+      ) : (
+        <View style={fixed(t.caption.lineHeight)} />
       )}
     </View>
   );
@@ -504,7 +533,14 @@ export function AddSheet({
   const best = lowest(pack, now, unconfirmed);
   const low = best ?? lowest(pack, now, []);
   const unsure = !!low && !best;
-  const claim = lowestClaim(pack, now, connected, missing, unconfirmed);
+  const claim = lowestClaim(
+    pack,
+    now,
+    connected,
+    missing,
+    unconfirmed,
+    product.close,
+  );
   const options = storeOptions(pack, connected, unconfirmed, cart, now);
   const selectable = options.filter((o) => !o.reason);
   const only = selectable.length === 1 ? selectable[0]?.provider : undefined;

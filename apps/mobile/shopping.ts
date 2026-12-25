@@ -32,18 +32,32 @@ import {
   sections,
   setQuantity,
 } from "./cart.ts";
-import { packKey, packSize, quoteAge } from "./quotes.ts";
+import { CONTAINERS, SPELLINGS } from "./product-words.ts";
+import { packSize, quoteAge } from "./quotes.ts";
+import { asOffer, byProduct, maybeSame } from "./same-product.ts";
 import { groupByPack, type PackGroup, QUERY_SIZE } from "./search.ts";
 
-export type ProductPacks = { key: string; packs: PackGroup[] };
+export type ProductPacks = {
+  key: string;
+  packs: PackGroup[];
+  /** See `onlyClose`. */
+  close?: boolean;
+};
 
 const words = (text: string): string[] =>
   (
     text
       .normalize("NFKC")
       .toLowerCase()
+      .replace(/['’`]/g, "")
       .match(/[\p{L}\p{M}\d]+/gu) ?? []
-  ).map((word) => word.replace(/^([a-z]{2,}[^s])s$/, "$1"));
+  )
+    .map((word) =>
+      word
+        .replace(/^([a-z]{3,}o)es$/, "$1")
+        .replace(/^([a-z]{2,}[^s])s$/, "$1"),
+    )
+    .map((word) => (Object.hasOwn(SPELLINGS, word) && SPELLINGS[word]) || word);
 
 /** Whether a pack is the size named in the search; undefined if the search names none. */
 export function searchedSize(query: string) {
@@ -55,39 +69,125 @@ export function searchedSize(query: string) {
   };
 }
 
-export function relevance(query: string) {
+/** Words that say how a product comes, not what it is. */
+const DESCRIBING = ["fresh", "pouch", "pack", "packet", "bottle", "carton"];
+/** What a grocery is. A store's closest products have to be of the searched kind, so a search for another kind has none. */
+const KINDS = new Set(
+  "milk buttermilk lassi curd dahi yogurt paneer cheese butter ghee bread bun egg rice atta flour dal oil tea coffee juice water biscuit cookie cake chip noodle pasta chocolate soap shampoo detergent".split(
+    " ",
+  ),
+);
+/** After a word of `KINDS` these make another thing of it, as in bread knife. No search for one has close matches. */
+const OTHER_KINDS = new Set(
+  "silk knife wash lotion powder shake cooker cleaner".split(" "),
+);
+/** With one of these in its name a product is never a close match: hair oil is no oil to cook with. */
+const NEVER_CLOSE = ["hair", "baby", "body", "face", "rose", "cadbury"];
+/** The last one says it: milk chocolate is chocolate, and chocolate milk is milk. In doubt there is none. */
+function kindOf(text: readonly string[]) {
+  if (NEVER_CLOSE.some((word) => text.includes(word))) return undefined;
+  const kind = text.findLast(
+    (word) => KINDS.has(word) || OTHER_KINDS.has(word),
+  );
+  // A water bottle may be an empty one.
+  return !kind ||
+    OTHER_KINDS.has(kind) ||
+    (kind === "water" && text.includes("bottle"))
+    ? undefined
+    : kind;
+}
+
+function searched(query: string, chosen: boolean) {
   const size = QUERY_SIZE.exec(query)?.[0];
-  const wanted = searchedSize(query);
   const terms = words(size ? query.replace(size, " ") : query);
   const core = terms.filter(
     (term) =>
-      !["fresh", "pouch", "pack", "packet", "bottle", "carton"].includes(term),
+      !DESCRIBING.includes(term) &&
+      (chosen || !Object.hasOwn(CONTAINERS, term)),
   );
-  const required = core.length ? core : terms;
-  return (item: Pick<ReviewItem, "label" | "variant" | "pack">) => {
-    if (/^\s*(?:sponsored\b|ad\s*[·:|])/i.test(item.label)) return 0;
-    const title = words(item.label);
-    const tokens = new Set([...title, ...words(item.variant)]);
-    const pack = packSize(item.pack);
-    if (
-      required.includes("milk") &&
-      tokens.has("amul") &&
-      pack?.basis === "100 ml" &&
-      ["gold", "taaza", "shakti", "toned", "cow", "buffalo"].some((term) =>
-        tokens.has(term),
-      )
+  return { terms, required: core.length ? core : terms };
+}
+
+type Offer = Pick<ReviewItem, "label" | "variant" | "pack"> &
+  Partial<Pick<ReviewItem, "brand">>;
+
+/** The words of an offer; none for an advert. A store may name the brand beside the label only. */
+function offerWords(item: Offer, milk: boolean, branded: boolean) {
+  if (/^\s*(?:sponsored\b|ad\s*[·:|])/i.test(item.label)) return undefined;
+  const title = words(item.label);
+  const tokens = new Set([
+    ...words((branded && item.brand) || ""),
+    ...title,
+    ...words(item.variant),
+  ]);
+  if (
+    milk &&
+    tokens.has("amul") &&
+    packSize(item.pack)?.basis === "100 ml" &&
+    ["gold", "taaza", "shakti", "toned", "cow", "buffalo"].some((term) =>
+      tokens.has(term),
     )
-      tokens.add("milk");
-    if (required.some((term) => !tokens.has(term))) return 0;
+  )
+    tokens.add("milk");
+  return { title, tokens };
+}
+
+/**
+ * How well an offer with every searched word fits, from 1 up; 0 if a word is missing. The size and what it comes in
+ * only rank. `chosen`: the search is for a product the user already has in a list or the cart, so a tetra pack stays one.
+ */
+export function relevance(query: string, chosen = false) {
+  const wanted = searchedSize(query);
+  const { terms, required } = searched(query, chosen);
+  const named = terms.filter((term) => chosen || CONTAINERS[term] !== "");
+  return (item: Offer) => {
+    const offer = offerWords(item, required.includes("milk"), !chosen);
+    if (!offer || required.some((term) => !offer.tokens.has(term))) return 0;
     const exact = wanted?.(item.pack);
     if (!terms.length && wanted && !exact) return 0;
     return (
       1 +
       (exact ? 4 : 0) +
-      Number(terms.every((term) => title.includes(term))) +
-      1 / (1 + title.length)
+      Number(named.every((term) => offer.title.includes(term))) +
+      1 / (1 + offer.title.length)
     );
   };
+}
+
+/**
+ * `relevance` for what stores answered: one without any full match shows its closest products of the same kind, scored
+ * below 1. Only for the screen. What the cart or a list takes is never looked for with it.
+ */
+export function matching(query: string, items: readonly ReviewItem[]) {
+  const full = relevance(query);
+  const required = [...new Set(searched(query, false).required)];
+  const kind = kindOf(required);
+  const near = (item: ReviewItem) => {
+    const offer = kind && offerWords(item, kind === "milk", true);
+    return offer && kindOf([...offer.tokens]) === kind
+      ? required.filter((term) => offer.tokens.has(term)).length /
+          (required.length + 1)
+      : 0;
+  };
+  const best = new Map<Provider, number>();
+  for (const item of items)
+    best.set(
+      item.provider,
+      Math.max(best.get(item.provider) ?? 0, full(item) || near(item)),
+    );
+  return (item: ReviewItem) => {
+    const score = full(item);
+    if (score) return score;
+    const share = near(item);
+    return share === best.get(item.provider) ? share : 0;
+  };
+}
+
+/** Nothing of it has every searched word: it stands below what has, and is no lowest price for the search. */
+export function onlyClose(query: string) {
+  const full = relevance(query);
+  return ({ packs }: ProductPacks) =>
+    !packs.some((pack) => pack.items.some(full));
 }
 
 export function productsByName(
@@ -96,25 +196,21 @@ export function productsByName(
   unconfirmed: readonly Provider[],
   query = "",
 ) {
-  const score = relevance(query);
-  const byName = new Map<string, ReviewItem[]>();
-  for (const item of items) {
-    if (!connected.includes(item.provider) || !score(item)) continue;
-    const key = JSON.stringify(
-      [item.label, item.variant].map((text) =>
-        text.trim().toLowerCase().replace(/\s+/g, " "),
-      ),
-    );
-    const matches = byName.get(key) ?? [];
-    matches.push(item);
-    byName.set(key, matches);
-  }
+  const score = matching(query, items);
+  const listed = items.filter(
+    (item) => connected.includes(item.provider) && score(item),
+  );
   const rank = (pack?: PackGroup) =>
-    query && pack?.items[0] ? score(pack.items[0]) : 0;
-  return [...byName]
-    .map(([key, items]) => ({
+    query && pack ? Math.max(0, ...pack.items.map(score)) : 0;
+  // The store that answered last changes neither the heading nor the order of equal prices.
+  const place = (item: ReviewItem) => PROVIDERS.indexOf(item.provider);
+  return byProduct(listed)
+    .map(({ key, items }) => ({
       key,
-      packs: groupByPack(items, unconfirmed).sort((a, b) => rank(b) - rank(a)),
+      packs: groupByPack(
+        items.sort((a, b) => place(a) - place(b)),
+        unconfirmed,
+      ).sort((a, b) => rank(b) - rank(a)),
     }))
     .sort((a, b) => rank(b.packs[0]) - rank(a.packs[0]));
 }
@@ -190,30 +286,41 @@ export function refreshPrices(
       item.storeId ? [[item.provider, item.storeId] as const] : [],
     ),
   );
-  const same = (offer: ReviewItem, item: CartItem) =>
+  const inBranch = (offer: ReviewItem, item: CartItem) =>
+    offer.provider !== item.provider ||
+    offer.storeId ===
+      (item.storeId ?? branches.get(item.provider) ?? offer.storeId);
+  // The line's text is what the add looks for, so its own offer must still be written so.
+  const own = (offer: ReviewItem, item: CartItem) =>
+    offer.provider === item.provider &&
+    offer.productId === item.productId &&
     offer.pin === item.pin &&
     offer.label.toLowerCase() === item.label.toLowerCase() &&
-    // At its own store the line's text is what the add looks for, so there it must still be written so.
-    (offer.provider === item.provider
-      ? offer.pack.toLowerCase().replace(/\s/g, "") ===
-        item.pack.toLowerCase().replace(/\s/g, "")
-      : packKey(offer.pack) === packKey(item.pack)) &&
+    offer.pack.toLowerCase().replace(/\s/g, "") ===
+      item.pack.toLowerCase().replace(/\s/g, "") &&
     (item.variant === undefined || offer.variant === item.variant) &&
-    (offer.provider !== item.provider ||
-      offer.storeId ===
-        (item.storeId ?? branches.get(item.provider) ?? offer.storeId));
-  const fresh = [...latestQuotes(results).values()].filter((offer) =>
-    cart.some((item) => same(offer, item)),
+    inBranch(offer, item);
+  const read = [...latestQuotes(results).values()];
+  const lines = cart.map((item) =>
+    asOffer(
+      item,
+      [...read, ...offers].find((offer) => own(offer, item)),
+    ),
+  );
+  // Kept too if it is only maybe the same: `optimizeBasket` has to see what makes another offer doubtful.
+  const fresh = read.filter((offer) =>
+    cart.some(
+      (item, i) =>
+        own(offer, item) ||
+        (offer.pin === item.pin &&
+          inBranch(offer, item) &&
+          maybeSame(offer, lines[i] ?? item)),
+    ),
   );
   const latest = latestQuotes([...offers, ...fresh]);
   const unavailable: string[] = [];
   const next = cart.map((item) => {
-    const quote = fresh.find(
-      (o) =>
-        o.provider === item.provider &&
-        o.productId === item.productId &&
-        same(o, item),
-    );
+    const quote = fresh.find((offer) => own(offer, item));
     if (
       !quote ||
       latest.get(quoteKey(quote)) !== quote ||
@@ -263,6 +370,8 @@ export function nextOrder(session: OrderSession, cart: readonly CartItem[]) {
 }
 
 export const UNCONFIRMED = "Location not confirmed";
+/** The store's place was confirmed before the app was closed, and is being read once more. */
+export const CHECKING = "Checking your area…";
 export const BY_YOU = "You confirmed this area";
 /** The same yes, to a place with another PIN than the user's. */
 export const byYouAt = (pin: string) => `Set by you, PIN ${pin}`;

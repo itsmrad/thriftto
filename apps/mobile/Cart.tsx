@@ -782,7 +782,7 @@ export function CartSheet({
           if (keys?.includes(item.key))
             hear(
               item,
-              replied(fitting(result, relevance(item.label)))
+              replied(fitting(result, relevance(item.label, true)))
                 ? [job.provider]
                 : [],
               [job.provider],
@@ -860,6 +860,19 @@ export function CartSheet({
     let mounting: Job | undefined;
     let release: (() => void) | undefined;
     let reservation: CartItem | undefined;
+    /** Unlocks the line that this add has locked. `added`: all of it is in the store's cart. */
+    const unreserve = (added: boolean) => {
+      if (!reservation) return;
+      reservation = undefined;
+      void update((current) =>
+        current.map((entry) => {
+          // By key: a late area confirmation replaces the line while the store takes the add.
+          if (entry.key !== first.key || !entry.uncertain) return entry;
+          const { uncertain: _, ...line } = entry;
+          return added ? { ...line, added: entry.quantity } : line;
+        }),
+      );
+    };
     run.current = startCheckout({
       provider,
       offers,
@@ -890,6 +903,7 @@ export function CartSheet({
               setJobs(active);
             }
           } else {
+            reservation = undefined;
             run.current?.cancel();
             run.current = undefined;
             setRunning(undefined);
@@ -901,6 +915,8 @@ export function CartSheet({
         });
       },
       update: (_, result) => {
+        // Also when the user stops it: `done` isn't called then.
+        if (untouched(result)) unreserve(false);
         // A timeout or a page that didn't load is no answer, so it leaves an old refusal alone.
         if (result.status === "attention") {
           if (result.reason !== "error") answered?.(provider, result);
@@ -912,22 +928,13 @@ export function CartSheet({
       done: (outcomes) => {
         const result = outcomes[0]?.result;
         const free = untouched(result);
-        if (
-          reservation &&
-          (free ||
-            (result?.status === "added" &&
-              result.readback &&
-              result.added === first.quantity - first.added))
-        ) {
-          void update((current) =>
-            current.map((entry) => {
-              // By key: a late area confirmation replaces the line while the store takes the add.
-              if (entry.key !== first.key || !entry.uncertain) return entry;
-              const { uncertain: _, ...line } = entry;
-              return free ? line : { ...line, added: entry.quantity };
-            }),
-          );
-        }
+        if (free) unreserve(false);
+        else if (
+          result?.status === "added" &&
+          result.readback &&
+          result.added === first.quantity - first.added
+        )
+          unreserve(true);
         const asking =
           result?.status === "failed" &&
           ["pick_size", "two_alike"].includes(result.reason);
@@ -1147,7 +1154,7 @@ export function CartSheet({
             Adding to your {STORES[running.provider].name} cart…{" "}
             {Math.min(running.done + 1, running.total)} of {running.total}
           </Text>
-          {running.provider === "instamart" && (
+          {["instamart", "bigbasket", "jiomart"].includes(running.provider) && (
             <Text style={s.note}>
               Its page can take up to two minutes to load.
             </Text>

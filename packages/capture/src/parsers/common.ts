@@ -410,6 +410,28 @@ export function hasNamedCounter(card: Element) {
   return numbers(card).filter(named).length === 1;
 }
 
+/**
+ * The number in BigBasket's own counter for this very product, once its basket holds it: "- 1 +" where "Add" was
+ * (its marks were recorded on a results card, 25 Dec 2026). Another product's counter or a second one is none.
+ */
+export function bigbasketCounter(card: Element, id: string) {
+  const part = (name: string) => {
+    const [el, other] = card.querySelectorAll(`[data-testid^="${name}_"]`);
+    return !other &&
+      el?.getAttribute("data-testid") === `${name}_${id}` &&
+      !el.closest("[hidden]")
+      ? el
+      : undefined;
+  };
+  const count = part("sku_deck_stepper_count");
+  return count &&
+    NUMBER.test(count.textContent?.trim() ?? "") &&
+    part("decrement_qty") &&
+    part("increment_qty")
+    ? count
+    : undefined;
+}
+
 export function explicitStock(
   fields: Record<string, unknown>,
 ): boolean | undefined {
@@ -1034,7 +1056,8 @@ export function domListing(
         (provider === "zepto" &&
           url.pathname === "/search" &&
           a.matches('[data-testid="product-card"]') &&
-          hasNamedCounter(a)));
+          hasNamedCounter(a)) ||
+        (provider === "bigbasket" && !!bigbasketCounter(card, link.id)));
     const available =
       availabilityFromText(text) ?? (add || inBasket ? true : undefined);
     if (available !== undefined) offer.available = available;
@@ -1369,7 +1392,14 @@ export function capturePath(href: string): boolean {
         : url.searchParams.size === 2) &&
       url.searchParams.get("marketplace") === "HYPERLOCAL"
     );
-  return url.searchParams.size === 1;
+  return (
+    url.searchParams.size === 1 ||
+    // The search as thriftto opens it, so that the page asks for its list once more.
+    (provider === "bigbasket" &&
+      url.searchParams.size === 3 &&
+      url.searchParams.get("sorted_on") === "relevance" &&
+      url.searchParams.get("page") === "1")
+  );
 }
 
 function sampleUrl(value: unknown) {

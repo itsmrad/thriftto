@@ -217,7 +217,7 @@ Each has a longer [record](docs/adr/README.md).
 
 **["Not confirmed" instead of a guess](docs/adr/0003-not-confirmed-instead-of-a-guess.md).** A wrong price looks like a right one. An unclear price, pack or cart gives a reason, not a number, and a price from an unconfirmed area never counts as the lowest. We turned down showing a best guess with a warning. It means fewer prices. A guess can become a rule once saved pages show how often it is right.
 
-**[Exact packs only](docs/adr/0004-exact-pack-matching.md).** Mixing sizes or similar names invents savings. Offers share a row only with the same name, variant and pack. We turned down matching similar names, and letting an AI decide. The same product can take two rows. Barcodes on store pages would change this.
+**[Exact packs only](docs/adr/0004-exact-pack-matching.md).** Mixing sizes or similar names invents savings. Offers share a row only with the same pack and the same words in their names; just spelling, punctuation and the container may differ. We turned down matching similar names, and letting an AI decide. The same product can take two rows. Barcodes on store pages would change this.
 
 **[Readers are tested on saved pages](docs/adr/0005-readers-tested-on-saved-pages.md).** Tests against real stores fail for reasons that aren't ours and send stores traffic. CI replays saved and made-up pages in two browser engines. The tests stay green when a store changes, until somebody saves the new page. Reports from users would tell us sooner.
 

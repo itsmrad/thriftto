@@ -74,13 +74,21 @@ async function add(
     before?: string;
     params?: object;
     listing?: ListingMap;
+    /** The page's address, and the one it gives itself after `at` ms. */
+    href?: string;
+    rewritten?: { at: number; href: string };
+    /** When BigBasket's page has the answer to its own second question for the list. */
+    refetched?: number;
+    /** How long the page was open when the script came. */
+    opened?: number;
     /** Called at every step of the clock. */
     tick?: (elapsed: number, document: Document) => void;
     /** Called once the script has found the card, before its last look and the press. */
     found?: (document: Document) => void;
   } = {},
 ) {
-  const { href, html } = stores[store];
+  const { html } = stores[store];
+  const href = options.href ?? stores[store].href;
   const { document } = parseHTML(
     `<html><body><main>${options.before ?? ""}</main></body></html>`,
   );
@@ -137,7 +145,24 @@ async function add(
         queueMicrotask(fn);
       },
       document,
-      location: { href, pathname: new URL(href).pathname },
+      location: {
+        get href() {
+          const { rewritten } = options;
+          return rewritten && elapsed >= rewritten.at ? rewritten.href : href;
+        },
+        pathname: new URL(href).pathname,
+      },
+      performance: {
+        now: () => (options.opened ?? 0) + elapsed,
+        getEntriesByType: () =>
+          elapsed >= (options.refetched ?? Infinity)
+            ? [
+                {
+                  name: "https://www.bigbasket.com/listing-svc/v4/products?type=ps",
+                },
+              ]
+            : [],
+      },
       getComputedStyle: () => ({ visibility: "visible", display: "block" }),
       addEventListener: (_: string, fn: () => void) => queueMicrotask(fn),
       __thrifttoListing: options.listing,
@@ -280,8 +305,136 @@ test("a page without our product ends 8 s after its other products, or after 30 
   }
 });
 
+test("BigBasket: a card in hours that the page's second list turns to minutes is added, and one that stays in hours is not", async () => {
+  const change = (at: number) => (elapsed: number, document: Document) => {
+    if (elapsed < at) return;
+    for (const el of document.querySelectorAll("li div"))
+      if (el.textContent === "2 hrs") el.textContent = "5 mins";
+  };
+  const html = gold({ eta: "2 hrs" }) + taaza.replace("10 mins", "2 hrs");
+  for (const at of [6_500, 9_000, 11_000]) {
+    const { result, pressed } = await add("bigbasket", {
+      html,
+      tick: change(at),
+    });
+    assert.equal(result.status, "added", `${at}: ${JSON.stringify(result)}`);
+    assert.deepEqual(pressed, [first.bigbasket]);
+  }
+  const stays = await add("bigbasket", { html });
+  assert.equal(stays.result.reason, "not_quick");
+  assert.deepEqual(stays.pressed, []);
+  assert.ok(
+    stays.elapsed >= 12_000 && stays.elapsed < 13_000,
+    `${stays.elapsed}`,
+  );
+});
+
+const opened =
+  "https://www.bigbasket.com/ps/?q=farm%20eggs&sorted_on=relevance&page=1";
+test("BigBasket: Add is pressed once, on the card of the page's second list, though the first one is in minutes, too", async () => {
+  for (const refetched of [0, 3_000, 6_500, 9_000]) {
+    let drawn = 0;
+    const { result, pressed, elapsed } = await add("bigbasket", {
+      href: opened,
+      refetched,
+      // The new list is drawn half a second after its answer: other elements for the same product.
+      tick: (now, document) => {
+        const main = document.querySelector("main");
+        if (!main || drawn || now < refetched + 500) return;
+        drawn = now;
+        const old = main.querySelector("li") as HTMLElement;
+        const button = old.querySelector('[role="group"] button');
+        const card = old.cloneNode(true) as HTMLElement;
+        const fresh = card.querySelector(
+          '[role="group"] button',
+        ) as HTMLButtonElement;
+        const press = (button as HTMLButtonElement).onclick;
+        assert.ok(press);
+        (button as HTMLButtonElement).onclick = () =>
+          assert.fail("the old card was pressed");
+        fresh.onclick = press.bind(fresh);
+        old.replaceWith(card);
+      },
+    });
+    assert.ok(drawn, `${refetched}: pressed before the second list`);
+    assert.ok(elapsed >= drawn + 2_000, `${refetched}: ${elapsed}`);
+    // The card counts its press on the old button's element, so only the number of presses is read here.
+    assert.equal(pressed.length, 1, `${refetched}: ${JSON.stringify(result)}`);
+  }
+});
+
+test("BigBasket: without a second list the first one counts after 12 s, and hours still end the add", async () => {
+  const { result, pressed, elapsed } = await add("bigbasket", { href: opened });
+  assert.equal(result.status, "added", JSON.stringify(result));
+  assert.deepEqual(pressed, [first.bigbasket]);
+  assert.ok(elapsed >= 14_000 && elapsed < 24_000, `${elapsed}`);
+  const hours = await add("bigbasket", {
+    href: opened,
+    html: gold({ eta: "2 hrs" }),
+  });
+  assert.equal(hours.result.reason, "not_quick");
+  assert.deepEqual(hours.pressed, []);
+});
+
+test("BigBasket: on a slow device the add waits for the minutes of a page that says no time yet", async () => {
+  for (const [comes, minutes] of [
+    [9_000, 17_500],
+    [19_900, 35_000],
+  ] as const) {
+    const { result, pressed, elapsed } = await add("bigbasket", {
+      href: opened,
+      comes,
+      refetched: minutes - 500,
+      html: gold({ eta: "" }),
+      tick: (now, document) => {
+        if (now < minutes) return;
+        for (const el of document.querySelectorAll("li div"))
+          if (!el.childElementCount && !el.textContent)
+            el.textContent = "5 mins";
+      },
+    });
+    assert.equal(result.status, "added", `${comes}: ${JSON.stringify(result)}`);
+    assert.deepEqual(pressed, [first.bigbasket]);
+    assert.ok(elapsed >= minutes + 2_000, `${elapsed}`);
+  }
+  const never = await add("bigbasket", {
+    href: opened,
+    comes: 28_000,
+    html: gold({ eta: "" }),
+  });
+  assert.equal(never.result.reason, "not_quick");
+  assert.deepEqual(never.pressed, []);
+  assert.ok(never.elapsed >= 53_000 && never.elapsed < 54_000);
+});
+
+test("BigBasket: an add goes on where the page writes the same search in another way", async () => {
+  const same = await add("bigbasket", {
+    href: opened,
+    refetched: 3_000,
+    rewritten: {
+      at: 2_000,
+      href: "https://www.bigbasket.com/ps/?page=1&q=farm+eggs&sorted_on=relevance",
+    },
+  });
+  assert.equal(same.result.status, "added", JSON.stringify(same.result));
+  assert.deepEqual(same.pressed, [first.bigbasket]);
+});
+
+test("JioMart: an add goes on where the page writes the same search in another way", async () => {
+  const same = await add("jiomart", {
+    href: "https://www.jiomart.com/products?q=Toned%20milk%20(500%20ml)",
+    comes: 4_000,
+    rewritten: {
+      at: 2_000,
+      href: "https://www.jiomart.com/products?q=toned+milk+%28500+ml%29",
+    },
+  });
+  assert.equal(same.result.status, "added", JSON.stringify(same.result));
+  assert.deepEqual(same.pressed, [first.jiomart]);
+});
+
 /** One line at the store's checkout, with timers that only run when told to. */
-function checkout(provider: Provider) {
+function checkout(provider: Provider, quantity = 1) {
   const { href } = stores[provider as Store] ?? {
     href: "https://www.zepto.com/search?query=milk",
   };
@@ -297,6 +450,7 @@ function checkout(provider: Provider) {
     cart: [
       {
         ...saved(provider as Store),
+        quantity,
         key: "line",
         provider,
         productUrl,
@@ -321,6 +475,7 @@ function checkout(provider: Provider) {
   return {
     timers,
     outcome: () => outcome,
+    begun: () => run?.event("line", { type: "loading", alive: true, url }),
     started: () =>
       run?.event("line", { type: "loading", switched: true, alive: true, url }),
     says: (message: object) =>
@@ -350,8 +505,104 @@ test("the app keeps the page open until the script has waited, pressed and read 
     const dead = checkout(store);
     assert.equal(dead.timers[0]?.ms, 30_000);
     dead.timers[0]?.fn();
+    // Its page may only be about to begin: once more as long.
+    assert.equal(dead.outcome(), undefined);
+    assert.equal(dead.timers[1]?.ms, 30_000);
+    dead.timers[1]?.fn();
     assert.ok(untouched(dead.outcome()));
+    // More pieces have a longer limit, but no page is waited for longer than 120 s.
+    const many = checkout(store, 10);
+    assert.equal(many.timers[0]?.ms, 84_000);
+    many.timers[0]?.fn();
+    assert.equal(many.timers[1]?.ms, 36_000);
+    many.timers[1]?.fn();
+    assert.ok(untouched(many.outcome()));
+    // It begins after the first 30 s, and has the longer time from then on.
+    const tardy = checkout(store);
+    tardy.timers[0]?.fn();
+    tardy.begun();
+    assert.equal(tardy.timers[1]?.ms, 0, "the short time is over");
+    assert.ok((tardy.timers[2]?.ms ?? 0) >= 60_000);
+    tardy.started();
+    tardy.says({
+      status: "added",
+      added: 1,
+      priceInr: saved(store).priceInr,
+    });
+    assert.equal(tardy.outcome()?.status, "added");
   }
+});
+
+for (const store of names)
+  test(`${store}: a page that has begun keeps its 120 s though its load ends late, and the line stays free without a press`, () => {
+    const slow = () => {
+      const page = checkout(store);
+      page.begun();
+      page.timers[0]?.fn();
+      assert.equal(page.outcome(), undefined, "30 s are not its end");
+      assert.equal(page.timers[1]?.ms, 90_000);
+      return page;
+    };
+    // Its load never ends: nothing can have been pressed.
+    const never = slow();
+    never.timers[1]?.fn();
+    const outcome = never.outcome();
+    assert.equal(outcome?.status === "failed" && outcome.reason, "too_slow");
+    assert.ok(untouched(outcome));
+    // Its load ends after 35 s, and the script says how it went.
+    const late = slow();
+    late.started();
+    late.says({
+      status: "added",
+      added: 1,
+      priceInr: saved(store).priceInr,
+    });
+    assert.equal(late.outcome()?.status, "added");
+    // From the script on a press is possible, so without an answer the line isn't free.
+    const silent = slow();
+    silent.started();
+    for (const { fn, ms } of [...silent.timers]) if (ms) fn();
+    assert.ok(silent.outcome());
+    assert.ok(!untouched(silent.outcome()));
+  });
+
+test("BigBasket: a document after 12 s, cards after 20 s and minutes after 33 s are one press; without minutes none", async () => {
+  const [comes, minutes] = [8_000, 21_000];
+  const { result, pressed } = await add("bigbasket", {
+    href: opened,
+    comes,
+    opened: 12_000,
+    refetched: minutes - 500,
+    html: gold({ eta: "2 hrs" }),
+    tick: (now, document) => {
+      if (now < minutes) return;
+      for (const el of document.querySelectorAll("li div"))
+        if (el.textContent === "2 hrs") el.textContent = "5 mins";
+    },
+  });
+  assert.equal(result.status, "added", JSON.stringify(result));
+  assert.deepEqual(pressed, [first.bigbasket]);
+  for (const eta of ["", "2 hrs"]) {
+    const never = await add("bigbasket", {
+      href: opened,
+      comes,
+      opened: 12_000,
+      html: gold({ eta }),
+    });
+    assert.equal(never.result.reason, "not_quick");
+    assert.deepEqual(never.pressed, []);
+    assert.ok(never.coded);
+    assert.ok(never.elapsed >= 33_000 && never.elapsed < 34_000);
+  }
+  // Its load ended so late that no time is left to prove a press.
+  const late = await add("bigbasket", {
+    href: opened,
+    opened: 95_000,
+    html: gold({ eta: "2 hrs" }),
+  });
+  assert.equal(late.result.reason, "too_slow");
+  assert.deepEqual(late.pressed, []);
+  assert.ok(late.elapsed <= 5_250, `${late.elapsed}`);
 });
 
 for (const store of names)
@@ -581,6 +832,46 @@ test("JioMart: a button that says it has options is never pressed, and the line 
   const mild = await add("jiomart", { html: named });
   assert.equal(mild.result.status, "added");
   assert.deepEqual(mild.pressed, [first.jiomart]);
+});
+
+test("BigBasket: what its basket holds already is told at once with its number, and nothing is pressed", async () => {
+  const counted = (card: string, id: string, count: string) =>
+    card.replace(
+      "<button><p>Add</p></button>",
+      `<button data-testid="decrement_qty_${id}">-</button><button><p data-testid="sku_deck_stepper_count_${id}">${count}</p></button><button data-testid="increment_qty_${id}">+</button>`,
+    );
+  for (const count of [1, 2, 12]) {
+    const { result, pressed, elapsed, coded } = await add("bigbasket", {
+      html: counted(gold(), GOLD, `${count}`) + taaza,
+    });
+    assert.deepEqual(pressed, []);
+    assert.deepEqual(result, {
+      type: "thriftto-cart",
+      status: "failed",
+      reason: "not_confirmed",
+      added: 0,
+      observed: count,
+    });
+    // So the line is locked.
+    assert.ok(!coded);
+    assert.ok(elapsed < 3_000, `${elapsed}`);
+  }
+  // Another product's counter on our card, or a 0, is no number of ours.
+  for (const html of [
+    counted(gold(), TAAZA, "1"),
+    counted(gold(), GOLD, "0"),
+  ]) {
+    const { result, pressed } = await add("bigbasket", { html });
+    assert.deepEqual(pressed, []);
+    assert.equal(result.observed, undefined);
+    assert.notEqual(result.status, "added");
+  }
+  // The neighbour's counter doesn't stop our own add.
+  const own = await add("bigbasket", {
+    html: gold() + counted(taaza, TAAZA, "1"),
+  });
+  assert.equal(own.result.status, "added", JSON.stringify(own.result));
+  assert.deepEqual(own.pressed, [first.bigbasket]);
 });
 
 test("JioMart: a piece that is on our card already is told at once, and nothing is pressed", async () => {

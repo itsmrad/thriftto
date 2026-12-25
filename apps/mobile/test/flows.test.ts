@@ -218,6 +218,7 @@ function loadScreen(
     "./place-watch": placeWatch,
     "./shopping": shopping,
     "./quotes": require("../quotes.ts"),
+    "./same-product": require("../same-product.ts"),
     "./products": {
       useFavorites: () => ({}),
       useRecentSearches: () => ({ recent: [], remember() {} }),
@@ -867,18 +868,17 @@ test("saved data: a list that was read but is cut off stays on the phone until a
 const five = { ...allThree, bigbasket: "connected", jiomart: "connected" };
 
 test("saved data: only the place rule with a list of unconfirmed stores confirms a store that its area's name was once enough for", async () => {
-  const newer = ["blinkit", "zepto", "bigbasket"];
+  const byHand = ["blinkit", "zepto", "flipkart-minutes"];
   const four = ["blinkit", "zepto", "bigbasket", "flipkart-minutes"];
   // With the list broken or gone, no store's warning is known: all of them are unconfirmed.
   const all = ["blinkit", "zepto", "bigbasket", "flipkart-minutes", "jiomart"];
   for (const [damage, doubted] of [
     [{}, []],
     // An older version took the PIN for proof where the user is asked now.
-    [{ placeRule: 2 }, ["blinkit", "zepto"]],
-    [{ placeRule: 2, unshown: ["jiomart"] }, ["blinkit", "zepto", "jiomart"]],
-    // Rule 1 had already confirmed Minutes by its city.
-    [{ placeRule: 1 }, newer],
-    [{ placeRule: 1, unshown: ["jiomart"] }, [...newer, "jiomart"]],
+    [{ placeRule: 2 }, byHand],
+    [{ placeRule: 2, unshown: ["jiomart"] }, [...byHand, "jiomart"]],
+    [{ placeRule: 1 }, four],
+    [{ placeRule: 1, unshown: ["jiomart"] }, [...four, "jiomart"]],
     [{ placeRule: "invalid" }, four],
     [{ placeRule: 4 }, four],
     // The old form, which never had to have a list.
@@ -906,8 +906,11 @@ test("saved data: a store is doubted for the place rule once, until its own plac
   for (const [saved, doubted] of [
     [blinkit, ["blinkit"]],
     [{ ...blinkit, unshown: [], placeRule: 1 }, ["blinkit"]],
-    [{ ...five, placeRule: 1 }, ["blinkit", "zepto", "bigbasket"]],
-    [{ ...five, placeRule: 2 }, ["blinkit", "zepto"]],
+    [
+      { ...five, placeRule: 1 },
+      ["blinkit", "zepto", "bigbasket", "flipkart-minutes"],
+    ],
+    [{ ...five, placeRule: 2 }, ["blinkit", "zepto", "flipkart-minutes"]],
   ] as const) {
     const left: string[] = [...doubted];
     let list = JSON.stringify(saved);
@@ -4080,6 +4083,33 @@ test("a shown card keeps its place while stores still answer; a new search or so
   assert.deepEqual(cards(), ["Dairy Milk Two 30", "Dairy Milk Cheap 1"]);
   act(() => app.find("brands").props.choose(undefined));
   assert.deepEqual(cards(), [...byPrice, "Dairy Milk Cheap 1"]);
+  // Close matches wait for the stores that may still have every word, and stand below them with any sort.
+  act(() => app.find("TextInput").props.onChangeText("dairy lactofree milk"));
+  app.press("Compare prices");
+  answer("blinkit", ["Dairy Milk Two", "3"], ["Butter Cookies", "1"]);
+  assert.deepEqual(cards(), []);
+  answer("zepto", ["Dairy Lactofree Milk", "50"], ["Milk", "2"]);
+  assert.deepEqual(cards(), ["Dairy Lactofree Milk 50"]);
+  answer("jiomart", ["Bread", "5"]);
+  const ordered = ["Dairy Lactofree Milk 50", "Dairy Milk Two 3"];
+  assert.deepEqual(cards(), ordered);
+  sort("Price");
+  assert.deepEqual(cards(), ordered);
+  const { results } = app.find("results").props;
+  assert.equal(results.blinkit.close, true);
+  assert.equal(results.zepto.close, undefined);
+  assert.equal(results.jiomart.others, true);
+  // A page that left the search says so in its row, and only in the user's own search.
+  app.press("Compare prices");
+  act(() =>
+    search.update("jiomart", {
+      status: "attention",
+      reason: "error",
+      left: true,
+      url: "https://www.jiomart.com/products?q=milk",
+    }),
+  );
+  assert.equal(app.find("results").props.results.jiomart.reason, "noList");
   act(() => app.renderer.unmount());
 });
 
@@ -6677,6 +6707,10 @@ test("parallel lazy listings each have space to render offscreen product photos"
       provider: "instamart",
       url: "https://www.swiggy.com/instamart/search?query=milk",
     },
+    {
+      provider: "flipkart-minutes",
+      url: "https://www.flipkart.com/search?q=milk&marketplace=HYPERLOCAL",
+    },
   ].map((job) => ({ ...job, id: job.provider, kind: "search" }));
   const { renderer } = renderScreen(
     "Stores",
@@ -6685,12 +6719,58 @@ test("parallel lazy listings each have space to render offscreen product photos"
     "HiddenPages",
   );
   const pages = renderer.root.findAll((node) => String(node.type) === "web");
-  assert.equal(pages.length, 2);
+  assert.equal(pages.length, 3);
   for (const page of pages) {
     assert.equal(page.props.containerStyle.position, "absolute");
     assert.ok(page.props.containerStyle.height > 720);
   }
   act(() => renderer.unmount());
+});
+
+test("only BigBasket's and JioMart's adds tell the app that their page has begun, before anything of ours is in it", () => {
+  for (const [provider, url, begins] of [
+    [
+      "bigbasket",
+      "https://www.bigbasket.com/ps/?q=milk&sorted_on=relevance&page=1",
+      true,
+    ],
+    ["bigbasket", "https://www.bigbasket.com/pd/10000001/milk/", true],
+    ["jiomart", "https://www.jiomart.com/products?q=milk", true],
+    ["instamart", "https://www.swiggy.com/instamart/search?query=milk", false],
+    ["blinkit", "https://blinkit.com/prn/milk/prid/1", false],
+  ] as const) {
+    const report = test.mock.fn();
+    const job = {
+      kind: "cart",
+      id: "line",
+      provider,
+      url,
+      productId: "10000001",
+      pack: "1 L",
+      quantity: 1,
+      priceInr: "31",
+    };
+    const { find, renderer } = renderScreen(
+      "Stores",
+      { jobs: [job], report },
+      { "./ui": { design: { ios: true }, palette: {} } },
+      "HiddenPages",
+    );
+    const web = find("web").props;
+    web.onLoadStart({ nativeEvent: { url } });
+    web.onMessage({ nativeEvent: { url, data: "thriftto-alive" } });
+    assert.equal(
+      /thriftto-alive/.test(web.injectedJavaScriptBeforeContentLoaded ?? ""),
+      begins,
+      url,
+    );
+    assert.deepEqual(
+      report.mock.calls.map(({ arguments: [, event] }) => ({ ...event })),
+      begins ? [{ type: "loading", url, alive: true }] : [],
+      url,
+    );
+    act(() => renderer.unmount());
+  }
 });
 
 test("duplicate WKWebView history finishes preserve the pending capture but a new navigation fails", () => {
@@ -7529,7 +7609,7 @@ test("an unrelated price beside a card whose price can’t be read isn’t no ma
   assert.doesNotMatch(text, /quick delivery|Blinkit: No matches/);
 });
 
-test("a store with only unrelated confirmed cards says no matches, even beside adverts", () => {
+test("a store with only unrelated confirmed cards says nothing has these words, even beside adverts", () => {
   for (const store of ["jiomart", "bigbasket", "blinkit"] as const) {
     const { read, shown, text, counted } = milkAt(
       store,
@@ -7538,7 +7618,8 @@ test("a store with only unrelated confirmed cards says no matches, even beside a
       "none",
     );
     assert.deepEqual([read, shown, counted], [2, 0, true], store);
-    assert.match(text, /: No matches"/, store);
+    assert.match(text, / · Nothing with these words"/, store);
+    assert.doesNotMatch(text, /No matches/, store);
   }
 });
 
@@ -7556,6 +7637,36 @@ test("a store with a matching price counts, whatever else can’t be confirmed",
     assert.deepEqual([shown, counted], [1, true], store);
     assert.match(text, /: 1 found"/, store);
   }
+});
+
+test("a store without a list for the words asks for other words, not for the user's attention", () => {
+  const { renderer } = renderScreen(
+    "Stores",
+    {
+      connected: ["jiomart"],
+      states: { jiomart: "connected" },
+      results: {
+        jiomart: {
+          status: "attention",
+          reason: "noList",
+          url: "https://www.jiomart.com/products?q=milk",
+        },
+      },
+      hasProducts: false,
+      reduced: true,
+    },
+    {},
+    "Results",
+  );
+  const text = JSON.stringify(renderer.toJSON());
+  assert.match(text, /JioMart: No list for these words\. Try others/);
+  assert.match(text, /Try other words, or open JioMart/);
+  assert.match(text, /Try a shorter name/);
+  assert.doesNotMatch(
+    text,
+    /needs attention|didn’t load|highlighted store above/,
+  );
+  act(() => renderer.unmount());
 });
 
 test("a disconnected Minutes location gate has no sign-in offer in results", () => {

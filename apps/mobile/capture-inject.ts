@@ -1,4 +1,4 @@
-import type { PageRead } from "@thriftto/capture";
+import { bigbasketUntimed, type PageRead } from "@thriftto/capture";
 import {
   interruption,
   markedWindow,
@@ -17,7 +17,7 @@ import {
   unpriced,
 } from "./bridge";
 import { type Provider, parseCandidate, storeHost } from "./capture";
-import { bodyMarked, lookPastBody, measurable } from "./cover";
+import { bodyMarked, lookPastBody, lookTall, measurable } from "./cover";
 import { deliveryTrace } from "./delivery-trace";
 import { applyListing, type ListingMap, listingOnly } from "./listing";
 import { closeAdvert, lookAway, SURE_MS } from "./location-inject";
@@ -29,7 +29,9 @@ import {
   type Page,
   pageState,
   placeComes,
+  secondList,
   setUp,
+  watchLists,
 } from "./page-state";
 import { capturePath } from "./paths";
 import { press } from "./press";
@@ -76,6 +78,12 @@ const REST_MS = early ? 3_000 : STABLE_MS;
 const unplaced = () => early && !setUp.knowsHeader();
 /** A window over JioMart's results that speaks of a place may go by itself: it gets this long. */
 const WINDOW_MS = 5_000;
+/**
+ * BigBasket's first cards may say hours, or no time. Its page asks for them again by itself: the minutes came 4 to
+ * 15 s after the first cards (seen 25 Dec 2026). Without that second list the first one counts after this time.
+ */
+const UNTIMED_MS = 25_000;
+const LOOK_MS = 500;
 const left =
   typeof view.__thrifttoEnds === "number"
     ? view.__thrifttoEnds - started
@@ -94,8 +102,10 @@ const nowStore = nowUrls.includes(href);
 const destinations = nowStore ? nowUrls : searchDestinations(href);
 const blinkit = /^(?:www\.)?blinkit\.com$/.test(new URL(href).hostname);
 if (blinkit) lookPastBody();
+if (new URL(href).hostname === "www.bigbasket.com") watchLists();
 const minutes =
   /^https:\/\/www\.flipkart\.com\/(?:search|hyperlocal\/pr)\/?\?/.test(href);
+if (minutes) lookTall();
 let submit =
   nowStore && typeof view.__thrifttoQuery === "string" && wait
     ? nowSearch(view.__thrifttoQuery)
@@ -297,6 +307,14 @@ function blinkitFacts() {
   ].join(" ");
 }
 
+/** Development only, numbers alone: why Minutes gives few prices. */
+const minutesFacts = () => {
+  const ads = [...document.querySelectorAll("div,span")].filter(
+    (el) => !el.childElementCount && el.textContent?.trim() === "AD",
+  );
+  return `links-${document.querySelectorAll('a[href*="/p/itm"]').length} ads-${ads.length} high-${Math.round(innerHeight)}`;
+};
+
 /** Which sign-in rule spoke, and what stood on the page. The app writes it to the development log only. */
 function facts(rule: string, gate: Page | undefined, more: string[]) {
   const { secret, sheet, field } = signInFacts();
@@ -316,6 +334,7 @@ function facts(rule: string, gate: Page | undefined, more: string[]) {
     // One that leads off the search ends it as "navigation".
     advert?.startsWith("advert-closed") &&
       `page-${location.href === href ? "same" : "changed"}`,
+    __DEV__ && minutes && minutesFacts(),
     blinkit && `${pageFacts()} ${blinkitFacts()}`,
     nowStore &&
       !new URL(location.href).searchParams.has("searchKeyword") &&
@@ -479,7 +498,7 @@ function poll() {
       rows = report.candidates;
     }
   }
-  if (rows.length) cardsAt ??= Date.now();
+  if (found) cardsAt ??= Date.now();
   const covered = page === "covered";
   if (provider === "jiomart" && gate === "location")
     over = { since: over?.since ?? Date.now(), what: jiomartWindow() };
@@ -494,20 +513,36 @@ function poll() {
       gate === "location" &&
       over.what !== "question" &&
       Date.now() - over.since < WINDOW_MS);
-  const waitingForCards =
-    !rows.length ||
-    placeless ||
-    // Its long wait is for a page without products: goods that only come later are told as soon as before.
-    (url.hostname === "www.bigbasket.com" &&
-      // Their minutes can follow the products, however late those came.
-      (elapsed < 8_000 || Date.now() - (cardsAt ?? 0) < 3_000) &&
-      !rows.some((row) => row.quickService === true));
+  const shownFor = cardsAt === undefined ? Infinity : Date.now() - cardsAt;
+  // BigBasket's second list may still come. Minutes end this at once.
+  const refreshes =
+    !!wait &&
+    provider === "bigbasket" &&
+    found > 0 &&
+    (page === "ok" || covered) &&
+    !rows.some((row) => row.quickService === true) &&
+    (early ||
+      (shownFor < UNTIMED_MS &&
+        (!secondList(LOOK_MS) || bigbasketUntimed(initialDocument))));
+  const waitingForCards = !rows.length || placeless || refreshes;
   if (waitingForCards) steady = undefined;
+  // This wait has its own end. Only the app's limit cuts it short: just before that the app is told, below.
+  const last = started + left - STABLE_MS;
+  if (refreshes && (told || early || Date.now() < last)) {
+    // Cards that come after the usual wait must hold still, too.
+    until = Math.max(until, Math.min(Date.now() + full, last));
+    return later(LOOK_MS);
+  }
   // Cut short by the limit: neither "no matches" nor a prompt that may pass is proven.
   // Instamart shows placeholders for a minute and more, Minutes for longer than its wait.
   const slow = minutes || url.pathname === "/instamart/search";
   const open = elapsed < full || (!!wait && !rows.length && !empty && slow);
-  if (waitingForCards && pending && (elapsed < wait || (told && open))) {
+  if (
+    !refreshes &&
+    waitingForCards &&
+    pending &&
+    (elapsed < wait || (told && open))
+  ) {
     // Reading a big page costs the phone time, so a late page is read less often.
     later(elapsed < full ? 500 : 3_000);
     return;
@@ -525,14 +560,20 @@ function poll() {
         rendered(),
       ));
   if (unproven) rule = "offers";
+  const flagged =
+    report?.flags.find((flag) => flag.code !== "needsSkuMapping")?.code ??
+    "none";
+  // Hours on every card are an answer. Anything else says nothing about quick delivery yet.
+  const undecided = refreshes && !flagged.startsWith("hoursOnly");
   const reason = covered
     ? "searchIncomplete"
     : !report
       ? "parserError"
       : unfinished || unproven
         ? "searchIncomplete"
-        : (report.flags.find((flag) => flag.code !== "needsSkuMapping")?.code ??
-          "none");
+        : undecided
+          ? "quickServiceUnknown"
+          : flagged;
   // They count after the whole wait, with nothing on the page against them.
   const saysNone =
     empty &&
@@ -545,7 +586,7 @@ function poll() {
     type: "thriftto-capture",
     session: provider && observeSession(initialDocument, provider),
     candidates:
-      page === "ok"
+      page === "ok" && !undecided
         ? rows.map(
             ({ provider: _, sku: __, confidence: ___, ...candidate }) =>
               candidate,
@@ -565,6 +606,7 @@ function poll() {
               !seen ||
               over ||
               advert ||
+              (__DEV__ && minutes) ||
               (blinkit && bodyMarked())) && {
               facts: facts(
                 rule,
@@ -585,16 +627,26 @@ function poll() {
         }
       : {}),
   });
-  if (unfinished && wait) {
+  // The app's limit comes before the page's second list: the app is told that this is all so far, as of a page that
+  // still loads. Without a place for it to stay open, this is the answer.
+  if ((unfinished || refreshes) && wait) {
     tell(message);
     return later(500);
   }
   // A check seen once is the answer: cards read after it don't take it back.
   if (page === "captcha" || !rows.length || !wait) return post(message);
   // What stood there without a place must hold still again under one.
+  // BigBasket's page changes its cards in place: as many cards may still be old and new ones. Its photos, the number of
+  // minutes and what stands in the header may change on: they make no other hit.
   const cards = early
     ? message
-    : `${page} ${rows.length}/${report?.cardsSeen ?? 0}`;
+    : `${page} ${rows.length}/${report?.cardsSeen ?? 0}${
+        provider === "bigbasket"
+          ? JSON.stringify(
+              rows.map(({ imageUrl: _, etaMinutes: __, ...row }) => row),
+            )
+          : ""
+      }`;
   if (steady?.cards === cards) steady.message = message;
   else {
     if (told && !steady) until = Date.now() + full;

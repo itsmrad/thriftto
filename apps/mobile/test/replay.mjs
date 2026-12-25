@@ -71,7 +71,7 @@ const stores = [
     chip: 'data-testid="delivery-pincode"',
     fixture: "flipkart-minutes-search",
     href: "https://www.flipkart.com/search?q=milk&marketplace=HYPERLOCAL",
-    count: 2,
+    count: 4,
     expected: {
       label: "Amul Taaza Toned Milk",
       pack: "200 ml",

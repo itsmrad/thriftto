@@ -284,6 +284,17 @@ export const askingSheets = () =>
 export const overlaid = (control: Element) =>
   askingSheets().length > 0 && (!measurable() || !pressable(control));
 
+/** An amount that only Flipkart's "XtraSaver" offers a product for: that word stands right beside it, with nothing else. */
+export function xtraSaver(el: Element) {
+  const amount = el.textContent?.trim();
+  for (let box: Element | null = el; box; box = box.parentElement) {
+    const text = box.textContent?.trim() ?? "";
+    if (/^₹[\d,.\s]+XtraSaver$/i.test(text)) return true;
+    if (text !== amount) return false;
+  }
+  return false;
+}
+
 export function minutesListing(root: Element, url: URL) {
   const doc = new DOMParser().parseFromString(
     "<html><body></body></html>",
@@ -318,6 +329,12 @@ export function minutesListing(root: Element, url: URL) {
         !el.closest('[disabled],[aria-disabled="true"]')
       )
         leaves[i]?.setAttribute("role", "button");
+      // It would be a second price and make the card unclear, and its word would pass for the name of a "Curd".
+      if (
+        /^xtrasaver$/i.test(text ?? "") ||
+        (text?.startsWith("₹") && xtraSaver(el))
+      )
+        leaves[i]?.replaceChildren();
       if (
         text?.startsWith("₹") &&
         typeof getComputedStyle === "function" &&

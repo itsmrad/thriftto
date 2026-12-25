@@ -2,7 +2,8 @@ import { lowestOf } from "./basket/fees.ts";
 import { mediaUrl, type Provider, type ReviewItem, STORES } from "./capture.ts";
 import { type CartItem, paise } from "./cart.ts";
 import { packKey, packSize, quoteAge, unitPrice } from "./quotes.ts";
-import type { PackGroup } from "./search.ts";
+import { asOffer, type Named, sameName } from "./same-product.ts";
+import { type PackGroup, searchText } from "./search.ts";
 import {
   availableQuantity,
   type ProductPacks,
@@ -64,9 +65,11 @@ export function lowestClaim(
   connected: readonly Provider[],
   missing: readonly Provider[],
   unconfirmed: readonly Provider[],
+  /** Not what was searched for, so no lowest price for it. */
+  close = false,
 ) {
   const low = lowest(pack, now, unconfirmed);
-  if (!low) return undefined;
+  if (!low || close) return undefined;
   return lowestOf(
     low.others + 1,
     connected.length > 1 &&
@@ -104,6 +107,8 @@ export function sortProducts(
  * Cards already shown keep their place and their pack, so a store that answers late can't put another product or pack
  * under a finger. New ones follow. A pack gives way if no store has it in stock, or once to the size named in the search,
  * but not while the product is in the cart: ADD or a pack's "+" would become another pack's "+".
+ * A late store can also join two cards or part one. The card with the offer that was on show is then the one that stays,
+ * with its key, so an open sheet stays with it too.
  */
 export function keepPlaces(
   products: readonly ProductPacks[],
@@ -114,40 +119,86 @@ export function keepPlaces(
   const searched = searchedSize(query);
   const inStock = (pack: PackGroup) =>
     pack.items.some((item) => item.available);
-  const place = new Map(shown.map(({ key }, index) => [key, index]));
-  const at = ({ key }: ProductPacks) => place.get(key) ?? shown.length;
+  const offers = ({ packs }: ProductPacks) =>
+    packs.flatMap((pack) =>
+      pack.items.map(
+        (item) =>
+          `${item.provider}:${item.productId}:${packKey(item.pack)}:${item.label}`,
+      ),
+    );
+  const having = new Map(
+    products.flatMap((product) =>
+      offers(product).map((offer) => [offer, product] as const),
+    ),
+  );
+  const place = new Map<ProductPacks, number>();
+  const taken = new Set<string>();
+  const byKey = new Map(products.map((product) => [product.key, product]));
+  const keep = (find: (card: ProductPacks) => ProductPacks | undefined) => {
+    for (const [index, card] of shown.entries()) {
+      const product = taken.has(card.key) ? undefined : find(card);
+      if (!product || place.has(product)) continue;
+      place.set(product, index);
+      taken.add(card.key);
+    }
+  };
+  keep((card) => having.get(offers(card)[0] ?? ""));
+  keep((card) => byKey.get(card.key));
+  keep((card) => {
+    const next = offers(card).find((offer) => {
+      const product = having.get(offer);
+      return product && !place.has(product);
+    });
+    return having.get(next ?? "");
+  });
+  const keyFor = (product: ProductPacks) => {
+    const index = place.get(product);
+    let key = (index === undefined ? undefined : shown[index]?.key) ?? "";
+    if (index !== undefined) return key;
+    for (key = product.key; taken.has(key); ) key += "+";
+    taken.add(key);
+    return key;
+  };
+  const at = (product: ProductPacks) => place.get(product) ?? shown.length;
   // The heading's text may change: "500ml" after stores are matched, "1000 ml" for "1 l".
   const size = (pack?: PackGroup) => pack && packKey(pack.pack);
   return products
     .map((product) => {
-      const was = size(shown[at(product)]?.packs[0]);
+      const index = at(product);
+      const named = { ...product, key: keyFor(product) };
+      const was = size(shown[index]?.packs[0]);
       const kept = product.packs.find((entry) => size(entry) === was);
-      if (!kept || !inStock(kept)) return product;
+      if (!kept || !inStock(kept)) return { index, product: named };
       const pack =
         (!searched?.(kept.pack) &&
           !productLines(cart, product).length &&
           product.packs.find((p) => searched?.(p.pack) && inStock(p))) ||
         kept;
       const others = product.packs.filter((entry) => entry !== pack);
-      return { ...product, packs: [pack, ...others] };
+      return { index, product: { ...named, packs: [pack, ...others] } };
     })
-    .sort((a, b) => at(a) - at(b));
+    .sort((a, b) => a.index - b.index)
+    .map(({ product }) => product);
 }
 
 /** Cart lines for this exact product and pack, oldest first. */
 export function cartLines(
   cart: readonly CartItem[],
-  item: Pick<ReviewItem, "label" | "variant">,
+  item: Named,
   pack: string,
 ) {
   return cart.filter(
     (entry) =>
-      text(entry.label) === text(item.label) &&
       packKey(entry.pack) === packKey(pack) &&
-      (entry.variant === undefined ||
-        text(entry.variant) === text(item.variant)),
+      sameName(asOffer(entry, item), item),
   );
 }
+
+/** Cart lines for any store's offer of this pack, oldest first. */
+export const packLines = (cart: readonly CartItem[], pack: PackGroup) =>
+  cart.filter((line) =>
+    pack.items.some((item) => cartLines([line], item, pack.pack).length),
+  );
 
 /** Cart lines for this product in any pack, oldest first. */
 export function productLines(
@@ -155,8 +206,8 @@ export function productLines(
   { packs }: ProductPacks,
 ) {
   return cart.filter((line) =>
-    packs.some(
-      ({ items: [item] }) => item && cartLines([line], item, line.pack).length,
+    packs.some(({ items }) =>
+      items.some((item) => cartLines([line], item, line.pack).length),
     ),
   );
 }
@@ -292,7 +343,7 @@ export function suggest(
     if (hit(item.label)) {
       const image = mediaUrl(item.provider, item.imageUrl);
       add({
-        text: item.label,
+        text: searchText(item.label),
         kind: "product",
         ...(image ? { image, provider: item.provider } : {}),
       });

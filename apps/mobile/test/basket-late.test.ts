@@ -111,6 +111,8 @@ type Play = {
   /** Changes the page at every step of the clock. */
   tick?: (document: Document, now: number, presses: number) => void;
   params?: object;
+  /** How long the page was open when the script came. */
+  opened?: number;
   /** How long the page stands still at a step of the clock, on top of the step. */
   still?: (step: number, presses: number) => number;
 };
@@ -119,7 +121,7 @@ async function basket(
   page: Page,
   held: number,
   heard: number,
-  { comes = 0, tick, params, still }: Play = {},
+  { comes = 0, tick, params, still, opened = 0 }: Play = {},
 ) {
   const screen = layout(comes ? "" : page.html);
   const document = screen.document as unknown as Document;
@@ -158,6 +160,7 @@ async function basket(
       URL,
       URLSearchParams,
       Date: { now: () => now },
+      performance: { now: () => opened + now, getEntriesByType: () => [] },
       setTimeout: (fn: () => void, ms: number) => {
         now += ms + (still?.(step++, presses) ?? 0);
         draw();
@@ -837,6 +840,44 @@ test("JioMart: one, two and three pieces are pressed one by one on the card in i
       ["added", quantity, quantity, quantity],
       JSON.stringify(answer),
     );
+  }
+});
+
+test("JioMart: a page whose load ended late still gets one press for each piece, and none once their proof has no time left", async () => {
+  // The app's own limit is 30 s for one piece, 36 s for two and 84 s for ten. The page has 120 s from its opening.
+  for (const [quantity, opened, comes] of [
+    [1, 45_000, 20_000],
+    [1, 95_000, 0],
+    [2, 45_000, 20_000],
+    [3, 70_000, 0],
+    // Its load ended within the app's limit, so the 120 s begin there.
+    [10, 75_000, 20_000],
+  ] as const) {
+    const at = `${quantity} pieces, load after ${opened} ms`;
+    const { presses, store, answer, now } = await basket(jioCard, 0, 0, {
+      params: { quantity },
+      opened,
+      comes,
+    });
+    assert.deepEqual(
+      [answer.status, answer.added, presses, store],
+      ["added", quantity, quantity, quantity],
+      `${at}: ${JSON.stringify(answer)}`,
+    );
+    assert.ok(now < 120_000 - (quantity < 10 ? opened : 0), `${at}: ${now}`);
+  }
+  for (const [quantity, opened] of [
+    [1, 99_000],
+    [2, 90_000],
+    [10, 84_000],
+  ] as const) {
+    const { presses, answer, now } = await basket(jioCard, 0, 0, {
+      params: { quantity },
+      opened,
+    });
+    const at = `${quantity} pieces, load after ${opened} ms: ${JSON.stringify(answer)}`;
+    assert.deepEqual([presses, answer.reason], [0, "too_slow"], at);
+    assert.ok(now < 2000, at);
   }
 });
 
