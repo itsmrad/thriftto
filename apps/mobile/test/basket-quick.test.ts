@@ -420,6 +420,19 @@ test("BigBasket: an add goes on where the page writes the same search in another
   assert.deepEqual(same.pressed, [first.bigbasket]);
 });
 
+test("JioMart: an add goes on where the page writes the same search in another way", async () => {
+  const same = await add("jiomart", {
+    href: "https://www.jiomart.com/products?q=Toned%20milk%20(500%20ml)",
+    comes: 4_000,
+    rewritten: {
+      at: 2_000,
+      href: "https://www.jiomart.com/products?q=toned+milk+%28500+ml%29",
+    },
+  });
+  assert.equal(same.result.status, "added", JSON.stringify(same.result));
+  assert.deepEqual(same.pressed, [first.jiomart]);
+});
+
 /** One line at the store's checkout, with timers that only run when told to. */
 function checkout(provider: Provider) {
   const { href } = stores[provider as Store] ?? {

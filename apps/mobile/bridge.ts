@@ -275,22 +275,37 @@ export function bigbasketSpellings(href: string) {
   });
 }
 
-export function searchDestinations(href: string) {
-  const urls = [...new Set([href, ...bigbasketSpellings(href)])];
-  const source = parseUrl(href);
+/**
+ * An add's page, or its search as the store may write it: the same words in another spelling, no other word and no
+ * other part.
+ */
+export function addDestinations(href: string) {
+  const urls = new Set([href, ...bigbasketSpellings(href)]);
+  const url = parseUrl(href);
+  if (!url || !canInspect(href)) return [...urls];
+  const listing = `${NOW_SEARCH}&searchKeyword=`;
+  const now = url.searchParams.get("searchKeyword");
   if (
-    source?.origin === "https://www.jiomart.com" &&
-    source.pathname === "/products" &&
-    source.searchParams.size === 1 &&
-    canInspect(href)
-  ) {
-    const query = source.searchParams.get("q");
-    if (query)
-      for (const word of wordSpellings(query)) {
-        const url = `${source.origin}${source.pathname}?q=${word}`;
-        if (!urls.includes(url)) urls.push(url);
-      }
-  }
+    now &&
+    href.startsWith(listing) &&
+    !/[&#]/.test(href.slice(listing.length))
+  )
+    for (const word of wordSpellings(now)) urls.add(listing + word);
+  const jiomart = url.searchParams.get("q");
+  if (
+    jiomart &&
+    url.origin === "https://www.jiomart.com" &&
+    url.pathname === "/products" &&
+    url.searchParams.size === 1
+  )
+    for (const word of wordSpellings(jiomart))
+      urls.add(`${url.origin}${url.pathname}?q=${word}`);
+  return [...urls];
+}
+
+export function searchDestinations(href: string) {
+  const urls = addDestinations(href);
+  const source = parseUrl(href);
   if (
     source?.origin === "https://www.swiggy.com" &&
     source.pathname === "/instamart/search" &&
@@ -475,7 +490,7 @@ export function bridge(
   const destinations = nowSearch
     ? nowDestinations(nowQuery as string)
     : product
-      ? [...new Set([href, ...bigbasketSpellings(href)])]
+      ? addDestinations(href)
       : searchDestinations(href);
   let committed: string | undefined;
   let closed = false;
