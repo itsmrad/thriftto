@@ -3726,7 +3726,8 @@ test("a store never set up is named as not compared, and no price is plainly low
   await ui.search();
   await answerAll(ui, both(), six);
   ui.label(/^Amul Toned Milk, 500 ml, ₹29, lowest of the 2 stores checked on/);
-  assert.match(ui.text(), /Lowest of 2 \| Not compared: Instamart/);
+  assert.match(ui.text(), /Lowest of 2 \| 1 not compared/);
+  assert.match(ui.text(), /Not compared: Instamart(?!\.)/);
   await ui.press(/^Add Amul/);
   assert.match(ui.text(), /Lowest of the 2 stores checked/);
   assert.match(ui.text(), /Not compared: Instamart\./);
@@ -3747,7 +3748,8 @@ test("someone with two stores is told of both comparisons and the five left out"
   await ui.search();
   await answerAll(ui, both(), ["blinkit", "zepto"]);
   ui.label(/^Amul Toned Milk, 500 ml, ₹29, lowest of the 2 stores checked on/);
-  assert.match(ui.text(), /Lowest of 2 \| Not compared: 5 stores/);
+  assert.match(ui.text(), /Lowest of 2 \| 5 not compared/);
+  assert.match(ui.text(), /Not compared: 5 stores/);
 });
 
 test("a store whose check finds no products isn't left out of a comparison silently", async (t) => {
