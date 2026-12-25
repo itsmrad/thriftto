@@ -928,7 +928,7 @@ function Compare({
     [found, elsewhere, waking],
   );
   /** They answered, and their place, confirmed before the app was closed, is only read once more. */
-  const checking = trusted.filter(
+  const rereading = trusted.filter(
     (store) =>
       doubted.includes(store) &&
       !queue.includes(store) &&
@@ -936,18 +936,18 @@ function Compare({
       !touched.includes(store) &&
       replied(storeResults[store]),
   );
-  const checkingKey = checking.join();
-  /** For the results' grid alone, where the prices of `checking` are marked. They count nowhere. */
+  const rereadKey = rereading.join();
+  /** For the results' grid alone, where the prices of `rereading` are marked. They count nowhere. */
   const onShow = useMemo(
     () =>
-      checkingKey
+      rereadKey
         ? found.filter(
             (item) =>
               counted.includes(item) ||
-              checkingKey.split(",").includes(item.provider),
+              rereadKey.split(",").includes(item.provider),
           )
         : counted,
-    [found, counted, checkingKey],
+    [found, counted, rereadKey],
   );
   /** A store that a trip to Shop left out of the search on screen, once its place is confirmed again. */
   const backIn = counting.find(
@@ -991,11 +991,11 @@ function Compare({
   /** Every price of it waits for its store's place. */
   const isMarked = (product: ProductPacks) =>
     product.packs.every((pack) =>
-      pack.items.every((item) => checking.includes(item.provider)),
+      pack.items.every((item) => rereading.includes(item.provider)),
     );
   // A price that counts is never beside or below one that doesn't.
   const offered = matches.products.map((product) =>
-    !checking.length || isMarked(product)
+    !rereading.length || isMarked(product)
       ? product
       : {
           ...product,
@@ -1003,7 +1003,7 @@ function Compare({
             .map((pack) => ({
               ...pack,
               items: pack.items.filter(
-                (item) => !checking.includes(item.provider),
+                (item) => !rereading.includes(item.provider),
               ),
             }))
             .filter((pack) => pack.items.length),
@@ -2429,7 +2429,7 @@ function Compare({
                 pending={queue}
                 unshown={unplaced}
                 elsewhere={elsewhere}
-                checking={checking}
+                checking={rereading}
                 states={states}
                 reduced={reduced}
                 connected={connected}
