@@ -44,8 +44,7 @@ export const CUT: Partial<Record<Provider, RegExp>> = {
   blinkit: /^delivery in \d{1,3} ?min(?:s|utes?)?$/i,
   zepto: /^(?:delivery in )?\d{1,3} ?min(?:s|utes?)?$/i,
   instamart: /^\d{1,3} ?min(?:s|utes?)?$/i,
-  bigbasket:
-    /^(?:delivers in )?\d{1,3} ?(?:min(?:s|utes?)?|h(?:ou)?rs?)$/i,
+  bigbasket: /^(?:delivers in )?\d{1,3} ?(?:min(?:s|utes?)?|h(?:ou)?rs?)$/i,
   "flipkart-minutes": /^(?:in )?\d{1,3} ?min(?:s|utes?)?$/i,
 };
 const kept = (provider: Provider, { parts }: Header) =>

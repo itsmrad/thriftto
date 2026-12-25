@@ -1447,10 +1447,15 @@ test("BigBasket: another block or sector beside our PIN is asked about, and a na
   const pin = "122002";
   const home = "DLF Phase 3-U Block, Gurugram";
   const at = (locality: string, line: string, options = {}) =>
-    look("bigbasket", locality, `<div>Delivers in 5 mins</div><div>${line}</div>`, {
-      pin,
-      ...options,
-    });
+    look(
+      "bigbasket",
+      locality,
+      `<div>Delivers in 5 mins</div><div>${line}</div>`,
+      {
+        pin,
+        ...options,
+      },
+    );
   for (const [locality, line] of [
     // The two lines of BigBasket for one user, 25 Dec 2026: this is the right one.
     [home, "U Block, Sector 24, Gurgaon, 122002"],
@@ -1481,12 +1486,12 @@ test("BigBasket: another block or sector beside our PIN is asked about, and a na
     ["Sector 26, Gurugram", "Sector 26A, Gurgaon - 122002"],
     ["DLF Phase 3, Sector 24, Gurugram", "Sector 26A, Gurgaon - 122002"],
   ] as const)
+    // Asked about, with no press on the header.
     for (const options of [
       { check: true },
       { check: false },
       { check: false, hasPoint: true },
     ])
-      // Asked about, with no press on the header.
       assert.deepEqual(
         at(locality, line, options),
         ["thriftto-location:test:unknown"],
