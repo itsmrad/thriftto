@@ -112,8 +112,12 @@ export type Watched = Watch & {
   soldOutAt: string | null;
   /** The price is from the signed-in line. */
   signedIn: boolean;
-  /** The last look on opening; ok false reads "Couldn't check". */
-  check: { at: string; ok: boolean } | null;
+  /** The last look on opening. "failed" reads "Couldn't check"; "cut-short" is
+   *  one that never ended, because the app was closed. */
+  check: {
+    at: string;
+    state: "checking" | "cut-short" | "ok" | "failed";
+  } | null;
   fall: Fall | null;
 };
 
@@ -226,6 +230,9 @@ export function priceHistory(storage: Storage, now: () => number = Date.now) {
       return item;
     }, null);
 
+  /** The listing whose page is being read now. */
+  let reading: string | undefined;
+
   const view = (item: Item): Watched => {
     const { current, soldOutAt, signedIn } = story(item, now());
     const check = item.check;
@@ -239,9 +246,19 @@ export function priceHistory(storage: Storage, now: () => number = Date.now) {
       soldOutAt,
       signedIn,
       check: check
-        ? { at: new Date(check.at).toISOString(), ok: check.ok }
+        ? {
+            at: new Date(check.at).toISOString(),
+            state:
+              check.ok === null
+                ? reading === idOf(item.key)
+                  ? "checking"
+                  : "cut-short"
+                : check.ok
+                  ? "ok"
+                  : "failed",
+          }
         : null,
-      fall: standing(latest(item, now())?.line, now()),
+      fall: standing(item, now()),
     };
   };
 
@@ -268,15 +285,19 @@ export function priceHistory(storage: Storage, now: () => number = Date.now) {
       // Marked before the read: with no mark saved, no page is read.
       let old: Item["check"];
       const before = await edit(key, (it) => {
+        // Unwatched since the round began.
+        if (!it.watched) return;
         old = it.check;
-        it.check = { at: now(), ok: false };
+        it.check = { at: now(), ok: null };
+        reading = idOf(key);
       });
-      if (!before) continue;
-      // Offline: nothing more is tried and the old mark comes back. A read
-      // that breaks tells us no more than that.
+      if (!before?.watched) continue;
+      // A read that breaks may have loaded the page: only a reader that says
+      // "offline" itself gets the old mark back.
       const read = await readProduct(key).catch(
-        (): ProductRead => ({ state: "unreached", why: "offline" }),
+        (): ProductRead => ({ state: "unreached", why: "timeout" }),
       );
+      // Offline: nothing more is tried.
       if (read.state === "unreached" && read.why === "offline") {
         await edit(key, (it) => {
           if (old) it.check = old;
@@ -298,7 +319,7 @@ export function priceHistory(storage: Storage, now: () => number = Date.now) {
       // line by line, so that signing in or out is no news.
       const seen = latest(item ?? undefined, now());
       const had = seen && before.lines[seen.name]?.fall;
-      if (item?.watched && !had && standing(seen?.line, now()))
+      if (item?.watched && !had && standing(item, now()))
         fallen.push(view(item));
     }
     return fallen;
@@ -346,8 +367,8 @@ export function priceHistory(storage: Storage, now: () => number = Date.now) {
     },
     unwatch: async (key: ListingKey) =>
       (await edit(key, (item) => {
+        // The mark of the last look stays: watched again, its 6 hours go on.
         delete item.watched;
-        delete item.check;
         for (const line of Object.values(item.lines)) {
           delete line.fall;
           delete line.base;
@@ -361,6 +382,7 @@ export function priceHistory(storage: Storage, now: () => number = Date.now) {
         .catch(() => [])
         .finally(() => {
           checking = undefined;
+          reading = undefined;
         });
       return checking;
     },

@@ -58,7 +58,8 @@ export type Item = {
     /** The target has had its notice. */
     told?: true;
   };
-  check?: { at: number; ok: boolean };
+  /** The last look. `ok` is null from its start until it has ended. */
+  check?: { at: number; ok: boolean | null };
 };
 
 const paise = (value: number | null): value is number =>
@@ -88,6 +89,20 @@ function sane(points: Point[], now: number): Point[] {
 function soldAt(line: Line, now: number) {
   const at = line.soldOutAt ?? 0;
   return at <= now + CLOCK_SLACK_MS ? at : 0;
+}
+
+/** Drops what a fast clock saved: once the real time gets there it would pass
+ *  for the latest sighting. */
+function settle(line: Line, now: number) {
+  const late = now + CLOCK_SLACK_MS;
+  line.points = sane(line.points, now);
+  if (line.soldOutAt && !soldAt(line, now)) delete line.soldOutAt;
+  if (line.fall && line.fall.at > late) delete line.fall;
+  if (line.base && line.base.at > late) {
+    const base = lastPrice(line);
+    if (base) line.base = base;
+    else delete line.base;
+  }
 }
 
 /** The line of the latest sighting. */
@@ -153,12 +168,14 @@ export function record(item: Item, offer: Offer, now: number): boolean {
   const name = lineOf(offer);
   // `!(<=)` also drops a time that can't be read.
   if (!name || !(at <= now + CLOCK_SLACK_MS)) return false;
+  for (const line of Object.values(item.lines)) settle(line, now);
+  const newest = latest(item, now)?.at ?? 0;
   if (!priced(offer)) {
     if (offer.inStock !== false || offer.pricePaise !== null) return false;
     // With no price the reader gives no audience: it is about the line seen last.
     const to = latest(item, now)?.name ?? "everyone";
     const line = item.lines[to] ?? { points: [] };
-    const end = sane(line.points, now).at(-1)?.[1] ?? 0;
+    const end = line.points.at(-1)?.[1] ?? 0;
     if (at <= Math.max(end, soldAt(line, now))) return false;
     line.soldOutAt = at;
     item.lines[to] = line;
@@ -166,7 +183,6 @@ export function record(item: Item, offer: Offer, now: number): boolean {
   }
   const line: Line = item.lines[name] ?? { points: [] };
   const price = offer.pricePaise as number;
-  line.points = sane(line.points, now);
   const last = line.points.at(-1);
   const gone = soldAt(line, now);
   // Late: the line only grows forward, and past its sold-out mark.
@@ -179,10 +195,9 @@ export function record(item: Item, offer: Offer, now: number): boolean {
   if (
     last &&
     last[2] === price &&
-    // A page that doesn't say breaks nothing, unless it was sold out since.
-    ((stock === -1 && !soldSince) ||
-      stock === last[3] ||
-      (last[3] === -1 && stock === 1)) &&
+    // Sold out in between ends the stretch; a page that doesn't say doesn't.
+    !soldSince &&
+    (stock === -1 || stock === last[3] || (last[3] === -1 && stock === 1)) &&
     at - last[1] <= GAP_MS
   ) {
     last[1] = at;
@@ -193,19 +208,23 @@ export function record(item: Item, offer: Offer, now: number): boolean {
   if (stock !== -1 || !gone) delete line.soldOutAt;
   item.lines[name] = line;
   trim(item);
-  if (stock !== 0) notice(item, line, [at, at, price, stock, 0], now);
+  // Older than what the other line has seen: like a stock that isn't known.
+  const told = at < newest ? -1 : stock;
+  if (stock !== 0) notice(item, line, [at, at, price, told, 0], now);
   return true;
 }
 
 /** The notice to show now: only while its price is still the latest one. */
-export function standing(line: Line | undefined, now: number): Fall | null {
-  const last = sane(line?.points ?? [], now).at(-1);
-  const fall = line?.fall;
+export function standing(item: Item | undefined, now: number): Fall | null {
+  const seen = latest(item, now);
+  const last = seen?.points.at(-1);
+  const fall = seen?.line.fall;
   const holds =
     fall &&
     last?.[2] === fall.paise &&
     last[3] !== 0 &&
-    !(soldAt(line, now) > fall.at);
+    // Sold out on either line is the product.
+    !Object.values(item?.lines ?? {}).some((l) => soldAt(l, now) > fall.at);
   return holds ? fall : null;
 }
 

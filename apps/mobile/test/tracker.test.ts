@@ -527,7 +527,7 @@ async function three() {
     Object.fromEntries(
       ((await h.tracker.watched()) ?? []).map((w) => [
         w.key.storeProductId,
-        w.check?.ok,
+        w.check?.state,
       ]),
     );
   const good = (id: string) =>
@@ -545,7 +545,7 @@ test("a check, sign-in, refusal, changed page or timeout stops the shop", async 
     const h = await three();
     await h.round((id) => (id === "B" ? stop : h.good(id)));
     assert.deepEqual(h.asked, ["C", "B"], stop.state);
-    assert.deepEqual(await h.looks(), { C: true, B: false, A: undefined });
+    assert.deepEqual(await h.looks(), { C: "ok", B: "failed", A: undefined });
     // The failed look changed no price.
     assert.equal((await h.story(key("B"))).current?.pricePaise, 100_000);
     // The one left out goes first next time.
@@ -565,10 +565,28 @@ test("offline ends the round and marks nothing", async () => {
     B: undefined,
     A: undefined,
   });
-  await h.tracker.checkWatched(async () => {
-    throw new Error("no connection");
-  });
-  assert.equal((await h.one()).check, null);
+});
+
+test("a read that breaks keeps its mark and stops that shop alone", async () => {
+  const h = setup();
+  const myntra = { ...key("M"), store: "myntra" as const };
+  // Newest first: Amazon's two come before Myntra's.
+  for (const [i, k] of [myntra, key("B"), key("A")].entries())
+    await h.tracker.watch(h.at(T0 + i, { key: k }));
+  h.clock.now = T0 + DAY;
+  const asked: string[] = [];
+  const read = async (k: ListingKey) => {
+    asked.push(k.storeProductId);
+    if (k.store === "amazon") throw new Error("the page broke");
+    return found(offer(h.clock.now, { key: k }));
+  };
+  await h.tracker.checkWatched(read);
+  assert.deepEqual(asked, ["A", "M"]);
+  // Opened again at once: only the one not asked yet is loaded.
+  await h.tracker.checkWatched(read);
+  assert.deepEqual(asked, ["A", "M", "B"]);
+  await h.tracker.checkWatched(read);
+  assert.equal(asked.length, 3);
 });
 
 test("a price is kept only for the listing and variant asked for", async () => {
@@ -576,7 +594,7 @@ test("a price is kept only for the listing and variant asked for", async () => {
   await h.round((id) =>
     found(offer(h.clock.now, { key: key(id, "other"), pricePaise: 1 })),
   );
-  assert.deepEqual(await h.looks(), { C: false, B: false, A: false });
+  assert.deepEqual(await h.looks(), { C: "failed", B: "failed", A: "failed" });
   assert.equal((await h.story(key("C"))).current?.pricePaise, 100_000);
   assert.equal((await h.story(key("C", "other"))).current, null);
   // An empty page is one product's trouble; sold out is a good look.
@@ -592,7 +610,7 @@ test("a price is kept only for the listing and variant asked for", async () => {
           }),
         ),
   );
-  assert.deepEqual(await h.looks(), { C: false, B: true, A: true });
+  assert.deepEqual(await h.looks(), { C: "failed", B: "ok", A: "ok" });
 });
 
 /** A watched kettle, due for a look, and a reader that counts its loads. */
@@ -613,6 +631,61 @@ test("a look that can't be marked loads no page", async () => {
   await h.tracker.checkWatched(h.read);
   await h.tracker.checkWatched(h.read);
   assert.equal(h.loads.count, 0);
+});
+
+test("unwatched and watched again, a product keeps its 6 hours", async () => {
+  // After a refusal and after a good look.
+  for (const answer of [{ state: "blocked" } as const, undefined]) {
+    const h = await due();
+    const read = async () => {
+      await h.read();
+      return answer ?? found(offer(h.clock.now));
+    };
+    await h.tracker.checkWatched(read);
+    const mark = (await h.one()).check;
+    for (const wait of [1, CHECK_EVERY_MS - 2]) {
+      h.clock.now += wait;
+      await h.tracker.unwatch(key());
+      await h.tracker.watch(offer(h.clock.now));
+      await h.tracker.checkWatched(read);
+    }
+    assert.equal(h.loads.count, 1);
+    assert.deepEqual((await h.one()).check, mark);
+    h.clock.now += 1;
+    await h.tracker.checkWatched(read);
+    assert.equal(h.loads.count, 2);
+  }
+});
+
+test("a product unwatched during a round is not loaded", async () => {
+  const h = await three();
+  await h.tracker.checkWatched(async (k) => {
+    h.asked.push(k.storeProductId);
+    await h.tracker.unwatch(key("B"));
+    return h.good(k.storeProductId);
+  });
+  assert.deepEqual(h.asked, ["C", "A"]);
+});
+
+test("a look that has not ended is no failed one", async () => {
+  const h = await due();
+  const state = async (tracker = h.tracker) =>
+    (await tracker.watched())?.[0]?.check?.state;
+  const loading = Promise.withResolvers<void>();
+  const answer = Promise.withResolvers<ProductRead>();
+  const round = h.tracker.checkWatched(() => {
+    loading.resolve();
+    return answer.promise;
+  });
+  await loading.promise;
+  assert.equal(await state(), "checking");
+  // The app is closed here and opened again: nothing is being read any more.
+  const reopened = priceHistory(h.storage, () => h.clock.now);
+  assert.equal(await state(reopened), "cut-short");
+  answer.resolve({ state: "blocked" });
+  await round;
+  assert.equal(await state(), "failed");
+  assert.equal(await state(reopened), "failed");
 });
 
 test("an app closed during a read does not load it again", async () => {
@@ -694,6 +767,40 @@ test("a page that doesn't say never brings a sold-out product back", async () =>
   assert.equal((await h.story(other)).current?.inStock, null);
 });
 
+test("a fall ends when the other line is sold out", async () => {
+  const h = setup();
+  await h.tracker.watch(h.at(T0));
+  await h.see(T0 + 1000, { pricePaise: 90_000 });
+  await h.see(T0 + HOUR, signedIn);
+  await h.see(T0 + 2 * HOUR, soldOut);
+  await h.see(T0 + 3 * HOUR, { pricePaise: 90_000, inStock: null });
+  assert.equal((await h.one()).fall, null);
+});
+
+test("a stretch in stock ends where the product was sold out", async () => {
+  const h = setup();
+  await h.see(T0);
+  await h.see(T0 + HOUR, soldOut);
+  await h.see(T0 + 2 * HOUR);
+  assert.deepEqual(await h.points(), [
+    [0, 0, 100_000],
+    [2 * HOUR, 2 * HOUR, 100_000],
+  ]);
+});
+
+test("a sighting older than the other line's does not use up the target", async () => {
+  const h = setup();
+  await h.tracker.watch(h.at(T0), 90_000);
+  await h.see(T0 + HOUR + 1000, signedIn);
+  // Under the target, but late: the signed-in price is the newer one.
+  await h.tracker.save([offer(T0 + HOUR, { pricePaise: 80_000 })]);
+  assert.equal((await h.one()).fall, null);
+  // Seen now, it is news.
+  const now = h.at(T0 + 2 * HOUR, { pricePaise: 80_000 });
+  const fallen = await h.tracker.checkWatched(async () => found(now));
+  assert.equal(fallen[0]?.fall?.paise, 80_000);
+});
+
 test("a sold-out mark from a fast clock is ignored", async () => {
   const h = setup();
   await h.see(T0 + 400 * DAY, { audience: null });
@@ -718,6 +825,45 @@ test("a price from a fast clock does not block a sold-out mark", async () => {
   const story = await h.story();
   assert.equal(story.soldOutAt, iso(T0 + DAY));
   assert.equal(story.current?.inStock, false);
+});
+
+test("what a fast clock saved never comes back when that time arrives", async () => {
+  // A price two days ahead, on either line, then really sold out.
+  for (const audience of ["everyone", null] as const) {
+    const h = setup();
+    await h.see(T0);
+    await h.see(T0 + 2 * DAY, { audience });
+    await h.see(T0 + HOUR, soldOut);
+    h.clock.now = T0 + 3 * DAY;
+    const story = await h.story();
+    assert.equal(story.current?.inStock, false);
+    assert.equal(story.soldOutAt, iso(T0 + HOUR));
+    assert.deepEqual(await h.points(), [[0, 0, 100_000]]);
+  }
+  // A sold-out mark two days ahead, then really in stock.
+  const h = setup();
+  await h.see(T0, signedIn);
+  await h.see(T0 + 2 * DAY, soldOut);
+  await h.see(T0 + HOUR);
+  h.clock.now = T0 + 3 * DAY;
+  const story = await h.story();
+  assert.equal(story.soldOutAt, null);
+  assert.equal(story.signedIn, false);
+  assert.equal(story.current?.inStock, true);
+});
+
+test("a fall is never measured from a day that has not come", async () => {
+  const h = setup();
+  await h.tracker.watch(h.at(T0));
+  await h.see(T0 + 400 * DAY, { pricePaise: 120_000 });
+  await h.see(T0 + DAY, { pricePaise: 80_000 });
+  const fall = { was: { paise: 100_000, at: T0 }, paise: 80_000, at: T0 + DAY };
+  assert.deepEqual((await h.one()).fall, fall);
+  // Nor does one dated ahead outlive the product being sold out.
+  await h.see(T0 + 400 * DAY, { pricePaise: 70_000 });
+  await h.see(T0 + 2 * DAY, soldOut);
+  await h.see(T0 + 3 * DAY, { pricePaise: 70_000, inStock: null });
+  assert.equal((await h.one()).fall, null);
 });
 
 test("two saves at once both reach the index", async () => {
