@@ -970,6 +970,13 @@ test("Amazon Now adds the size its search read, whatever the card says of protei
   for (const [label, lines, pack] of [
     [milk, "<p>25 g PROTEIN</p><p>450 ml</p>", "450 ml"],
     [milk, "<p>450 ml</p><p>25 g PROTEIN</p>", "450 ml"],
+    // A card's lines as seen on 25 December 2026, without its advert's word.
+    [
+      milk,
+      `<p>4.0</p><p>( 696 )</p><p>${milk}</p><p>Fresh Milk Pouch</p><p>With 25g Protein</p><span>450 ml</span>`,
+      "450 ml",
+    ],
+    [milk, "<p>25g High Protein</p><span>450 ml</span>", "450 ml"],
     [milk, "<p><b>25 g</b> <b>PROTEIN</b></p><p>450 ml</p>", "450 ml"],
     [`${milk} 450 ml`, "<p>25 g PROTEIN</p>", "450 ml"],
     [`${milk} 450 ml`, "", "450 ml"],

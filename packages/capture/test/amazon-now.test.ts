@@ -325,6 +325,9 @@ test("Now takes no nutrition line for the pack size, and no product name for a n
       "Protein: 25g",
       "Protein 25 g",
       "25 g of protein",
+      "With 25g Protein",
+      "With 25 g of Protein",
+      "25g High Protein",
       "3.5 g Fibre",
       "3 g fiber",
       "6 g Fat",
@@ -340,6 +343,8 @@ test("Now takes no nutrition line for the pack size, and no product name for a n
         ["1 kg Fat Free Curd", "1 kg"],
         ["200 g Protein Bar", "200 g"],
         ["Protein Powder 1 kg", "1 kg"],
+        ["With 500 g Sugar", "500 g"],
+        ["2 x 25 g Protein Bar", "2 x 25 g"],
       ] as const
     ).flatMap(
       ([trap, size]) =>
