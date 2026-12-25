@@ -48,6 +48,15 @@ export function visible(element: Element) {
 export const shown = (selector: string) =>
   [...document.querySelectorAll<HTMLElement>(selector)].filter(visible);
 
+let tall = false;
+/** Only for a hidden page made higher than the phone so that its list draws more: its windows stay as high as on one. */
+export const lookTall = () => {
+  tall = true;
+};
+/** What counts as large, or as low down, is told by a phone's height. */
+const phoneHeight = () =>
+  tall ? Math.min(innerHeight, globalThis.screen?.height || 800) : innerHeight;
+
 export const measurable = () =>
   typeof innerWidth === "number" &&
   innerWidth > 0 &&
@@ -150,8 +159,8 @@ function layers(holds: (element: Element) => boolean) {
     const height = bottom - Math.max(box.top, 0);
     // A header reaches less far down than the middle.
     if (
-      !(width >= innerWidth * 0.8 && height >= innerHeight / 3) ||
-      bottom <= innerHeight / 2
+      !(width >= innerWidth * 0.8 && height >= phoneHeight() / 3) ||
+      bottom <= phoneHeight() / 2
     )
       continue;
     let root: HTMLElement | undefined;
@@ -243,7 +252,7 @@ export function ownPage(layer: Element) {
       )
       .map((box) => box.top),
   );
-  if (top > innerHeight / 5) return false;
+  if (top > phoneHeight() / 5) return false;
   const behind = (el: Element) => {
     if (layer.contains(el)) return false;
     const [x, y] = middle(el);
@@ -284,6 +293,11 @@ export function sheetsOn(layer: Element) {
 }
 
 const spots = [0.2, 0.5, 0.8];
+/** The same three heights on each phone screen that a window can stand on: a high page's top, middle and end. */
+const heights = () =>
+  (tall ? [0, 0.5, 1] : [0]).flatMap((part) =>
+    spots.map((y) => (innerHeight - phoneHeight()) * part + phoneHeight() * y),
+  );
 /**
  * Whether an open dialog lies over the page. A bar, a small card or one that has slid away covers nothing:
  * nine points spread over the screen are free, whatever the store calls it. One that can't be measured counts
@@ -294,10 +308,8 @@ export function covers(dialog: Element) {
   if (opacity(dialog) < 0.1) return false;
   if (
     spots.some((x) =>
-      spots.some((y) =>
-        dialog.contains(
-          document.elementFromPoint(innerWidth * x, innerHeight * y),
-        ),
+      heights().some((y) =>
+        dialog.contains(document.elementFromPoint(innerWidth * x, y)),
       ),
     )
   )
