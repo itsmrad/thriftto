@@ -593,6 +593,7 @@ function poll() {
   // Its document came so late that the app's limit is before the page's second list: the app is told that this is all
   // so far, as of a page that still loads. Without a place for it to stay open, this is the answer.
   const refreshes =
+    cut &&
     provider === "bigbasket" &&
     page === "ok" &&
     seen > 0 &&
