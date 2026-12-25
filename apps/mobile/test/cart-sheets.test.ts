@@ -38,6 +38,8 @@ async function add(
     before?: string;
     quantity?: number;
     debug?: boolean;
+    /** How long the page was open when the script came. */
+    opened?: number;
     tapped?: (document: Document) => void;
     tick?: (document: Document, sinceTap: number) => void;
     heard?: (document: Document, message: Record<string, unknown>) => void;
@@ -69,6 +71,10 @@ async function add(
       URL,
       URLSearchParams,
       Date: { now: () => now },
+      performance: {
+        now: () => (options.opened ?? 0) + now,
+        getEntriesByType: () => [],
+      },
       setTimeout: (fn: () => void, ms: number) => {
         now += ms;
         if (first !== undefined) options.tick?.(document, now - first);
@@ -516,6 +522,18 @@ test("behind the advert only its own mark is looked past, and only in a list", a
     html: `<div id="app" box="0 0 400 800">${product.html.replaceAll(url, href).replaceAll(id, "123")}</div>`,
   };
   assert.deepEqual(await add(single, {}), inCart);
+  // Two pieces go to this page. A load that ended late leaves them time for their proof, or nothing is pressed.
+  for (const opened of [0, 60_000])
+    assert.deepEqual(await add(single, { quantity: 2, opened }), {
+      taps: 2,
+      added: 2,
+      status: "added",
+    });
+  assert.deepEqual(await add(single, { quantity: 2, opened: 95_000 }), {
+    taps: 0,
+    added: 0,
+    status: "failed",
+  });
   assert.deepEqual(await behind(undefined, undefined, single), inDoubt);
 });
 

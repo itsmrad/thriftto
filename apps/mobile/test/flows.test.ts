@@ -6693,7 +6693,7 @@ test("parallel lazy listings each have space to render offscreen product photos"
   act(() => renderer.unmount());
 });
 
-test("only BigBasket's add tells the app that its page has begun, before anything of ours is in it", () => {
+test("only BigBasket's and JioMart's adds tell the app that their page has begun, before anything of ours is in it", () => {
   for (const [provider, url, begins] of [
     [
       "bigbasket",
@@ -6701,7 +6701,8 @@ test("only BigBasket's add tells the app that its page has begun, before anythin
       true,
     ],
     ["bigbasket", "https://www.bigbasket.com/pd/10000001/milk/", true],
-    ["jiomart", "https://www.jiomart.com/products?q=milk", false],
+    ["jiomart", "https://www.jiomart.com/products?q=milk", true],
+    ["instamart", "https://www.swiggy.com/instamart/search?query=milk", false],
     ["blinkit", "https://blinkit.com/prn/milk/prid/1", false],
   ] as const) {
     const report = test.mock.fn();
