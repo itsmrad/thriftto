@@ -147,7 +147,7 @@ export function keepPlaces(
       const product = having.get(offer);
       return product && !place.has(product);
     });
-    return next && having.get(next);
+    return having.get(next ?? "");
   });
   const keyFor = (product: ProductPacks) => {
     const index = place.get(product);
