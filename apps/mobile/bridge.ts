@@ -36,19 +36,40 @@ export const NOW_SEARCH = AMAZON_NOW_ENTRY.replace(
 );
 /** A query as a page's own address writes it: with %27 where encodeURIComponent leaves an apostrophe. */
 export const asAddress = (encoded: string) => encoded.replaceAll("'", "%27");
+/**
+ * One search word as a store's page may write it in its address: spaces as %20 or +, signs encoded or plain, capitals
+ * kept or not. No other word: what a store corrects, adds or leaves out is another search.
+ */
+export function wordSpellings(word: string) {
+  return [
+    ...new Set(
+      [word, word.toLowerCase()].flatMap((text) => {
+        const encoded = encodeURIComponent(text);
+        const form = new URLSearchParams({ q: text }).toString().slice(2);
+        return [
+          asAddress(encoded),
+          encoded,
+          form.replaceAll("+", "%20"),
+          // An address may hold these as they are. "&", "#", "%" and "+" would change the word.
+          asAddress(encoded).replace(
+            /%(?:2C|2F|3A|3B|3D|3F|40|24)/g,
+            decodeURIComponent,
+          ),
+        ].flatMap((value) => [value, value.replaceAll("%20", "+")]);
+      }),
+    ),
+  ];
+}
 export function nowListing(query: string) {
   return `${NOW_SEARCH}&searchKeyword=${asAddress(encodeURIComponent(query))}`;
 }
 export function nowDestinations(query: string) {
   const prefix = `${NOW_SEARCH}&searchKeyword=`;
-  const encoded = encodeURIComponent(query);
-  const written = asAddress(encoded);
   return [
     NOW_HOME,
     NOW_SEARCH,
-    nowListing(query),
-    prefix + written.replaceAll("%20", "+"),
-    prefix + asAddress(encodeURIComponent(encoded)),
+    ...wordSpellings(query).map((word) => prefix + word),
+    prefix + asAddress(encodeURIComponent(encodeURIComponent(query))),
   ];
 }
 export function openStoreControl(
@@ -256,10 +277,16 @@ export function searchDestinations(href: string) {
   if (
     source?.origin === "https://www.jiomart.com" &&
     source.pathname === "/products" &&
-    href.includes("%20") &&
+    source.searchParams.size === 1 &&
     canInspect(href)
-  )
-    urls.push(href.replaceAll("%20", "+"));
+  ) {
+    const query = source.searchParams.get("q");
+    if (query)
+      for (const word of wordSpellings(query)) {
+        const url = `${source.origin}${source.pathname}?q=${word}`;
+        if (!urls.includes(url)) urls.push(url);
+      }
+  }
   if (
     source?.origin === "https://www.swiggy.com" &&
     source.pathname === "/instamart/search" &&
@@ -280,6 +307,32 @@ export function searchDestinations(href: string) {
       }
   }
   return urls;
+}
+
+/**
+ * For the development log: how the address a store's page went to differs from its search. Yes, no and a count only,
+ * never the word or the address.
+ */
+export function leftSearch(
+  destinations: readonly string[],
+  word: string,
+  to?: string,
+) {
+  if (!to) return "opened a window";
+  const url = parseUrl(to);
+  if (!url) return "address unreadable";
+  const known = destinations.flatMap((href) => parseUrl(href) ?? []);
+  const plain = (text: string) =>
+    text.toLowerCase().replace(/\s+/g, " ").trim();
+  const parts = new Set(known.flatMap((at) => [...at.searchParams.keys()]));
+  const yes = (is: boolean) => (is ? "yes" : "no");
+  return [
+    `site same ${yes(known.some((at) => at.origin === url.origin))}`,
+    `path same ${yes(known.some((at) => at.pathname === url.pathname))}`,
+    `word same ${yes([...url.searchParams.values()].some((value) => plain(value) === plain(word)))}`,
+    `parts added ${[...url.searchParams.keys()].filter((key) => !parts.has(key)).length}`,
+    `after # ${yes(!!url.hash)}`,
+  ].join(" · ");
 }
 
 export function minutesLocationGate(href: string) {

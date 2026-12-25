@@ -6,8 +6,11 @@ import { DOMParser, parseHTML } from "linkedom";
 import {
   bridge,
   canInspect,
+  leftSearch,
   minutesLocationGate,
+  NOW_SEARCH,
   nowListing,
+  searchDestinations,
 } from "../bridge.ts";
 import { captureScript } from "../capture.bundle.ts";
 import {
@@ -21,6 +24,7 @@ import {
   ADDRESS_PAGES,
   minutesFallback,
   parseConnected,
+  searchTarget,
   searchUrl,
   settleSearch,
 } from "../search.ts";
@@ -428,4 +432,82 @@ test("Amazon Now's other ways of writing a search, and Minutes' second address, 
   const fallback = minutesFallback(searchUrl("flipkart-minutes", query), 404);
   assert.ok(fallback);
   assert.equal(fallback, new URL(fallback).href);
+});
+
+// Made-up searches with what a page may write in another way.
+const odd = [
+  "Milk",
+  "milk (500 ml)",
+  "50% milk & tea",
+  "a+b soda",
+  "milk, toned",
+  "7~up!",
+  "half/half",
+  "jalapeño",
+  "दूध",
+  "Zorblax’s chips",
+];
+const results = `${NOW_SEARCH}&searchKeyword=`;
+for (const [provider, prefix] of [
+  ["amazon-now", results],
+  ["jiomart", "https://www.jiomart.com/products?q="],
+] as const)
+  test(`${provider}: a page may write the same words in another way, but no other words and no other part`, () => {
+    for (const words of odd) {
+      const allows = (at: string) =>
+        (provider === "amazon-now"
+          ? bridge("job", ADDRESS_PAGES[provider] as string, undefined, words)
+          : bridge("job", searchUrl(provider, words))
+        ).commit(at);
+      const encoded = encodeURIComponent(words);
+      const form = new URLSearchParams({ q: words }).toString().slice(2);
+      for (const same of [
+        encoded,
+        encoded.replaceAll("%20", "+"),
+        form,
+        form.replaceAll("+", "%20"),
+        encodeURIComponent(words.toLowerCase()),
+        encoded.replaceAll("%2C", ",").replaceAll("%2F", "/"),
+      ])
+        assert.equal(allows(prefix + same), true, prefix + same);
+      for (const other of [
+        `${encoded}s`,
+        `${encoded}%20tea`,
+        `${encoded}&next=cart`,
+        `${encoded}#cart`,
+        encoded.slice(0, 1),
+        "",
+      ])
+        assert.equal(allows(prefix + other), false, prefix + other);
+    }
+  });
+
+test("two spaces, or one at the end, are the same search as one and none, at every store", () => {
+  for (const provider of PROVIDERS)
+    assert.deepEqual(
+      searchTarget(provider, " toned  milk "),
+      searchTarget(provider, "toned milk"),
+      provider,
+    );
+});
+
+test("the development line says how a page left its search, never the word or the address", () => {
+  const from = searchDestinations(searchUrl("jiomart", "Secret milk"));
+  const base = "https://www.jiomart.com";
+  for (const [to, line] of [
+    [undefined, "opened a window"],
+    [
+      `${base}/products?q=secret++milk&sort=private`,
+      "site same yes · path same yes · word same yes · parts added 1 · after # no",
+    ],
+    [
+      `${base}/c/private#private`,
+      "site same yes · path same no · word same no · parts added 0 · after # yes",
+    ],
+    [
+      "https://example.org/products?q=silk",
+      "site same no · path same yes · word same no · parts added 0 · after # no",
+    ],
+  ] as const)
+    assert.equal(leftSearch(from, "Secret milk", to), line);
 });
