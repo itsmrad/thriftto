@@ -1369,7 +1369,14 @@ export function capturePath(href: string): boolean {
         : url.searchParams.size === 2) &&
       url.searchParams.get("marketplace") === "HYPERLOCAL"
     );
-  return url.searchParams.size === 1;
+  return (
+    url.searchParams.size === 1 ||
+    // The search as thriftto opens it, so that the page asks for its list once more.
+    (provider === "bigbasket" &&
+      url.searchParams.size === 3 &&
+      url.searchParams.get("sorted_on") === "relevance" &&
+      url.searchParams.get("page") === "1")
+  );
 }
 
 function sampleUrl(value: unknown) {

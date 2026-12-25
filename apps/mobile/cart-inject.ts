@@ -1,5 +1,6 @@
 import {
   bigbasketQuickCard,
+  bigbasketUntimed,
   blinkitSearchCards,
   hostProvider,
   instamartSearchCards,
@@ -14,8 +15,8 @@ import {
   productIdFromUrl,
   SAYS_NO,
 } from "@thriftto/capture";
-import { askingSheets, overlaid } from "./address-search";
-import { ELSEWHERE } from "./bridge";
+import { askingSheets, overlaid, xtraSaver } from "./address-search";
+import { bigbasketSpellings, ELSEWHERE } from "./bridge";
 import { type Look, MAX_STEPS, safeNodes } from "./cart-diagnostic";
 import {
   dialogs,
@@ -27,7 +28,13 @@ import {
 } from "./cover";
 import type { ListingMap } from "./listing";
 import { lookAway, SURE_MS } from "./location-inject";
-import { pageState, placeComes } from "./page-state";
+import {
+  bigbasketListed,
+  pageState,
+  placeComes,
+  secondList,
+  watchLists,
+} from "./page-state";
 import { sensitivePath } from "./paths";
 import { refuses, saying } from "./press";
 import { parserFor } from "./store-parser";
@@ -58,6 +65,13 @@ const CONFIRM_MS = 6000;
 const HOLD_MS = 1500;
 /** Instamart shows placeholders for up to a minute and more. The app gives the page 120 s, so a tap still has time. */
 const SLOW_MS = 90_000;
+/**
+ * BigBasket's first cards may say hours. Its search page asks for them again about 5 s after its document, and has the
+ * minutes 1.5 s later: our card is waited for until then, as in the search.
+ */
+const REFRESH_MS = 12_000;
+/** As in the search: until the second list is there, or while the page says no time at all, it isn't finished. */
+const UNTIMED_MS = 25_000;
 /** BigBasket's products came up to 26 s after its page. The app gives these pages 120 s as well. */
 const LATE_MS = 30_000;
 /**
@@ -68,6 +82,7 @@ const LATE_MS = 30_000;
  */
 const STEADY_MS = 2000;
 const LOOK_MS = 500;
+const LOOK_EVERY_MS = 250;
 const STALL_MS = 1500;
 /** A bar with a value says how far something is, such as free delivery, not that the page loads. */
 const BUSY =
@@ -93,13 +108,21 @@ const params = view.__thrifttoCart as
 const paise = (inr: string) => Math.round(Number(inr) * 100);
 let added = 0;
 const url = new URL(location.href);
+/** BigBasket's page may write its search's address in another way meanwhile. It is still the same search. */
+const spellings = bigbasketSpellings(url.href);
+const sameAddress = () =>
+  location.href === url.href || spellings.includes(location.href);
+/** Opened like this, BigBasket's page asks for its cards once more and then draws them anew. */
+const refetches =
+  spellings.length > 0 && url.searchParams.get("sorted_on") === "relevance";
+if (refetches) watchLists();
 const blinkit =
   url.hostname === "blinkit.com" || url.hostname === "www.blinkit.com";
 const originalDocument = document;
 function active() {
   return (
     document === originalDocument &&
-    location.href === url.href &&
+    sameAddress() &&
     !sensitivePath(location.href)
   );
 }
@@ -136,7 +159,7 @@ async function until<T>(
     const now = Date.now();
     const value = check();
     if (value !== undefined || now - started - paused() >= ms) return value;
-    await sleep(250);
+    await sleep(LOOK_EVERY_MS);
   }
 }
 
@@ -858,13 +881,8 @@ const struck = (el: Element) =>
     ));
 
 /** A price to pay on a listing card: not struck out, and not what only Flipkart's "XtraSaver" offers it for. */
-function payable(el: Element) {
-  if (!el.textContent?.includes("₹") || struck(el)) return false;
-  let box: Element | null = el;
-  while (box && box.textContent?.trim() === el.textContent.trim())
-    box = box.parentElement;
-  return !/^₹[\d,.\s]+XtraSaver$/i.test(box?.textContent?.trim() ?? "");
-}
+const payable = (el: Element) =>
+  !!el.textContent?.includes("₹") && !struck(el) && !xtraSaver(el);
 
 /** Zepto shows in a badge what a product saves: "₹4", exactly the struck price less the one beside it, or "₹4 OFF". */
 function withoutSaving(prices: HTMLElement[], old: HTMLElement[]) {
@@ -1630,8 +1648,24 @@ async function run(id: string, quantity: number, expected: string) {
     ["bigbasket", "jiomart"].includes(hostProvider(url) ?? "");
   const zepto = !!params?.label && hostProvider(url) === "zepto";
   const limit = slow ? SLOW_MS : late ? LATE_MS : zepto ? ZEPTO_MS : SETTLE_MS;
+  const bigbasket = late && hostProvider(url) === "bigbasket";
+  const usual = limit + STEADY_MS + 500;
+  // A slow device: the time counts from the first products. No press comes later than 100 s after the page's opening,
+  // so that the store's answer still gets its time within the app's 120 s.
+  const patience = bigbasket
+    ? Math.min(
+        usual + UNTIMED_MS,
+        100_000 - (typeof performance === "object" ? performance.now() : 0),
+      )
+    : usual;
   const began = Date.now();
   let drawn: number | undefined;
+  /** BigBasket's page isn't finished: its first products stand there, and it may still draw them anew. */
+  const untimed = () =>
+    bigbasket &&
+    drawn !== undefined &&
+    Date.now() - drawn < UNTIMED_MS &&
+    ((refetches && !secondList(LOOK_EVERY_MS)) || bigbasketUntimed(document));
   /** Our card's "Add" and price, for how long they stand there, and when we last looked. */
   let held:
     | { button: Element; priceInr: string; ms: number; last: number }
@@ -1656,6 +1690,15 @@ async function run(id: string, quantity: number, expected: string) {
       if (!unsettled || !found || basketUnknown(found.button)) held = undefined;
       else {
         if (found.count) return found;
+        // Without the second list the first one counts, as late as a card in hours is given up.
+        // Its first list has a store of its own, so a card is pressed only once the second one is there.
+        if (refetches && !bigbasketListed()) {
+          drawn ??= Date.now();
+          if (Date.now() - drawn < REFRESH_MS) {
+            held = undefined;
+            return;
+          }
+        }
         const { button, priceInr } = found;
         const last = Date.now();
         const gap = held ? last - held.last : 0;
@@ -1671,13 +1714,22 @@ async function run(id: string, quantity: number, expected: string) {
       const cards = slow ? CARDS : zepto && '[data-testid="product-card"]';
       if (cards ? document.querySelector(cards) : late && listed())
         drawn ??= Date.now();
-      return Date.now() - began >= limit ||
-        (drawn !== undefined && Date.now() - drawn >= SETTLE_MS)
+      return (Date.now() - began >= limit &&
+        !(bigbasket && drawn !== undefined)) ||
+        (drawn !== undefined &&
+          Date.now() - drawn >=
+            (unmarked && hostProvider(url) === "bigbasket"
+              ? REFRESH_MS
+              : refetches && unsettled
+                ? REFRESH_MS + SETTLE_MS
+                : SETTLE_MS) &&
+          // Reads the whole page, so only once the time is over.
+          !untimed())
         ? "missing"
         : undefined;
     },
     // A card that comes just before the limit still gets its time, and looking takes some too. At Instamart ten taps must follow within the app's 120 s.
-    slow ? limit : limit + STEADY_MS + 500,
+    slow ? limit : patience,
   );
   if (!active()) return;
   const page = pageState(0);
@@ -1692,11 +1744,15 @@ async function run(id: string, quantity: number, expected: string) {
         lookAway() === undefined &&
         unclear(id)) || {
         status: "failed",
-        reason: unmarked
-          ? "not_quick"
-          : unsettled
+        // Cut short, it says nothing about quick delivery yet.
+        reason:
+          bigbasket && !ready
             ? "too_slow"
-            : "price_unreadable",
+            : unmarked
+              ? "not_quick"
+              : unsettled
+                ? "too_slow"
+                : "price_unreadable",
         added: 0,
       },
       untapped,

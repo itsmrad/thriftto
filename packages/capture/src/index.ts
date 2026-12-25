@@ -10,6 +10,7 @@ export {
 } from "./parsers/amazon-now.js";
 export {
   bigbasketQuickCard,
+  bigbasketUntimed,
   parseBigbasket,
   readBigbasket,
 } from "./parsers/bigbasket.js";
