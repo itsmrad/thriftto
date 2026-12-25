@@ -1034,6 +1034,8 @@ test("a store that timed out on one item's search is not compared, whatever it s
   await ui.search();
   await ui.capture("blinkit", [milk("blinkit", 1, 45)]);
   await ui.tick(120_000);
+  // A page in the late place gets its longer time only once the clock stands at its limit.
+  await ui.tick(40_000);
   assert.match(ui.text(), /Didn’t load in time/);
   await ui.press(/^Add Nandini/);
   await ui.press(/^Add 1 Nandini/);
@@ -3753,6 +3755,8 @@ test("a store whose check finds no products isn't left out of a comparison silen
   await ui.search();
   await ui.capture("zepto", [milk("zepto", 0, 30)]);
   await ui.tick(90000);
+  // A page in the late place gets its longer time only once the clock stands at its limit.
+  await ui.tick(40_000);
   assert.deepEqual(claims(ui), []);
   await ui.press(/stores need attention$/);
   const page = () => ui.webs().find((w) => w.source.uri.includes("blinkit"));
@@ -4370,6 +4374,8 @@ test("timeouts show retry", async (t) => {
   const ui = await results(t);
   await ui.press("Compare prices");
   await ui.tick(90000);
+  // A page in the late place gets its longer time only once the clock stands at its limit.
+  await ui.tick(40_000);
   assert.match(ui.text(), /Didn’t load in time/);
   ui.label("Blinkit didn’t load. Open to check");
   ui.label("Zepto didn’t load. Open to check");

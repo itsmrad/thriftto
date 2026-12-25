@@ -1337,15 +1337,21 @@ test("a closed late page is not read again", (t) => {
   assert.ok((run.reads.at(-1) ?? 0) <= 40_000);
 });
 
-test("a page without a sign of life still ends at its limit", (t) => {
-  const run = play(t, {
-    provider: "instamart",
-    late: true,
-    ends: [30_000],
-    page: () => listing("instamart", 2),
-  });
-  assert.equal(run.outcome, "timed_out");
-  assert.equal(run.ms, 20_000);
+test("a page that hasn't begun at its limit still counts when it comes, and ends at twice its limit if it doesn't", (t) => {
+  for (const [ends, outcome] of [
+    [30_000, "found"],
+    [41_000, "timed_out"],
+  ] as const) {
+    const run = play(t, {
+      provider: "instamart",
+      late: true,
+      ends: [ends],
+      page: () => listing("instamart", 2),
+    });
+    assert.equal(run.outcome, outcome);
+    if (outcome === "found") assert.ok(run.ms < 33_000, `${run.ms}`);
+    else assert.equal(run.ms, 40_000);
+  }
 });
 
 test("a check, a refusal or a sign-in ends a late page at once", (t) => {
