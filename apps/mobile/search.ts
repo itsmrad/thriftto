@@ -185,18 +185,22 @@ const MAX_KEPT = 500;
 export const QUERY_SIZE =
   /\b\d+(?:\.\d+)?\s*(?:kg|g|gm|gms|grams?|l|ltr|litres?|ml|pcs?|pieces?)\b/i;
 
+/** A store may write two spaces as one, so none are sent. */
+const oneSpaced = (text: string) => text.trim().replace(/\s+/g, " ");
+
 export function searchUrl(provider: Provider, query: string) {
+  const whole = oneSpaced(query);
   const terms =
-    provider === "zepto" ? query.replace(QUERY_SIZE, " ").trim() : query.trim();
+    provider === "zepto" ? oneSpaced(whole.replace(QUERY_SIZE, " ")) : whole;
   return SEARCH_PAGES[provider].url(
-    asAddress(encodeURIComponent(/\p{L}/u.test(terms) ? terms : query.trim())),
+    asAddress(encodeURIComponent(/\p{L}/u.test(terms) ? terms : whole)),
   );
 }
 
 export function searchTarget(provider: Provider, query: string) {
   const url = searchUrl(provider, query);
   return provider === "amazon-now"
-    ? { url, storefrontQuery: query.trim() }
+    ? { url, storefrontQuery: oneSpaced(query) }
     : { url };
 }
 

@@ -125,6 +125,12 @@ export function logLeftSync(provider: Provider, reason: string) {
     console.log(`[thriftto-location] ${provider} left the sync: ${reason}`);
 }
 
+/** How a store's page left its search, in our own words only: see `leftSearch`. */
+export function logLeftSearch(provider: Provider, how: string) {
+  if (typeof __DEV__ !== "undefined" && __DEV__)
+    console.log(`[thriftto-search] ${provider} left its search: ${how}`);
+}
+
 /** Why Instamart is "busy": its answer to the main page, or our own pause after an earlier one. */
 export function logInstamartBusy(provider: Provider, status?: number) {
   if (provider !== "instamart") return;
