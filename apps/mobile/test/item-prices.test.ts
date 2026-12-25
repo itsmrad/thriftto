@@ -147,7 +147,7 @@ test("a store never wins by leaving an item out", () => {
   assert.equal(plan?.lowest, said(2));
   assert.equal(
     leftOut(plan?.left ?? [], ["jiomart", "bigbasket"]),
-    "Left out: BigBasket (1 of 2 items), JioMart (1 of 2 items). Not compared: Instamart, Amazon Now, Flipkart Minutes.",
+    "Left out: BigBasket (1 of 2 items), JioMart (1 of 2 items). Not compared: Amazon Now, Flipkart Minutes.",
   );
   // No store has both: nothing is suggested.
   assert.equal(

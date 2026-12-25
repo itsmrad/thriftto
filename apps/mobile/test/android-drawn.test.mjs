@@ -4,6 +4,7 @@ import { runInNewContext } from "node:vm";
 import { act } from "react-test-renderer";
 import { searchDestinations } from "../bridge.ts";
 import { phone, sync, targetOf, stores as three } from "./android-web.mjs";
+import { withInstamart } from "./journey.mjs";
 
 const stores = [
   ...three,
@@ -143,6 +144,7 @@ for (const [store, part] of stores) {
 }
 for (const [store, part] of [...stores, instamart]) {
   test(`Android, ${store}: the place step still waits for the end of the load`, async (t) => {
+    if (store === "instamart") withInstamart(t);
     const { ui, open, until, scripts } = await phone(t, []);
     await sync(ui);
     await until(part);
@@ -155,6 +157,7 @@ for (const [store, part] of [...stores, instamart]) {
     assert.equal(scripts.length, 1);
   });
   test(`iPhone, ${store}: its page is asked nothing, and gets the usual reader alone`, async (t) => {
+    if (store === "instamart") withInstamart(t);
     const phoned = await phone(t, [store], { ios: true });
     await phoned.ui.search();
     const page = await phoned.open(part);
@@ -255,6 +258,7 @@ test("Android: a second search after an early answer starts on a page of its own
 });
 
 test("Android, Instamart: its page is read at the end of the load alone, as before", async (t) => {
+  withInstamart(t);
   const [store, part] = instamart;
   const { ui, web, open, scripts } = await phone(t, [store]);
   await ui.search();

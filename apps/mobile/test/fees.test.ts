@@ -167,9 +167,9 @@ function verdict(
 }
 
 test("every store with the whole cart is compared, whatever is known of its fees", () => {
-  assert.deepEqual(verdict(everywhere), [said(7), ""]);
+  assert.deepEqual(verdict(everywhere), [said(6), ""]);
   assert.deepEqual(verdict(everywhere, { fees: rules("blinkit", bill()) }), [
-    said(7),
+    said(6),
     "",
   ]);
 });
@@ -185,7 +185,7 @@ test("a store without every item is left out of the number and says how many it 
     ...breads.filter(({ provider }) => provider !== "bigbasket"),
     out,
   ];
-  const claimed = said(5);
+  const claimed = said(4);
   assert.deepEqual(
     verdict(offers, { cart, answered: ["bigbasket", "jiomart"] }),
     [claimed, "Left out: BigBasket (1 of 2 items), JioMart (1 of 2 items)."],
@@ -203,25 +203,25 @@ test("an unconfirmed area, old prices and two branches each leave a store out fo
     offer.provider === "jiomart" ? { ...offer, observedAt: old } : offer,
   );
   offers.push({ ...at("bigbasket", "50"), storeId: "other" });
-  assert.deepEqual(verdict(offers, { unconfirmed: ["instamart"] }), [
-    said(4),
-    "Left out: Instamart (location not confirmed), BigBasket (prices from two branches), JioMart (prices out of date).",
+  assert.deepEqual(verdict(offers, { unconfirmed: ["zepto"] }), [
+    said(3),
+    "Left out: Zepto (location not confirmed), BigBasket (prices from two branches), JioMart (prices out of date).",
   ]);
 });
 
 test("a store is not compared only if it gave no answer; one that answered without the item has 0 of 1", () => {
   const offers = everywhere.filter(({ provider }) =>
-    ["instamart", "amazon-now", "jiomart"].includes(provider),
+    ["blinkit", "amazon-now", "jiomart"].includes(provider),
   );
   const claimed = said(3);
   assert.deepEqual(verdict(offers, { answered: ["bigbasket"] }), [
     claimed,
-    "Left out: BigBasket (0 of 1 item). Not compared: Blinkit, Zepto, Flipkart Minutes.",
+    "Left out: BigBasket (0 of 1 item). Not compared: Zepto, Flipkart Minutes.",
   ]);
   // A store that was disconnected gives no answer, whatever it showed before.
   assert.deepEqual(
-    verdict(everywhere, { connected: ["instamart", "amazon-now", "jiomart"] }),
-    [claimed, "Not compared: Blinkit, Zepto, BigBasket, Flipkart Minutes."],
+    verdict(everywhere, { connected: ["blinkit", "amazon-now", "jiomart"] }),
+    [claimed, "Not compared: Zepto, BigBasket, Flipkart Minutes."],
   );
 });
 
@@ -232,7 +232,7 @@ test("with fewer than two stores compared there is no lowest claim", () => {
   ];
   assert.deepEqual(verdict(offers, { answered: ["blinkit"] }), [
     undefined,
-    "Left out: Blinkit (0 of 1 item). Not compared: Zepto, Instamart, BigBasket, Flipkart Minutes, JioMart.",
+    "Left out: Blinkit (0 of 1 item). Not compared: Zepto, BigBasket, Flipkart Minutes, JioMart.",
   ]);
 });
 
@@ -257,7 +257,7 @@ test("a cart is never split over two stores, and a pin doesn't change which stor
   assert.deepEqual([best?.provider, best?.itemsPaise], ["jiomart", 69000]);
   assert.equal(verdict(offers, { cart })[0], said(2));
   const pinned = [{ ...line(at("amazon-now", "64")), pinned: true as const }];
-  assert.deepEqual(verdict(everywhere, { cart: pinned }), [said(7), ""]);
+  assert.deepEqual(verdict(everywhere, { cart: pinned }), [said(6), ""]);
 });
 
 test("a plan is not called the lowest while the item's own store lists the same thing for less", () => {
@@ -284,7 +284,7 @@ test("a store that refuses so small an order is left out of the number", () => {
     bill({ itemsPaise: null, minimum: { state: "known", paise: 19900 } }),
   );
   assert.deepEqual(verdict(everywhere, { fees }), [
-    said(6),
+    said(5),
     "Left out: JioMart (order too small).",
   ]);
 });
