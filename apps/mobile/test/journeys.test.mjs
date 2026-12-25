@@ -4626,9 +4626,7 @@ test("stores saved in the old form start as not confirmed where the area's name 
   await openStores(ui);
   for (const store of doubted) {
     const { name } = STORES[store];
-    const says = store !== "bigbasket"
-      ? "Check your area"
-      : "Connected";
+    const says = store !== "bigbasket" ? "Check your area" : "Connected";
     ui.label(new RegExp(`^${name}, ${says}.*Location not confirmed`));
     ui.label(`Check ${name}’s place`);
   }
