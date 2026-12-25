@@ -1769,7 +1769,7 @@ export function StorePage({
     ) {
       settled.current = true;
       read?.(header.current, byMap.current);
-      return done(true, false, undefined, known.current);
+      return known.current ? done(true, false, undefined, true) : done(true);
     }
     pricesAway.current = false;
     setRetry(false);
@@ -1868,7 +1868,7 @@ export function StorePage({
             pinNotShown || moved,
             moved && !pinNotShown,
             late,
-            known.current && !moved,
+            ...(known.current && !moved ? ([true] as const) : []),
           );
         } else if (background) fallback("retry");
       },
