@@ -26,6 +26,7 @@ function inject(href: string) {
   const messages: string[] = [];
   const context = {
     URL,
+    URLSearchParams,
     location: { href },
     document: parseHTML("<html><body></body></html>").document,
     setTimeout: (fn: () => void) => timers.push(fn),

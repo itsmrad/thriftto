@@ -3222,7 +3222,11 @@ function JobPage({
   function inject(url: string) {
     if (identity.wait(() => inject(url))) return;
     // An add runs once, also where the page writes its address in another way.
-    if (atDocumentEnd || injectedCart.current) return;
+    if (
+      atDocumentEnd ||
+      (injectedCart.current && (url === job.url || channel.allows(url)))
+    )
+      return;
     // Android: this document already has the script.
     if (!design.ios && injected.current === channel) return;
     // Android: a page was left for this search's next one before its load had ended.
