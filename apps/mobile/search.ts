@@ -101,7 +101,10 @@ export const SEARCH_PAGES: Record<
     verified: false,
   },
   bigbasket: {
-    url: (q) => `https://www.bigbasket.com/ps/?q=${q}`,
+    // With an order and a page named, the page asks for its list once more by itself: the document's first cards can
+    // belong to a store hours away, the second ones to the nearest (seen 25 Dec 2026).
+    url: (q) =>
+      `https://www.bigbasket.com/ps/?q=${q}&sorted_on=relevance&page=1`,
     source:
       "Commonly linked BigBasket /ps/?q= search path; no first-party link found",
     verified: false,
@@ -548,7 +551,11 @@ export function runJobs<T>(options: {
         takeOver(run, other, !!other.alive && stays);
       if (!run.release && !stays)
         return finish(job.id, run.last ?? options.timeout(job));
-    } else if (!options.patient || !run.alive)
+    } else if (
+      !options.patient ||
+      // BigBasket's page may begin only after that. Until it does it gets twice the limit, then the longer time.
+      (!run.alive && job.provider !== "bigbasket")
+    )
       return finish(job.id, run.last ?? options.timeout(job));
     run.extended = true;
     extend(run, ms);
@@ -979,6 +986,8 @@ export function settleSearch(
       job.provider === "amazon-now" && job.storefrontQuery
         ? nowListing(job.storefrontQuery)
         : event.listingUrl &&
+            // Only as we open it does BigBasket's page ask for its cards once more, and an add needs that, too.
+            job.provider !== "bigbasket" &&
             searchDestinations(job.url).includes(event.listingUrl)
           ? event.listingUrl
           : job.url;

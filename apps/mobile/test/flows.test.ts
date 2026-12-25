@@ -6693,6 +6693,51 @@ test("parallel lazy listings each have space to render offscreen product photos"
   act(() => renderer.unmount());
 });
 
+test("only BigBasket's add tells the app that its page has begun, before anything of ours is in it", () => {
+  for (const [provider, url, begins] of [
+    [
+      "bigbasket",
+      "https://www.bigbasket.com/ps/?q=milk&sorted_on=relevance&page=1",
+      true,
+    ],
+    ["bigbasket", "https://www.bigbasket.com/pd/10000001/milk/", true],
+    ["jiomart", "https://www.jiomart.com/products?q=milk", false],
+    ["blinkit", "https://blinkit.com/prn/milk/prid/1", false],
+  ] as const) {
+    const report = test.mock.fn();
+    const job = {
+      kind: "cart",
+      id: "line",
+      provider,
+      url,
+      productId: "10000001",
+      pack: "1 L",
+      quantity: 1,
+      priceInr: "31",
+    };
+    const { find, renderer } = renderScreen(
+      "Stores",
+      { jobs: [job], report },
+      { "./ui": { design: { ios: true }, palette: {} } },
+      "HiddenPages",
+    );
+    const web = find("web").props;
+    web.onLoadStart({ nativeEvent: { url } });
+    web.onMessage({ nativeEvent: { url, data: "thriftto-alive" } });
+    assert.equal(
+      /thriftto-alive/.test(web.injectedJavaScriptBeforeContentLoaded ?? ""),
+      begins,
+      url,
+    );
+    assert.deepEqual(
+      report.mock.calls.map(({ arguments: [, event] }) => ({ ...event })),
+      begins ? [{ type: "loading", url, alive: true }] : [],
+      url,
+    );
+    act(() => renderer.unmount());
+  }
+});
+
 test("duplicate WKWebView history finishes preserve the pending capture but a new navigation fails", () => {
   const url = "https://www.zepto.com/search?query=milk";
   const report = test.mock.fn();
